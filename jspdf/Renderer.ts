@@ -1,0 +1,868 @@
+import { jsPDF } from 'jspdf';
+import type { FontPreset } from '../shared/font-assets.ts';
+import {
+	bundledFontFamily,
+	defaultFontPreset,
+	jspdfFontFaces,
+} from '../shared/font-assets.ts';
+import type { Headings } from '../shared/headings.ts';
+import {
+	type ColorInput,
+	DEFAULT_DECORATION_MARGIN,
+	DEFAULT_PAGE_INSET,
+	type EndOfDocumentBackground,
+	type FooterOptions,
+	type HeaderOptions,
+	type PageInsets,
+} from '../shared/types.ts';
+import { convertColor } from '../shared/util.ts';
+import { Node } from './Node.ts';
+
+export interface PageOptions {
+	orientation?: 'portrait' | 'landscape';
+}
+
+export interface RendererOptions extends PageOptions, PageInsets {
+	headings?: Headings;
+	/** Extra vertical spacing between sibling list items, in design units. */
+	listItemGap?: number;
+	fontPreset?: FontPreset;
+	backgroundColor?: ColorInput;
+	backgroundImage?: string | null;
+}
+
+interface PageRenderContext {
+	pageNumber: number;
+	totalPages: number;
+}
+
+type HeaderFooterNodeFactory = (context: PageRenderContext) => Node;
+type PageContent = Node | (() => Node | Promise<Node>);
+type ExplicitPage = {
+	content: PageContent;
+	orientation: NonNullable<PageOptions['orientation']>;
+};
+
+type ImageFormat = 'PNG' | 'JPEG';
+
+interface NodeImageInfo {
+	dataUrl: string;
+	width: number;
+	height: number;
+	format: ImageFormat;
+}
+
+/**
+ * @class Renderer
+ */
+export class Renderer {
+	#headerHeight = 0;
+	#headerMargin = 0;
+	#headerHeightExplicit = false;
+	#headerNode: Node | null = null;
+	#nodes: (Node | ExplicitPage)[] = [];
+	#orientation: ExplicitPage['orientation'];
+	#footerHeight = 0;
+	#footerMargin = 0;
+	#footerHeightExplicit = false;
+	#footerNode: Node | null = null;
+	#footerNodeFactory: HeaderFooterNodeFactory | null = null;
+
+	#insetTop: number;
+	#insetRight: number;
+	#insetBottom: number;
+	#insetLeft: number;
+	#endOfDocumentNode: Node | null = null;
+	#endOfDocumentBackground: EndOfDocumentBackground | undefined;
+	#backgroundColor: number[];
+	#backgroundImage: string | null;
+
+	#imagePromises: Record<string, Promise<HTMLImageElement>> = {};
+	#browserImageBytes = new Map<string, Promise<Uint8Array>>();
+	#nodeImagePromises: Record<string, Promise<NodeImageInfo>> = {};
+	#fontPreset: FontPreset;
+	doc: jsPDF;
+	readonly defaultFont = bundledFontFamily;
+	readonly headings?: Headings;
+	readonly listItemGap?: number;
+
+	constructor({
+		orientation = 'portrait',
+		insetTop = DEFAULT_PAGE_INSET,
+		insetRight = DEFAULT_PAGE_INSET,
+		insetBottom = DEFAULT_PAGE_INSET,
+		insetLeft = DEFAULT_PAGE_INSET,
+		backgroundColor = [255, 255, 255],
+		backgroundImage = null,
+		headings,
+		listItemGap,
+		fontPreset = defaultFontPreset,
+	}: RendererOptions = {}) {
+		this.headings = headings;
+		this.listItemGap = listItemGap;
+		this.#fontPreset = fontPreset;
+		this.#orientation = orientation;
+		this.doc = new jsPDF({
+			orientation,
+			format: 'a4',
+			putOnlyUsedFonts: true,
+		});
+		this.#insetTop = insetTop;
+		this.#insetRight = insetRight;
+		this.#insetBottom = insetBottom;
+		this.#insetLeft = insetLeft;
+		this.#backgroundColor = convertColor(backgroundColor);
+		this.#backgroundImage = backgroundImage;
+	}
+
+	/** @internal Register the bundled default Source Sans 3 faces. */
+	async prepareDefaultFont(): Promise<void> {
+		await this.prepareDeltaFallback(['normal', 'bold', 'italic', 'bolditalic']);
+	}
+
+	/** @internal Register only the bundled Delta fallback faces needed by a line. */
+	async prepareDeltaFallback(
+		styles: Iterable<keyof (typeof jspdfFontFaces)[FontPreset]>,
+	): Promise<string> {
+		const faces = jspdfFontFaces[this.#fontPreset];
+		await Promise.all(
+			Array.from(styles, async (style) => {
+				if (this.doc.getFontList()[bundledFontFamily]?.includes(style)) return;
+				const { default: data } = await faces[style]();
+				// Other nodes may have registered this face while the import was pending.
+				if (this.doc.getFontList()[bundledFontFamily]?.includes(style)) return;
+				const file = `${bundledFontFamily}-${style}.ttf`;
+				this.doc.addFileToVFS(file, data);
+				this.doc.addFont(file, bundledFontFamily, style);
+			}),
+		);
+		return bundledFontFamily;
+	}
+
+	/**
+	 * @description Register a font to be used in the PDF.
+	 * @param {String} name Name of the font.
+	 * @param {String} style Style of the font (normal / italic).
+	 * @param {Array<String>} weights Weights of the font to be registered.
+	 */
+	async registerFont(
+		name: string,
+		style: string,
+		weights: string[],
+	): Promise<void> {
+		for (const weight of weights) {
+			const fontUrl = `/pdf/${name}-${weight}.ttf`;
+			const fontFile = await fetch(fontUrl).then((fontBinary) =>
+				fontBinary.arrayBuffer(),
+			);
+			const fileName = `${name}-${weight}.ttf`;
+			this.doc.addFileToVFS(fileName, new Uint8Array(fontFile).toBase64());
+			this.doc.addFont(fileName, name, style, weight);
+		}
+	}
+
+	/**
+	 * @private
+	 * @description Convert a value from Design pixel units to PDF mm units.
+	 * @param {Number} value Design pixel value.
+	 * @returns {Number} Converted PDF mm value.
+	 */
+	toPDFUnit(value: number): number {
+		if (typeof value !== 'number') throw new Error('Value must be a number.');
+		return (value / 842) * 297;
+	}
+
+	/**
+	 * @description Convert a value from PDF mm units to Design pixel units.
+	 * @param {Number} value PDF mm value.
+	 * @returns {Number} Converted Design pixel value.
+	 */
+	fromPDFUnit(value: number): number {
+		if (typeof value !== 'number') throw new Error('Value must be a number.');
+		return (value / 297) * 842;
+	}
+
+	/**
+	 * @private
+	 * @description Convert a value from PDF mm units to PT units.
+	 * @param {Number} value Value in PDF mm value.
+	 * @returns {Number} Converted PT value.
+	 */
+	toPt(value: number): number {
+		return value * 2.83465;
+	}
+
+	/**
+	 * @description get the width of a text in the given font size.
+	 * @param {String} text Text to measure.
+	 * @param {Number} fontSize Font size to use.
+	 * @returns {Number} Width of the text in the given font size.
+	 */
+	getTextWidth(text: string, fontSize: number): number {
+		this.doc.setFontSize(fontSize);
+		return this.doc.getTextWidth(text);
+	}
+
+	/**
+	 * @description get the height of a text in the given font size.
+	 * @param {Number} fontSize Font size to use.
+	 * @returns {Number} Height of the text in the given font size.
+	 */
+	getTextHeight(fontSize: number): number {
+		return this.toPDFUnit(fontSize) * 1.2;
+	}
+
+	/**
+	 * @description Loading an Images data from a URL.
+	 * @private
+	 * @param {String} url URL of the image to load.
+	 * @returns {Promise} Promise that resolves with the loaded image.
+	 */
+	async #loadImage(url: string): Promise<HTMLImageElement> {
+		if (this.#imagePromises[url]) return this.#imagePromises[url];
+		const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+			const img = new Image();
+			img.src = url;
+			img.onload = () => {
+				resolve(img);
+			};
+			img.onerror = reject;
+		});
+		this.#imagePromises[url] = promise;
+		return promise;
+	}
+
+	#hasBrowserImageSupport(): boolean {
+		return typeof Image !== 'undefined';
+	}
+
+	async #readImageBinary(url: string): Promise<Uint8Array> {
+		if (/^https?:\/\//i.test(url)) {
+			const response = await fetch(url);
+			if (!response.ok) {
+				throw new Error(
+					`Failed to load image from URL: ${url} (${response.status})`,
+				);
+			}
+			return new Uint8Array(await response.arrayBuffer());
+		}
+		const { readFile } = await import('node:fs/promises');
+		const file = await readFile(url);
+		return new Uint8Array(file);
+	}
+
+	#detectImageFormat(binary: Uint8Array): ImageFormat {
+		const isPng =
+			binary.length >= 8 &&
+			binary[0] === 0x89 &&
+			binary[1] === 0x50 &&
+			binary[2] === 0x4e &&
+			binary[3] === 0x47 &&
+			binary[4] === 0x0d &&
+			binary[5] === 0x0a &&
+			binary[6] === 0x1a &&
+			binary[7] === 0x0a;
+		if (isPng) return 'PNG';
+
+		const isJpeg =
+			binary.length >= 2 && binary[0] === 0xff && binary[1] === 0xd8;
+		if (isJpeg) return 'JPEG';
+
+		throw new Error(
+			'Unsupported image format in Node runtime. Only PNG and JPEG are supported.',
+		);
+	}
+
+	#getPngDimensions(binary: Uint8Array): { width: number; height: number } {
+		if (binary.length < 24) {
+			throw new Error('Invalid PNG image data.');
+		}
+		const view = new DataView(
+			binary.buffer,
+			binary.byteOffset,
+			binary.byteLength,
+		);
+		return {
+			width: view.getUint32(16, false),
+			height: view.getUint32(20, false),
+		};
+	}
+
+	#getJpegDimensions(binary: Uint8Array): { width: number; height: number } {
+		let offset = 2;
+		while (offset + 9 < binary.length) {
+			if (binary[offset] !== 0xff) {
+				offset += 1;
+				continue;
+			}
+			const marker = binary[offset + 1];
+			offset += 2;
+
+			if (marker === 0xd8 || marker === 0xd9) {
+				continue;
+			}
+			if (marker === 0xda) {
+				break;
+			}
+
+			if (offset + 1 >= binary.length) {
+				break;
+			}
+			const segmentLength = (binary[offset] << 8) + binary[offset + 1];
+			if (segmentLength < 2 || offset + segmentLength > binary.length) {
+				break;
+			}
+
+			const isSofMarker =
+				(marker >= 0xc0 && marker <= 0xc3) ||
+				(marker >= 0xc5 && marker <= 0xc7) ||
+				(marker >= 0xc9 && marker <= 0xcb) ||
+				(marker >= 0xcd && marker <= 0xcf);
+			if (isSofMarker) {
+				if (offset + 7 >= binary.length) break;
+				return {
+					height: (binary[offset + 3] << 8) + binary[offset + 4],
+					width: (binary[offset + 5] << 8) + binary[offset + 6],
+				};
+			}
+
+			offset += segmentLength;
+		}
+		throw new Error('Failed to parse JPEG dimensions.');
+	}
+
+	#getImageDimensionsFromBinary(
+		binary: Uint8Array,
+		format: ImageFormat,
+	): { width: number; height: number } {
+		if (format === 'PNG') return this.#getPngDimensions(binary);
+		return this.#getJpegDimensions(binary);
+	}
+
+	#toDataUrl(binary: Uint8Array, format: ImageFormat): string {
+		const mimeType = format === 'PNG' ? 'image/png' : 'image/jpeg';
+		return `data:${mimeType};base64,${binary.toBase64()}`;
+	}
+
+	#getImageAlias(url: string): string {
+		return url.replaceAll('/', '-').replaceAll('\\', '-').replaceAll(':', '-');
+	}
+
+	async #loadNodeImageInfo(url: string): Promise<NodeImageInfo> {
+		if (this.#nodeImagePromises[url]) {
+			return this.#nodeImagePromises[url];
+		}
+		const promise = (async () => {
+			const binary = await this.#readImageBinary(url);
+			const format = this.#detectImageFormat(binary);
+			const dimensions = this.#getImageDimensionsFromBinary(binary, format);
+			return {
+				dataUrl: this.#toDataUrl(binary, format),
+				width: dimensions.width,
+				height: dimensions.height,
+				format,
+			};
+		})();
+		this.#nodeImagePromises[url] = promise;
+		return promise;
+	}
+
+	/**
+	 * @description Get the intrinsic dimensions of an image.
+	 * @param {String} url URL of the image.
+	 */
+	async getImageDimensions(
+		url: string,
+	): Promise<{ width: number; height: number }> {
+		if (!this.#hasBrowserImageSupport()) {
+			const imageInfo = await this.#loadNodeImageInfo(url);
+			return {
+				width: imageInfo.width,
+				height: imageInfo.height,
+			};
+		}
+		const img = await this.#loadImage(url);
+		return {
+			width: img.naturalWidth || img.width,
+			height: img.naturalHeight || img.height,
+		};
+	}
+
+	async #prepareBrowserImage(url: string): Promise<Uint8Array> {
+		const response = await fetch(url);
+		if (!response.ok) {
+			throw new Error(`Failed to load PDF image (${response.status})`);
+		}
+		const blob = await response.blob();
+		const signature = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+		if (signature[0] !== 0xff || signature[1] !== 0xd8) {
+			return new Uint8Array(await blob.arrayBuffer());
+		}
+
+		// Temporary workaround until jsPDF handles JPEG EXIF orientation: https://github.com/parallax/jsPDF/pull/4025
+		const bitmap = await createImageBitmap(blob, {
+			imageOrientation: 'from-image',
+		});
+		try {
+			const canvas = document.createElement('canvas');
+			canvas.width = bitmap.width;
+			canvas.height = bitmap.height;
+			const context = canvas.getContext('2d');
+			if (!context) throw new Error('Could not prepare JPEG for PDF export');
+			context.drawImage(bitmap, 0, 0);
+			const jpeg = await new Promise<Blob | null>((resolve) =>
+				canvas.toBlob(resolve, 'image/jpeg'),
+			);
+			if (!jpeg) throw new Error('Could not encode JPEG for PDF export');
+			return new Uint8Array(await jpeg.arrayBuffer());
+		} finally {
+			bitmap.close();
+		}
+	}
+
+	/**
+	 * @description Render an image on the PDF.
+	 * @param {String} url URL of the image to render.
+	 * @param {String} format Format of the image in all caps.
+	 * @param {Number} x x position of the image.
+	 * @param {Number} y y position of the image.
+	 * @param {Number} width width of the image.
+	 * @param {Number} height height of the image.
+	 * @returns {Promise<Renderer>} The renderer instance.
+	 */
+	async renderImage(
+		url: string,
+		format: string,
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+	): Promise<this> {
+		if (!this.#hasBrowserImageSupport()) {
+			const imageInfo = await this.#loadNodeImageInfo(url);
+			this.doc.addImage(
+				imageInfo.dataUrl,
+				format || imageInfo.format,
+				x,
+				y,
+				width,
+				height,
+				this.#getImageAlias(url),
+				'FAST',
+			);
+			return this;
+		}
+		const bytes =
+			this.#browserImageBytes.get(url) ?? this.#prepareBrowserImage(url);
+		this.#browserImageBytes.set(url, bytes);
+		this.doc.addImage(
+			await bytes,
+			format,
+			x,
+			y,
+			width,
+			height,
+			this.#getImageAlias(url),
+			'FAST',
+		);
+		return this;
+	}
+
+	/**
+	 * @private
+	 * @description Resolve async node state before pagination.
+	 */
+	async #prepareNodes(): Promise<void> {
+		await Promise.all(
+			this.#nodes.map(
+				(node) => node instanceof Node && node.prepareForRender(),
+			),
+		);
+		await this.#prepareHeader();
+		if (this.#footerNode || !this.#footerHeightExplicit) {
+			await this.#prepareFooter(
+				this.#getFooter({ pageNumber: 1, totalPages: 1 }),
+			);
+		}
+		if (this.#endOfDocumentNode) {
+			await this.#endOfDocumentNode.prepareForRender();
+		}
+	}
+
+	async #prepareHeader(): Promise<void> {
+		if (this.#headerNode) {
+			await this.#headerNode.prepareForRender();
+			if (!this.#headerHeightExplicit) {
+				this.#headerHeight = this.fromPDFUnit(this.#headerNode.totalHeight);
+			}
+		}
+	}
+
+	async #prepareFooter(node: Node | null): Promise<void> {
+		if (!node) return;
+		await node.prepareForRender();
+		if (!this.#footerHeightExplicit) {
+			this.#footerHeight = this.fromPDFUnit(node.totalHeight);
+		}
+	}
+
+	/**
+	 * @private
+	 * @description Actually render the PDF.
+	 */
+	async #render(): Promise<void> {
+		await this.#prepareNodes();
+		const pages = this.#splitPages();
+		const lastPage = pages.at(-1);
+		const lastPageIsEmpty = Array.isArray(lastPage) && lastPage.length === 0;
+		const defaultHeaderHeight = this.#headerHeight;
+		const defaultFooterHeight = this.#footerHeight;
+		for (let i = 0; i < pages.length; i++) {
+			const page = pages[i];
+			const orientation = Array.isArray(page)
+				? this.#orientation
+				: page.orientation;
+			const size = this.doc.internal.pageSize;
+			if (i > 0) this.doc.addPage('a4', orientation);
+			else if (orientation !== this.#orientation) {
+				[size.width, size.height] = [size.height, size.width];
+			}
+			const context = { pageNumber: i + 1, totalPages: pages.length };
+			let nodes: Node[];
+			let explicitFooter: Node | null = null;
+			if (Array.isArray(page)) {
+				nodes = page;
+			} else {
+				await this.#prepareHeader();
+				explicitFooter = this.#getFooter(context);
+				await this.#prepareFooter(explicitFooter);
+				const node =
+					typeof page.content === 'function'
+						? await page.content()
+						: page.content;
+				await node.prepareForRender();
+				if (
+					Math.max(
+						node.totalHeight - node.flowMarginTop - node.flowMarginBottom,
+						node.fixedHeight,
+					) +
+						this.totalPageMargins >
+						size.height ||
+					node.width - this.contentWidth > 1e-8
+				) {
+					throw new Error(
+						`Content does not fit on explicit ${orientation} page ${i + 1}.`,
+					);
+				}
+				nodes = [node];
+			}
+			this.doc.setFillColor(
+				this.#backgroundColor[0],
+				this.#backgroundColor[1],
+				this.#backgroundColor[2],
+			);
+			this.doc.rect(
+				0,
+				0,
+				this.doc.internal.pageSize.width,
+				this.doc.internal.pageSize.height,
+				'F',
+			);
+			if (this.#backgroundImage !== null) {
+				await this.renderImage(
+					this.#backgroundImage,
+					'PNG',
+					0,
+					0,
+					this.doc.internal.pageSize.width,
+					this.doc.internal.pageSize.height,
+				);
+			}
+			await this.#renderHeader();
+			let currentY = this.#bodyTop;
+			for (let index = 0; index < nodes.length; index++) {
+				const node = nodes[index];
+				await node.render(
+					this.toPDFUnit(this.#insetLeft),
+					currentY,
+					index === nodes.length - 1 &&
+						i === pages.length - (lastPageIsEmpty ? 2 : 1),
+					index === 0,
+				);
+				currentY += node.totalHeight - (index === 0 ? node.flowMarginTop : 0);
+			}
+			if (Array.isArray(page)) {
+				explicitFooter = this.#getFooter(context);
+				await explicitFooter?.prepareForRender();
+			}
+			await this.#renderFooter(explicitFooter);
+			this.#headerHeight = defaultHeaderHeight;
+			this.#footerHeight = defaultFooterHeight;
+		}
+		if (this.#endOfDocumentNode) {
+			if (this.#endOfDocumentBackground && lastPageIsEmpty) {
+				const backgroundNode = new Node(this, {
+					width: this.contentWidth,
+					fixedHeight:
+						this.doc.internal.pageSize.height - this.totalPageMargins,
+					backgroundColor: this.#endOfDocumentBackground.backgroundColor,
+					border: this.#endOfDocumentBackground.border,
+				});
+				await backgroundNode.render(
+					this.toPDFUnit(this.#insetLeft),
+					this.#bodyTop,
+				);
+			}
+			await this.#endOfDocumentNode.render(
+				this.toPDFUnit(this.#insetLeft),
+				this.doc.internal.pageSize.height -
+					this.#endOfDocumentNode.totalHeight -
+					this.bodyBottomSpace,
+				true,
+			);
+		}
+	}
+
+	/** Available page width between the insets, in node design units. */
+	get contentWidth(): number {
+		return (
+			this.fromPDFUnit(this.doc.internal.pageSize.width) -
+			this.#insetLeft -
+			this.#insetRight
+		);
+	}
+
+	get #bodyTop(): number {
+		return this.toPDFUnit(
+			this.#insetTop + this.#headerHeight + this.#headerMargin,
+		);
+	}
+
+	/** @internal Space reserved below the body, in PDF units. */
+	get bodyBottomSpace(): number {
+		return this.toPDFUnit(
+			this.#insetBottom + this.#footerHeight + this.#footerMargin,
+		);
+	}
+
+	get totalPageMargins(): number {
+		return this.#bodyTop + this.bodyBottomSpace;
+	}
+
+	/**
+	 * @private
+	 * @description Split the nodes into pages.
+	 * @returns {Array} Array of pages with nodes split to fit on the page.
+	 */
+	#splitPages(): (Node[] | ExplicitPage)[] {
+		const pageMargins = this.totalPageMargins;
+
+		const pages: (Node[] | ExplicitPage)[] = [];
+		let currentPageContent: Node[] = [];
+		let currentPagePos = pageMargins + 0;
+		const nodes = [...this.#nodes];
+		let breakPageNext = false;
+		for (let i = 0; i < nodes.length; i++) {
+			const node = nodes[i];
+			if (!(node instanceof Node)) {
+				if (currentPageContent.length > 0) pages.push(currentPageContent);
+				pages.push(node);
+				currentPageContent = [];
+				currentPagePos = pageMargins;
+				breakPageNext = false;
+				continue;
+			}
+			if (breakPageNext) {
+				pages.push(currentPageContent);
+				currentPageContent = [];
+				currentPagePos = pageMargins;
+				breakPageNext = false;
+			}
+			// The bottom margin is charged only when another node follows on this page.
+			const heightThroughBox = node.totalHeight - node.flowMarginBottom;
+			const leadingMargin =
+				currentPageContent.length === 0 ? node.flowMarginTop : 0;
+			if (
+				currentPagePos + heightThroughBox - leadingMargin >
+				this.doc.internal.pageSize.height
+			) {
+				if (node.splittable) {
+					const splits = node.split(
+						currentPagePos,
+						0,
+						currentPageContent.length === 0,
+					);
+					if (
+						splits.length > 0 &&
+						!(splits.length === 1 && splits[0] === node)
+					) {
+						nodes.splice(i, 1, ...splits);
+						i--;
+						continue;
+					}
+				}
+				// An indivisible node moves intact to a fresh page. If it is taller
+				// than a page, preserve the existing overflow policy, but place it once.
+				const nextPage: Node[] = [];
+				currentPagePos = pageMargins;
+				while (currentPageContent.at(-1)?.dontBreakAfter) {
+					const previous = currentPageContent.at(-1);
+					const addedHeight =
+						previous.totalHeight -
+						previous.flowMarginTop +
+						(nextPage[0]?.flowMarginTop ?? 0);
+					if (
+						currentPagePos + addedHeight + heightThroughBox >
+						this.doc.internal.pageSize.height
+					)
+						break;
+					nextPage.unshift(currentPageContent.pop());
+					currentPagePos += addedHeight;
+				}
+				if (currentPageContent.length > 0) pages.push(currentPageContent);
+				currentPageContent = nextPage;
+			}
+			currentPagePos +=
+				node.totalHeight -
+				(currentPageContent.length === 0 ? node.flowMarginTop : 0);
+			currentPageContent.push(node);
+			breakPageNext = node.breakPageAfter;
+		}
+		if (this.#endOfDocumentNode) {
+			if (
+				(currentPageContent.length > 0 || pages.length === 0) &&
+				this.#endOfDocumentNode.totalHeight + currentPagePos >
+					this.doc.internal.pageSize.height
+			) {
+				pages.push(currentPageContent);
+				currentPageContent = [];
+			}
+			pages.push(currentPageContent);
+		} else if (currentPageContent.length > 0) {
+			pages.push(currentPageContent);
+		}
+		return pages;
+	}
+
+	/**
+	 * @private
+	 * @description Render the header of the PDF.
+	 */
+	async #renderHeader(): Promise<void> {
+		if (!this.#headerNode) return;
+		await this.#headerNode.render(
+			this.toPDFUnit(this.#insetLeft),
+			this.toPDFUnit(this.#insetTop),
+			false,
+		);
+	}
+
+	/**
+	 * @private
+	 * @description Render the footer of the PDF.
+	 */
+	async #renderFooter(footerNode: Node | null): Promise<void> {
+		if (!footerNode) return;
+		const y =
+			this.doc.internal.pageSize.height -
+			this.toPDFUnit(this.#footerHeight + this.#insetBottom);
+		await footerNode.render(this.toPDFUnit(this.#insetLeft), y, false);
+	}
+
+	#getFooter(context: PageRenderContext): Node | null {
+		return this.#footerNodeFactory?.(context) ?? this.#footerNode;
+	}
+
+	/**
+	 * @description Save the PDF file.
+	 * @param {String} name Name of the file to save. Without file ending.
+	 * @param {Boolean} debug If true, the PDF will not be downloaded, but opened in a new tab instead.
+	 */
+	async save(name: string, debug = false): Promise<void> {
+		await this.#render();
+		if (debug) this.doc.output('dataurlnewwindow');
+		else this.doc.save(`${name}.pdf`);
+	}
+
+	/**
+	 * @description Render and return the PDF document as an ArrayBuffer.
+	 */
+	async toArrayBuffer(): Promise<ArrayBuffer> {
+		await this.#render();
+		return this.doc.output('arraybuffer') as ArrayBuffer;
+	}
+
+	/**
+	 *
+	 * @param {Node} node Node to use as a header.
+	 * @returns {Renderer} The renderer instance
+	 */
+	setHeader(node: Node, options: HeaderOptions = {}): this {
+		this.#headerNode = node;
+		this.#headerHeightExplicit = options.height !== undefined;
+		this.#headerHeight = options.height ?? this.fromPDFUnit(node.totalHeight);
+		this.#headerMargin = options.marginBottom ?? DEFAULT_DECORATION_MARGIN;
+		return this;
+	}
+
+	/**
+	 *
+	 * @param {Node|Function} nodeOrFactory Node to use as a footer or a callback to build a per-page footer.
+	 * @returns {Renderer} The renderer instance
+	 */
+	setFooter(
+		nodeOrFactory: Node | HeaderFooterNodeFactory,
+		options: FooterOptions = {},
+	): this {
+		const isFactory = typeof nodeOrFactory === 'function';
+		this.#footerHeightExplicit = options.height !== undefined;
+		this.#footerNodeFactory = isFactory ? nodeOrFactory : null;
+		this.#footerNode = isFactory ? null : nodeOrFactory;
+		if (options.height !== undefined) {
+			this.#footerHeight = options.height;
+		} else if (isFactory) {
+			const sampleNode = (nodeOrFactory as HeaderFooterNodeFactory)({
+				pageNumber: 1,
+				totalPages: 1,
+			});
+			this.#footerHeight = this.fromPDFUnit(sampleNode.totalHeight);
+		} else {
+			this.#footerHeight = this.fromPDFUnit(
+				(nodeOrFactory as Node).totalHeight,
+			);
+		}
+		this.#footerMargin = options.marginTop ?? DEFAULT_DECORATION_MARGIN;
+		return this;
+	}
+
+	/**
+	 * @description Set the node that should be rendered at the end of the document
+	 * @param {Node} node Node to render at the end of the document.
+	 * @param {Object} background Background settings for the node.
+	 * @returns {Renderer} The renderer instance
+	 */
+	setEndOfDocument(node: Node, background?: EndOfDocumentBackground): this {
+		this.#endOfDocumentNode = node;
+		this.#endOfDocumentBackground = background;
+		return this;
+	}
+
+	/**
+	 * @description Add a node to the renderer.
+	 * @param {Node} node Node to add
+	 * @returns {Renderer} The renderer instance.
+	 */
+	addNode(node: Node): this {
+		this.#nodes.push(node);
+		return this;
+	}
+
+	/** Add one unsplittable A4 page. A content factory runs with that page's dimensions active. */
+	addPage(
+		content: PageContent,
+		{ orientation = this.#orientation }: PageOptions = {},
+	): this {
+		this.#nodes.push({ content, orientation });
+		return this;
+	}
+}

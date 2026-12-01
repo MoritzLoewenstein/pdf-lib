@@ -1,0 +1,46 @@
+name: Publish
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "26"
+          registry-url: https://npm.pkg.github.com
+          package-manager-cache: false
+      - run: npm ci
+      - name: Build Typst compiler WASM
+        run: |
+          rustup toolchain install 1.93.0 --profile minimal --target wasm32-unknown-unknown --component rust-docs
+          cargo +1.93.0 install --locked wasm-bindgen-cli --version 0.2.130
+          npm run build:typst
+      - run: npm run build
+      - name: Pack release
+        id: pack
+        shell: bash
+        run: |
+          npm pack --json > "$RUNNER_TEMP/pack.json"
+          echo "file=$(node -p 'require(process.argv[1])[0].filename' "$RUNNER_TEMP/pack.json")" >> "$GITHUB_OUTPUT"
+      - name: Upload release tarball
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: npm-package
+          path: ${{ steps.pack.outputs.file }}
+          if-no-files-found: error
+      - name: Publish to GitHub Packages
+        continue-on-error: true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_FILE: ${{ steps.pack.outputs.file }}
+        run: npm publish "$PACKAGE_FILE" --registry=https://npm.pkg.github.com

@@ -1,0 +1,61 @@
+import { deltaDimension, deltaHeadingLevel } from './delta.ts';
+import type { TextSettings } from './types.ts';
+
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+export interface HeadingStyle {
+	size?: number;
+	weight?: 'bold' | 'normal';
+	marginTop?: number;
+	marginBottom?: number;
+}
+export type Headings = Partial<Record<HeadingLevel, HeadingStyle>>;
+const scales: Record<HeadingLevel, number> = {
+	1: 1.6,
+	2: 1.4,
+	3: 1.25,
+	4: 1.15,
+	5: 1.05,
+	6: 1,
+};
+
+export function headingStyle(
+	level: HeadingLevel,
+	bodySize: number,
+	style?: HeadingStyle,
+): Required<HeadingStyle> {
+	const size = deltaDimension(style?.size) ?? bodySize * scales[level];
+	return {
+		size,
+		weight: style?.weight === 'normal' ? 'normal' : 'bold',
+		marginTop:
+			style?.marginTop === 0
+				? 0
+				: (deltaDimension(style?.marginTop) ?? size * 0.6),
+		marginBottom:
+			style?.marginBottom === 0
+				? 0
+				: (deltaDimension(style?.marginBottom) ?? size * 0.3),
+	};
+}
+
+export function textHeadingSettings(
+	settings: TextSettings,
+	headings?: Headings,
+): TextSettings {
+	if (settings.headingLevel === undefined) return settings;
+	const level = deltaHeadingLevel(settings.headingLevel);
+	if (level === undefined) return { ...settings, headingLevel: undefined };
+	const style = headingStyle(level, 12, {
+		...headings?.[level],
+		size: settings.fontSize ?? headings?.[level]?.size,
+	});
+	return {
+		...settings,
+		headingLevel: level,
+		fontSize: style.size,
+		fontWeight: settings.fontWeight ?? style.weight,
+		marginTop: settings.marginTop ?? style.marginTop,
+		marginBottom: settings.marginBottom ?? style.marginBottom,
+		dontBreakAfter: settings.dontBreakAfter ?? true,
+	};
+}

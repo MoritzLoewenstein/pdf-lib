@@ -1,0 +1,126 @@
+import type { HeadingLevel, Headings } from './headings.ts';
+
+export type RGBColor = [number, number, number];
+export type RGBAColor = [number, number, number, number];
+export type ColorInput = string | RGBColor | RGBAColor;
+
+export interface PageInsets {
+	insetTop?: number;
+	insetRight?: number;
+	insetBottom?: number;
+	insetLeft?: number;
+}
+
+export const DEFAULT_PAGE_INSET = 36;
+export const DEFAULT_DECORATION_MARGIN = 12;
+
+export interface HeaderOptions {
+	height?: number;
+	marginBottom?: number;
+}
+
+export interface FooterOptions {
+	height?: number;
+	marginTop?: number;
+}
+
+export interface BorderSettings {
+	width: number;
+	color: ColorInput;
+}
+
+export type BorderSide = 'top' | 'right' | 'bottom' | 'left';
+
+export interface NodeSettings {
+	width?: number | 'fit-content';
+	marginBottom?: number;
+	paddingX?: number;
+	paddingTop?: number;
+	paddingBottom?: number;
+	paddingY?: number;
+	border?: BorderSettings;
+	borderSides?: BorderSide[];
+	fillLastPage?: boolean;
+	backgroundColor?: ColorInput | null;
+	link?: string | null;
+	fixedHeight?: number;
+	minHeight?: number;
+	fullHeight?: boolean;
+	dontBreakAfter?: boolean;
+	breakPageAfter?: boolean;
+	floatBottom?: boolean;
+	// biome-ignore lint/suspicious/noExplicitAny: Keep extensible node settings compatible with existing consumers.
+	[key: string]: any;
+}
+
+export interface EndOfDocumentBackground {
+	backgroundColor?: ColorInput | null;
+	border?: BorderSettings;
+}
+
+export interface RowSettings extends NodeSettings {
+	justify?: 'space-between' | 'flex-start';
+	/** Minimum horizontal space between adjacent columns, in design units. */
+	columnGap?: number;
+	wrap?: boolean;
+	fillHeight?: boolean;
+}
+
+export interface TextSettings extends NodeSettings {
+	headingLevel?: HeadingLevel;
+	/** Outside the box. Omitted at the start of a page. */
+	marginTop?: number;
+	fontSize?: number;
+	fontWeight?: string;
+	font?: string;
+	fontColor?: ColorInput;
+	textAlign?: 'left' | 'center' | 'right' | 'justify';
+	/** Across the reading direction. Defaults to top, or middle for bottom-to-top text. */
+	verticalAlign?: 'top' | 'middle' | 'bottom';
+	textOrientation?: 'horizontal' | 'bottom-to-top';
+	width?: number | 'fit-content';
+}
+
+export interface ParagraphSettings extends NodeSettings {
+	width?: number;
+	font?: string;
+	fontSize?: number;
+	fontColor?: ColorInput;
+	linkColor?: ColorInput;
+	lineHeightMultiplier?: number;
+	textAlign?: 'left' | 'justify';
+}
+
+export interface ListSettings extends ParagraphSettings {
+	listIndent?: number;
+	/** Extra vertical spacing between sibling list items, in design units. */
+	listItemGap?: number;
+}
+
+export interface DeltaSettings extends ListSettings {
+	/** Override the bundled fallback font. jsPDF requires a registered Identity-H TrueType family. */
+	fallbackFont?: string;
+	/** Override Quill heading styles by level. Sizes and margins use design units. */
+	headings?: Headings;
+	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
+	headingLevelMax?: HeadingLevel;
+	imageMarginY?: number;
+	imageMarginTop?: number;
+	imageMarginBottom?: number;
+	imageType?: string;
+	imageMaxWidth?: number;
+	imageMaxHeight?: number;
+	underlineThickness?: number;
+	underlineLinks?: boolean;
+	language?: string;
+}
+
+export interface ImageSettings extends Omit<NodeSettings, 'width'> {
+	type?: string;
+	height?: number | 'auto';
+	width?: number | 'auto';
+	maxWidth?: number;
+	maxHeight?: number;
+	/** Alternative text for the image in a tagged Typst PDF. */
+	altText?: string;
+}

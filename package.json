@@ -1,0 +1,88 @@
+{
+	"name": "@moritzloewenstein/pdf-lib",
+	"version": "2.0.3",
+	"type": "module",
+	"description": "",
+	"main": "dist/index.js",
+	"types": "dist/index.d.ts",
+	"engines": {
+		"node": ">=26"
+	},
+	"imports": {
+		"#jspdf": "./index.ts",
+		"#typst": "./typst.ts"
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./jspdf": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./typst": {
+			"types": "./dist/typst.d.ts",
+			"default": "./dist/typst.js"
+		},
+		"./typst-util": {
+			"types": "./dist/typst-util.d.ts",
+			"default": "./dist/typst-util.js"
+		},
+		"./typst-compiler.wasm": "./dist/typst/wasm/pkg/compiler_bg.wasm",
+		"./dist/shared/util.*": null,
+		"./dist/*": "./dist/*",
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist",
+		"CHANGELOG.md",
+		"fonts/SourceSans3-OFL.txt",
+		"yoga/THIRD_PARTY_NOTICES.txt"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/moritzloewenstein/pdf-lib"
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json && node typst/wasm/package.mjs",
+		"build:typst": "sh typst/wasm/build.sh",
+		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"biome:check": "biome check",
+		"biome:write": "biome check --write",
+		"playground": "node playground/render-test-pdfs.ts --engine=typst",
+		"benchmark": "node playground/benchmark.ts",
+		"test:pdf": "vitest run --dir tests jspdf-regression.test.ts",
+		"test:pdf:update": "vitest run --dir tests -u jspdf-regression.test.ts",
+		"test": "vitest run --dir tests",
+		"test:ui": "vitest --dir tests --ui",
+		"release": "npm run build && git push --follow-tags && npm publish"
+	},
+	"peerDependencies": {
+		"@pdf-lib/standard-fonts": "1.0.0",
+		"jspdf": "^4.2.1"
+	},
+	"peerDependenciesMeta": {
+		"@pdf-lib/standard-fonts": {
+			"optional": true
+		},
+		"jspdf": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.9",
+		"@pdf-lib/standard-fonts": "1.0.0",
+		"@types/node": "^26.6.6",
+		"@vitest/ui": "^5.1.1",
+		"jspdf": "^4.2.1",
+		"pdfjs-dist": "^6.5.438",
+		"typescript": "^7.0.2",
+		"vitest": "^5.1.1"
+	},
+	"author": "",
+	"license": "ISC",
+	"publishConfig": {
+		"registry": "https://npm.pkg.github.com"
+	}
+}

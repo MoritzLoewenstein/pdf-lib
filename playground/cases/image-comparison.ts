@@ -1,0 +1,72 @@
+import path from 'node:path';
+import type { PdfTestEngine, Renderer } from './types.ts';
+
+type ImageSample = {
+	label: string;
+	file: 'logo.png' | 'test.png';
+	settings: NonNullable<ConstructorParameters<PdfTestEngine['Image']>[2]>;
+	frame: [width: number, height: number];
+	expect: string;
+};
+
+// The reference frame has independent dimensions, not the measured image size.
+export function addImageComparisons(
+	{ Column, Image, Row, Text }: PdfTestEngine,
+	renderer: Renderer,
+	title: string,
+	guide: string,
+	samples: ImageSample[],
+) {
+	const width = 525;
+	renderer.addNode(
+		new Text(renderer, title, {
+			width,
+			fontSize: 20,
+			fontWeight: 'bold',
+			marginBottom: 5,
+		}),
+	);
+	renderer.addNode(
+		new Text(renderer, guide, {
+			width,
+			fontSize: 11,
+			marginBottom: 14,
+		}),
+	);
+
+	for (const [index, sample] of samples.entries()) {
+		const [frameWidth, frameHeight] = sample.frame;
+		const frame = new Column(renderer, {
+			width: frameWidth + 4,
+			fixedHeight: renderer.toPDFUnit(frameHeight + 4),
+			minHeight: renderer.toPDFUnit(frameHeight + 4),
+			paddingX: 2,
+			paddingY: 2,
+			border: { width: 1, color: '#3d699e' },
+			backgroundColor: '#ddeafa',
+		}).addNode(
+			new Image(renderer, path.resolve('images', sample.file), sample.settings),
+		);
+		const notes = new Column(renderer, { width: 195 })
+			.addNode(
+				new Text(renderer, `${index + 1}. ${sample.label}`, {
+					width: 195,
+					fontSize: 11,
+					fontWeight: 'bold',
+					marginBottom: 4,
+				}),
+			)
+			.addNode(new Text(renderer, sample.expect, { width: 195, fontSize: 10 }));
+		renderer.addNode(
+			new Row(renderer, {
+				width,
+				justify: 'flex-start',
+				columnGap: 12,
+				fillHeight: false,
+				marginBottom: 14,
+			})
+				.addNode(notes)
+				.addNode(frame),
+		);
+	}
+}

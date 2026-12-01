@@ -1,0 +1,235 @@
+# pdf-lib
+
+Requires Node.js 26 or newer. In browsers, jsPDF custom font loading requires native `Uint8Array.prototype.toBase64()` support.
+
+The package has three entry points. The existing root import is an alias for `/jspdf`.
+
+| Entry point                             | API                                                                                |
+| --------------------------------------- | ---------------------------------------------------------------------------------- |
+| `@moritzloewenstein/pdf-lib/jspdf`      | `Renderer` and document layout nodes, backed by jsPDF and Yoga. No Typst compiler. |
+| `@moritzloewenstein/pdf-lib/typst`      | The node-building API, backed by generated Typst source. Does not import jsPDF.    |
+| `@moritzloewenstein/pdf-lib/typst-util` | Convert Quill Delta to `.typ`, or compile `.typ` directly without the node API.    |
+
+For `/jspdf` (or the root import), install its optional peers. Typst-only consumers do not need them.
+
+```sh
+npm install jspdf@^4.2.1 @pdf-lib/standard-fonts@1.0.0
+```
+
+The package ships its own Typst compiler. Both Typst entry points work without installing compiler peers, and Delta-to-source conversion does not load WASM.
+
+## Build PDFs with Typst nodes
+
+```ts
+import {
+  Delta,
+  Renderer,
+  SplittableColumn,
+  Text,
+} from "@moritzloewenstein/pdf-lib/typst";
+
+const renderer = new Renderer({
+  language: "de",
+  insetLeft: 32,
+  insetRight: 32,
+});
+renderer.addNode(
+  new SplittableColumn(renderer, { width: renderer.contentWidth }).addNodes([
+    new Text(renderer, "Risikoprofil", {
+      fontSize: 22,
+      dontBreakAfter: true,
+    }),
+    new Delta(
+      renderer,
+      { ops: [{ insert: "Maßnahmen zur Klimawandelanpassung.\n" }] },
+      {
+        textAlign: "justify",
+      },
+    ),
+  ]),
+);
+renderer.setFooter(
+  ({ pageNumber, totalPages }) =>
+    new Text(renderer, `Seite ${pageNumber} von ${totalPages}`),
+);
+const pdf = await renderer.toArrayBuffer();
+```
+
+In a browser, pass `wasmUrl` to `new Renderer({ wasmUrl, ... })` as shown for the utility below. Typst owns text shaping, wrapping, hyphenation and page flow. Choose `language: 'de'` for German. Custom fonts use their embedded family names and can be loaded through `fonts` or `registerFont`.
+
+This is not a pixel-identical drop-in replacement: `renderer.doc` supports page dimensions and `setLineHeightFactor`, not arbitrary jsPDF methods. Synchronous text metrics are estimates, and `Node.split()` does not expose Typst's generated fragments. For body-node customizations, override `toTypst()` rather than drawing through `render(x, y)`; the coordinate hook runs for headers and footers only. If a footer factory varies text length enough to need extra lines, reserve its full height with `setFooter(factory, { height })`.
+
+To migrate from the old class names, replace `DeltaNode`, `TextNode`, and `SplittableTextNode` with `Delta`, `Text`, and `SplittableText`. The decoration methods are now `setHeader`, `setFooter`, and `setEndOfDocument`. The base `Node` and generic `addNode`/`addNodes` names are unchanged.
+
+## Build content without Quill
+
+The same document API is available from `/jspdf` and `/typst`:
+
+```ts
+import {
+  H2,
+  ListItem,
+  OrderedList,
+  Paragraph,
+  Renderer,
+  Table,
+  TableCell,
+  TableRow,
+} from "@moritzloewenstein/pdf-lib/typst";
+
+const renderer = new Renderer({ listItemGap: 4 });
+const content = [
+  new H2(renderer, "Report"),
+  new Paragraph(
+    renderer,
+    [
+      { text: "Read the " },
+      { text: "full report", bold: true, link: "https://example.org/report" },
+    ],
+    { fontSize: 12 },
+  ),
+  new OrderedList(renderer, [
+    new ListItem("Findings"),
+    new ListItem("Next steps"),
+  ]),
+  new Table(
+    renderer,
+    [
+      new TableRow([new TableCell("Region"), new TableCell("Total")]),
+      new TableRow([new TableCell("North"), new TableCell("42")]),
+    ],
+    { headerRows: 1, columnWidths: [180, 80] },
+  ),
+];
+for (const node of content) renderer.addNode(node);
+```
+
+`Paragraph`, list items and table cells accept plain text or runs styled with `bold`, `italic`, `color`, `underline`, `strikethrough` and `link`. Font size and line height apply to the whole paragraph, not individual runs. `UnorderedList` works like `OrderedList`; pass nested lists as the second `ListItem` argument, for example `[{ type: 'unordered', items: [new ListItem('Detail')] }]`. Override `listItemGap` on a list or `Delta` to change the renderer default. Use `new Heading(renderer, 2, 'Title')` or `H1` through `H6` for plain-text headings.
+
+Tables repeat their leading `headerRows` on continuation pages. Typst emits native PDF table tags; jsPDF tables are untagged. Rows stay intact: jsPDF rejects a row that cannot fit on a page with its repeated header, and Typst can clip an oversized row. Split very tall content into multiple rows.
+
+## Page insets and decoration spacing
+
+Both renderers default to `insetTop`, `insetRight`, `insetBottom`, and `insetLeft` of 36 design units (approximately 36 pt) each. The header, body and footer start at the same left inset. Use `renderer.contentWidth` for a full-width node; it accounts for both horizontal insets and the current orientation. Explicit node widths are not resized by the renderer. Use `0` on any edge for edge-to-edge placement there.
+
+`setHeader(node, { marginBottom: 12 })` and `setFooter(node, { marginTop: 12 })` reserve space between the node and the body without moving the decoration itself. Each defaults to 12 design units when the decoration is present; use `0` to remove the gap. For space inside the decoration's background or border, set `paddingTop`, `paddingBottom`, or `paddingX` on the node instead.
+
+To migrate, replace renderer `marginLeft` with `insetLeft`, and renderer `marginBottom` with `insetBottom`. Old header `{ margin }` becomes `{ marginBottom }`. To preserve the old footer position, add the old footer `{ margin }` to `insetBottom`; use `{ marginTop: 0 }` if no gap is desired. Set previously unused insets explicitly to `0` to avoid the new defaults. Unlike the previous left margin, `insetLeft` also aligns the header.
+
+## Space columns in a row
+
+Set `columnGap` (default `0`) for the minimum horizontal gap between adjacent children of a `Row`. With `justify: 'flex-start'` this is the actual gap. With `justify: 'space-between'` extra space is distributed between the children without reducing the minimum gap. `wrap: true` counts the gap when deciding whether to start a new line. If wrapping is disabled, fixed-width children that cannot fit with the gap may overflow the row.
+
+## Align text inside a box
+
+In both backends, `Text` accepts `verticalAlign` independently of `textAlign`. For example, `{ fixedHeight: renderer.toPDFUnit(46), textAlign: 'center', verticalAlign: 'middle' }` centers horizontal text on both axes.
+
+| `verticalAlign` | Horizontal text | `textOrientation: 'bottom-to-top'` |
+| --------------- | --------------- | ---------------------------------- |
+| `'top'`         | Top (default)   | Left                               |
+| `'middle'`      | Middle          | Center (default)                   |
+| `'bottom'`      | Bottom          | Right                              |
+
+Alignment uses the space inside the padding. Padding stays on the physical edges of the box; `textAlign` follows the reading direction, so `left`, `center`, and `right` place rotated text at the bottom, middle, and top respectively.
+
+## Style headings in both backends
+
+```ts
+const renderer = new Renderer({
+  headings: { 2: { size: 18, weight: "bold", marginTop: 10, marginBottom: 5 } },
+});
+renderer.addNode(new H2(renderer, "Geländedaten", { width: 320 }));
+```
+
+`Renderer({ headings })` sets per-level defaults for both typed headings and Quill headings in `Delta`. Sizes and margins use node design units. A `Heading` or `H1`–`H6` can override `fontSize`, `fontWeight`, `marginTop`, or `marginBottom` individually. `Delta` can override individual fields with its own `headings` map. `deltaToTypst` has no renderer and takes its own `headings` option.
+
+In the page body, `Text` margins sit outside its background and border, with or without `headingLevel`. Adjacent margins add. Top margins are dropped at the start of a page, and a bottom margin alone does not push content onto the next page. Quill headings follow the same page-edge rule inside `Delta`. Empty Quill paragraphs at the start of a page are omitted; consecutive blank paragraphs between content on the same page keep their spacing.
+
+Headings default to `dontBreakAfter: true`. Typst also writes a native PDF heading tag; jsPDF applies visual styling only and does not create a tagged PDF.
+
+For a Typst `Image` node, pass `altText` to describe the image in the PDF structure without adding a visible caption:
+
+```ts
+renderer.addNode(
+  new Image(renderer, logoUrl, {
+    width: 64,
+    height: "auto",
+    altText: "KlimaProfit logo",
+  }),
+);
+```
+
+## Compile handwritten Typst
+
+In Node, pass the contents of a `.typ` file to `renderTypst`. Pass relative includes or assets in `files`; they are resolved relative to the virtual `/main.typ` and are available only for that call. The renderer does not resolve host files or remote packages. Compile errors reject with Typst diagnostics. Pass trusted source only.
+
+```ts
+import { readFile, writeFile } from "node:fs/promises";
+import { renderTypst } from "@moritzloewenstein/pdf-lib/typst-util";
+
+const source = await readFile("report.typ", "utf8");
+const pdf = await renderTypst(source, {
+  files: { "logo.png": await readFile("logo.png") },
+});
+await writeFile("report.pdf", pdf);
+```
+
+In a Vite browser app, use the emitted WASM URL. Create and reuse the renderer on demand; the compiler is large and compilation runs on the calling thread. You can call it from a Web Worker to keep the UI responsive. Serve the WASM as `application/wasm`.
+
+```ts
+import { createTypstRenderer } from "@moritzloewenstein/pdf-lib/typst-util";
+import wasmUrl from "@moritzloewenstein/pdf-lib/typst-compiler.wasm?url";
+
+const renderTypst = await createTypstRenderer({ wasmUrl });
+const pdf = await renderTypst("= Report\nHello from Typst.");
+```
+
+Both environments ship with **Source Sans 3** (Adobe, OFL 1.1) bundled at build time — no CDN required. The **Typst engine** uses the variable font (`SourceSans3[wght].ttf` + `SourceSans3-Italic[wght].ttf`), giving access to every weight from ExtraLight (200) through Black (900) in a single pair of files. The **jsPDF engine** uses four static TTF instances (Regular, Bold, Italic, Bold Italic) generated at wght=400 and wght=700, since jsPDF does not support variable font axes.
+
+Choose the bundled coverage with `new Renderer({ fontPreset: 'latin-cyrillic' })` in either backend, or with `createTypstRenderer({ fontPreset: 'latin-cyrillic' })` for direct `.typ` compilation:
+
+| Preset                  | Coverage                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------ |
+| `latin-greek` (default) | The original subset: Latin, modern Greek, and selected punctuation, currency, math, and symbols. |
+| `latin-cyrillic`        | The same subset plus Source Sans 3's Cyrillic glyphs in U+0400–U+052F. Greek is retained.        |
+| `full`                  | All glyphs in the upstream Source Sans 3 files, including extended Greek.                        |
+
+Only the selected preset's faces are loaded. The preset does not override explicit node fonts or set the font in handwritten Typst source; use `#set text(font: "Source Sans 3")` there. The `renderTypst` convenience function uses the default preset. No preset adds glyphs missing from Source Sans 3, such as `☀` or `⚠`; for additional coverage or branding, pass extra font bytes or URLs via `createTypstRenderer({ fonts })` and select them in the source.
+
+## Convert Quill Delta to Typst
+
+```ts
+import { deltaToTypst } from "@moritzloewenstein/pdf-lib/typst-util";
+
+const source = deltaToTypst(
+  {
+    ops: [
+      { insert: "Klimarisiken" },
+      { insert: "\n", attributes: { header: 2 } },
+      { insert: "Maßnahmen zur " },
+      { insert: "Klimawandelanpassung", attributes: { bold: true } },
+      { insert: ".\n" },
+    ],
+  },
+  {
+    language: "de",
+    justify: true,
+    headings: {
+      2: { size: 14, weight: "bold", marginTop: 8, marginBottom: 4 },
+    },
+  },
+);
+```
+
+Quill heading levels 1–6 default to **bold**, with sizes of 1.6×, 1.4×, 1.25×, 1.15×, 1.05×, and 1× the body font size. The top margin is 0.6× the heading size and the bottom margin is 0.3×, so a heading sits closer to the text it introduces. Both `Delta` backends and `deltaToTypst` accept the same `headings` map: override any combination of `size`, `weight` (`'bold'` or `'normal'`), `marginTop`, and `marginBottom` per level. Use `0` to remove a margin. Sizes, margins and `listItemGap` are in points in `deltaToTypst` and in design units in node APIs. Quill `size` on the block's terminating newline sets the block font size. Inline `size` is ignored; inline weight and other styling still apply.
+
+Use `headingLevelMax` in either `Delta` backend or `deltaToTypst` to fit Quill headings below an existing document heading. With `headingLevelMax: 4`, H1 becomes H4, H2 becomes H5, and H3–H6 become H6. Styles are looked up using the resulting level. The default is `1`, which preserves the original levels.
+
+The converter handles paragraphs, headings, ordered and bullet lists, styled text, explicit links, and image inserts. When a Delta contains an image, use `imagePath` to map its source to a local Typst path, then provide the image bytes through `files` when compiling. Image dimensions in utility mode are interpreted as points. Both `deltaToTypst` and the Typst `Delta` preserve an image's Quill `attributes.alt` as PDF alternative text; they do not infer it from image metadata. Unsupported formats and non-image embeds are ignored. Prepend a page setup or include the generated source in a Typst template as needed. The utility and Typst `Delta` share the same Delta-to-source implementation; existing jsPDF layouts are not translated.
+
+Both node renderers and `deltaToTypst` accept explicit link targets that pass `URL.canParse` without a base URL. This is a syntax check, not a scheme allowlist; restrict schemes in your application if link targets are untrusted. Plain text is not autolinked by the node or Delta APIs. Handwritten `.typ` source follows Typst's native rules.
+
+## Rebuild the bundled engines
+
+- **Yoga:** Run `bash yoga/build.sh` on Linux x64 to regenerate the checked-in module and notices. The script pins and verifies upstream Yoga and Emscripten. jsPDF uses Yoga web defaults for row wrapping, horizontal alignment and gaps. Explicit widths do not flex-shrink; PDF columns, text measurement and pagination retain their document-flow rules.
+- **Typst:** With `rustup`, install the toolchain in `typst/wasm/rust-toolchain.toml` (including `wasm32-unknown-unknown` and `rust-docs`), then run `cargo +1.93.0 install --locked wasm-bindgen-cli --version 0.2.130`, `npm run build:typst`, and `npm run build`. `typst/wasm/Cargo.toml` and `Cargo.lock` pin the compiler. The JS glue and WASM are generated, not checked in; the npm build packages them with their notices.

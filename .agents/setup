@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+SECONDS=0
+
+# Amp's orb image provides Node and npm. Reuse them instead of replacing the
+# shared toolchain; the library and development tools require Node 26 or newer.
+printf 'Checking orb toolchain...\n'
+node -e 'if (Number(process.versions.node.split(".")[0]) < 26) throw new Error("Orb setup requires Node.js 26 or newer")'
+node --version
+npm --version
+
+printf 'Installing dependencies from package-lock.json...\n'
+npm ci --prefer-offline --no-audit --no-fund
+
+printf 'Orb setup completed in %s seconds.\n' "$SECONDS"

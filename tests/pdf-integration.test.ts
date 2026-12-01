@@ -1,0 +1,1988 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { getDocument, OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { expect, it } from 'vitest';
+import type { DeltaHeadingStyle } from '../index.ts';
+import * as jspdf from '../index.ts';
+import {
+	Delta as JsPdfDeltaNode,
+	Renderer as JsPdfRenderer,
+} from '../index.ts';
+import { textOrientationCase } from '../playground/cases/text-orientation.ts';
+import type {
+	PdfTestEngine,
+	Renderer as SharedRenderer,
+} from '../playground/cases/types.ts';
+import * as typst from '../typst.ts';
+import {
+	Column,
+	Delta,
+	Image,
+	Node,
+	Renderer,
+	Row,
+	SplittableColumn,
+	Text,
+} from '../typst.ts';
+import {
+	createTypstRenderer,
+	deltaToTypst,
+	renderTypst,
+} from '../typst-util.ts';
+import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
+
+async function firstPage(data: Uint8Array) {
+	const task = getDocument({
+		data,
+		standardFontDataUrl: new URL(
+			'../node_modules/pdfjs-dist/standard_fonts/',
+			import.meta.url,
+		).pathname,
+	});
+	try {
+		const page = await (await task.promise).getPage(1);
+		const { items } = await page.getTextContent();
+		const text = items.flatMap((item) =>
+			'str' in item && item.str.trim() ? [item.str.trim()] : [],
+		);
+		const annotations = await page.getAnnotations();
+		const operations = await page.getOperatorList();
+		return {
+			text,
+			annotations,
+			links: annotations.map((annotation) => annotation.url),
+			operations,
+			items: items.filter((item) => 'str' in item),
+			structure: await page.getStructTree(),
+		};
+	} finally {
+		await task.destroy();
+	}
+}
+
+it.each(['jsPDF', 'Typst'])(
+	'renders only the selected bundled font coverage in %s',
+	async (engine) => {
+		const ops = [{ insert: 'München ✓\nПривет\nἙλλάς\n' }];
+		for (const fontPreset of ['full', undefined, 'latin-cyrillic'] as const) {
+			let data: ArrayBuffer;
+			if (engine === 'jsPDF') {
+				const renderer = new jspdf.Renderer({ fontPreset });
+				renderer.addNode(new jspdf.Delta(renderer, ops));
+				data = await renderer.toArrayBuffer();
+			} else {
+				const renderer = new typst.Renderer({ fontPreset });
+				renderer.addNode(new typst.Delta(renderer, ops));
+				data = await renderer.toArrayBuffer();
+			}
+			const { text } = await firstPage(new Uint8Array(data));
+			const rendered = text.join(' ');
+			expect(rendered).toContain('München ✓');
+			expect(rendered.includes('Привет')).toBe(fontPreset !== undefined);
+			expect(rendered.includes('Ἑλλάς')).toBe(fontPreset === 'full');
+		}
+	},
+);
+
+it('selects bundled Cyrillic coverage in handwritten Typst', async () => {
+	const render = await createTypstRenderer({ fontPreset: 'latin-cyrillic' });
+	const { text } = await firstPage(
+		await render('#set text(font: "Source Sans 3", fallback: false)\nПривет'),
+	);
+	expect(text).toEqual(['Привет']);
+});
+
+it('keeps the ink of an uppercase umlaut inside a zero-margin Typst page', async () => {
+	const fontSize = 16;
+	const renderer = new Renderer();
+	const nodeSize = renderer.fromPDFUnit((fontSize * 25.4) / 72);
+	renderer.addNode(
+		new Text(renderer, 'Ä', { fontSize: nodeSize, fontWeight: 'bold' }),
+	);
+	const ops = [{ insert: 'Ä', attributes: { bold: true } }, { insert: '\n' }];
+	const deltaRenderer = new Renderer();
+	deltaRenderer.addNode(new Delta(deltaRenderer, ops, { fontSize: nodeSize }));
+	const page = '#set page(paper: "a4", margin: 0pt)\n';
+	const text = '#set text(font: "Source Sans 3", size: 16pt, weight: "bold")\n';
+	const baseline = async (data: Uint8Array) => {
+		const { items } = await firstPage(data);
+		const umlaut = items.find((item) => item.str === 'Ä');
+		if (!umlaut) throw new Error('Expected Ä in rendered PDF');
+		return umlaut.transform[5];
+	};
+	// Glyph bounds put the top of the dots exactly at the page edge.
+	const justFits = await baseline(
+		await renderTypst(`${page}${text}#set text(top-edge: "bounds")\nÄ`),
+	);
+	const nativeDefault = await baseline(await renderTypst(`${page}${text}Ä`));
+	expect(nativeDefault).toBeGreaterThan(justFits + 2);
+	for (const data of [
+		await renderer.toArrayBuffer(),
+		await deltaRenderer.toArrayBuffer(),
+		await renderTypst(page + deltaToTypst(ops, { fontSize })),
+	]) {
+		expect(await baseline(new Uint8Array(data))).toBeLessThan(justFits - 1);
+	}
+});
+
+function alignmentFixture(engine: string, lineHeightFactor?: number) {
+	const renderer =
+		engine === 'jsPDF' ? new jspdf.Renderer() : new typst.Renderer();
+	if (lineHeightFactor !== undefined)
+		renderer.doc.setLineHeightFactor(lineHeightFactor);
+	let boxCount = 0;
+	return {
+		row(settings: jspdf.TextSettings[], text = 'LABEL') {
+			const cells = settings.map((s) => ({
+				width: 90,
+				fontSize: 14,
+				paddingX: 8,
+				paddingTop: 4,
+				paddingBottom: 12,
+				backgroundColor: '#c6e4ff',
+				...s,
+			}));
+			const row = {
+				width: 300,
+				fillHeight: false,
+				marginBottom: 8,
+				minHeight: Math.max(0, ...cells.map((s) => s.fixedHeight ?? 0)),
+			};
+			if (renderer instanceof jspdf.Renderer) {
+				renderer.addNode(
+					new jspdf.Row(renderer, row).addNodes(
+						cells.map((s) => new jspdf.Text(renderer, text, s)),
+					),
+				);
+			} else {
+				renderer.addNode(
+					new typst.Row(renderer, row).addNodes(
+						cells.map((s) => new typst.Text(renderer, text, s)),
+					),
+				);
+			}
+			boxCount += settings.length;
+		},
+		length: (value: number) => renderer.toPDFUnit(value),
+		async boxes() {
+			const {
+				items,
+				operations: { fnArray, argsArray },
+			} = await firstPage(new Uint8Array(await renderer.toArrayBuffer()));
+			let matrix = [1, 0, 0, 1, 0, 0];
+			const stack: number[][] = [];
+			const boxes = fnArray
+				.flatMap((op, i) => {
+					const args = argsArray[i];
+					if (op === OPS.save) stack.push(matrix);
+					else if (op === OPS.restore) {
+						const saved = stack.pop();
+						assert(saved);
+						matrix = saved;
+					} else if (op === OPS.transform)
+						matrix = Util.transform(matrix, args);
+					else if (op === OPS.constructPath && args[0] === OPS.fill) {
+						const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+						Util.axialAlignedBoundingBox(args[2], matrix, bounds);
+						const [left, bottom, right, top] = bounds;
+						const lines = items
+							.filter(
+								({ str, transform: [, , , , x, y] }) =>
+									str.trim() &&
+									x >= left &&
+									x <= right &&
+									y >= bottom &&
+									y <= top,
+							)
+							.map(({ str, width, transform: [a, b, , , x, y] }) => ({
+								str,
+								width,
+								x: x - left,
+								y: top - y,
+								a,
+								b,
+							}));
+						return [{ width: right - left, height: top - bottom, lines }];
+					}
+					return [];
+				})
+				.slice(1); // Drop the page background.
+			expect(boxes).toHaveLength(boxCount);
+			return boxes;
+		},
+	};
+}
+
+const textAlignments = ['left', 'center', 'right'] as const;
+const verticalAlignments = ['top', 'middle', 'bottom'] as const;
+
+it.each(['jsPDF', 'Typst'])(
+	'%s aligns all nine combinations against the physical padding',
+	async (engine) => {
+		const pdf = alignmentFixture(engine);
+		// Measure the native single-line box and baseline independently of box alignment.
+		pdf.row([{}]);
+		for (const textOrientation of ['horizontal', 'bottom-to-top'] as const) {
+			for (const verticalAlign of verticalAlignments) {
+				pdf.row(
+					textAlignments.map((textAlign) => ({
+						textOrientation,
+						verticalAlign,
+						textAlign,
+						fixedHeight: pdf.length(90),
+					})),
+				);
+			}
+		}
+		const [natural, ...matrix] = await pdf.boxes();
+		const lineHeight = natural.height - 4 - 12;
+		const baseline = natural.lines[0].y - 4;
+		// Source Sans 3 reserves 1024 units above and 400 below the baseline,
+		// even though LABEL has no descenders (1000 units per em).
+		expect(baseline).toBeCloseTo(14 * 1.024, 2);
+		expect(lineHeight - baseline).toBeCloseTo(14 * 0.4, 2);
+		for (const [i, box] of matrix.entries()) {
+			const rotated = i >= 9;
+			const along = (i % 3) / 2;
+			const across = Math.floor((i % 9) / 3) / 2;
+			expect(box.lines.map((line) => line.str)).toEqual(['LABEL']);
+			const [{ a, b, x, y, width }] = box.lines;
+			expect(rotated ? a : b).toBeCloseTo(0);
+			expect(rotated ? b : a).toBeGreaterThan(0);
+			const expectedX = rotated
+				? 8 + baseline + across * (box.width - 16 - lineHeight)
+				: 8 + along * (box.width - 16 - width);
+			const expectedY = rotated
+				? box.height - 12 - along * (box.height - 4 - 12 - width)
+				: 4 + baseline + across * (box.height - 4 - 12 - lineHeight);
+			// PDF.js glyph advances can differ slightly from the layout engine's font metrics.
+			expect(Math.abs(x - expectedX), `cell ${i} X`).toBeLessThan(0.8);
+			expect(Math.abs(y - expectedY), `cell ${i} Y`).toBeLessThan(0.8);
+		}
+	},
+);
+
+it.each(['jsPDF', 'Typst'])(
+	'%s preserves alignment defaults and uses only available space',
+	async (engine) => {
+		const pdf = alignmentFixture(engine);
+		const fixedHeight = pdf.length(90);
+		pdf.row(
+			[undefined, 'top' as const].map((verticalAlign) => ({
+				fixedHeight,
+				verticalAlign,
+			})),
+		);
+		pdf.row(
+			[undefined, 'middle' as const].map((verticalAlign) => ({
+				fixedHeight,
+				textOrientation: 'bottom-to-top',
+				verticalAlign,
+			})),
+		);
+		pdf.row(verticalAlignments.map((verticalAlign) => ({ verticalAlign })));
+		pdf.row(
+			verticalAlignments.map((verticalAlign, i) => ({
+				width: 'fit-content',
+				textOrientation: 'bottom-to-top',
+				textAlign: textAlignments[i],
+				verticalAlign,
+				fixedHeight,
+			})),
+		);
+		pdf.row(
+			verticalAlignments.map((verticalAlign) => ({
+				minHeight: pdf.length(62),
+				verticalAlign,
+			})),
+		);
+		pdf.row(
+			verticalAlignments.map((verticalAlign) => ({
+				minHeight: pdf.length(25),
+				verticalAlign,
+			})),
+			'LONG\nSHORT',
+		);
+		for (const textOrientation of ['horizontal', 'bottom-to-top'] as const) {
+			pdf.row(
+				verticalAlignments.map((verticalAlign) => ({
+					fixedHeight,
+					textAlign: 'center',
+					textOrientation,
+					verticalAlign,
+				})),
+				'LONG\nSHORT',
+			);
+		}
+		const boxes = await pdf.boxes();
+		for (const start of [0, 2]) {
+			const [implicit, explicit] = boxes.slice(start, start + 2);
+			expect(implicit.lines[0].x).toBeCloseTo(explicit.lines[0].x, 1);
+			expect(implicit.lines[0].y).toBeCloseTo(explicit.lines[0].y, 1);
+		}
+		const [naturalTop, naturalMiddle, naturalBottom] = boxes.slice(4, 7);
+		for (const box of [naturalMiddle, naturalBottom])
+			expect(box.lines[0].y).toBeCloseTo(naturalTop.lines[0].y, 1);
+		for (const [i, box] of boxes.slice(7, 10).entries()) {
+			// Both axes have 16 pt total padding, so rotation should preserve the natural thickness.
+			expect(box.width).toBeCloseTo(naturalTop.height, 0);
+			expect(box.height).toBeCloseTo(90, 0);
+			expect(box.lines[0].x).toBeCloseTo(boxes[7].lines[0].x, 0);
+			const [{ y, width }] = box.lines;
+			expect(
+				Math.abs(y - (box.height - 12 - (i * (box.height - 16 - width)) / 2)),
+			).toBeLessThan(0.8);
+		}
+		for (const [i, box] of boxes.slice(10, 13).entries()) {
+			expect(box.height).toBeCloseTo(62, 0);
+			expect(box.lines[0].y - naturalTop.lines[0].y).toBeCloseTo(
+				(i * (box.height - naturalTop.height)) / 2,
+				1,
+			);
+		}
+		const grown = boxes.slice(13, 16);
+		for (const box of grown) {
+			expect(box.height).toBeGreaterThan(25);
+			expect(box.lines.map((line) => line.str)).toEqual(['LONG', 'SHORT']);
+			for (const [i, line] of box.lines.entries())
+				expect(line.y).toBeCloseTo(grown[0].lines[i].y, 1);
+		}
+		for (const start of [16, 19]) {
+			const rotated = start === 19;
+			const [top, middle, bottom] = boxes.slice(start, start + 3).map((box) => {
+				expect(box.lines.map((line) => line.str)).toEqual(['LONG', 'SHORT']);
+				return box.lines.map((line) => ({
+					across: rotated ? line.x : line.y,
+					along: rotated ? line.y : line.x,
+				}));
+			});
+			for (const [i, line] of top.entries()) {
+				const movement = bottom[i].across - line.across;
+				expect(line.across).toBeGreaterThan(rotated ? 8 : 4);
+				const across = rotated ? boxes[start].width : boxes[start].height;
+				expect(movement).toBeCloseTo(across - grown[0].height, 0);
+				expect(middle[i].across - line.across).toBeCloseTo(movement / 2, 1);
+				expect(middle[i].along).toBeCloseTo(line.along, 1);
+				expect(bottom[i].along).toBeCloseTo(line.along, 1);
+			}
+			if (rotated) {
+				const { height, lines } = boxes[start];
+				for (const { y, width } of lines)
+					expect(Math.abs(y - width / 2 - (height + 4 - 12) / 2)).toBeLessThan(
+						0.8,
+					);
+			}
+			expect(middle[1].across - middle[0].across).toBeCloseTo(
+				top[1].across - top[0].across,
+				1,
+			);
+			expect(bottom[1].across - bottom[0].across).toBeCloseTo(
+				top[1].across - top[0].across,
+				1,
+			);
+		}
+	},
+);
+
+it.each(['jsPDF', 'Typst'])(
+	'%s aligns individual lines of a wrapped bottom-to-top paragraph',
+	async (engine) => {
+		const pdf = alignmentFixture(engine);
+		pdf.row(
+			textAlignments.map((textAlign) => ({
+				textAlign,
+				textOrientation: 'bottom-to-top',
+				verticalAlign: 'middle',
+				fontSize: 11,
+				fixedHeight: pdf.length(132),
+			})),
+			'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor.',
+		);
+		const boxes = await pdf.boxes();
+		const [left] = boxes;
+		expect(left.lines.map((line) => line.str.trim()).join(' ')).toBe(
+			'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor.',
+		);
+		expect(left.lines).toHaveLength(4);
+		for (const [column, box] of boxes.entries()) {
+			expect(box.lines.map((line) => line.str)).toEqual(
+				left.lines.map((line) => line.str),
+			);
+			for (const [i, { x, y, width }] of box.lines.entries()) {
+				const anchor = y - (width * column) / 2;
+				const expected = box.height - 12 - ((box.height - 4 - 12) * column) / 2;
+				// PDF.js may include the wrap-boundary space in the extracted advance.
+				expect(
+					Math.abs(anchor - expected),
+					`${textAlignments[column]} line ${i + 1}`,
+				).toBeLessThan(2.8);
+				expect(x).toBeCloseTo(left.lines[i].x, 1);
+			}
+		}
+	},
+);
+
+it.each(['jsPDF', 'Typst'])(
+	'%s floors wrapped baseline spacing at the font box',
+	async (engine) => {
+		for (const [factor, expected] of [
+			[1.3, 14.24],
+			[1.6, 16],
+		]) {
+			const pdf = alignmentFixture(engine, factor);
+			const text = 'FIRST SECOND';
+			pdf.row([{ width: 58, fontSize: 10 }], text);
+			pdf.row(
+				[
+					{
+						textOrientation: 'bottom-to-top',
+						textAlign: 'center',
+						fontSize: 10,
+						fixedHeight: pdf.length(58),
+					},
+				],
+				text,
+			);
+			const [horizontal, rotated] = await pdf.boxes();
+			for (const box of [horizontal, rotated])
+				expect(box.lines.map((line) => line.str.trim())).toEqual([
+					'FIRST',
+					'SECOND',
+				]);
+			expect(horizontal.lines[1].y - horizontal.lines[0].y).toBeCloseTo(
+				expected,
+				2,
+			);
+			expect(rotated.lines[1].x - rotated.lines[0].x).toBeCloseTo(expected, 2);
+			expect(horizontal.height - 16).toBeCloseTo(14.24 + expected, 1);
+		}
+	},
+);
+
+it.each([1.3, 1.6])(
+	'uses the font-box floor for wrapped Typst Delta text at factor %s',
+	async (factor) => {
+		const renderer = new Renderer();
+		renderer.addNode(
+			new Delta(renderer, [{ insert: 'FIRST SECOND\n' }], {
+				width: 58,
+				fontSize: 10,
+				lineHeightMultiplier: factor,
+			}),
+		);
+		const { items } = await firstPage(
+			new Uint8Array(await renderer.toArrayBuffer()),
+		);
+		const lines = items.filter((item) => item.str.trim());
+		expect(lines.map((item) => item.str.trim())).toEqual(['FIRST', 'SECOND']);
+		expect(lines[0].transform[5] - lines[1].transform[5]).toBeCloseTo(
+			factor === 1.3 ? 14.24 : 16,
+			2,
+		);
+	},
+);
+
+it('jsPDF justifies rotated wrapped lines to the padded height except the last', async () => {
+	const pdf = alignmentFixture('jsPDF');
+	const text =
+		'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor.';
+	pdf.row(
+		(['left', 'justify'] as const).map((textAlign) => ({
+			textAlign,
+			textOrientation: 'bottom-to-top',
+			fontSize: 11,
+			fixedHeight: pdf.length(132),
+		})),
+		text,
+	);
+	const [left, justified] = await pdf.boxes();
+	expect(left.lines).toHaveLength(4);
+	for (const [i, control] of left.lines.entries()) {
+		// PDF.js may extract widely spaced words as separate items on the same baseline.
+		const line = justified.lines.filter(
+			(item) => Math.abs(item.x - control.x) < 0.1,
+		);
+		expect(
+			line
+				.map((item) => item.str.trim())
+				.join(' ')
+				.replace(/\s+/g, ' '),
+		).toBe(control.str.trim());
+		const start = Math.max(...line.map((item) => item.y));
+		const end = Math.min(...line.map((item) => item.y - item.width));
+		expect(start).toBeCloseTo(justified.height - 12, 0);
+		if (i < left.lines.length - 1) {
+			expect(end).toBeCloseTo(4, 0);
+			expect(control.y - control.width - end).toBeGreaterThan(5);
+		} else {
+			expect(end).toBeCloseTo(control.y - control.width, 1);
+		}
+	}
+});
+
+it('compiles handwritten Typst and resolves virtual includes per export', async () => {
+	const source = '#include "sections/intro.typ"';
+	const [first, second] = await Promise.all([
+		renderTypst(source, { files: { 'sections/intro.typ': 'Erster Bericht' } }),
+		renderTypst(source, { files: { 'sections/intro.typ': 'Zweiter Bericht' } }),
+	]);
+	expect((await firstPage(first)).text).toEqual(['Erster Bericht']);
+	expect((await firstPage(second)).text).toEqual(['Zweiter Bericht']);
+	await expect(renderTypst('#unrecognized-function()')).rejects.toThrow(
+		/\/main\.typ:.*unknown variable: unrecognized-function/,
+	);
+});
+
+it('keeps native autolinking in handwritten Typst', async () => {
+	const url = 'https://example.org/raw';
+	expect((await firstPage(await renderTypst(url))).links).toEqual([url]);
+});
+
+it.each(['jspdf', 'typst'])(
+	'preserves the explicit target on wrapped URL text in %s',
+	async (backend) => {
+		const url =
+			'https://example.org/first-part/second-part/third-part/final-part';
+		const ops = [{ insert: url, attributes: { link: url } }];
+		let data: ArrayBuffer;
+		if (backend === 'jspdf') {
+			const renderer = new JsPdfRenderer();
+			data = await renderer
+				.addNode(new JsPdfDeltaNode(renderer, ops, { width: 125 }))
+				.toArrayBuffer();
+		} else {
+			const renderer = new Renderer();
+			data = await renderer
+				.addNode(new Delta(renderer, ops, { width: 125 }))
+				.toArrayBuffer();
+		}
+		const { items, links } = await firstPage(new Uint8Array(data));
+		const lines = new Set(
+			items
+				.filter(({ str }) => str.trim())
+				.map(({ transform }) => transform[5]),
+		);
+		expect(lines.size).toBeGreaterThan(1);
+		expect(links).toEqual(Array.from(lines, () => url));
+	},
+);
+
+it.each(['jsPDF', 'Typst'])(
+	'writes annotations only for parseable explicit links in %s',
+	async (engine) => {
+		async function render<
+			R extends {
+				addNode(node: T | D): unknown;
+				toArrayBuffer(): Promise<ArrayBuffer>;
+			},
+			T,
+			D,
+		>({
+			Renderer,
+			Text,
+			Delta,
+		}: {
+			Renderer: new () => R;
+			Text: new (renderer: R, text: string, options?: { link: string }) => T;
+			Delta: new (
+				renderer: R,
+				delta: { ops: { insert: string; attributes: { link: string } }[] },
+			) => D;
+		}) {
+			const renderer = new Renderer();
+			renderer.addNode(new Text(renderer, 'https://example.org/plain'));
+			renderer.addNode(
+				new Text(renderer, 'FTP node', {
+					link: ' ftp://example.org/node ',
+				}),
+			);
+			renderer.addNode(
+				new Text(renderer, 'Invalid node link', { link: '/relative' }),
+			);
+			renderer.addNode(
+				new Delta(renderer, {
+					ops: [
+						{
+							insert: 'FTP Delta\n',
+							attributes: { link: 'ftp://example.org/delta' },
+						},
+						{
+							insert: 'Invalid Delta link\n',
+							attributes: { link: 'https://[' },
+						},
+					],
+				}),
+			);
+			return firstPage(new Uint8Array(await renderer.toArrayBuffer()));
+		}
+		const { links } = await (engine === 'jsPDF'
+			? render(jspdf)
+			: render(typst));
+		expect(links.sort()).toEqual([
+			'ftp://example.org/delta',
+			'ftp://example.org/node',
+		]);
+	},
+);
+
+it('compiles converted Delta with literal text, formatted runs, lists, links, and caller-provided images', async () => {
+	const literal = '"\\" #panic("not code")';
+	const source = deltaToTypst(
+		{
+			ops: [
+				{ insert: 'Standortrisiken' },
+				{ insert: '\n', attributes: { header: 2 } },
+				{ insert: `${literal} ` },
+				{
+					insert: 'Quelle',
+					attributes: {
+						bold: true,
+						italic: true,
+						underline: true,
+						color: '#286',
+						link: 'https://example.org/k',
+					},
+				},
+				{ insert: '\nErstens' },
+				{ insert: '\n', attributes: { list: 'ordered' } },
+				{ insert: 'Unterpunkt\n', attributes: { list: 'bullet', indent: 1 } },
+				{ insert: 'Zweitens\n', attributes: { list: 'ordered' } },
+				{
+					insert: { image: 'https://example.org/unused.png' },
+					attributes: { width: '35px' },
+				},
+				{ insert: '\nDanach\n', attributes: { link: '/relative' } },
+			],
+		},
+		{ language: 'de', justify: true, imagePath: () => 'logo.png' },
+	);
+	const data = await renderTypst(source, {
+		files: {
+			'logo.png': await readFile(
+				new URL('../images/logo.png', import.meta.url),
+			),
+		},
+	});
+	const { text, links, operations } = await firstPage(data);
+	expect(text).toEqual([
+		'Standortrisiken',
+		literal,
+		'Quelle',
+		'1.',
+		'Erstens',
+		'•',
+		'Unterpunkt',
+		'2.',
+		'Zweitens',
+		'Danach',
+	]);
+	expect(links).toEqual(['https://example.org/k']);
+	expect(operations.fnArray).toContain(OPS.paintImageXObject);
+	expect(
+		operations.argsArray.some(
+			(args, index) =>
+				operations.fnArray[index] === OPS.setFillRGBColor &&
+				args[0] === '#228866',
+		),
+	).toBe(true);
+});
+
+it('writes optional image alt text to the tagged PDF without a visible caption', async () => {
+	const renderer = new Renderer();
+	const source = new URL('../images/logo.png', import.meta.url).href;
+	const altText = 'Geländekarte "Nord" – Maßstab \\ 1:1000';
+	renderer.addNode(
+		new Image(renderer, source, { width: 64, height: 'auto', altText }),
+	);
+	renderer.addNode(new Image(renderer, source, { width: 64, height: 'auto' }));
+	const { structure, text } = await firstPage(
+		new Uint8Array(await renderer.toArrayBuffer()),
+	);
+	const document = structure.children[0];
+	expect(document).toMatchObject({
+		role: 'Document',
+		children: [{ role: 'Figure', alt: altText }, { role: 'Figure' }],
+	});
+	if ('children' in document)
+		expect(document.children[1]).not.toHaveProperty('alt');
+	expect(text).toEqual([]);
+});
+
+it.each(['typst', 'typst-util'])(
+	'preserves Quill image alt text in %s',
+	async (backend) => {
+		const source = new URL('../images/logo.png', import.meta.url);
+		const alt = 'Karte "Nord" – Maßstab \\ 1:1000';
+		const ops = [
+			{ insert: { image: source.href }, attributes: { width: 64, alt } },
+			{ insert: { image: source.href }, attributes: { width: 64 } },
+		];
+		let data: Uint8Array;
+		if (backend === 'typst') {
+			const renderer = new Renderer();
+			renderer.addNode(new Delta(renderer, ops));
+			data = new Uint8Array(await renderer.toArrayBuffer());
+		} else {
+			data = await renderTypst(
+				deltaToTypst(ops, { imagePath: () => 'logo.png' }),
+				{ files: { 'logo.png': await readFile(source) } },
+			);
+		}
+		const { structure, text } = await firstPage(data);
+		const document = structure.children[0];
+		expect(document).toMatchObject({
+			role: 'Document',
+			children: [{ role: 'Figure', alt }, { role: 'Figure' }],
+		});
+		if ('children' in document)
+			expect(document.children[1]).not.toHaveProperty('alt');
+		expect(text).toEqual([]);
+	},
+);
+
+it('flows a node-built German report across pages and numbers an explicit landscape page', async () => {
+	const renderer = new Renderer({
+		language: 'de',
+		insetLeft: 36,
+		insetBottom: 18,
+	});
+	const header = new Row(renderer, { width: 490, paddingTop: 12 }).addNodes([
+		new Text(renderer, 'Berichtskopf'),
+		new Image(renderer, new URL('../images/logo.png', import.meta.url).href, {
+			width: 64,
+			height: 'auto',
+		}),
+	]);
+	const renderHeader = header.render.bind(header);
+	header.render = (x, y, last) =>
+		renderHeader(x + renderer.doc.internal.pageSize.width - 210, y, last);
+	renderer.setHeader(header, { marginBottom: 10 });
+	renderer.setFooter(
+		({ pageNumber, totalPages }) =>
+			new Text(renderer, `Seite ${pageNumber} von ${totalPages}`),
+	);
+	const paragraphs = Array.from({ length: 54 }, (_, i) => ({
+		insert: `Absatz ${i + 1}: Die Klimawandelanpassungsmaßnahmen betreffen Standorte und Mitarbeitende.\n`,
+	}));
+	renderer.addNode(
+		new SplittableColumn(renderer, { width: 495 }).addNodes([
+			new Delta(
+				renderer,
+				[
+					{ insert: 'Standortrisiken' },
+					{ insert: '\n', attributes: { header: 2 } },
+					{
+						insert: 'Hitzeschutz',
+						attributes: {
+							bold: true,
+							italic: true,
+							color: '#286',
+							link: 'https://example.org/',
+						},
+					},
+					{ insert: ' und Starkregenvorsorge.\n' },
+					...paragraphs,
+				],
+				{
+					width: 490,
+					paddingX: 12,
+					textAlign: 'justify',
+					backgroundColor: '#e0eeee',
+				},
+			),
+			new Node(renderer, { breakPageAfter: true }),
+			new Text(renderer, 'Nächster Abschnitt'),
+		]),
+	);
+	renderer.addPage(
+		async () =>
+			new Text(
+				renderer,
+				`Übersichtsplan ${renderer.doc.internal.pageSize.width} mm`,
+			),
+		{ orientation: 'landscape' },
+	);
+	const task = getDocument({
+		data: new Uint8Array(await renderer.toArrayBuffer()),
+	});
+	try {
+		const pdf = await task.promise;
+		expect(pdf.numPages).toBeGreaterThanOrEqual(4);
+		const pages = await Promise.all(
+			Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)),
+		);
+		const items = await Promise.all(
+			pages.map(async (page) =>
+				(await page.getTextContent()).items.filter((item) => 'str' in item),
+			),
+		);
+		const strings = items.map((page) =>
+			page
+				.map((item) => item.str)
+				.join(' ')
+				.replace(/\s+/g, ' '),
+		);
+		for (const [i, text] of strings.entries()) {
+			expect(text).toContain('Berichtskopf');
+			expect(text).toContain(`Seite ${i + 1} von ${pdf.numPages}`);
+		}
+		expect(strings[0]).toContain('Standortrisiken');
+		expect(
+			(await pages[0].getAnnotations()).map((annotation) => annotation.url),
+		).toContain('https://example.org/');
+		expect((await pages[0].getOperatorList()).fnArray).toContain(
+			OPS.paintImageXObject,
+		);
+		expect(
+			strings
+				.slice(0, -2)
+				.join(' ')
+				.match(/Absatz \d+:/g),
+		).toEqual(paragraphs.map(({ insert }) => `${insert.split(':')[0]}:`));
+		expect(strings.at(-2)).toContain('Nächster Abschnitt');
+		expect(strings.at(-1)).toContain('Übersichtsplan 297 mm');
+		expect(pages.at(-1).view[2]).toBeGreaterThan(pages.at(-1).view[3]);
+		const headerY = items[0].find((item) => item.str === 'Berichtskopf')
+			.transform[5];
+		const heading = items[0].find((item) => item.str === 'Standortrisiken');
+		expect(headerY - heading.transform[5]).toBeGreaterThan(heading.height);
+		expect(
+			items.at(-1).find((item) => item.str === 'Berichtskopf').transform[4],
+		).toBeGreaterThan(240);
+	} finally {
+		await task.destroy();
+	}
+});
+
+type SharedNode = Parameters<SharedRenderer['addNode']>[0];
+
+interface IntegrationRenderer
+	extends SharedRenderer,
+		Pick<JsPdfRenderer, 'fromPDFUnit' | 'toArrayBuffer'> {
+	doc: { internal: { pageSize: { width: number } } };
+	addPage(
+		node: SharedNode | (() => SharedNode | Promise<SharedNode>),
+		options?: jspdf.PageOptions,
+	): void;
+	setEndOfDocument(node: SharedNode): void;
+}
+
+interface IntegrationEngine extends PdfTestEngine {
+	Renderer: new (options?: jspdf.RendererOptions) => IntegrationRenderer;
+}
+
+const engines: { name: string; engine: IntegrationEngine }[] = [
+	{ name: 'jsPDF', engine: jspdf },
+	{ name: 'Typst', engine: typst },
+];
+
+it.each(engines)(
+	'$name respects column gaps when distributing or wrapping a row',
+	async ({ engine }) => {
+		for (const [width, justify, wrap, expectedOffset] of [
+			[100, 'space-between', false, 60],
+			[130, 'space-between', false, 84],
+			[130, 'flex-start', false, 60],
+			[106, 'space-between', true, 60],
+			[105, 'space-between', true, 0],
+		] as const) {
+			const renderer = new engine.Renderer();
+			const row = new engine.Row(renderer, {
+				width,
+				justify,
+				wrap,
+				columnGap: 22,
+			});
+			row.addNode(new engine.Text(renderer, 'LEFT', { width: 38 }));
+			row.addNode(new engine.Text(renderer, 'RIGHT', { width: 46 }));
+			renderer.addNode(row);
+			const { items } = await firstPage(
+				new Uint8Array(await renderer.toArrayBuffer()),
+			);
+			const labels = items.filter(({ str }) => str.trim());
+			expect(labels.map(({ str }) => str.trim())).toEqual(['LEFT', 'RIGHT']);
+			const [left, right] = labels;
+			expect(right.transform[4] - left.transform[4]).toBeCloseTo(
+				expectedOffset,
+				1,
+			);
+			if (expectedOffset === 0)
+				expect(right.transform[5]).toBeLessThan(left.transform[5]);
+			else expect(right.transform[5]).toBeCloseTo(left.transform[5], 1);
+		}
+	},
+);
+
+it.each(engines)(
+	'$name aligns the sections and keeps decoration margins outside the nodes',
+	async ({ engine }) => {
+		async function render(margin?: number) {
+			const renderer = new engine.Renderer({ insetLeft: 47, insetRight: 29 });
+			const width = renderer.contentWidth;
+			renderer.setHeader(new engine.Text(renderer, 'HEADER', { width }), {
+				marginBottom: margin,
+			});
+			renderer.setFooter(new engine.Text(renderer, 'FOOTER', { width }), {
+				marginTop: margin,
+			});
+			renderer.addNode(new engine.Text(renderer, 'LEFT', { width }));
+			renderer.addNode(
+				new engine.Text(renderer, 'RIGHT', { width, textAlign: 'right' }),
+			);
+			const { pages } = await extractPdfSnapshot(
+				await renderer.toArrayBuffer(),
+			);
+			expect(pages).toHaveLength(1);
+			return {
+				...pages[0],
+				items: pages[0].items.filter(({ text }) => text.trim()),
+			};
+		}
+		const page = await render();
+		const noGap = await render(0);
+		const [header, left, right, footer] = page.items;
+		expect(page.items.map(({ text }) => text)).toEqual([
+			'HEADER',
+			'LEFT',
+			'RIGHT',
+			'FOOTER',
+		]);
+		for (const item of [header, left, footer])
+			expect(item.x).toBeCloseTo(47, 0);
+		expect(page.width - right.x - right.width).toBeCloseTo(29, 0);
+		expect(header.y).toBe(noGap.items[0].y);
+		expect(footer.y).toBe(noGap.items[3].y);
+		expect(noGap.items[1].y - left.y).toBeCloseTo(12, 0);
+	},
+);
+
+it.each(engines)(
+	'$name grows thicker underlines away from the text',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		for (const underlineThickness of [undefined, 2]) {
+			renderer.addNode(
+				new engine.Delta(
+					renderer,
+					[
+						{
+							insert: 'aaaa',
+							attributes: { underline: true, color: '#ff0000' },
+						},
+					],
+					{ fontSize: 16, underlineThickness },
+				),
+			);
+		}
+		const { items, operations } = await firstPage(
+			new Uint8Array(await renderer.toArrayBuffer()),
+		);
+		const baselines = items
+			.filter(({ str }) => str === 'aaaa')
+			.map(({ transform }) => transform[5]);
+		const strokes = pdfStrokes(operations);
+		expect(strokes).toHaveLength(2);
+		for (const [i, stroke] of strokes.entries()) {
+			expect(stroke.thickness).toBeCloseTo(i === 0 ? 0.8 : 2, 2);
+			expect(baselines[i] - stroke.top).toBeCloseTo(0.8, 2);
+			expect(stroke.color).toBe('#ff0000');
+		}
+	},
+);
+
+function pdfStrokes({
+	fnArray,
+	argsArray,
+}: Awaited<ReturnType<typeof firstPage>>['operations']) {
+	let state = { matrix: [1, 0, 0, 1, 0, 0], thickness: 0, color: '' };
+	const stack: (typeof state)[] = [];
+	return fnArray.flatMap((op, i) => {
+		const args = argsArray[i];
+		if (op === OPS.save) stack.push({ ...state });
+		else if (op === OPS.restore) state = stack.pop() ?? state;
+		else if (op === OPS.transform)
+			state.matrix = Util.transform(state.matrix, args);
+		else if (op === OPS.setLineWidth) state.thickness = args[0];
+		else if (op === OPS.setStrokeRGBColor) state.color = args[0];
+		else if (op === OPS.constructPath && args[0] === OPS.stroke) {
+			const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+			Util.axialAlignedBoundingBox(args[2], state.matrix, bounds);
+			return [{ ...state, top: bounds[3] + state.thickness / 2 }];
+		}
+		return [];
+	});
+}
+
+it('preserves native Typst underline metrics for a custom font', async () => {
+	const font = 'DejaVu Sans';
+	const fontSize = 20;
+	const render = await createTypstRenderer({
+		fonts: [
+			await readFile(new URL('./fixtures/DejaVuSans.ttf', import.meta.url)),
+		],
+	});
+	for (const underlineThickness of [undefined, 2]) {
+		const ops = [{ insert: 'aaaa', attributes: { underline: true, font } }];
+		const stroke =
+			underlineThickness === undefined
+				? ''
+				: `(stroke: ${underlineThickness}pt)`;
+		const native = await firstPage(
+			await render(
+				`#set text(font: "${font}", size: ${fontSize}pt)\n#underline${stroke}[aaaa]`,
+			),
+		);
+		const delta = await firstPage(
+			await render(deltaToTypst(ops, { fontSize, underlineThickness })),
+		);
+		const [nativeStroke] = pdfStrokes(native.operations);
+		const [deltaStroke] = pdfStrokes(delta.operations);
+		expect(deltaStroke.thickness).toBeCloseTo(nativeStroke.thickness, 3);
+		expect(delta.items[0].transform[5] - deltaStroke.top).toBeCloseTo(
+			native.items[0].transform[5] - nativeStroke.top,
+			3,
+		);
+	}
+});
+
+it.each(
+	engines.flatMap((entry) =>
+		[false, true].map((delta) => ({ ...entry, delta })),
+	),
+)(
+	'$name honors a fitting page break before Delta=$delta without a trailing blank page',
+	async ({ engine, delta }) => {
+		const renderer = new engine.Renderer();
+		renderer.addNode(
+			new engine.Column(renderer, { width: 200, breakPageAfter: true }).addNode(
+				new engine.Text(renderer, 'FIRST', { width: 200 }),
+			),
+		);
+		if (delta) {
+			renderer.addNode(
+				new engine.Delta(
+					renderer,
+					{ ops: [{ insert: 'SECOND\n' }] },
+					{ width: 200, breakPageAfter: true },
+				),
+			);
+		} else {
+			renderer.addNode(
+				new engine.Column(renderer, {
+					width: 200,
+					breakPageAfter: true,
+				}).addNode(new engine.Text(renderer, 'SECOND', { width: 200 })),
+			);
+		}
+		const { pages } = await extractPdfSnapshot(await renderer.toArrayBuffer());
+		expect(pages.map((page) => page.items.map((item) => item.text))).toEqual([
+			['FIRST'],
+			['SECOND'],
+		]);
+	},
+);
+
+it.each(engines)(
+	'$name keeps a landscape page between normally paginated portrait pages',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({
+			insetTop: 0,
+			insetBottom: 24,
+			insetLeft: 24,
+			insetRight: 24,
+		});
+		renderer.setHeader(new engine.Text(renderer, 'HEADER', { width: 180 }), {
+			marginBottom: 8,
+		});
+		renderer.setFooter(
+			({ pageNumber, totalPages }) =>
+				new engine.Text(renderer, `Page ${pageNumber}/${totalPages}`, {
+					width: 180,
+				}),
+			{ marginTop: 8 },
+		);
+		renderer.addNode(
+			new engine.Text(renderer, 'BEFORE', {
+				width: 180,
+				breakPageAfter: true,
+			}),
+		);
+		renderer.addPage(
+			async () =>
+				new engine.Text(renderer, 'PLAN', {
+					width: renderer.contentWidth,
+					textAlign: 'right',
+				}),
+			{ orientation: 'landscape' },
+		);
+		for (const label of ['AFTER', 'CONTINUED', 'OVERFLOW']) {
+			renderer.addNode(
+				new engine.Column(renderer, { width: 180, minHeight: 110 }).addNode(
+					new engine.Text(renderer, label, { width: 180 }),
+				),
+			);
+		}
+
+		const { pages } = await extractPdfSnapshot(await renderer.toArrayBuffer());
+		expect(pages.map(({ width, height }) => width > height)).toEqual([
+			false,
+			true,
+			false,
+			false,
+		]);
+		for (const { width, height } of pages) {
+			expect(Math.min(width, height)).toBeCloseTo(595.3, 0);
+			expect(Math.max(width, height)).toBeCloseTo(841.9, 0);
+		}
+		expect(
+			pages.map(({ items }) =>
+				items.map(({ text }) => text.trim()).filter(Boolean),
+			),
+		).toEqual([
+			['HEADER', 'BEFORE', 'Page 1/4'],
+			['HEADER', 'PLAN', 'Page 2/4'],
+			['HEADER', 'AFTER', 'CONTINUED', 'Page 3/4'],
+			['HEADER', 'OVERFLOW', 'Page 4/4'],
+		]);
+		const plan = pages[1].items.find(({ text }) => text === 'PLAN');
+		assert(plan);
+		expect(pages[1].width - plan.x - plan.width).toBeCloseTo(24, 0);
+		for (const page of pages) {
+			expect(page.items.at(-1)?.y).toBeCloseTo(pages[0].items.at(-1)?.y, 1);
+		}
+	},
+);
+
+it('sizes a Typst landscape page callback with the measured header and numbered footer', async () => {
+	const renderer = new Renderer({ insetTop: 20, insetBottom: 15 });
+	renderer.setHeader(new Text(renderer, 'HEADER', { fixedHeight: 16 }), {
+		marginBottom: 8,
+	});
+	renderer.setFooter(
+		({ pageNumber, totalPages }) =>
+			new Text(renderer, `Page ${pageNumber}/${totalPages}`, {
+				fixedHeight: renderer.contentWidth > 700 ? 26 : 12,
+			}),
+		{ marginTop: 6 },
+	);
+	renderer.addNode(new Text(renderer, 'COVER'));
+	renderer.addPage(
+		async () => {
+			await Promise.resolve();
+			// Header and landscape footer are 16 mm and 26 mm; insets and gaps use design units.
+			expect(renderer.totalPageMargins).toBeCloseTo(
+				16 + 26 + (49 * 297) / 842,
+				2,
+			);
+			const fixedHeight =
+				renderer.doc.internal.pageSize.height - renderer.totalPageMargins;
+			return new Text(renderer, 'PLAN', {
+				width: renderer.contentWidth,
+				fixedHeight,
+			});
+		},
+		{ orientation: 'landscape' },
+	);
+
+	const { pages } = await extractPdfSnapshot(await renderer.toArrayBuffer());
+	expect(
+		pages.map(({ width, height, items }) => [
+			width > height,
+			items.map(({ text }) => text).filter(Boolean),
+		]),
+	).toEqual([
+		[false, ['HEADER', 'COVER', 'Page 1/2']],
+		[true, ['HEADER', 'PLAN', 'Page 2/2']],
+	]);
+});
+
+it.each(engines)(
+	'$name uses a portrait first page in a landscape document without inserting a blank page',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ orientation: 'landscape' });
+		renderer.addPage(new engine.Text(renderer, 'COVER', { width: 180 }), {
+			orientation: 'portrait',
+		});
+		renderer.addPage(new engine.Text(renderer, 'PLAN', { width: 180 }));
+		renderer.setEndOfDocument(new engine.Text(renderer, 'END', { width: 180 }));
+
+		const { pages } = await extractPdfSnapshot(await renderer.toArrayBuffer());
+		expect(
+			pages.map(({ width, height, items }) => [
+				width > height,
+				items.map(({ text }) => text),
+			]),
+		).toEqual([
+			[false, ['COVER']],
+			[true, ['PLAN']],
+			[true, ['END']],
+		]);
+	},
+);
+
+it.each(engines)(
+	'$name rejects content that fits in portrait but not on the explicit landscape page with its footer',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		renderer.setFooter(new engine.Text(renderer, 'FOOTER', { width: 180 }), {
+			height: 40,
+		});
+		renderer.addPage(
+			new engine.Column(renderer, { width: 180, minHeight: 200 }),
+			{ orientation: 'landscape' },
+		);
+		await expect(renderer.toArrayBuffer()).rejects.toThrow(
+			/Content does not fit on explicit landscape page/,
+		);
+	},
+);
+
+it.each(engines)(
+	'$name rejects oversized content on a single explicit page',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		renderer.addPage(new engine.Node(renderer, { fixedHeight: 220 }), {
+			orientation: 'landscape',
+		});
+		await expect(renderer.toArrayBuffer()).rejects.toThrow(
+			/does not fit on explicit landscape page/,
+		);
+	},
+);
+
+it.each(
+	engines.flatMap((entry) =>
+		([200, 'fit-content'] as const).map((width) => ({ ...entry, width })),
+	),
+)(
+	'$name renders standalone body, header and footer text with width $width',
+	async ({ engine, width }) => {
+		const renderer = new engine.Renderer({ insetBottom: 24, insetLeft: 24 });
+		renderer.setHeader(new engine.Text(renderer, 'HEADER', { width }), {
+			marginBottom: 8,
+		});
+		renderer.addNode(new engine.Text(renderer, 'BODY', { width }));
+		renderer.setFooter(new engine.Text(renderer, 'FOOTER', { width }), {
+			marginTop: 8,
+		});
+		const { pageCount, pages } = await extractPdfSnapshot(
+			await renderer.toArrayBuffer(),
+		);
+		expect(pageCount).toBe(1);
+		const items = pages[0].items.filter((item) => item.text.trim());
+		expect(items.map((item) => item.text)).toEqual([
+			'HEADER',
+			'BODY',
+			'FOOTER',
+		]);
+		const [header, body, footer] = items;
+		expect(header.y).toBeGreaterThan(body.y);
+		expect(body.y).toBeGreaterThan(footer.y);
+	},
+);
+
+it.each(engines)(
+	'$name keeps a rotated label on one line when it sets the row height',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ insetBottom: 24, insetLeft: 24 });
+		const text = 'UBERSICHT UBER DIE KLIMARISIKEN';
+		const row = new engine.Row(renderer, {
+			width: 501,
+			justify: 'flex-start',
+			columnGap: 8,
+			fillHeight: true,
+		});
+		row.addNode(
+			new engine.Text(renderer, text, {
+				width: 40,
+				paddingX: 4,
+				paddingY: 6,
+				paddingBottom: 12,
+				fontSize: 9,
+				fontWeight: 'bold',
+				textAlign: 'center',
+				textOrientation: 'bottom-to-top',
+				fullHeight: true,
+			}),
+		);
+		row.addNode(
+			new engine.Node(renderer, {
+				width: 453,
+				minHeight: renderer.toPDFUnit(140),
+			}),
+		);
+		renderer.addNode(row);
+
+		const { items } = await firstPage(
+			new Uint8Array(await renderer.toArrayBuffer()),
+		);
+		const lines = items.filter(({ str }) => str.trim());
+		expect(lines.map(({ str }) => str.trim())).toEqual([text]);
+		expect(lines[0].transform[1]).toBeGreaterThan(0);
+		// The text plus padding needs more height than the neighbor's minimum.
+		expect(lines[0].width).toBeGreaterThan(140 - 18);
+	},
+);
+
+it.each(engines)(
+	'$name keeps the complete orientation example visible on the page',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({
+			insetTop: 0,
+			insetBottom: 24,
+			insetLeft: 24,
+		});
+		await textOrientationCase.build(engine, renderer);
+		const { pageCount, pages } = await extractPdfSnapshot(
+			await renderer.toArrayBuffer(),
+		);
+		expect(pageCount).toBe(1);
+		const page = pages[0];
+		const anchors = page.items.filter(({ text }) => text === 'BOTTOM TO TOP');
+		expect(anchors).toHaveLength(3);
+		expect(anchors[0].y).toBeLessThan(anchors[1].y);
+		expect(anchors[1].y).toBeLessThan(anchors[2].y);
+
+		const labels = page.items.filter(({ text }) =>
+			/^(UBERSICHT|KLIMARISIKEN)/.test(text),
+		);
+		expect(labels.map(({ text }) => text.trim())).toEqual([
+			'UBERSICHT UBER DIE',
+			'KLIMARISIKEN',
+			'UBERSICHT UBER DIE KLIMARISIKEN',
+		]);
+		// With 18 pt of vertical padding, the whole label cannot fit the 140 pt box.
+		expect(labels[2].width).toBeGreaterThan(140 - 18);
+		expect(labels[2].width).toBeLessThan(220 - 18);
+		for (const item of page.items) {
+			expect(item.x).toBeGreaterThanOrEqual(0);
+			expect(item.y).toBeGreaterThanOrEqual(0);
+			expect(item.x).toBeLessThan(page.width);
+			expect(item.y).toBeLessThan(page.height);
+		}
+	},
+);
+
+it('aligns the outer list with body text and indents nested items without losing numbering', async () => {
+	const renderer = new Renderer({ language: 'de' });
+	renderer.addNode(
+		new Delta(
+			renderer,
+			[
+				{ insert: 'Ausgangslage' },
+				{ insert: '\n', attributes: { header: 2 } },
+				{ insert: 'Erste Maßnahme\n', attributes: { list: 'ordered' } },
+				{ insert: 'Unterpunkt\n', attributes: { list: 'bullet', indent: 1 } },
+				{ insert: 'Letzter Listeneintrag\n', attributes: { list: 'ordered' } },
+				{ insert: 'Absatz nach der Liste\n' },
+			],
+			{ fontSize: 9, lineHeightMultiplier: 1.5, textAlign: 'justify' },
+		),
+	);
+	const { items } = await firstPage(
+		new Uint8Array(await renderer.toArrayBuffer()),
+	);
+	const find = (text: string) => items.find((item) => item.str.includes(text));
+	const last = find('Letzter Listeneintrag');
+	const next = find('Absatz nach der Liste');
+	const firstMarker = items.find((item) => item.str.trim() === '1.');
+	const lastMarker = items.find((item) => item.str.trim() === '2.');
+	expect(firstMarker?.transform[4]).toBeCloseTo(next.transform[4], 2);
+	expect(lastMarker?.transform[4]).toBeCloseTo(next.transform[4], 2);
+	const nesting =
+		find('Unterpunkt').transform[4] - find('Erste Maßnahme').transform[4];
+	expect(nesting).toBeGreaterThan(10);
+	expect(nesting).toBeLessThan(20);
+	expect(last.transform[5] - next.transform[5]).toBeGreaterThan(next.height);
+});
+
+it.each(['jspdf', 'typst', 'typst-util'])(
+	'aligns double-digit and wrapped list items, with configurable spacing in %s',
+	async (backend) => {
+		const link = 'https://example.org/tenth-item';
+		const ops = [
+			{ insert: 'Welcome\n' },
+			{
+				insert: 'Alpha words leading almost all the way to the edge\n',
+				attributes: { list: 'ordered' as const },
+			},
+			...Array.from({ length: 9 }, (_, i) => [
+				{
+					insert: `Value ${i + 2}`,
+					attributes: { link: i === 8 ? link : undefined },
+				},
+				{ insert: '\n', attributes: { list: 'ordered' as const } },
+			]).flat(),
+		];
+		async function render(gap: number) {
+			if (backend === 'jspdf') {
+				const renderer = new JsPdfRenderer({ listItemGap: gap + 1 });
+				return new Uint8Array(
+					await renderer
+						.addNode(
+							new JsPdfDeltaNode(renderer, ops, {
+								width: 128,
+								listItemGap: gap,
+							}),
+						)
+						.toArrayBuffer(),
+				);
+			}
+			if (backend === 'typst') {
+				const renderer = new Renderer({ listItemGap: gap });
+				return new Uint8Array(
+					await renderer
+						.addNode(new Delta(renderer, ops, { width: 128 }))
+						.toArrayBuffer(),
+				);
+			}
+			return renderTypst(
+				`#set page(width: 158pt, height: 600pt, margin: 15pt)\n${deltaToTypst(ops, { fontSize: 12, listItemGap: gap })}`,
+			);
+		}
+		const [tight, spaced] = await Promise.all(
+			[0, 8].map(async (gap) => firstPage(await render(gap))),
+		);
+		type Items = typeof tight.items;
+		const label = (items: Items, text: string) =>
+			items.find((item) => item.str.trim().startsWith(text));
+		const alpha = spaced.items.find((item) => item.str.startsWith('Alpha'));
+		const continuation = spaced.items.find((item) =>
+			item.str.endsWith('the edge'),
+		);
+		const bodyStart = label(spaced.items, 'Welcome').transform[4];
+		expect(label(spaced.items, '1.').transform[4]).toBeCloseTo(bodyStart, 2);
+		expect(label(spaced.items, '10.').transform[4]).toBeCloseTo(bodyStart, 2);
+		expect(continuation.transform[4]).toBeCloseTo(alpha.transform[4], 2);
+		// PDF.js can combine the 10. glyphs and body into one text item. Its
+		// explicit link annotation still starts at the exact body position.
+		const tenth = spaced.annotations.find(({ url }) => url === link);
+		expect(tenth.rect[0]).toBeCloseTo(alpha.transform[4], 1);
+		const advance = (items: Items) =>
+			label(items, '9.').transform[5] - label(items, '10.').transform[5];
+		expect(advance(spaced.items) - advance(tight.items)).toBeCloseTo(8, 1);
+	},
+);
+
+it.each(['jspdf', 'typst', 'typst-util'])(
+	'renders shared heading defaults and overrides in %s',
+	async (backend) => {
+		const ops = [
+			{ insert: 'Heading one ' },
+			{ insert: 'One regular', attributes: { bold: false } },
+			{ insert: '\n', attributes: { header: 1 } },
+			{ insert: 'Heading two ' },
+			{ insert: 'Two bold', attributes: { size: 10, bold: true } },
+			{ insert: '\n', attributes: { header: 2 } },
+			{ insert: 'Heading three' },
+			{ insert: '\n', attributes: { header: 3 } },
+			{ insert: 'Body text\n' },
+		];
+		async function render(margins: DeltaHeadingStyle) {
+			const options = {
+				fontSize: 10,
+				headings: { 2: { size: 19, weight: 'normal' as const, ...margins } },
+			};
+			if (backend === 'jspdf') {
+				const renderer = new JsPdfRenderer();
+				renderer.addNode(
+					new JsPdfDeltaNode(renderer, ops, {
+						...options,
+						font: 'helvetica',
+						width: 420,
+					}),
+				);
+				return firstPage(new Uint8Array(await renderer.toArrayBuffer()));
+			}
+			if (backend === 'typst') {
+				const renderer = new Renderer();
+				renderer.addNode(new Delta(renderer, ops, options));
+				return firstPage(new Uint8Array(await renderer.toArrayBuffer()));
+			}
+			return firstPage(await renderTypst(deltaToTypst(ops, options)));
+		}
+		const { items } = await render({ marginTop: 12, marginBottom: 27 });
+		const zero = (await render({ marginTop: 0, marginBottom: 0 })).items;
+		const defaults = (await render({})).items;
+		const find = (text: string, from = items) => {
+			const item = from.find((item) => item.str.trim() === text);
+			assert(item, `Missing text: ${text}`);
+			return item;
+		};
+		for (const [text, size] of [
+			['Heading one', 16],
+			['Heading two', 19],
+			['Two bold', 19],
+			['Heading three', 12.5],
+			['Body text', 10],
+		] as const) {
+			expect(find(text).height).toBeCloseTo(size, 2);
+		}
+		const bold = find('Heading one').fontName;
+		const regular = find('Body text').fontName;
+		expect(bold).not.toBe(regular);
+		for (const text of ['Heading three', 'Two bold'])
+			expect(find(text).fontName).toBe(bold);
+		for (const text of ['Heading two', 'One regular'])
+			expect(find(text).fontName).toBe(regular);
+		const gaps = (from: typeof items) => {
+			const y = (text: string) => find(text, from).transform[5];
+			return [
+				y('Heading one') - y('Heading two'),
+				y('Heading two') - y('Heading three'),
+			];
+		};
+		const noMargins = gaps(zero);
+		for (const [from, expected] of [
+			[items, [12, 27]],
+			[defaults, [11.4, 5.7]],
+		] as const) {
+			for (const [i, gap] of gaps(from).entries()) {
+				expect(gap - noMargins[i]).toBeCloseTo(expected[i], 2);
+			}
+		}
+	},
+);
+
+it.each(['jspdf', 'typst', 'typst-util'])(
+	'shifts Quill heading styles and caps them at H6 in %s',
+	async (backend) => {
+		const ops = [1, 2, 3, 4, 5, 6, 7].flatMap((header) => [
+			{ insert: `Entry ${header}` },
+			{ insert: '\n', attributes: { header } },
+		]);
+		const options = {
+			fontSize: 10,
+			headingLevelMax: 4 as const,
+			headings: { 4: { size: 17 }, 5: { size: 14 }, 6: { size: 12 } },
+		};
+		let bytes: Uint8Array;
+		if (backend === 'jspdf') {
+			const renderer = new JsPdfRenderer();
+			renderer.addNode(new JsPdfDeltaNode(renderer, ops, options));
+			bytes = new Uint8Array(await renderer.toArrayBuffer());
+		} else if (backend === 'typst') {
+			const renderer = new Renderer();
+			renderer.addNode(new Delta(renderer, ops, options));
+			bytes = new Uint8Array(await renderer.toArrayBuffer());
+		} else {
+			bytes = await renderTypst(deltaToTypst(ops, options));
+		}
+		const { items } = await firstPage(bytes);
+		for (const [index, size] of [17, 14, 12, 12, 12, 12, 10].entries()) {
+			const item = items.find(
+				(item) => item.str.trim() === `Entry ${index + 1}`,
+			);
+			assert(item);
+			expect(item.height).toBeCloseTo(size, 2);
+		}
+	},
+);
+
+it.each(['jspdf', 'typst'])(
+	'shares renderer heading styles between plain text and Delta in %s',
+	async (backend) => {
+		const delta = [
+			{ insert: 'Delta heading' },
+			{ insert: '\n', attributes: { header: 2 } },
+			{ insert: 'Delta body\n' },
+		];
+		const textHeadings: [string, jspdf.TextSettings][] = [
+			['Default heading', { headingLevel: 1 }],
+			['Global heading', { headingLevel: 2 }],
+			[
+				'Local heading',
+				{
+					headingLevel: 2,
+					fontSize: 15,
+					fontWeight: 'bold',
+					marginTop: 0,
+					marginBottom: 0,
+				},
+			],
+		];
+		async function render(marginTop: number, marginBottom: number) {
+			const headings = {
+				2: { size: 21, weight: 'normal' as const, marginTop, marginBottom },
+			};
+			const deltaSettings = {
+				headings: { 2: { weight: 'bold' as const } },
+				width: 320,
+			};
+			const renderer =
+				backend === 'jspdf'
+					? new jspdf.Renderer({ headings })
+					: new typst.Renderer({ headings });
+			if (renderer instanceof jspdf.Renderer) {
+				for (const [text, options] of textHeadings)
+					renderer.addNode(
+						new jspdf.Text(renderer, text, { ...options, width: 320 }),
+					);
+				renderer.addNode(new jspdf.Delta(renderer, delta, deltaSettings));
+				renderer.addNode(
+					new jspdf.Text(renderer, 'Plain body', { width: 320 }),
+				);
+			} else {
+				for (const [text, options] of textHeadings)
+					renderer.addNode(
+						new typst.Text(renderer, text, { ...options, width: 320 }),
+					);
+				renderer.addNode(new typst.Delta(renderer, delta, deltaSettings));
+				renderer.addNode(
+					new typst.Text(renderer, 'Plain body', { width: 320 }),
+				);
+			}
+			return firstPage(new Uint8Array(await renderer.toArrayBuffer()));
+		}
+		const { items, structure } = await render(9, 13);
+		const zero = (await render(0, 0)).items;
+		const find = (text: string, from = items) => {
+			const item = from.find((item) => item.str.trim() === text);
+			assert(item, `Missing text: ${text}`);
+			return item;
+		};
+		for (const [text, size] of [
+			['Default heading', 19.2],
+			['Global heading', 21],
+			['Local heading', 15],
+			['Delta heading', 21],
+			['Plain body', 12],
+		] as const) {
+			expect(find(text).height).toBeCloseTo(size, 2);
+		}
+		expect(find('Global heading').fontName).toBe(find('Plain body').fontName);
+		expect(find('Local heading').fontName).toBe(
+			find('Default heading').fontName,
+		);
+		expect(find('Delta heading').fontName).toBe(find('Local heading').fontName);
+		expect(find('Delta heading').fontName).not.toBe(
+			find('Global heading').fontName,
+		);
+		const gap = (a: string, b: string, from: typeof items) =>
+			find(a, from).transform[5] - find(b, from).transform[5];
+		for (const [a, b, margin] of [
+			['Default heading', 'Global heading', 9],
+			['Global heading', 'Local heading', 13],
+			['Local heading', 'Delta heading', 9],
+			['Delta heading', 'Delta body', 13],
+		] as const) {
+			expect(gap(a, b, items) - gap(a, b, zero)).toBeCloseTo(margin, 2);
+		}
+		if (backend === 'typst') {
+			const roles = (node: typeof structure): string[] => [
+				node.role,
+				...node.children.flatMap((child) =>
+					'role' in child ? roles(child) : [],
+				),
+			];
+			expect(roles(structure).filter((role) => /^(H\d|P)$/.test(role))).toEqual(
+				['H1', 'H2', 'H2', 'H2', 'P', 'P'],
+			);
+		} else expect(structure).toBeNull();
+	},
+);
+
+it.each(['jspdf', 'typst'])(
+	'keeps a plain-text heading with the next paragraph in %s unless disabled',
+	async (backend) => {
+		for (const dontBreakAfter of [undefined, false]) {
+			const renderer =
+				backend === 'jspdf'
+					? new jspdf.Renderer({ insetTop: 0, insetBottom: 0 })
+					: new typst.Renderer({ insetTop: 0, insetBottom: 0 });
+			const nodes: [string, jspdf.TextSettings][] = [
+				['Page filler', { minHeight: renderer.toPDFUnit(815) }],
+				[
+					'Heading',
+					{ headingLevel: 2, marginTop: 0, marginBottom: 0, dontBreakAfter },
+				],
+				['Next paragraph', { minHeight: renderer.toPDFUnit(24) }],
+			];
+			if (renderer instanceof jspdf.Renderer) {
+				for (const [text, settings] of nodes)
+					renderer.addNode(
+						new jspdf.Text(renderer, text, { width: 320, ...settings }),
+					);
+			} else {
+				for (const [text, settings] of nodes)
+					renderer.addNode(
+						new typst.Text(renderer, text, { width: 320, ...settings }),
+					);
+			}
+			const task = getDocument({
+				data: new Uint8Array(await renderer.toArrayBuffer()),
+				standardFontDataUrl: new URL(
+					'../node_modules/pdfjs-dist/standard_fonts/',
+					import.meta.url,
+				).pathname,
+			});
+			try {
+				const pdf = await task.promise;
+				expect(pdf.numPages).toBe(2);
+				const pages = await Promise.all(
+					[1, 2].map(async (number) =>
+						(await (await pdf.getPage(number)).getTextContent()).items.flatMap(
+							(item) => ('str' in item && item.str ? [item.str] : []),
+						),
+					),
+				);
+				expect(pages).toEqual(
+					dontBreakAfter === false
+						? [['Page filler', 'Heading'], ['Next paragraph']]
+						: [['Page filler'], ['Heading', 'Next paragraph']],
+				);
+			} finally {
+				await task.destroy();
+			}
+		}
+	},
+);
+
+it.each(['jspdf', 'typst'])(
+	'places text margins outside the box and discards them at page edges in %s',
+	async (backend) => {
+		const renderer =
+			backend === 'jspdf'
+				? new jspdf.Renderer({ insetTop: 0, insetBottom: 0 })
+				: new typst.Renderer({ insetTop: 0, insetBottom: 0 });
+		const add = (
+			label: string,
+			fixedHeight: number,
+			marginTop: number,
+			marginBottom: number,
+			breakPageAfter = false,
+		) => {
+			const settings = {
+				width: 220,
+				fixedHeight,
+				paddingTop: 4,
+				marginTop,
+				marginBottom,
+				breakPageAfter,
+				backgroundColor: '#c6e4ff',
+			};
+			if (renderer instanceof jspdf.Renderer)
+				renderer.addNode(new jspdf.Text(renderer, label, settings));
+			else renderer.addNode(new typst.Text(renderer, label, settings));
+		};
+		add('First', 20, 40, 8);
+		add('Second', 260, 12, 80);
+		add('Automatic', 20, 32, 16, true);
+		add('Explicit', 20, 44, 0);
+		const task = getDocument({
+			data: new Uint8Array(await renderer.toArrayBuffer()),
+			standardFontDataUrl: new URL(
+				'../node_modules/pdfjs-dist/standard_fonts/',
+				import.meta.url,
+			).pathname,
+		});
+		try {
+			const pdf = await task.promise;
+			expect(pdf.numPages).toBe(3);
+			for (const [index, labels] of [
+				['First', 'Second'],
+				['Automatic'],
+				['Explicit'],
+			].entries()) {
+				const page = await pdf.getPage(index + 1);
+				const { items } = await page.getTextContent();
+				const text = items.flatMap((item) =>
+					'str' in item && item.str ? [item] : [],
+				);
+				expect(text.map((item) => item.str)).toEqual(labels);
+				const { fnArray, argsArray } = await page.getOperatorList();
+				let matrix = [1, 0, 0, 1, 0, 0];
+				const stack: number[][] = [];
+				const boxes = fnArray
+					.flatMap((op, i) => {
+						const args = argsArray[i];
+						if (op === OPS.save) stack.push(matrix);
+						else if (op === OPS.restore) {
+							const saved = stack.pop();
+							assert(saved);
+							matrix = saved;
+						} else if (op === OPS.transform)
+							matrix = Util.transform(matrix, args);
+						else if (op === OPS.constructPath && args[0] === OPS.fill) {
+							const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+							Util.axialAlignedBoundingBox(args[2], matrix, bounds);
+							return [bounds];
+						}
+						return [];
+					})
+					.slice(1);
+				expect(boxes).toHaveLength(labels.length);
+				const pt = (mm: number) => (mm * 72) / 25.4;
+				expect(boxes[0][3]).toBeCloseTo(page.view[3], 1);
+				expect(boxes[0][3] - boxes[0][1]).toBeCloseTo(pt(20), 1);
+				if (index === 0) {
+					expect(boxes[0][1] - boxes[1][3]).toBeCloseTo(
+						pt(renderer.toPDFUnit(20)),
+						1,
+					);
+					expect(boxes[1][3] - boxes[1][1]).toBeCloseTo(pt(260), 1);
+					expect(boxes[0][3] - text[0].transform[5]).toBeCloseTo(
+						boxes[1][3] - text[1].transform[5],
+						1,
+					);
+				}
+			}
+		} finally {
+			await task.destroy();
+		}
+	},
+);
+
+it.each(['jspdf', 'typst'])(
+	'discards Quill heading margins at page edges but keeps interior gaps in %s',
+	async (backend) => {
+		const ops = [
+			{ insert: 'Intro\nHeading' },
+			{ insert: '\n', attributes: { header: 1 } },
+			{ insert: '\nBody\nFinal' },
+			{ insert: '\n', attributes: { header: 2 } },
+		];
+		async function render(margins: boolean) {
+			const renderer =
+				backend === 'jspdf'
+					? new jspdf.Renderer({ insetTop: 0, insetBottom: 0 })
+					: new typst.Renderer({ insetTop: 0, insetBottom: 0 });
+			const filler = { width: 320, fixedHeight: renderer.toPDFUnit(809) };
+			const settings = {
+				width: 320,
+				headings: {
+					1: {
+						size: 16,
+						marginTop: margins ? 45 : 0,
+						marginBottom: margins ? 7 : 0,
+					},
+					2: {
+						size: 16,
+						marginTop: margins ? 9 : 0,
+						marginBottom: margins ? 900 : 0,
+					},
+				},
+			};
+			if (renderer instanceof jspdf.Renderer) {
+				renderer.addNode(new jspdf.Text(renderer, 'Filler', filler));
+				renderer.addNode(new jspdf.Delta(renderer, ops, settings));
+			} else {
+				renderer.addNode(new typst.Text(renderer, 'Filler', filler));
+				renderer.addNode(new typst.Delta(renderer, ops, settings));
+			}
+			const task = getDocument({
+				data: new Uint8Array(await renderer.toArrayBuffer()),
+				standardFontDataUrl: new URL(
+					'../node_modules/pdfjs-dist/standard_fonts/',
+					import.meta.url,
+				).pathname,
+			});
+			try {
+				const pdf = await task.promise;
+				expect(pdf.numPages).toBe(2);
+				const pages = await Promise.all(
+					[1, 2].map(async (n) =>
+						(await (await pdf.getPage(n)).getTextContent()).items.flatMap(
+							(item) => ('str' in item && item.str ? [item] : []),
+						),
+					),
+				);
+				expect(pages.map((items) => items.map((item) => item.str))).toEqual([
+					['Filler', 'Intro'],
+					['Heading', 'Body', 'Final'],
+				]);
+				return pages[1].map((item) => item.transform[5]);
+			} finally {
+				await task.destroy();
+			}
+		}
+		const [heading, body, final] = await render(true);
+		const [zeroHeading, zeroBody, zeroFinal] = await render(false);
+		expect(heading).toBeCloseTo(zeroHeading, 2);
+		expect(heading - body - (zeroHeading - zeroBody)).toBeCloseTo(7, 2);
+		expect(body - final - (zeroBody - zeroFinal)).toBeCloseTo(9, 2);
+	},
+);
+
+it.each(['jspdf', 'typst'])(
+	'drops leading Quill blanks on first and continuation pages in %s',
+	async (backend) => {
+		async function render(blanks: string) {
+			const renderer =
+				backend === 'jspdf'
+					? new jspdf.Renderer({ insetTop: 0, insetBottom: 0 })
+					: new typst.Renderer({ insetTop: 0, insetBottom: 0 });
+			const first = [{ insert: `${blanks}First\n` }];
+			const continued = [{ insert: `Before\n${blanks}After\n${blanks}End\n` }];
+			const settings = { width: 320, fontSize: 12 };
+			// Leave room for Before but not After on page one in both engines.
+			const filler = { width: 320, fixedHeight: renderer.toPDFUnit(806) };
+			if (renderer instanceof jspdf.Renderer) {
+				renderer.addNode(new jspdf.Delta(renderer, first, settings));
+				renderer.addNode(new jspdf.Text(renderer, 'Filler', filler));
+				renderer.addNode(new jspdf.Delta(renderer, continued, settings));
+			} else {
+				renderer.addNode(new typst.Delta(renderer, first, settings));
+				renderer.addNode(new typst.Text(renderer, 'Filler', filler));
+				renderer.addNode(new typst.Delta(renderer, continued, settings));
+			}
+			const task = getDocument({
+				data: new Uint8Array(await renderer.toArrayBuffer()),
+				standardFontDataUrl: new URL(
+					'../node_modules/pdfjs-dist/standard_fonts/',
+					import.meta.url,
+				).pathname,
+			});
+			try {
+				const pdf = await task.promise;
+				expect(pdf.numPages).toBe(2);
+				const pages = await Promise.all(
+					[1, 2].map(async (n) =>
+						(await (await pdf.getPage(n)).getTextContent()).items.flatMap(
+							(item) => ('str' in item && item.str ? [item] : []),
+						),
+					),
+				);
+				expect(pages.map((items) => items.map((item) => item.str))).toEqual([
+					['First', 'Filler', 'Before'],
+					['After', 'End'],
+				]);
+				return [
+					pages[0][0].transform[5],
+					...pages[1].map((item) => item.transform[5]),
+				];
+			} finally {
+				await task.destroy();
+			}
+		}
+		const [first, after, end] = await render('\n\n');
+		const [referenceFirst, referenceAfter, referenceEnd] = await render('');
+		expect(first).toBeCloseTo(referenceFirst, 2);
+		expect(after).toBeCloseTo(referenceAfter, 2);
+		expect(referenceEnd - end).toBeCloseTo(backend === 'jspdf' ? 28.8 : 24, 2);
+	},
+);
+
+it('keeps the final child margin of a nested column before the next sibling', async () => {
+	async function gap(marginBottom: number) {
+		const renderer = new Renderer();
+		renderer.addNode(
+			new SplittableColumn(renderer, { width: 300 }).addNodes([
+				new Column(renderer, { width: 280 }).addNode(
+					new Column(renderer, { width: 250, marginBottom }).addNode(
+						new Text(renderer, 'Matrixende'),
+					),
+				),
+				new Text(renderer, 'Folgende Überschrift'),
+			]),
+		);
+		const { items } = await firstPage(
+			new Uint8Array(await renderer.toArrayBuffer()),
+		);
+		return (
+			items.find((item) => item.str === 'Matrixende').transform[5] -
+			items.find((item) => item.str === 'Folgende Überschrift').transform[5]
+		);
+	}
+	expect((await gap(12)) - (await gap(0))).toBeCloseTo(12, 1);
+});

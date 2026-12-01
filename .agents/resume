@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# This library has no services or authentication to reconnect. Amp preserves
+# the installed toolchain and dependencies, so waking an orb needs no work.

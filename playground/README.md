@@ -1,0 +1,41 @@
+# PDF Playground
+
+Use this folder for manual PDF rendering tests without touching production build output.
+
+Requires Node.js 26 or newer. The scripts run TypeScript directly with Node's
+built-in type stripping; no separate TypeScript runtime is needed.
+
+## Commands
+
+- `node playground/render-test-pdfs.ts`
+  Renders all registered cases with jsPDF (the default) to `playground/output/*.pdf`.
+
+- `node playground/render-test-pdfs.ts --engine=jspdf basic-layout`
+  Renders only `basic-layout` with jsPDF. Omit `--engine=jspdf` to use the default.
+
+- `npm run playground -- basic-layout`
+  Renders only `basic-layout` with Typst to `playground/output/typst/basic-layout.pdf`.
+  Omit the case name to render all cases. The separate directory lets you compare
+  engines without overwriting the jsPDF files.
+
+- `node playground/render-test-pdfs.ts --list`
+  Lists available case names.
+
+- `npm run test:pdf`
+  Runs the jsPDF snapshot-based regression tests for all cases.
+
+- `npm run test:pdf:update`
+  Updates PDF regression snapshots when expected output changes.
+
+- `npm run benchmark`
+  Generates a 50-page PDF with each engine: four image-and-text rows per page, six remote Unsplash images reused across the document, and bottom-to-top labels. It checks the page count and reports total render wall time, time with an image request active, and peak request concurrency. The network-idle remainder is not pure CPU time; layout can overlap network requests. This command needs internet access and is not a CI performance gate.
+
+Open the two versions of a case side by side and follow the checks printed in the
+PDF. Compare the stated behaviors, not pixel equality between the engines.
+
+## Add your own case
+
+1. Create a new file in `playground/cases/`.
+2. Export a `PdfTestCase` object. Use the constructors from the `engine` passed to
+   `build`, not imports from a specific renderer, so the case works with both engines.
+3. Register it in `playground/cases/index.ts`.

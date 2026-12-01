@@ -1,0 +1,785 @@
+import type { DeltaOperation, QuillDelta } from '../shared/delta.ts';
+import {
+	deltaBlocks,
+	deltaDimension,
+	deltaHeadingLevel,
+	type parseDeltaBlocks,
+} from '../shared/delta.ts';
+import { bundledFontFamily } from '../shared/font-assets.ts';
+import {
+	type HeadingLevel,
+	headingStyle,
+	textHeadingSettings,
+} from '../shared/headings.ts';
+import {
+	type ListItem,
+	listBlocks,
+	paragraphBlock,
+	type RichText,
+} from '../shared/rich-text.ts';
+import type {
+	DeltaSettings,
+	ImageSettings,
+	ListSettings,
+	NodeSettings,
+	ParagraphSettings,
+	RowSettings,
+	TextSettings,
+} from '../shared/types.ts';
+import { parseLink } from '../shared/util.ts';
+import {
+	deltaSource,
+	quoted,
+	typstColor,
+	typstParagraphs,
+	withLink,
+} from './delta-to-typst.ts';
+import type { Renderer } from './renderer.ts';
+
+export class Node {
+	readonly renderer: Renderer;
+	parent: Node | null = null;
+	fixedHeight: number;
+	minHeight: number;
+	settings: Omit<NodeSettings, 'width'> & {
+		width?: NodeSettings['width'] | 'auto';
+	};
+	renderedAtHeight: number | null = null;
+
+	constructor(renderer: Renderer, settings: NodeSettings = {}) {
+		this.renderer = renderer;
+		this.settings = { ...settings, width: settings.width || 100 };
+		this.fixedHeight = settings.fixedHeight || -1;
+		this.minHeight = settings.minHeight || 0;
+	}
+
+	setParent(parent: Node): this {
+		this.parent = parent;
+		return this;
+	}
+	set fullHeight(value: boolean) {
+		this.settings.fullHeight = value;
+	}
+	get floatBottom() {
+		return this.settings.floatBottom ?? false;
+	}
+	get dontBreakAfter() {
+		return this.settings.dontBreakAfter ?? false;
+	}
+	get breakPageAfter() {
+		return this.settings.breakPageAfter ?? false;
+	}
+	get totalPaddingY() {
+		return (
+			(this.settings.paddingTop ?? this.settings.paddingY ?? 0) +
+			(this.settings.paddingBottom ?? this.settings.paddingY ?? 0)
+		);
+	}
+	get width() {
+		return typeof this.settings.width === 'number' ? this.settings.width : 0;
+	}
+	get innerWidth() {
+		return this.width - 2 * (this.settings.paddingX ?? 0);
+	}
+	get height() {
+		return this.minHeight;
+	}
+	get flowMarginTop(): number {
+		return 0;
+	}
+	get flowMarginBottom(): number {
+		return this.settings.marginBottom ?? 0;
+	}
+	get totalHeight() {
+		return (
+			(this.fixedHeight < 0 ? this.height : this.fixedHeight) +
+			this.renderer.toPDFUnit(this.settings.marginBottom ?? 0)
+		);
+	}
+	get splittable() {
+		return false;
+	}
+	get isSplittable() {
+		return this.splittable;
+	}
+	split(_startingY: number, _extraMargin = 0): Node[] {
+		return [this];
+	}
+	async prepareForRender(): Promise<void> {}
+	async render(
+		x: number,
+		y: number,
+		lastElementOfDocument = false,
+	): Promise<void> {
+		await this.renderer.placeNode(this, x, y, lastElementOfDocument);
+	}
+
+	protected async content(): Promise<string> {
+		return '';
+	}
+	protected get minHeightAlign() {
+		return 'top';
+	}
+
+	/** Generate native layout, not coordinates or pre-wrapped text. */
+	async toTypst(
+		last = false,
+		stretchCell = false,
+		body?: string,
+		marginBottom = this.flowMarginBottom,
+		marginTop = this.flowMarginTop,
+	): Promise<string> {
+		const { settings: s, renderer: r } = this;
+		const height =
+			last && s.fillLastPage
+				? '1fr'
+				: this.fixedHeight >= 0
+					? `${this.fixedHeight}mm`
+					: undefined;
+		const width = stretchCell
+			? '100%'
+			: s.width === 'fit-content' || s.width === 'auto'
+				? 'auto'
+				: r.length(this.width);
+		const inset = `(x: ${r.length(s.paddingX ?? 0)}, top: ${r.length(s.paddingTop ?? s.paddingY ?? 0)}, bottom: ${r.length(s.paddingBottom ?? s.paddingY ?? 0)})`;
+		const frame = stretchCell ? '' : `, ${this.frame}`;
+		const content = body ?? (await this.content());
+		const inner = withLink(content, parseLink(s.link));
+		const minHeight = !height
+			? Math.max(0, this.minHeight - r.toPDFUnit(this.totalPaddingY))
+			: 0;
+		const sized = minHeight
+			? `#grid(columns: (${width === 'auto' ? 'auto' : '1fr'}, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${inner}], [#block(width: 0pt, height: ${minHeight}mm)])`
+			: inner;
+		const gap = marginTop ? `#v(${r.length(marginTop)}, weak: true)\n` : '';
+		return `${gap}#block(width: ${width}, ${height ? `height: ${height}, ` : ''}inset: ${inset}, breakable: ${!height && this.splittable}, sticky: ${this.dontBreakAfter}, above: 0pt, below: ${r.length(marginBottom)}${frame})[\n${sized}\n]`;
+	}
+
+	get frame(): string {
+		const s = this.settings;
+		const color = typstColor(s.backgroundColor);
+		const border = s.border && s.border.width > 0 && typstColor(s.border.color);
+		const sides = ['top', 'right', 'bottom', 'left'] as const;
+		const stroke = border
+			? `(${sides.map((side) => `${side}: ${!s.borderSides || s.borderSides.includes(side) ? `${this.renderer.length(s.border.width)} + ${border}` : 'none'}`).join(', ')})`
+			: 'none';
+		return `fill: ${color ?? 'none'}, stroke: ${stroke}`;
+	}
+}
+
+/** Emit both margins as one weak gap so they add rather than collapse. */
+export function flowMargins(nodes: Node[], i: number, breaks = false) {
+	const node = nodes[i];
+	const previous = nodes[i - 1];
+	return {
+		top:
+			node.flowMarginTop +
+			(node.flowMarginTop && previous && !(breaks && previous.breakPageAfter)
+				? previous.flowMarginBottom
+				: 0),
+		bottom:
+			nodes[i + 1]?.flowMarginTop && !(breaks && node.breakPageAfter)
+				? 0
+				: node.flowMarginBottom,
+	};
+}
+
+export class Column extends Node {
+	protected children: Node[] = [];
+	addNode(node: Node): this {
+		this.children.push(node.setParent(this));
+		return this;
+	}
+	addNodes(nodes: Node[]): this {
+		for (const node of nodes) this.addNode(node);
+		return this;
+	}
+	get nodeLength() {
+		return this.children.length;
+	}
+	get lastNode() {
+		return this.children.at(-1);
+	}
+	removeLastNode() {
+		return this.children.pop();
+	}
+	get height() {
+		return Math.max(
+			this.minHeight,
+			this.children.reduce(
+				(sum, node) => sum + node.totalHeight,
+				this.renderer.toPDFUnit(this.totalPaddingY),
+			),
+		);
+	}
+	// Typst discards weak spacing at the end of a block. Carry it across the column boundary.
+	get flowMarginTop(): number {
+		return this.children[0]?.flowMarginTop ?? 0;
+	}
+	get flowMarginBottom(): number {
+		return (
+			super.flowMarginBottom +
+			(this.fixedHeight < 0 ? (this.lastNode?.flowMarginBottom ?? 0) : 0)
+		);
+	}
+	async prepareForRender() {
+		await Promise.all(this.children.map((node) => node.prepareForRender()));
+	}
+	protected async content() {
+		return this.group(this.children);
+	}
+	private async group(nodes: Node[]) {
+		return (
+			await Promise.all(
+				nodes.map(async (node, i) => {
+					const bottom =
+						i === nodes.length - 1 && node.floatBottom && this.fixedHeight >= 0;
+					const margins = flowMargins(nodes, i);
+					return (
+						(bottom ? '#v(1fr)\n' : '') +
+						(await node.toTypst(
+							false,
+							false,
+							undefined,
+							margins.bottom,
+							i === 0 ? 0 : margins.top,
+						))
+					);
+				}),
+			)
+		).join('\n');
+	}
+	/** Split only at explicitly requested breaks; Typst handles natural page breaks. */
+	async fragments(
+		last: boolean,
+		marginBottom = this.flowMarginBottom,
+		marginTop = this.flowMarginTop,
+	): Promise<string[]> {
+		const fragments: string[][] = [[]];
+		for (const [index, node] of this.children.entries()) {
+			const margins = flowMargins(this.children, index, true);
+			const top = index === 0 ? 0 : margins.top;
+			const chunks =
+				node instanceof SplittableColumn
+					? await node.fragments(false, margins.bottom, top)
+					: [await node.toTypst(false, false, undefined, margins.bottom, top)];
+			for (const [i, chunk] of chunks.entries()) {
+				if (i) fragments.push([]);
+				fragments.at(-1).push(chunk);
+			}
+			if (node.breakPageAfter) fragments.push([]);
+		}
+		return Promise.all(
+			fragments.map((nodes, i) =>
+				nodes.length || i === 0
+					? this.toTypst(
+							last && i === fragments.length - 1,
+							false,
+							nodes.join('\n'),
+							i === fragments.length - 1
+								? marginBottom
+								: super.flowMarginBottom,
+							i === 0 ? marginTop : 0,
+						)
+					: '',
+			),
+		);
+	}
+}
+
+export class SplittableColumn extends Column {
+	get splittable() {
+		return true;
+	}
+}
+
+export class Row extends Node {
+	nodes: Node[] = [];
+	wraps: Row[] = [];
+	constructor(renderer: Renderer, settings: RowSettings = {}) {
+		super(renderer, {
+			justify: 'space-between',
+			columnGap: 0,
+			wrap: false,
+			fillHeight: true,
+			...settings,
+		});
+	}
+	addNode(node: Node, dontWrap = false): this {
+		return this.addNodes([node], dontWrap);
+	}
+	addNodes(nodes: Node[] = [], dontWrap = false): this {
+		this.nodes.push(...nodes);
+		for (const node of nodes) node.setParent(this);
+		if (!dontWrap) this.wrap();
+		return this;
+	}
+	wrap() {
+		this.wraps = [];
+		if (!this.settings.wrap) return;
+		let used = 0;
+		for (const node of this.nodes) {
+			const previousRow = this.wraps.at(-1);
+			if (
+				!previousRow ||
+				used + this.settings.columnGap + node.width > this.innerWidth
+			) {
+				const row = new Row(this.renderer, {
+					...this.settings,
+					width: this.innerWidth,
+					wrap: false,
+					paddingX: 0,
+					paddingTop: 0,
+					paddingBottom: 0,
+				});
+				this.wraps.push(row);
+				used = 0;
+			}
+			const row = this.wraps.at(-1);
+			used += node.width + (row.nodes.length ? this.settings.columnGap : 0);
+			row.nodes.push(node);
+		}
+		if (this.wraps.length === 1) this.wraps = [];
+	}
+	get height() {
+		const height = this.wraps.length
+			? this.wraps.reduce((sum, row) => sum + row.height, 0)
+			: Math.max(0, ...this.nodes.map((node) => node.totalHeight));
+		return Math.max(
+			this.minHeight,
+			height + this.renderer.toPDFUnit(this.totalPaddingY),
+		);
+	}
+	async prepareForRender() {
+		await Promise.all(this.nodes.map((node) => node.prepareForRender()));
+		this.wrap();
+	}
+	protected async content() {
+		if (this.wraps.length)
+			return (await Promise.all(this.wraps.map((wrap) => wrap.content()))).join(
+				'\n',
+			);
+		if (!this.nodes.length) return '';
+		const spread = this.settings.justify === 'space-between';
+		const tracks: string[] = [];
+		const cells: string[] = [];
+		for (const node of this.nodes) {
+			if (spread && tracks.length) {
+				tracks.push('1fr');
+				cells.push('[]');
+			}
+			tracks.push(
+				node.settings.width === 'fit-content'
+					? 'auto'
+					: this.renderer.length(node.width),
+			);
+			const stretch = this.settings.fillHeight || node.settings.fullHeight;
+			cells.push(
+				`grid.cell(breakable: ${this.splittable && node.splittable}${stretch ? `, ${node.frame}` : ''})[${await node.toTypst(false, stretch)}]`,
+			);
+		}
+		// A flexible spacer track has a gutter on each side.
+		const gutter = spread
+			? this.settings.columnGap / 2
+			: this.settings.columnGap;
+		return `#grid(columns: (${tracks.join(', ')},), column-gutter: ${this.renderer.length(gutter)}, ${cells.join(', ')})`;
+	}
+}
+
+export class SplittableRow extends Row {
+	get splittable() {
+		return true;
+	}
+}
+
+export class Text extends Node {
+	private readonly text: string;
+
+	constructor(renderer: Renderer, text: string, settings: TextSettings = {}) {
+		super(renderer, {
+			fontSize: 12,
+			width: 'fit-content',
+			...textHeadingSettings(settings, renderer.headings),
+		});
+		this.text = text;
+	}
+	get lines() {
+		return this.text.split(/\r?\n/);
+	}
+	get flowMarginTop(): number {
+		return this.settings.marginTop ?? 0;
+	}
+	get totalHeight(): number {
+		return super.totalHeight + this.renderer.toPDFUnit(this.flowMarginTop);
+	}
+	calculateTextHeight(text: string | string[]) {
+		return (
+			(Array.isArray(text) ? text : text.split(/\r?\n/)).length *
+			this.renderer.getTextHeight(this.settings.fontSize)
+		);
+	}
+	get height() {
+		return Math.max(
+			this.minHeight,
+			this.calculateTextHeight(this.lines) +
+				this.renderer.toPDFUnit(this.totalPaddingY),
+		);
+	}
+	get width() {
+		if (this.settings.width !== 'fit-content') return super.width;
+		return Math.min(
+			this.parent?.innerWidth ??
+				this.renderer.fromPDFUnit(this.renderer.doc.internal.pageSize.width),
+			this.renderer.fromPDFUnit(
+				Math.max(
+					...this.lines.map((line) =>
+						this.renderer.getTextWidth(line, this.settings.fontSize),
+					),
+				),
+			) +
+				2 * (this.settings.paddingX ?? 0),
+		);
+	}
+	protected get minHeightAlign() {
+		if (this.settings.textOrientation === 'bottom-to-top') return 'top';
+		return this.settings.verticalAlign === 'middle'
+			? 'horizon'
+			: (this.settings.verticalAlign ?? 'top');
+	}
+	protected async content() {
+		const layout = this.textLayout();
+		const level = this.settings.headingLevel;
+		return level === undefined
+			? layout
+			: `#show heading: set block(above: 0pt, below: 0pt, sticky: false)\n#heading(level: ${level})[${layout}]`;
+	}
+	private textLayout() {
+		const s = this.settings;
+		const weight = String(s.fontWeight ?? 'normal').toLowerCase();
+		const text = this.lines
+			.map((line) => `#text(${quoted(line)})`)
+			.join('#linebreak()');
+		const font = this.renderer.fontFamily(s.font);
+		const align =
+			s.textAlign === 'right'
+				? 'right'
+				: s.textAlign === 'center'
+					? 'center'
+					: 'left';
+		const style = `#set text(font: (${quoted(font)}, ${quoted(bundledFontFamily)}), size: ${this.renderer.length(s.fontSize)}, fill: ${typstColor(s.fontColor) ?? 'black'}, weight: ${weight.includes('bold') ? '"bold"' : '"regular"'}, style: ${weight.includes('italic') ? '"italic"' : '"normal"'})`;
+		const paragraph = (body: string) =>
+			`${style}\n${typstParagraphs(body, s.textAlign === 'justify', this.renderer.lineHeightFactor)}`;
+		if (s.textOrientation !== 'bottom-to-top') {
+			const cross = this.minHeightAlign;
+			return paragraph(
+				`#align(${align}${cross === 'top' ? '' : ` + ${cross}`})[${text}]`,
+			);
+		}
+		const vertical =
+			align === 'right' ? 'top' : align === 'center' ? 'horizon' : 'bottom';
+		const cross =
+			s.verticalAlign === 'top'
+				? 'left'
+				: s.verticalAlign === 'bottom'
+					? 'right'
+					: 'center';
+		const height =
+			this.fixedHeight >= 0
+				? `${Math.max(0, this.fixedHeight - this.renderer.toPDFUnit(this.totalPaddingY))}mm`
+				: 'auto';
+		const width = s.width === 'fit-content' ? 'auto' : '100%';
+		// Align the lines in reading coordinates, independently of the rotated block.
+		return paragraph(
+			`#block(width: ${width}, height: ${height}, spacing: 0pt)[#align(${cross} + ${vertical})[#rotate(-90deg, reflow: true)[#align(${align} + top)[${text}]]]]`,
+		);
+	}
+}
+
+export class SplittableText extends Text {
+	get splittable() {
+		return true;
+	}
+}
+
+export class Heading extends Text {
+	constructor(
+		renderer: Renderer,
+		level: HeadingLevel,
+		text: string,
+		settings: TextSettings = {},
+	) {
+		super(renderer, text, { ...settings, headingLevel: level });
+	}
+}
+
+const heading = (
+	level: HeadingLevel,
+): (new (
+	renderer: Renderer,
+	text: string,
+	settings?: TextSettings,
+) => Heading) =>
+	class extends Heading {
+		constructor(renderer: Renderer, text: string, settings?: TextSettings) {
+			super(renderer, level, text, settings);
+		}
+	};
+
+export const [H1, H2, H3, H4, H5, H6] = ([1, 2, 3, 4, 5, 6] as const).map(
+	heading,
+);
+
+export class Image extends Node {
+	private readonly source: string;
+
+	constructor(
+		renderer: Renderer,
+		source: string,
+		settings: ImageSettings = {},
+	) {
+		const auto =
+			settings.maxWidth !== undefined || settings.maxHeight !== undefined;
+		super(renderer, {
+			width: auto ? 'auto' : 100,
+			height: auto ? 'auto' : 100,
+			...settings,
+		} as NodeSettings);
+		this.source = source;
+	}
+	get height() {
+		return Math.max(
+			this.minHeight,
+			this.renderer.toPDFUnit(Number(this.settings.height) || 0),
+		);
+	}
+	async prepareForRender() {
+		const s = this.settings;
+		if (
+			s.width !== 'auto' &&
+			s.height !== 'auto' &&
+			!s.maxWidth &&
+			!s.maxHeight
+		)
+			return;
+		const natural = await this.renderer.getImageDimensions(this.source);
+		const ratio = natural.width / natural.height;
+		const width =
+			typeof s.width === 'number'
+				? s.width
+				: typeof s.height === 'number'
+					? s.height * ratio
+					: natural.width;
+		const height = typeof s.height === 'number' ? s.height : width / ratio;
+		const scale = Math.min(
+			1,
+			(s.maxWidth ?? Infinity) / width,
+			(s.maxHeight ?? Infinity) / height,
+		);
+		if (!(scale > 0))
+			throw new Error(
+				'Image maxWidth and maxHeight must be greater than zero.',
+			);
+		[s.width, s.height] = [width * scale, height * scale];
+	}
+	protected async content() {
+		return this.renderer.image(
+			this.source,
+			this.renderer.length(this.width),
+			this.renderer.length(this.settings.height),
+			'stretch',
+			this.settings.altText,
+		);
+	}
+}
+
+class RichTextFlow extends Node {
+	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
+	constructor(
+		renderer: Renderer,
+		blocks: ReturnType<typeof parseDeltaBlocks>,
+		settings: DeltaSettings = {},
+	) {
+		super(renderer, {
+			width: 525,
+			fontSize: 12,
+			linkColor: '#1a0dab',
+			lineHeightMultiplier: 1.2,
+			listIndent: 18,
+			underlineLinks: true,
+			...settings,
+		});
+		this.blocks = blocks;
+	}
+	get splittable() {
+		return true;
+	}
+	private headingAt(index: number) {
+		const block = this.blocks.at(index);
+		if (
+			block?.type !== 'line' ||
+			!block.segments.length ||
+			block.attributes.list === 'ordered' ||
+			block.attributes.list === 'bullet'
+		)
+			return;
+		const level = deltaHeadingLevel(
+			block.attributes.header,
+			this.settings.headingLevelMax,
+		);
+		if (level)
+			return headingStyle(level, this.settings.fontSize, {
+				...this.renderer.headings?.[level],
+				...this.settings.headings?.[level],
+			});
+	}
+	// Typst discards weak gaps at a container boundary; carry them in the outer flow instead.
+	get flowMarginTop(): number {
+		const first = this.blocks.findIndex(
+			(block) => block.type === 'image' || block.segments.length,
+		);
+		const blanks = first < 0 ? this.blocks.length : first;
+		return (
+			blanks * this.settings.fontSize +
+			(first < 0 ? 0 : (this.headingAt(first)?.marginTop ?? 0))
+		);
+	}
+	get flowMarginBottom(): number {
+		for (let i = this.blocks.length - 1; i >= 0; i--) {
+			const block = this.blocks[i];
+			if (block.type === 'image' || block.segments.length) {
+				return (
+					super.flowMarginBottom +
+					(this.blocks.length - 1 - i) * this.settings.fontSize +
+					(this.headingAt(i)?.marginBottom ?? 0)
+				);
+			}
+		}
+		return super.flowMarginBottom;
+	}
+	protected async content() {
+		const s: DeltaSettings = this.settings as DeltaSettings;
+		const r = this.renderer;
+		const assets = new Map(
+			await Promise.all(
+				this.blocks.flatMap((block) =>
+					block.type === 'image'
+						? [
+								(async () => {
+									const a = block.attributes;
+									const image = new Image(r, block.source, {
+										width: deltaDimension(a.width) ?? 'auto',
+										height: deltaDimension(a.height) ?? 'auto',
+										maxWidth: Math.min(
+											this.innerWidth,
+											s.imageMaxWidth ?? Infinity,
+										),
+										maxHeight: s.imageMaxHeight,
+										paddingTop: s.imageMarginTop ?? s.imageMarginY ?? 4,
+										paddingBottom: s.imageMarginBottom ?? 1,
+										link: a.link,
+										altText: a.alt,
+									});
+									await image.prepareForRender();
+									return [block, await image.toTypst()] as const;
+								})(),
+							]
+						: [],
+				),
+			),
+		);
+		const levels = Object.keys({ ...r.headings, ...s.headings });
+		return deltaSource(
+			this.blocks,
+			{
+				font: r.fontFamily(s.font),
+				fallbackFont: s.fallbackFont && r.fontFamily(s.fallbackFont),
+				fontSize: r.points(s.fontSize),
+				language: s.language ?? r.language,
+				justify: s.textAlign === 'justify',
+				headingLevelMax: s.headingLevelMax,
+				headings: Object.fromEntries(
+					levels.map((level) => {
+						const style = { ...r.headings?.[level], ...s.headings?.[level] };
+						return [
+							level,
+							{
+								weight: style.weight,
+								size:
+									style.size === undefined ? undefined : r.points(style.size),
+								marginTop:
+									style.marginTop === undefined
+										? undefined
+										: r.points(style.marginTop),
+								marginBottom:
+									style.marginBottom === undefined
+										? undefined
+										: r.points(style.marginBottom),
+							},
+						];
+					}),
+				),
+				fontColor: s.fontColor,
+				linkColor: s.linkColor,
+				underlineLinks: s.underlineLinks,
+				lineHeightMultiplier: s.lineHeightMultiplier,
+				listIndent: r.points(s.listIndent),
+				listItemGap: r.points(s.listItemGap ?? r.listItemGap ?? 0),
+				underlineThickness:
+					s.underlineThickness === undefined
+						? undefined
+						: r.points(s.underlineThickness),
+			},
+			(block) => assets.get(block),
+			true,
+		);
+	}
+}
+
+export class Delta extends RichTextFlow {
+	constructor(
+		renderer: Renderer,
+		delta: QuillDelta | DeltaOperation[],
+		settings: DeltaSettings = {},
+	) {
+		super(renderer, deltaBlocks(delta), settings);
+	}
+}
+
+export class Paragraph extends RichTextFlow {
+	constructor(
+		renderer: Renderer,
+		content: RichText,
+		settings: ParagraphSettings = {},
+	) {
+		super(renderer, [paragraphBlock(content)], {
+			width: renderer.contentWidth,
+			...settings,
+		});
+	}
+}
+
+export class OrderedList extends RichTextFlow {
+	constructor(
+		renderer: Renderer,
+		items: readonly ListItem[],
+		settings: ListSettings = {},
+	) {
+		super(renderer, listBlocks(items, 'ordered'), {
+			width: renderer.contentWidth,
+			...settings,
+		});
+	}
+}
+
+export class UnorderedList extends RichTextFlow {
+	constructor(
+		renderer: Renderer,
+		items: readonly ListItem[],
+		settings: ListSettings = {},
+	) {
+		super(renderer, listBlocks(items, 'unordered'), {
+			width: renderer.contentWidth,
+			...settings,
+		});
+	}
+}
