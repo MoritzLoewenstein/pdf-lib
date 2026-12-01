@@ -11,6 +11,7 @@ import {
 	headingStyle,
 	textHeadingSettings,
 } from '../shared/headings.ts';
+import { validateMargins } from '../shared/margins.ts';
 import {
 	type ListItem,
 	listBlocks,
@@ -47,9 +48,10 @@ export class Node {
 	renderedAtHeight: number | null = null;
 
 	constructor(renderer: Renderer, settings: NodeSettings = {}) {
+		validateMargins(settings.marginTop, settings.marginBottom);
 		this.renderer = renderer;
 		this.settings = { ...settings, width: settings.width || 100 };
-		this.fixedHeight = settings.fixedHeight || -1;
+		this.fixedHeight = settings.fixedHeight ?? -1;
 		this.minHeight = settings.minHeight || 0;
 	}
 
@@ -82,10 +84,13 @@ export class Node {
 		return this.width - 2 * (this.settings.paddingX ?? 0);
 	}
 	get height() {
-		return this.minHeight;
+		return Math.max(
+			this.minHeight,
+			this.renderer.toPDFUnit(this.totalPaddingY),
+		);
 	}
 	get flowMarginTop(): number {
-		return 0;
+		return this.settings.marginTop ?? 0;
 	}
 	get flowMarginBottom(): number {
 		return this.settings.marginBottom ?? 0;
@@ -95,6 +100,32 @@ export class Node {
 			(this.fixedHeight < 0 ? this.height : this.fixedHeight) +
 			this.renderer.toPDFUnit(this.settings.marginBottom ?? 0)
 		);
+	}
+	get emptyFlowBox(): boolean {
+		return this.layoutContent === false || this.renderer.isNativeEmpty(this);
+	}
+	/** @internal Undefined when the native content must be measured. */
+	get layoutContent(): boolean | undefined {
+		if (this.settings.fullHeight || this.settings.fillLastPage) return true;
+		if (this.fixedHeight >= 0) return this.fixedHeight > 0;
+		if (this.minHeight > 0 || this.totalPaddingY > 0) return true;
+		return this.hasBodyContent;
+	}
+	protected get hasBodyContent(): boolean | undefined {
+		if (this.height > 0) return true;
+		if (
+			this.content !== Node.prototype.content ||
+			this.toTypst !== Node.prototype.toTypst
+		)
+			return undefined;
+		return false;
+	}
+	/** @internal Descendants in the vertical flow, excluding flex items. */
+	get bodyDescendants(): Node[] {
+		return [];
+	}
+	get hasFlowBreak(): boolean {
+		return this.breakPageAfter;
 	}
 	get splittable() {
 		return false;
@@ -167,21 +198,11 @@ export class Node {
 	}
 }
 
-/** Emit both margins as one weak gap so they add rather than collapse. */
-export function flowMargins(nodes: Node[], i: number, breaks = false) {
-	const node = nodes[i];
-	const previous = nodes[i - 1];
-	return {
-		top:
-			node.flowMarginTop +
-			(node.flowMarginTop && previous && !(breaks && previous.breakPageAfter)
-				? previous.flowMarginBottom
-				: 0),
-		bottom:
-			nodes[i + 1]?.flowMarginTop && !(breaks && node.breakPageAfter)
-				? 0
-				: node.flowMarginBottom,
-	};
+/** A weak gap is discarded when Typst breaks the page between the siblings. */
+export function flowGap(node: Node, previous?: Node, breaks = false) {
+	return previous && !(breaks && previous.breakPageAfter)
+		? Math.max(previous.flowMarginBottom, node.flowMarginTop)
+		: 0;
 }
 
 export class Column extends Node {
@@ -204,29 +225,29 @@ export class Column extends Node {
 		return this.children.pop();
 	}
 	get height() {
+		const children = this.children.filter((node) => !node.emptyFlowBox);
 		return Math.max(
 			this.minHeight,
-			this.children.reduce(
-				(sum, node) => sum + node.totalHeight,
+			children.reduce(
+				(sum, node, i) =>
+					sum +
+					(node.fixedHeight >= 0 ? node.fixedHeight : node.height) +
+					this.renderer.toPDFUnit(flowGap(node, children[i - 1])),
 				this.renderer.toPDFUnit(this.totalPaddingY),
 			),
 		);
 	}
-	// Typst discards weak spacing at the end of a block. Carry it across the column boundary.
-	get flowMarginTop(): number {
-		return this.children[0]?.flowMarginTop ?? 0;
+	protected get hasBodyContent() {
+		return this.children.some((node) => !node.emptyFlowBox);
 	}
-	get flowMarginBottom(): number {
-		return (
-			super.flowMarginBottom +
-			(this.fixedHeight < 0 ? (this.lastNode?.flowMarginBottom ?? 0) : 0)
-		);
+	get bodyDescendants() {
+		return this.children.flatMap((node) => [node, ...node.bodyDescendants]);
 	}
 	async prepareForRender() {
 		await Promise.all(this.children.map((node) => node.prepareForRender()));
 	}
 	protected async content() {
-		return this.group(this.children);
+		return this.group(this.children.filter((node) => !node.emptyFlowBox));
 	}
 	private async group(nodes: Node[]) {
 		return (
@@ -234,16 +255,10 @@ export class Column extends Node {
 				nodes.map(async (node, i) => {
 					const bottom =
 						i === nodes.length - 1 && node.floatBottom && this.fixedHeight >= 0;
-					const margins = flowMargins(nodes, i);
+					const gap = flowGap(node, nodes[i - 1]);
 					return (
 						(bottom ? '#v(1fr)\n' : '') +
-						(await node.toTypst(
-							false,
-							false,
-							undefined,
-							margins.bottom,
-							i === 0 ? 0 : margins.top,
-						))
+						(await node.toTypst(false, false, undefined, 0, gap))
 					);
 				}),
 			)
@@ -256,29 +271,36 @@ export class Column extends Node {
 		marginTop = this.flowMarginTop,
 	): Promise<string[]> {
 		const fragments: string[][] = [[]];
-		for (const [index, node] of this.children.entries()) {
-			const margins = flowMargins(this.children, index, true);
-			const top = index === 0 ? 0 : margins.top;
+		let previous: Node | undefined;
+		for (const node of this.children) {
+			if (node.emptyFlowBox) {
+				if (node.hasFlowBreak) {
+					if (fragments.length === 1 || fragments.at(-1).length)
+						fragments.push([]);
+					previous = undefined;
+				}
+				continue;
+			}
+			const top = flowGap(node, previous, true);
 			const chunks =
 				node instanceof SplittableColumn
-					? await node.fragments(false, margins.bottom, top)
-					: [await node.toTypst(false, false, undefined, margins.bottom, top)];
+					? await node.fragments(false, 0, top)
+					: [await node.toTypst(false, false, undefined, 0, top)];
 			for (const [i, chunk] of chunks.entries()) {
 				if (i) fragments.push([]);
-				fragments.at(-1).push(chunk);
+				if (chunk) fragments.at(-1).push(chunk);
 			}
 			if (node.breakPageAfter) fragments.push([]);
+			previous = fragments.at(-1).length ? node : undefined;
 		}
 		return Promise.all(
 			fragments.map((nodes, i) =>
-				nodes.length || i === 0
+				nodes.length || fragments.length === 1
 					? this.toTypst(
 							last && i === fragments.length - 1,
 							false,
 							nodes.join('\n'),
-							i === fragments.length - 1
-								? marginBottom
-								: super.flowMarginBottom,
+							i === fragments.length - 1 ? marginBottom : 0,
 							i === 0 ? marginTop : 0,
 						)
 					: '',
@@ -290,6 +312,11 @@ export class Column extends Node {
 export class SplittableColumn extends Column {
 	get splittable() {
 		return true;
+	}
+	get hasFlowBreak() {
+		return (
+			this.breakPageAfter || this.children.some((node) => node.hasFlowBreak)
+		);
 	}
 }
 
@@ -350,6 +377,9 @@ export class Row extends Node {
 			height + this.renderer.toPDFUnit(this.totalPaddingY),
 		);
 	}
+	protected get hasBodyContent() {
+		return this.nodes.some((node) => !node.emptyFlowBox);
+	}
 	async prepareForRender() {
 		await Promise.all(this.nodes.map((node) => node.prepareForRender()));
 		this.wrap();
@@ -406,8 +436,8 @@ export class Text extends Node {
 	get lines() {
 		return this.text.split(/\r?\n/);
 	}
-	get flowMarginTop(): number {
-		return this.settings.marginTop ?? 0;
+	protected get hasBodyContent() {
+		return this.text.length > 0;
 	}
 	get totalHeight(): number {
 		return super.totalHeight + this.renderer.toPDFUnit(this.flowMarginTop);
@@ -447,6 +477,7 @@ export class Text extends Node {
 			: (this.settings.verticalAlign ?? 'top');
 	}
 	protected async content() {
+		if (!this.text) return '';
 		const layout = this.textLayout();
 		const level = this.settings.headingLevel;
 		return level === undefined
@@ -638,9 +669,18 @@ class RichTextFlow extends Node {
 			(block) => block.type === 'image' || block.segments.length,
 		);
 		const blanks = first < 0 ? this.blocks.length : first;
-		return (
+		return Math.max(
+			super.flowMarginTop,
 			blanks * this.settings.fontSize +
-			(first < 0 ? 0 : (this.headingAt(first)?.marginTop ?? 0))
+				(first < 0 ? 0 : (this.headingAt(first)?.marginTop ?? 0)),
+		);
+	}
+	protected get hasBodyContent() {
+		return this.blocks.some(
+			(block) =>
+				block.type === 'image' ||
+				block.segments.length > 0 ||
+				!!block.attributes.list,
 		);
 	}
 	get flowMarginBottom(): number {

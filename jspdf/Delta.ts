@@ -209,7 +209,10 @@ class RichTextFlow extends Node {
 	}
 
 	get height(): number {
-		return this.heightForRender(false);
+		return Math.max(
+			this.#contentHeight + this.renderer.toPDFUnit(this.totalPaddingY),
+			this.minHeight,
+		);
 	}
 
 	get flowMarginTop(): number {
@@ -224,16 +227,13 @@ class RichTextFlow extends Node {
 
 	get flowMarginBottom(): number {
 		const last = this.#units.at(-1);
-		return last?.type === 'line' ? last.marginBottom : 0;
+		return (
+			super.flowMarginBottom + (last?.type === 'line' ? last.marginBottom : 0)
+		);
 	}
 
-	protected heightForRender(atPageStart: boolean): number {
-		return Math.max(
-			this.#contentHeight +
-				this.renderer.toPDFUnit(this.totalPaddingY) -
-				(atPageStart ? this.flowMarginTop : 0),
-			this.minHeight,
-		);
+	protected heightForRender(): number {
+		return this.flowHeight;
 	}
 
 	async prepareForRender(): Promise<void> {
@@ -348,9 +348,7 @@ class RichTextFlow extends Node {
 	split(startingY: number, extraMargin = 0, atPageStart = false): Node[] {
 		if (!this.#prepared) return [this];
 
-		const ownExtraMargin =
-			this.renderer.toPDFUnit(this.totalPaddingY) +
-			this.renderer.toPDFUnit(this.settings.marginBottom);
+		const ownExtraMargin = this.renderer.toPDFUnit(this.totalPaddingY);
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
 		const newPageStartY =
 			this.renderer.totalPageMargins +
@@ -435,6 +433,7 @@ class RichTextFlow extends Node {
 						? this.settings.width
 						: this.width,
 				marginBottom: isLastChunk ? this.settings.marginBottom : 0,
+				marginTop: index === 0 ? this.settings.marginTop : 0,
 				breakPageAfter: !isLastChunk || this.settings.breakPageAfter,
 			};
 			const splitNode = new RichTextFlow(
@@ -455,7 +454,12 @@ class RichTextFlow extends Node {
 		atPageStart = false,
 	): Promise<void> {
 		await this.prepareForRender();
-		await super.render(x, y, lastElementOfDocument, atPageStart);
+		await super.render(
+			x,
+			y + (atPageStart ? 0 : this.flowMarginTop),
+			lastElementOfDocument,
+			atPageStart,
+		);
 
 		const contentX = x + this.renderer.toPDFUnit(this.settings.paddingX);
 		let currentY = y + this.renderer.toPDFUnit(this.settings.paddingTop);

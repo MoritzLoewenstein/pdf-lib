@@ -1,4 +1,5 @@
 import { deltaDimension, deltaHeadingLevel } from './delta.ts';
+import { validateMargins } from './margins.ts';
 import type { TextSettings } from './types.ts';
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
@@ -23,6 +24,7 @@ export function headingStyle(
 	bodySize: number,
 	style?: HeadingStyle,
 ): Required<HeadingStyle> {
+	validateMargins(style?.marginTop, style?.marginBottom);
 	const size = deltaDimension(style?.size) ?? bodySize * scales[level];
 	return {
 		size,

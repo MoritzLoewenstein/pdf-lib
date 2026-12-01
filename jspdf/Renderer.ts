@@ -17,6 +17,7 @@ import {
 } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
 import { Node } from './Node.ts';
+import { SplittableColumn } from './SplittableColumn.ts';
 
 export interface PageOptions {
 	orientation?: 'portrait' | 'landscape';
@@ -511,6 +512,7 @@ export class Renderer {
 	 * @description Actually render the PDF.
 	 */
 	async #render(): Promise<void> {
+		this.#ignoredBodyNodes = new WeakSet();
 		await this.#prepareNodes();
 		const pages = this.#splitPages();
 		const lastPage = pages.at(-1);
@@ -541,20 +543,16 @@ export class Renderer {
 						? await page.content()
 						: page.content;
 				await node.prepareForRender();
+				nodes = this.omitEmptyBodyNode(node) ? [] : [node];
 				if (
-					Math.max(
-						node.totalHeight - node.flowMarginTop - node.flowMarginBottom,
-						node.fixedHeight,
-					) +
-						this.totalPageMargins >
-						size.height ||
-					node.width - this.contentWidth > 1e-8
+					nodes.length &&
+					(node.flowHeight + this.totalPageMargins > size.height ||
+						node.width - this.contentWidth > 1e-8)
 				) {
 					throw new Error(
 						`Content does not fit on explicit ${orientation} page ${i + 1}.`,
 					);
 				}
-				nodes = [node];
 			}
 			this.doc.setFillColor(
 				this.#backgroundColor[0],
@@ -582,14 +580,15 @@ export class Renderer {
 			let currentY = this.#bodyTop;
 			for (let index = 0; index < nodes.length; index++) {
 				const node = nodes[index];
+				const previous = nodes[index - 1];
 				await node.render(
 					this.toPDFUnit(this.#insetLeft),
-					currentY,
+					currentY + node.flowOffset(previous),
 					index === nodes.length - 1 &&
 						i === pages.length - (lastPageIsEmpty ? 2 : 1),
 					index === 0,
 				);
-				currentY += node.totalHeight - (index === 0 ? node.flowMarginTop : 0);
+				currentY += node.flowHeight + node.gapAfter(previous);
 			}
 			if (Array.isArray(page)) {
 				explicitFooter = this.#getFooter(context);
@@ -649,6 +648,19 @@ export class Renderer {
 		return this.#bodyTop + this.bodyBottomSpace;
 	}
 
+	#ignoredBodyNodes = new WeakSet<Node>();
+	/** @internal Report an empty body node once, even if layout revisits it. */
+	omitEmptyBodyNode(node: Node): boolean {
+		if (!node.emptyFlowBox) return false;
+		if (!this.#ignoredBodyNodes.has(node)) {
+			this.#ignoredBodyNodes.add(node);
+			console.warn(
+				`Skipping zero-height body node (${node.constructor.name}).`,
+			);
+		}
+		return true;
+	}
+
 	/**
 	 * @private
 	 * @description Split the nodes into pages.
@@ -672,23 +684,28 @@ export class Renderer {
 				breakPageNext = false;
 				continue;
 			}
+			if (this.omitEmptyBodyNode(node)) {
+				breakPageNext ||=
+					node.breakPageAfter ||
+					(node instanceof SplittableColumn && node.hasFlowBreak);
+				continue;
+			}
 			if (breakPageNext) {
-				pages.push(currentPageContent);
+				if (currentPageContent.length) pages.push(currentPageContent);
 				currentPageContent = [];
 				currentPagePos = pageMargins;
 				breakPageNext = false;
 			}
-			// The bottom margin is charged only when another node follows on this page.
-			const heightThroughBox = node.totalHeight - node.flowMarginBottom;
-			const leadingMargin =
-				currentPageContent.length === 0 ? node.flowMarginTop : 0;
+			const height = node.flowHeight;
+			const previousNode = currentPageContent.at(-1);
 			if (
-				currentPagePos + heightThroughBox - leadingMargin >
-				this.doc.internal.pageSize.height
+				(node instanceof SplittableColumn && node.hasFlowBreak) ||
+				currentPagePos + height + node.gapAfter(previousNode) >
+					this.doc.internal.pageSize.height
 			) {
 				if (node.splittable) {
 					const splits = node.split(
-						currentPagePos,
+						currentPagePos + node.flowOffset(previousNode),
 						0,
 						currentPageContent.length === 0,
 					);
@@ -707,12 +724,14 @@ export class Renderer {
 				currentPagePos = pageMargins;
 				while (currentPageContent.at(-1)?.dontBreakAfter) {
 					const previous = currentPageContent.at(-1);
+					const first = nextPage[0];
 					const addedHeight =
-						previous.totalHeight -
-						previous.flowMarginTop +
-						(nextPage[0]?.flowMarginTop ?? 0);
+						previous.flowHeight + (first?.gapAfter(previous) ?? 0);
 					if (
-						currentPagePos + addedHeight + heightThroughBox >
+						currentPagePos +
+							addedHeight +
+							height +
+							node.gapAfter(nextPage.at(-1) ?? previous) >
 						this.doc.internal.pageSize.height
 					)
 						break;
@@ -722,9 +741,7 @@ export class Renderer {
 				if (currentPageContent.length > 0) pages.push(currentPageContent);
 				currentPageContent = nextPage;
 			}
-			currentPagePos +=
-				node.totalHeight -
-				(currentPageContent.length === 0 ? node.flowMarginTop : 0);
+			currentPagePos += height + node.gapAfter(currentPageContent.at(-1));
 			currentPageContent.push(node);
 			breakPageNext = node.breakPageAfter;
 		}

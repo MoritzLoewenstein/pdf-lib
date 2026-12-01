@@ -33,6 +33,9 @@ export type BorderSide = 'top' | 'right' | 'bottom' | 'left';
 
 export interface NodeSettings {
 	width?: number | 'fit-content';
+	/** Outside the box. Omitted at the start of a page. */
+	marginTop?: number;
+	/** Outside the box. Omitted at the end of a page. */
 	marginBottom?: number;
 	paddingX?: number;
 	paddingTop?: number;
@@ -68,8 +71,6 @@ export interface RowSettings extends NodeSettings {
 
 export interface TextSettings extends NodeSettings {
 	headingLevel?: HeadingLevel;
-	/** Outside the box. Omitted at the start of a page. */
-	marginTop?: number;
 	fontSize?: number;
 	fontWeight?: string;
 	font?: string;

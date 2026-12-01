@@ -9,10 +9,10 @@ Keep both engines and the raw Typst API. Keep `./jspdf`, `./typst`, and `./typst
 3. [x] **Move jsPDF flex rows to Yoga.** Yoga handles horizontal position, wrapping, gap, and justification with web defaults. Keep explicit widths and jsPDF's padded boxes, normal-flow columns, text measurement, drawing, and pagination. Existing PDF regressions cover these boundaries.
 4. [x] **Share document semantics.** Added `Paragraph`, `Heading` and `H1`–`H6`, ordered/unordered lists, and `ListItem`. Both public nodes and Quill Delta lower to the same rich-content model; font size and line height are block-level. Verified native Typst lists, marker and continuation gutters, nested bullets, `listItemGap`, and wrapped explicit links by inspecting PDF coordinates and annotations.
 5. [x] **Add tables.** Shared cells and rows; verified repeated headers in both engines and native Typst table tagging. jsPDF splits between rows and rejects a row too tall to fit with its header. Typst can clip an oversized, unbreakable row. Fixed widths cover column configuration without a `TableColumn` class.
-6. [x] **Investigate CSS margin collapse and migrate names.** Rated vertical and horizontal behavior separately in [review.md](./review.md) and retained additive spacing. Renamed the concrete classes and decoration setters; updated the examples and migration instructions.
+6. [x] **Investigate CSS margin collapse and migrate names.** Rated vertical and horizontal behavior separately in [review.md](./review.md). Renamed the concrete classes and decoration setters; updated the examples and migration instructions.
 7. [x] **Review parity and measure again.** Ranked native features and API deviations, identified shared logic versus work best kept native, and re-ran package, browser, benchmark and PDF checks. See [review.md](./review.md) for the results.
 
 ## Follow-up order
 
-1. [ ] Specify vertical block margin collapse across PDF page breaks before implementing it in either engine. Do not collapse horizontal margins or flex item margins.
+1. [x] Implement nonnegative sibling margin collapse in both engines. Omit margins at page edges, skip zero-height nodes without losing explicit breaks, and leave flex items and container boundaries out of collapse.
 2. [ ] Evaluate document metadata/tagging options and SVG image parity, then lower-priority options in the review. These are ranked proposals, not part of this rework.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { getDocument, OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { DeltaHeadingStyle } from '../index.ts';
 import * as jspdf from '../index.ts';
 import {
@@ -1661,7 +1661,7 @@ it.each(['jspdf', 'typst'])(
 		const gap = (a: string, b: string, from: typeof items) =>
 			find(a, from).transform[5] - find(b, from).transform[5];
 		for (const [a, b, margin] of [
-			['Default heading', 'Global heading', 9],
+			['Default heading', 'Global heading', 9 - 19.2 * 0.3],
 			['Global heading', 'Local heading', 13],
 			['Local heading', 'Delta heading', 9],
 			['Delta heading', 'Delta body', 13],
@@ -1738,13 +1738,19 @@ it.each(['jspdf', 'typst'])(
 	},
 );
 
-it.each(['jspdf', 'typst'])(
-	'places text margins outside the box and discards them at page edges in %s',
-	async (backend) => {
-		const renderer =
-			backend === 'jspdf'
-				? new jspdf.Renderer({ insetTop: 0, insetBottom: 0 })
-				: new typst.Renderer({ insetTop: 0, insetBottom: 0 });
+it.each([
+	['jsPDF page body', jspdf, false],
+	['Typst page body', typst, false],
+	['jsPDF splittable column', jspdf, true],
+	['Typst splittable column', typst, true],
+] as const)(
+	'places text margins outside the box and discards them at page edges in a %s',
+	async (_, engine, nested) => {
+		const renderer = new engine.Renderer({ insetTop: 0, insetBottom: 0 });
+		const parent = nested
+			? new engine.SplittableColumn(renderer as never, { width: 220 })
+			: renderer;
+		if (parent !== renderer) renderer.addNode(parent as never);
 		const add = (
 			label: string,
 			fixedHeight: number,
@@ -1761,13 +1767,14 @@ it.each(['jspdf', 'typst'])(
 				breakPageAfter,
 				backgroundColor: '#c6e4ff',
 			};
-			if (renderer instanceof jspdf.Renderer)
-				renderer.addNode(new jspdf.Text(renderer, label, settings));
-			else renderer.addNode(new typst.Text(renderer, label, settings));
+			parent.addNode(
+				new engine.Text(renderer as never, label, settings) as never,
+			);
 		};
 		add('First', 20, 40, 8);
 		add('Second', 260, 12, 80);
-		add('Automatic', 20, 32, 16, true);
+		// The third box would fit without the adjoining gap, but not with it.
+		add('Automatic', 10, 32, 16, true);
 		add('Explicit', 20, 44, 0);
 		const task = getDocument({
 			data: new Uint8Array(await renderer.toArrayBuffer()),
@@ -1814,10 +1821,13 @@ it.each(['jspdf', 'typst'])(
 				expect(boxes).toHaveLength(labels.length);
 				const pt = (mm: number) => (mm * 72) / 25.4;
 				expect(boxes[0][3]).toBeCloseTo(page.view[3], 1);
-				expect(boxes[0][3] - boxes[0][1]).toBeCloseTo(pt(20), 1);
+				expect(boxes[0][3] - boxes[0][1]).toBeCloseTo(
+					pt(index === 1 ? 10 : 20),
+					1,
+				);
 				if (index === 0) {
 					expect(boxes[0][1] - boxes[1][3]).toBeCloseTo(
-						pt(renderer.toPDFUnit(20)),
+						pt(renderer.toPDFUnit(12)),
 						1,
 					);
 					expect(boxes[1][3] - boxes[1][1]).toBeCloseTo(pt(260), 1);
@@ -1963,7 +1973,7 @@ it.each(['jspdf', 'typst'])(
 	},
 );
 
-it('keeps the final child margin of a nested column before the next sibling', async () => {
+it('does not propagate the final child margin through a nested column', async () => {
 	async function gap(marginBottom: number) {
 		const renderer = new Renderer();
 		renderer.addNode(
@@ -1984,5 +1994,124 @@ it('keeps the final child margin of a nested column before the next sibling', as
 			items.find((item) => item.str === 'Folgende Überschrift').transform[5]
 		);
 	}
-	expect((await gap(12)) - (await gap(0))).toBeCloseTo(12, 1);
+	expect(await gap(12)).toBeCloseTo(await gap(0), 1);
+});
+
+it.each([
+	['jsPDF page body', jspdf, false],
+	['Typst page body', typst, false],
+	['jsPDF splittable column', jspdf, true],
+	['Typst splittable column', typst, true],
+] as const)(
+	'fits siblings using one collapsed gap and omits empty boxes in a %s',
+	async (_, engine, nested) => {
+		const renderer = new engine.Renderer({ insetTop: 0, insetBottom: 0 });
+		const parent = nested
+			? new engine.SplittableColumn(renderer as never, { width: 200 })
+			: renderer;
+		if (parent !== renderer) renderer.addNode(parent as never);
+		const add = (node: InstanceType<typeof engine.Node>) =>
+			parent.addNode(node as never);
+		const start = (
+			label: string,
+			height: number,
+			settings: jspdf.TextSettings,
+		) =>
+			new engine.Text(renderer as never, label, {
+				width: 180,
+				fixedHeight: renderer.toPDFUnit(height),
+				...settings,
+			});
+		const empty = new engine.Node(renderer as never, {
+			marginTop: 200,
+			marginBottom: 200,
+		});
+		const marker = new engine.Node(renderer as never, {
+			marginBottom: 200,
+			breakPageAfter: true,
+		});
+		add(start('First', 390, { marginTop: 60, marginBottom: 8 }));
+		add(empty);
+		add(empty);
+		add(
+			start('Fits after collapse', 438, { marginTop: 12, marginBottom: 300 }),
+		);
+		add(marker);
+		add(start('After explicit break', 20, { marginTop: 300 }));
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			const pdf = getDocument({
+				data: new Uint8Array(await renderer.toArrayBuffer()),
+			});
+			try {
+				const document = await pdf.promise;
+				expect(document.numPages).toBe(2);
+				const first = (
+					await (await document.getPage(1)).getTextContent()
+				).items.flatMap((item) => ('str' in item && item.str ? [item] : []));
+				const second = (
+					await (await document.getPage(2)).getTextContent()
+				).items.flatMap((item) => ('str' in item && item.str ? [item] : []));
+				expect(first.map(({ str }) => str)).toEqual([
+					'First',
+					'Fits after collapse',
+				]);
+				expect(second.map(({ str }) => str)).toEqual(['After explicit break']);
+				expect(first[0].transform[5] - first[1].transform[5]).toBeCloseTo(
+					(renderer.toPDFUnit(402) * 72) / 25.4,
+					2,
+				);
+				expect(second[0].transform[5]).toBeCloseTo(first[0].transform[5], 2);
+			} finally {
+				await pdf.destroy();
+			}
+			expect(
+				warn.mock.calls.filter(([message]) =>
+					String(message).includes('Skipping zero-height body node'),
+				),
+			).toHaveLength(2);
+		} finally {
+			warn.mockRestore();
+		}
+	},
+);
+
+it.each([jspdf, typst])('rejects negative body margins', (engine) => {
+	const renderer = new engine.Renderer();
+	expect(() => new engine.Node(renderer as never, { marginTop: -1 })).toThrow(
+		RangeError,
+	);
+	expect(
+		() => new engine.Text(renderer as never, 'Text', { marginBottom: -1 }),
+	).toThrow(RangeError);
+});
+
+it('measures a custom Typst box before letting its margins participate in body flow', async () => {
+	class EmptyNativeBox extends Node {
+		protected async content() {
+			return '#block(height: 0pt)[]';
+		}
+	}
+	const renderer = new Renderer();
+	const column = new Column(renderer, { width: 200 });
+	column.addNode(new Text(renderer, 'Before', { marginBottom: 16 }));
+	column.addNode(
+		new EmptyNativeBox(renderer, { marginTop: 140, marginBottom: 160 }),
+	);
+	column.addNode(new Text(renderer, 'After'));
+	renderer.addNode(column);
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	try {
+		const { items } = await firstPage(
+			new Uint8Array(await renderer.toArrayBuffer()),
+		);
+		const before = items.find((item) => item.str === 'Before');
+		const after = items.find((item) => item.str === 'After');
+		expect(before.transform[5] - after.transform[5]).toBeLessThan(40);
+		expect(warn).toHaveBeenCalledWith(
+			'Skipping zero-height body node (EmptyNativeBox).',
+		);
+	} finally {
+		warn.mockRestore();
+	}
 });

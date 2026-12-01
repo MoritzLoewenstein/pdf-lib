@@ -143,7 +143,9 @@ renderer.addNode(new H2(renderer, 'Geländedaten', { width: 320 }));
 
 `Renderer({ headings })` sets per-level defaults for both typed headings and Quill headings in `Delta`. Sizes and margins use node design units. A `Heading` or `H1`–`H6` can override `fontSize`, `fontWeight`, `marginTop`, or `marginBottom` individually. `Delta` can override individual fields with its own `headings` map. `deltaToTypst` has no renderer and takes its own `headings` option.
 
-In the page body, `Text` margins sit outside its background and border, with or without `headingLevel`. Adjacent margins add. Top margins are dropped at the start of a page, and a bottom margin alone does not push content onto the next page. Quill headings follow the same page-edge rule inside `Delta`. Empty Quill paragraphs at the start of a page are omitted; consecutive blank paragraphs between content on the same page keep their spacing.
+In the page body, sibling nodes in the same vertical flow use the larger of the previous node's `marginBottom` and the next node's `marginTop`. Margins must be finite and nonnegative. There is no margin between nodes separated by a page break: the first node has no top margin and the last has no bottom margin. The same sibling rule applies inside a column; child margins do not become the column's outside margins. This does not change horizontal row gaps, padding, or header/footer spacing.
+
+Zero-height body nodes do not participate in vertical flow, regardless of their margins. Each skipped node logs a warning once per render, and a skipped node can still request an explicit page break. Use a positive `minHeight` or vertical padding to reserve space intentionally. Empty Quill paragraphs at the start of a page are omitted; consecutive blank paragraphs between content on the same page keep their spacing.
 
 Headings default to `dontBreakAfter: true`. Typst also writes a native PDF heading tag; jsPDF applies visual styling only and does not create a tagged PDF.
 

@@ -8,56 +8,19 @@ import type { Renderer } from './Renderer.ts';
  * @description Column node for rendering multiple nodes in a column that can be split across multiple pages
  */
 export class SplittableColumn extends Column {
-	#nodes: Node[] = [];
-	#splittable = true;
 	constructor(renderer: Renderer, settings: NodeSettings = {}) {
 		super(renderer, settings);
 	}
 
-	/**
-	 * @description Add a node to the column
-	 * @param {Node} node the node to add to the column
-	 * @returns {Column} The column instance
-	 */
-	addNode(node: Node): this {
-		this.#nodes.push(node);
-		node.setParent(this);
-		return this;
-	}
-
-	/**
-	 * @description Add multiple nodes to the column
-	 * @param {Array<Node>} nodes the nodes to add to the column
-	 * @returns {Column} The column instance
-	 */
-	addNodes(nodes: Node[]): this {
-		this.#nodes.push(...nodes);
-		nodes.forEach((node) => {
-			node.setParent(this);
-		});
-		return this;
-	}
-
-	async prepareForRender(): Promise<void> {
-		await Promise.all(this.#nodes.map((node) => node.prepareForRender()));
-	}
-
 	get splittable(): boolean {
-		return this.#splittable;
-	}
-	get flowMarginTop(): number {
-		return this.#nodes[0]?.flowMarginTop ?? 0;
-	}
-	get flowMarginBottom(): number {
-		return this.#nodes.at(-1)?.flowMarginBottom ?? 0;
+		return true;
 	}
 
-	get height(): number {
-		return Math.max(
-			this.#nodes.reduce((prev, node) => {
-				return prev + node.totalHeight;
-			}, 0) + this.renderer.toPDFUnit(this.totalPaddingY),
-			this.minHeight,
+	get hasFlowBreak(): boolean {
+		return this.children.some(
+			(node) =>
+				node.breakPageAfter ||
+				(node instanceof SplittableColumn && node.hasFlowBreak),
 		);
 	}
 
@@ -66,116 +29,80 @@ export class SplittableColumn extends Column {
 	 * @param {Number} startingY the starting y position of the column
 	 * @returns {Array<Column>} an array of columns that are split
 	 */
-	split(startingY: number, extraMargin = 0, atPageStart = false): Column[] {
-		const ownExtraMargin =
-			this.renderer.toPDFUnit(this.totalPaddingY) +
-			this.renderer.toPDFUnit(this.settings.marginBottom);
-		let currentY = startingY + ownExtraMargin;
-
-		const splits = [];
+	split(startingY: number, extraMargin = 0): Node[] {
+		const padding = this.renderer.toPDFUnit(this.totalPaddingY);
+		const pageHeight = this.renderer.doc.internal.pageSize.height;
+		const freshY = this.renderer.totalPageMargins + padding + extraMargin;
+		let currentY = startingY + padding;
+		const splits: Node[] = [];
 		let nodes: Node[] = [];
-		const originalNodes = this.#nodes;
+		const flush = (forced: boolean) => {
+			if (nodes.length) {
+				splits.push(
+					new Column(this.renderer, {
+						...this.settings,
+						marginTop: splits.length ? 0 : this.settings.marginTop,
+						marginBottom: forced ? 0 : this.settings.marginBottom,
+						breakPageAfter: forced || this.breakPageAfter,
+					}).addNodes(nodes),
+				);
+			}
+			nodes = [];
+			currentY = freshY;
+		};
+		const originalNodes = [...this.children];
 		for (let i = 0; i < originalNodes.length; i++) {
 			const node = originalNodes[i];
-			if (
-				currentY +
-					node.totalHeight -
-					node.flowMarginBottom -
-					(atPageStart && !nodes.length ? node.flowMarginTop : 0) >
-				this.renderer.doc.internal.pageSize.height
-			) {
-				//to large for page
+			if (node.emptyFlowBox) {
 				if (
-					node.splittable &&
-					node.totalHeight - node.flowMarginTop - node.flowMarginBottom >
-						this.renderer.doc.internal.pageSize.height -
-							this.renderer.totalPageMargins
+					node.breakPageAfter ||
+					(node instanceof SplittableColumn && node.hasFlowBreak)
 				) {
-					//only every split rows if absolutely necessary since it doesn't fit on a whole page
-					const splitted = node.split(
-						currentY,
-						extraMargin + ownExtraMargin,
-						atPageStart && !nodes.length,
-					);
-					if (
-						splitted.length > 0 &&
-						!(splitted.length === 1 && splitted[0] === node)
-					) {
-						originalNodes.splice(i + 1, 0, ...splitted);
-						continue;
+					if (nodes.length) flush(true);
+					else if (!splits.length) {
+						splits.push(node);
+						currentY = freshY;
 					}
 				}
-				if (nodes.length > 0)
-					splits.push(new Column(this.renderer, this.settings).addNodes(nodes));
-				nodes = [];
-				atPageStart = true;
-				currentY =
-					this.renderer.totalPageMargins +
-					this.renderer.toPDFUnit(this.totalPaddingY) +
-					extraMargin;
-
-				if (splits.length > 0) {
-					const lastSplit = splits[splits.length - 1];
-					while (
-						lastSplit.nodeLength > 0 &&
-						lastSplit.lastNode.dontBreakAfter
-					) {
-						const lastElement = lastSplit.removeLastNode();
-						if (lastElement) {
-							nodes.push(lastElement);
-							currentY += lastElement.totalHeight;
-						}
-					}
-					nodes.reverse();
-					currentY -= nodes[0]?.flowMarginTop ?? 0;
+				continue;
+			}
+			const overflow =
+				currentY + node.flowHeight + node.gapAfter(nodes.at(-1)) > pageHeight;
+			if (
+				(node instanceof SplittableColumn && node.hasFlowBreak) ||
+				(overflow && node.splittable && node.flowHeight > pageHeight - freshY)
+			) {
+				const parts = node.split(
+					currentY + node.flowOffset(nodes.at(-1)),
+					extraMargin + padding,
+					!nodes.length,
+				);
+				if (parts.length && !(parts.length === 1 && parts[0] === node)) {
+					originalNodes.splice(i + 1, 0, ...parts);
+					continue;
 				}
 			}
-			currentY +=
-				node.totalHeight -
-				(atPageStart && !nodes.length ? node.flowMarginTop : 0);
+			if (overflow) {
+				const moved: Node[] = [];
+				let movedHeight = 0;
+				while (nodes.at(-1)?.dontBreakAfter) {
+					const previous = nodes.at(-1);
+					const added =
+						previous.flowHeight + (moved[0] ?? node).gapAfter(previous);
+					if (freshY + movedHeight + added + node.flowHeight > pageHeight)
+						break;
+					moved.unshift(nodes.pop());
+					movedHeight += added;
+				}
+				flush(true);
+				nodes = moved;
+				currentY += movedHeight - node.gapAfter(moved.at(-1));
+			}
+			currentY += node.flowHeight + node.gapAfter(nodes.at(-1));
 			nodes.push(node);
-
-			if (node.breakPageAfter) {
-				splits.push(new Column(this.renderer, this.settings).addNodes(nodes));
-				nodes = [];
-				atPageStart = true;
-				currentY =
-					this.renderer.totalPageMargins +
-					this.renderer.toPDFUnit(this.totalPaddingY) +
-					extraMargin;
-			}
+			if (node.breakPageAfter) flush(true);
 		}
-		if (nodes.length > 0) {
-			splits.push(new Column(this.renderer, this.settings).addNodes(nodes));
-		}
+		flush(false);
 		return splits;
-	}
-
-	/**
-	 *
-	 * @param {Number} x x offset of the rendering
-	 * @param {Number} y y offset of the rendering
-	 * @param {Boolean} lastElementOfDocument is this the last element of the document
-	 * @async
-	 */
-	async render(
-		x: number,
-		y: number,
-		lastElementOfDocument = false,
-		atPageStart = false,
-	): Promise<void> {
-		await super.render(x, y, lastElementOfDocument, atPageStart);
-		let currentY = y + this.renderer.toPDFUnit(this.settings.paddingTop);
-		for (let i = 0; i < this.#nodes.length; i++) {
-			const node = this.#nodes[i];
-			await node.render(
-				x + this.renderer.toPDFUnit(this.settings.paddingX),
-				currentY,
-				false,
-				atPageStart && i === 0,
-			);
-			currentY +=
-				node.totalHeight - (atPageStart && i === 0 ? node.flowMarginTop : 0);
-		}
 	}
 }

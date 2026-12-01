@@ -7,7 +7,7 @@ import type { Renderer } from './Renderer.ts';
  * @description Column node for rendering multiple nodes in a column.
  */
 export class Column extends Node {
-	#nodes: Node[] = [];
+	protected children: Node[] = [];
 	constructor(renderer: Renderer, settings: NodeSettings = {}) {
 		super(renderer, settings);
 	}
@@ -18,7 +18,7 @@ export class Column extends Node {
 	 * @returns {Column} The column instance
 	 */
 	addNode(node: Node): this {
-		this.#nodes.push(node);
+		this.children.push(node);
 		node.setParent(this);
 		return this;
 	}
@@ -29,7 +29,7 @@ export class Column extends Node {
 	 * @returns {Column} The column instance
 	 */
 	addNodes(nodes: Node[]): this {
-		this.#nodes.push(...nodes);
+		this.children.push(...nodes);
 		nodes.forEach((node) => {
 			node.setParent(this);
 		});
@@ -37,35 +37,28 @@ export class Column extends Node {
 	}
 
 	async prepareForRender(): Promise<void> {
-		await Promise.all(this.#nodes.map((node) => node.prepareForRender()));
+		await Promise.all(this.children.map((node) => node.prepareForRender()));
+		for (const node of this.children) this.renderer.omitEmptyBodyNode(node);
 	}
 
 	get height(): number {
+		const nodes = this.children.filter((node) => !node.emptyFlowBox);
 		return Math.max(
-			this.#nodes.reduce((prev, node) => {
-				return prev + node.totalHeight;
-			}, 0) + this.renderer.toPDFUnit(this.totalPaddingY),
+			nodes.reduce(
+				(height, node, i) =>
+					height + node.flowHeight + node.gapAfter(nodes[i - 1]),
+				this.renderer.toPDFUnit(this.totalPaddingY),
+			),
 			this.minHeight,
 		);
 	}
 
 	get nodeLength(): number {
-		return this.#nodes.length;
+		return this.children.length;
 	}
 
 	get lastNode(): Node {
-		return this.#nodes[this.#nodes.length - 1];
-	}
-	get flowMarginTop(): number {
-		return this.#nodes[0]?.flowMarginTop ?? 0;
-	}
-	get flowMarginBottom(): number {
-		return this.lastNode?.flowMarginBottom ?? 0;
-	}
-	protected heightForRender(atPageStart: boolean): number {
-		return atPageStart
-			? Math.max(this.minHeight, this.height - this.flowMarginTop)
-			: this.height;
+		return this.children.at(-1);
 	}
 
 	/**
@@ -73,7 +66,7 @@ export class Column extends Node {
 	 * @returns {Node} The last node of the column
 	 */
 	removeLastNode(): Node | undefined {
-		return this.#nodes.pop();
+		return this.children.pop();
 	}
 
 	/**
@@ -91,21 +84,25 @@ export class Column extends Node {
 	): Promise<void> {
 		await super.render(x, y, lastElementOfDocument, atPageStart);
 		let currentY = y + this.renderer.toPDFUnit(this.settings.paddingTop);
-		for (let i = 0; i < this.#nodes.length; i++) {
-			const node = this.#nodes[i];
-			if (i === this.#nodes.length - 1 && node.floatBottom) {
-				const alternativeY = y + this.height - node.totalHeight;
-				currentY = alternativeY;
+		const nodes = this.children.filter((node) => !node.emptyFlowBox);
+		for (const [i, node] of nodes.entries()) {
+			const previous = nodes[i - 1];
+			let nodeY = currentY + node.flowOffset(previous);
+			if (i === nodes.length - 1 && node.floatBottom) {
+				nodeY =
+					y +
+					this.height -
+					node.flowHeight -
+					(previous ? node.flowMarginTop : 0);
 			}
 
 			await node.render(
 				x + this.renderer.toPDFUnit(this.settings.paddingX),
-				currentY,
+				nodeY,
 				false,
-				atPageStart && i === 0,
+				i === 0,
 			);
-			currentY +=
-				node.totalHeight - (atPageStart && i === 0 ? node.flowMarginTop : 0);
+			currentY += node.flowHeight + node.gapAfter(previous);
 		}
 	}
 }

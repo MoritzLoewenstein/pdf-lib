@@ -12,7 +12,7 @@ import {
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import { quoted, typstColor, typstImageAlt } from './delta-to-typst.ts';
-import { flowMargins, Node, SplittableColumn } from './nodes.ts';
+import { flowGap, Node, SplittableColumn } from './nodes.ts';
 
 type Orientation = 'portrait' | 'landscape';
 export interface PageOptions {
@@ -344,7 +344,26 @@ export class Renderer {
 		return this.#compiler;
 	}
 
+	#ignoredBodyNodes = new WeakSet<Node>();
+	#nativeEmptyNodes = new WeakSet<Node>();
+	/** @internal Used for native content without JavaScript height metrics. */
+	isNativeEmpty(node: Node) {
+		return this.#nativeEmptyNodes.has(node);
+	}
+	#omitEmptyBodyNode(node: Node): boolean {
+		if (!node.emptyFlowBox) return false;
+		if (!this.#ignoredBodyNodes.has(node)) {
+			this.#ignoredBodyNodes.add(node);
+			console.warn(
+				`Skipping zero-height body node (${node.constructor.name}).`,
+			);
+		}
+		return true;
+	}
+
 	async #render(): Promise<ArrayBuffer> {
+		this.#ignoredBodyNodes = new WeakSet();
+		this.#nativeEmptyNodes = new WeakSet();
 		const defaultOrientation = this.options.orientation ?? 'portrait';
 		const compiler = await this.#loadCompiler();
 		const background = this.options.backgroundImage
@@ -450,22 +469,44 @@ export class Renderer {
 			}
 			const isLast = index === sections.length - 1;
 			await Promise.all(nodes.map((node) => node.prepareForRender()));
+			const descendants = nodes.flatMap((node) => node.bodyDescendants);
+			const probes = [...new Set([...nodes, ...descendants])].filter(
+				(node) => node.layoutContent === undefined,
+			);
+			if (probes.length) {
+				const measurements = await Promise.all(
+					probes.map(
+						async (node) =>
+							`measure(block(width: ${this.length(node.parent?.innerWidth ?? this.contentWidth)})[${await node.toTypst(false, false, undefined, 0, 0)}]).height / 1mm,`,
+					),
+				);
+				const [heights] = await compiler<number[]>(
+					`${prefix}#context [#metadata((${measurements.join('\n')})) <pdf-lib-body-heights>]`,
+					{ files: await this.#files() },
+					'<pdf-lib-body-heights>',
+				);
+				for (const [i, node] of probes.entries())
+					if (heights[i] === 0) this.#nativeEmptyNodes.add(node);
+			}
+			for (const node of descendants) this.#omitEmptyBodyNode(node);
+			const flow = nodes.filter(
+				(node) =>
+					!this.#omitEmptyBodyNode(node) || (!explicit && node.hasFlowBreak),
+			);
 			let body = '';
-			for (const [i, node] of nodes.entries()) {
-				const last = isLast && i === nodes.length - 1 && !this.#end;
-				const margins = flowMargins(nodes, i, !explicit);
+			let lastIndex = flow.length - 1;
+			while (flow[lastIndex]?.emptyFlowBox) lastIndex--;
+			for (const [i, node] of flow.entries()) {
+				if (node.emptyFlowBox) {
+					body += `${pageBreak}\n`;
+					continue;
+				}
+				const last = isLast && i === lastIndex && !this.#end;
+				const gap = flowGap(node, flow[i - 1], !explicit);
 				body += `\n${
 					node instanceof SplittableColumn && !explicit
-						? (await node.fragments(last, margins.bottom, margins.top)).join(
-								`\n${pageBreak}\n`,
-							)
-						: await node.toTypst(
-								last,
-								false,
-								undefined,
-								margins.bottom,
-								margins.top,
-							)
+						? (await node.fragments(last, 0, gap)).join(`\n${pageBreak}\n`)
+						: await node.toTypst(last, false, undefined, 0, gap)
 				}\n`;
 				if (node.breakPageAfter && !explicit) body += `${pageBreak}\n`;
 			}
@@ -491,7 +532,7 @@ export class Renderer {
 				const available = height - pageMargins;
 				const bodyWidth = this.toPDFUnit(this.contentWidth);
 				const nodeWidth =
-					typeof nodes[0].settings.width === 'number' ? nodes[0].width : 0;
+					typeof flow[0]?.settings.width === 'number' ? flow[0].width : 0;
 				body = `#context {\n let body = [${body}]\n let size = measure(block(width: ${bodyWidth}mm)[#body])\n if size.height > ${available + 0.01}mm or ${nodeWidth} > ${this.fromPDFUnit(bodyWidth) + 0.01} { panic("Content does not fit on explicit ${orientation} page.") }\n block(breakable: false, body)\n}`;
 			}
 			const header = `#block(height: ${this.length(top)}, inset: (top: ${this.length(insetTop)}))[#align(top)[${head}]]`;

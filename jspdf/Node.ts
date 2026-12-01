@@ -1,4 +1,5 @@
 import type { GState } from 'jspdf';
+import { validateMargins } from '../shared/margins.ts';
 import type { NodeSettings } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
 import type { Renderer } from './Renderer.ts';
@@ -16,6 +17,7 @@ export class Node {
 	renderer: Renderer;
 
 	constructor(renderer: Renderer, settings: NodeSettings = {}) {
+		validateMargins(settings.marginTop, settings.marginBottom);
 		this.settings = settings;
 		this.settings.width = settings.width || 100;
 		this.settings.marginBottom = settings.marginBottom || 0;
@@ -36,7 +38,7 @@ export class Node {
 		this.settings.fillLastPage = settings.fillLastPage || false;
 		this.settings.backgroundColor = settings.backgroundColor || null;
 		this.settings.link = settings.link || null;
-		this.fixedHeight = settings.fixedHeight || -1;
+		this.fixedHeight = settings.fixedHeight ?? -1;
 		this.#minHeight = settings.minHeight || 0;
 		this.settings.fullHeight = settings.fullHeight || false;
 		this.settings.dontBreakAfter = settings.dontBreakAfter || false;
@@ -84,7 +86,10 @@ export class Node {
 	}
 
 	get height(): number {
-		return this.minHeight;
+		return Math.max(
+			this.minHeight,
+			this.renderer.toPDFUnit(this.totalPaddingY),
+		);
 	}
 
 	get renderedAtHeight(): number | null {
@@ -96,7 +101,37 @@ export class Node {
 		return 0;
 	}
 	get flowMarginBottom(): number {
-		return 0;
+		return this.renderer.toPDFUnit(this.settings.marginBottom);
+	}
+	/** Height of the box, without margins. */
+	get flowHeight(): number {
+		return this.fixedHeight >= 0
+			? this.fixedHeight
+			: Math.max(
+					this.minHeight,
+					this.totalHeight - this.flowMarginTop - this.flowMarginBottom,
+				);
+	}
+	get emptyFlowBox(): boolean {
+		return (
+			!this.settings.fillLastPage &&
+			!this.settings.fullHeight &&
+			this.flowHeight === 0
+		);
+	}
+	/** Gap before this node in the current vertical flow. */
+	gapAfter(previous?: Node): number {
+		return previous
+			? Math.max(
+					previous.flowMarginBottom,
+					this.flowMarginTop,
+					this.renderer.toPDFUnit(this.settings.marginTop ?? 0),
+				)
+			: 0;
+	}
+	/** Existing node painters take their own leading spacing into account. */
+	flowOffset(previous?: Node): number {
+		return previous ? this.gapAfter(previous) - this.flowMarginTop : 0;
 	}
 	protected heightForRender(_atPageStart: boolean): number {
 		return this.height;
