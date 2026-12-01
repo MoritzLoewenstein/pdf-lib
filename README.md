@@ -22,35 +22,35 @@ The package ships its own Typst compiler. Both Typst entry points work without i
 
 ```ts
 import {
-  Delta,
-  Renderer,
-  SplittableColumn,
-  Text,
-} from "@moritzloewenstein/pdf-lib/typst";
+	Delta,
+	Renderer,
+	SplittableColumn,
+	Text,
+} from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer({
-  language: "de",
-  insetLeft: 32,
-  insetRight: 32,
+	language: 'de',
+	insetLeft: 32,
+	insetRight: 32,
 });
 renderer.addNode(
-  new SplittableColumn(renderer, { width: renderer.contentWidth }).addNodes([
-    new Text(renderer, "Risikoprofil", {
-      fontSize: 22,
-      dontBreakAfter: true,
-    }),
-    new Delta(
-      renderer,
-      { ops: [{ insert: "Maßnahmen zur Klimawandelanpassung.\n" }] },
-      {
-        textAlign: "justify",
-      },
-    ),
-  ]),
+	new SplittableColumn(renderer, { width: renderer.contentWidth }).addNodes([
+		new Text(renderer, 'Risikoprofil', {
+			fontSize: 22,
+			dontBreakAfter: true,
+		}),
+		new Delta(
+			renderer,
+			{ ops: [{ insert: 'Maßnahmen zur Klimawandelanpassung.\n' }] },
+			{
+				textAlign: 'justify',
+			},
+		),
+	]),
 );
 renderer.setFooter(
-  ({ pageNumber, totalPages }) =>
-    new Text(renderer, `Seite ${pageNumber} von ${totalPages}`),
+	({ pageNumber, totalPages }) =>
+		new Text(renderer, `Seite ${pageNumber} von ${totalPages}`),
 );
 const pdf = await renderer.toArrayBuffer();
 ```
@@ -67,39 +67,39 @@ The same document API is available from `/jspdf` and `/typst`:
 
 ```ts
 import {
-  H2,
-  ListItem,
-  OrderedList,
-  Paragraph,
-  Renderer,
-  Table,
-  TableCell,
-  TableRow,
-} from "@moritzloewenstein/pdf-lib/typst";
+	H2,
+	ListItem,
+	OrderedList,
+	Paragraph,
+	Renderer,
+	Table,
+	TableCell,
+	TableRow,
+} from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer({ listItemGap: 4 });
 const content = [
-  new H2(renderer, "Report"),
-  new Paragraph(
-    renderer,
-    [
-      { text: "Read the " },
-      { text: "full report", bold: true, link: "https://example.org/report" },
-    ],
-    { fontSize: 12 },
-  ),
-  new OrderedList(renderer, [
-    new ListItem("Findings"),
-    new ListItem("Next steps"),
-  ]),
-  new Table(
-    renderer,
-    [
-      new TableRow([new TableCell("Region"), new TableCell("Total")]),
-      new TableRow([new TableCell("North"), new TableCell("42")]),
-    ],
-    { headerRows: 1, columnWidths: [180, 80] },
-  ),
+	new H2(renderer, 'Report'),
+	new Paragraph(
+		renderer,
+		[
+			{ text: 'Read the ' },
+			{ text: 'full report', bold: true, link: 'https://example.org/report' },
+		],
+		{ fontSize: 12 },
+	),
+	new OrderedList(renderer, [
+		new ListItem('Findings'),
+		new ListItem('Next steps'),
+	]),
+	new Table(
+		renderer,
+		[
+			new TableRow([new TableCell('Region'), new TableCell('Total')]),
+			new TableRow([new TableCell('North'), new TableCell('42')]),
+		],
+		{ headerRows: 1, columnWidths: [180, 80] },
+	),
 ];
 for (const node of content) renderer.addNode(node);
 ```
@@ -136,9 +136,9 @@ Alignment uses the space inside the padding. Padding stays on the physical edges
 
 ```ts
 const renderer = new Renderer({
-  headings: { 2: { size: 18, weight: "bold", marginTop: 10, marginBottom: 5 } },
+	headings: { 2: { size: 18, weight: 'bold', marginTop: 10, marginBottom: 5 } },
 });
-renderer.addNode(new H2(renderer, "Geländedaten", { width: 320 }));
+renderer.addNode(new H2(renderer, 'Geländedaten', { width: 320 }));
 ```
 
 `Renderer({ headings })` sets per-level defaults for both typed headings and Quill headings in `Delta`. Sizes and margins use node design units. A `Heading` or `H1`–`H6` can override `fontSize`, `fontWeight`, `marginTop`, or `marginBottom` individually. `Delta` can override individual fields with its own `headings` map. `deltaToTypst` has no renderer and takes its own `headings` option.
@@ -151,11 +151,11 @@ For a Typst `Image` node, pass `altText` to describe the image in the PDF struct
 
 ```ts
 renderer.addNode(
-  new Image(renderer, logoUrl, {
-    width: 64,
-    height: "auto",
-    altText: "KlimaProfit logo",
-  }),
+	new Image(renderer, logoUrl, {
+		width: 64,
+		height: 'auto',
+		altText: 'KlimaProfit logo',
+	}),
 );
 ```
 
@@ -164,24 +164,24 @@ renderer.addNode(
 In Node, pass the contents of a `.typ` file to `renderTypst`. Pass relative includes or assets in `files`; they are resolved relative to the virtual `/main.typ` and are available only for that call. The renderer does not resolve host files or remote packages. Compile errors reject with Typst diagnostics. Pass trusted source only.
 
 ```ts
-import { readFile, writeFile } from "node:fs/promises";
-import { renderTypst } from "@moritzloewenstein/pdf-lib/typst-util";
+import { readFile, writeFile } from 'node:fs/promises';
+import { renderTypst } from '@moritzloewenstein/pdf-lib/typst-util';
 
-const source = await readFile("report.typ", "utf8");
+const source = await readFile('report.typ', 'utf8');
 const pdf = await renderTypst(source, {
-  files: { "logo.png": await readFile("logo.png") },
+	files: { 'logo.png': await readFile('logo.png') },
 });
-await writeFile("report.pdf", pdf);
+await writeFile('report.pdf', pdf);
 ```
 
 In a Vite browser app, use the emitted WASM URL. Create and reuse the renderer on demand; the compiler is large and compilation runs on the calling thread. You can call it from a Web Worker to keep the UI responsive. Serve the WASM as `application/wasm`.
 
 ```ts
-import { createTypstRenderer } from "@moritzloewenstein/pdf-lib/typst-util";
-import wasmUrl from "@moritzloewenstein/pdf-lib/typst-compiler.wasm?url";
+import { createTypstRenderer } from '@moritzloewenstein/pdf-lib/typst-util';
+import wasmUrl from '@moritzloewenstein/pdf-lib/typst-compiler.wasm?url';
 
 const renderTypst = await createTypstRenderer({ wasmUrl });
-const pdf = await renderTypst("= Report\nHello from Typst.");
+const pdf = await renderTypst('= Report\nHello from Typst.');
 ```
 
 Both environments ship with **Source Sans 3** (Adobe, OFL 1.1) bundled at build time — no CDN required. The **Typst engine** uses the variable font (`SourceSans3[wght].ttf` + `SourceSans3-Italic[wght].ttf`), giving access to every weight from ExtraLight (200) through Black (900) in a single pair of files. The **jsPDF engine** uses four static TTF instances (Regular, Bold, Italic, Bold Italic) generated at wght=400 and wght=700, since jsPDF does not support variable font axes.
@@ -199,25 +199,25 @@ Only the selected preset's faces are loaded. The preset does not override explic
 ## Convert Quill Delta to Typst
 
 ```ts
-import { deltaToTypst } from "@moritzloewenstein/pdf-lib/typst-util";
+import { deltaToTypst } from '@moritzloewenstein/pdf-lib/typst-util';
 
 const source = deltaToTypst(
-  {
-    ops: [
-      { insert: "Klimarisiken" },
-      { insert: "\n", attributes: { header: 2 } },
-      { insert: "Maßnahmen zur " },
-      { insert: "Klimawandelanpassung", attributes: { bold: true } },
-      { insert: ".\n" },
-    ],
-  },
-  {
-    language: "de",
-    justify: true,
-    headings: {
-      2: { size: 14, weight: "bold", marginTop: 8, marginBottom: 4 },
-    },
-  },
+	{
+		ops: [
+			{ insert: 'Klimarisiken' },
+			{ insert: '\n', attributes: { header: 2 } },
+			{ insert: 'Maßnahmen zur ' },
+			{ insert: 'Klimawandelanpassung', attributes: { bold: true } },
+			{ insert: '.\n' },
+		],
+	},
+	{
+		language: 'de',
+		justify: true,
+		headings: {
+			2: { size: 14, weight: 'bold', marginTop: 8, marginBottom: 4 },
+		},
+	},
 );
 ```
 
