@@ -1,5 +1,6 @@
 import { Encodings, Font, FontNames } from '@pdf-lib/standard-fonts';
 import {
+	autoLinkSegments,
 	type DeltaAttributes,
 	type DeltaHeadingStyle,
 	type DeltaOperation,
@@ -524,7 +525,10 @@ class RichTextFlow extends Node {
 			headingStyle?.size ?? this.settings.fontSize,
 		);
 		const tokens = this.#segmentsToTokens(
-			block.segments,
+			autoLinkSegments(
+				block.segments,
+				this.settings.autoLinkBehavior ?? this.renderer.autoLinkBehavior,
+			),
 			baseFontSize,
 			headingStyle?.weight === 'bold',
 		);
@@ -722,7 +726,7 @@ class RichTextFlow extends Node {
 	}
 
 	#segmentsToTokens(
-		segments: ParsedLineBlock['segments'],
+		segments: ReturnType<typeof autoLinkSegments>,
 		baseFontSize: number,
 		bold: boolean,
 	): DeltaToken[] {
@@ -750,6 +754,7 @@ class RichTextFlow extends Node {
 				false,
 				baseFontSize,
 				bold,
+				segment.autoLink === 'linkUnstyled',
 			);
 			const pieces = clusters
 				? Array.from(graphemes(part), (item) => item.segment)
@@ -843,6 +848,7 @@ class RichTextFlow extends Node {
 		forceNonInteractive = false,
 		baseFontSize = this.settings.fontSize,
 		defaultBold = false,
+		unstyledLink = false,
 	): DeltaTextStyle {
 		const bold = attributes.bold ?? defaultBold;
 		const italic = attributes.italic === true || attributes.cursive === true;
@@ -855,13 +861,14 @@ class RichTextFlow extends Node {
 						? 'italic'
 						: 'normal';
 		const link = forceNonInteractive ? null : parseLink(attributes.link);
+		const styledLink = link !== null && !unstyledLink;
 		const color =
 			parseDeltaColor(attributes.color) ??
-			(link ? this.#linkColor : this.#fontColor);
+			(styledLink ? this.#linkColor : this.#fontColor);
 		const underline =
 			!forceNonInteractive &&
 			(attributes.underline === true ||
-				(link !== null && this.settings.underlineLinks !== false));
+				(styledLink && this.settings.underlineLinks !== false));
 
 		return {
 			font:

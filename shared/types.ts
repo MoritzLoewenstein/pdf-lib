@@ -4,6 +4,8 @@ export type RGBColor = [number, number, number];
 export type RGBAColor = [number, number, number, number];
 export type ColorInput = string | RGBColor | RGBAColor;
 
+export type AutoLinkBehavior = 'link' | 'linkUnstyled' | 'none';
+
 export interface DocumentMetadata {
 	title?: string;
 	author?: string;
@@ -95,6 +97,8 @@ export interface ParagraphSettings extends NodeSettings {
 	fontSize?: number;
 	fontColor?: ColorInput;
 	linkColor?: ColorInput;
+	/** How to annotate bare HTTP(S) URLs. Inherits the renderer's default. */
+	autoLinkBehavior?: AutoLinkBehavior;
 	lineHeightMultiplier?: number;
 	textAlign?: 'left' | 'justify';
 }

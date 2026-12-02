@@ -1,6 +1,11 @@
 import type { HeadingLevel } from './headings.ts';
-import type { ColorInput, RGBAColor, RGBColor } from './types.ts';
-import { convertColor } from './util.ts';
+import type {
+	AutoLinkBehavior,
+	ColorInput,
+	RGBAColor,
+	RGBColor,
+} from './types.ts';
+import { convertColor, parseLink } from './util.ts';
 
 export type {
 	HeadingStyle as DeltaHeadingStyle,
@@ -48,6 +53,51 @@ export interface ParsedImageBlock {
 	type: 'image';
 	source: string;
 	attributes: DeltaAttributes;
+}
+
+export function autoLinkSegments(
+	segments: ParsedLineBlock['segments'],
+	behavior: AutoLinkBehavior = 'linkUnstyled',
+): (ParsedLineBlock['segments'][number] & {
+	autoLink?: Exclude<AutoLinkBehavior, 'none'>;
+})[] {
+	if (behavior === 'none') return segments;
+	return segments.flatMap((segment) => {
+		const { text, attributes } = segment;
+		if (attributes.link !== undefined) return [segment];
+		const parts: ReturnType<typeof autoLinkSegments> = [];
+		let start = 0;
+		for (const { 0: match, index } of text.matchAll(
+			/(?<![\p{L}\p{N}_])https?:\/\/[^\s<>"“”]+/giu,
+		)) {
+			let end = match.length;
+			let parens = [...match].reduce(
+				(n, char) => n + (char === '(' ? 1 : char === ')' ? -1 : 0),
+				0,
+			);
+			// Leave sentence punctuation and enclosing parentheses outside the link.
+			while (
+				/[.,!?;:'’]/.test(match[end - 1]) ||
+				(match[end - 1] === ')' && parens < 0)
+			) {
+				if (match[--end] === ')') parens++;
+			}
+			const link = parseLink(match.slice(0, end));
+			if (!link) continue;
+			if (index > start)
+				parts.push({ text: text.slice(start, index), attributes });
+			parts.push({
+				text: link,
+				attributes: { ...attributes, link },
+				autoLink: behavior,
+			});
+			start = index + end;
+		}
+		if (!start) return [segment];
+		if (start < text.length)
+			parts.push({ text: text.slice(start), attributes });
+		return parts;
+	});
 }
 
 export function parseDeltaColor(

@@ -891,12 +891,75 @@ interface IntegrationRenderer
 
 interface IntegrationEngine extends PdfTestEngine {
 	Renderer: new (options?: jspdf.RendererOptions) => IntegrationRenderer;
+	Paragraph: new (
+		renderer: IntegrationRenderer,
+		content: jspdf.RichText,
+		settings?: jspdf.ParagraphSettings,
+	) => SharedNode;
 }
 
 const engines: { name: string; engine: IntegrationEngine }[] = [
 	{ name: 'jsPDF', engine: jspdf },
 	{ name: 'Typst', engine: typst },
 ];
+
+it.each(engines)(
+	'$name annotates bare URLs without styling by default',
+	async ({ engine }) => {
+		const url =
+			'https://example.org/first-part/second-part/third-part/final-part';
+		const explicit = 'https://example.net/explicit';
+		async function render(autoLinkBehavior?: jspdf.AutoLinkBehavior) {
+			const renderer = new engine.Renderer({ autoLinkBehavior });
+			renderer.addNode(
+				new engine.Delta(renderer, [{ insert: `(${url}).` }], {
+					width: 125,
+					linkColor: '#ff00ff',
+				}),
+			);
+			renderer.addNode(
+				new engine.Paragraph(
+					renderer,
+					[
+						{ text: 'https://example.org/disabled ' },
+						{ text: 'https://example.org/label', link: explicit },
+					],
+					{ autoLinkBehavior: 'none' },
+				),
+			);
+			return firstPage(new Uint8Array(await renderer.toArrayBuffer()));
+		}
+		const plain = await render();
+		const disabled = await render('none');
+		const styled = await render('link');
+		expect(disabled.links).toEqual([explicit]);
+		const automatic = plain.links.filter((link) => link !== explicit);
+		expect(automatic.length).toBeGreaterThan(1);
+		expect(automatic.every((link) => link === url)).toBe(true);
+		expect(styled.links).toEqual(plain.links);
+		const accentStrokes = (page: typeof plain) =>
+			pdfStrokes(page.operations).filter(
+				(stroke) => stroke.color === '#ff00ff',
+			);
+		expect(accentStrokes(plain)).toHaveLength(0);
+		expect(accentStrokes(styled).length).toBeGreaterThan(1);
+	},
+);
+
+it('lets deltaToTypst opt out of automatic annotations', async () => {
+	const url = 'https://example.org/source';
+	const ops = [{ insert: `(${url})` }];
+	expect((await firstPage(await renderTypst(deltaToTypst(ops)))).links).toEqual(
+		[url],
+	);
+	expect(
+		(
+			await firstPage(
+				await renderTypst(deltaToTypst(ops, { autoLinkBehavior: 'none' })),
+			)
+		).links,
+	).toEqual([]);
+});
 
 it.each(engines)(
 	'$name respects column gaps when distributing or wrapping a row',

@@ -1,6 +1,7 @@
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import type { Headings } from '../shared/headings.ts';
 import {
+	type AutoLinkBehavior,
 	type ColorInput,
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_PAGE_INSET,
@@ -25,6 +26,7 @@ export interface RendererOptions
 		PageInsets,
 		DocumentMetadata {
 	headings?: Headings;
+	autoLinkBehavior?: AutoLinkBehavior;
 	/** Extra vertical spacing between sibling list items, in design units. */
 	listItemGap?: number;
 	backgroundColor?: ColorInput;
@@ -79,6 +81,9 @@ export class Renderer {
 	}
 	get headings() {
 		return this.options.headings;
+	}
+	get autoLinkBehavior(): AutoLinkBehavior {
+		return this.options.autoLinkBehavior ?? 'linkUnstyled';
 	}
 	get listItemGap() {
 		return this.options.listItemGap;

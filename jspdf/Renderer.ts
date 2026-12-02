@@ -7,6 +7,7 @@ import {
 } from '../shared/font-assets.ts';
 import type { Headings } from '../shared/headings.ts';
 import {
+	type AutoLinkBehavior,
 	type ColorInput,
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_PAGE_INSET,
@@ -29,6 +30,7 @@ export interface RendererOptions
 		PageInsets,
 		DocumentMetadata {
 	headings?: Headings;
+	autoLinkBehavior?: AutoLinkBehavior;
 	/** Extra vertical spacing between sibling list items, in design units. */
 	listItemGap?: number;
 	fontPreset?: FontPreset;
@@ -89,6 +91,7 @@ export class Renderer {
 	doc: jsPDF;
 	readonly defaultFont = bundledFontFamily;
 	readonly headings?: Headings;
+	readonly autoLinkBehavior: AutoLinkBehavior;
 	readonly listItemGap?: number;
 
 	constructor({
@@ -100,6 +103,7 @@ export class Renderer {
 		backgroundColor = [255, 255, 255],
 		backgroundImage = null,
 		headings,
+		autoLinkBehavior = 'linkUnstyled',
 		listItemGap,
 		fontPreset = defaultFontPreset,
 		title,
@@ -107,6 +111,7 @@ export class Renderer {
 		language,
 	}: RendererOptions = {}) {
 		this.headings = headings;
+		this.autoLinkBehavior = autoLinkBehavior;
 		this.listItemGap = listItemGap;
 		this.#fontPreset = fontPreset;
 		this.#orientation = orientation;

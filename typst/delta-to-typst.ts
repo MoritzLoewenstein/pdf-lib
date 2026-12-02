@@ -5,6 +5,7 @@ import type {
 	QuillDelta,
 } from '../shared/delta.ts';
 import {
+	autoLinkSegments,
 	deltaBlocks,
 	deltaDimension,
 	deltaFontSize,
@@ -17,7 +18,7 @@ import {
 	type HeadingLevel,
 	headingStyle as resolveHeadingStyle,
 } from '../shared/headings.ts';
-import type { ColorInput } from '../shared/types.ts';
+import type { AutoLinkBehavior, ColorInput } from '../shared/types.ts';
 import { parseLink } from '../shared/util.ts';
 
 export type {
@@ -40,6 +41,8 @@ export interface DeltaToTypstOptions {
 	fallbackFont?: string;
 	fontColor?: ColorInput;
 	linkColor?: ColorInput;
+	/** How to annotate bare HTTP(S) URLs (default 'linkUnstyled'). */
+	autoLinkBehavior?: AutoLinkBehavior;
 	underlineLinks?: boolean;
 	underlineThickness?: number;
 	lineHeightMultiplier?: number;
@@ -155,8 +158,8 @@ export function deltaSource(
 				: undefined;
 		const baseSize = headingStyle?.size ?? fontSize;
 		const inheritedSize = deltaFontSize(attributes.size, baseSize);
-		const body = block.segments
-			.map(({ text, attributes: run }) => {
+		const body = autoLinkSegments(block.segments, options.autoLinkBehavior)
+			.map(({ text, attributes: run, autoLink }) => {
 				const style: string[] = [];
 				if (run.bold ?? headingStyle?.weight === 'bold')
 					style.push('weight: "bold"');
@@ -167,14 +170,18 @@ export function deltaSource(
 				if (runFont) style.push(`font: ${fonts(runFont, font)}`);
 				if (inheritedSize !== baseSize) style.push(`size: ${inheritedSize}pt`);
 				const link = parseLink(run.link);
+				const styledLink = link !== null && autoLink !== 'linkUnstyled';
+				const linkColor =
+					options.linkColor ?? (autoLink === 'link' ? '#1a0dab' : undefined);
 				const color = typstColor(
-					run.color ?? (link ? options.linkColor : undefined),
+					run.color ?? (styledLink ? linkColor : undefined),
 				);
 				if (color) style.push(`fill: ${color}`);
 				const plain = `#text(${[...style, quoted(text.replace(/\r/g, ''))].join(', ')})`;
 				const content = run.strike ? `#strike[${plain}]` : plain;
 				const underline =
-					run.underline === true || (link && options.underlineLinks);
+					run.underline === true ||
+					(styledLink && (options.underlineLinks ?? autoLink === 'link'));
 				if (!underline) return withLink(content, link);
 				if (
 					(runFont || font).toLowerCase() !== bundledFontFamily.toLowerCase()

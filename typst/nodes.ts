@@ -760,6 +760,7 @@ class RichTextFlow extends Node {
 				),
 				fontColor: s.fontColor,
 				linkColor: s.linkColor,
+				autoLinkBehavior: s.autoLinkBehavior ?? r.autoLinkBehavior,
 				underlineLinks: s.underlineLinks,
 				lineHeightMultiplier: s.lineHeightMultiplier,
 				listIndent: r.points(s.listIndent),

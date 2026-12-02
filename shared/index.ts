@@ -11,6 +11,7 @@ export type { HeadingLevel, HeadingStyle, Headings } from './headings.ts';
 export type { RichText, RichTextRun } from './rich-text.ts';
 export { ListItem } from './rich-text.ts';
 export type {
+	AutoLinkBehavior,
 	BorderSettings,
 	BorderSide,
 	ColorInput,

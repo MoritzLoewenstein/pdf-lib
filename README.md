@@ -231,7 +231,9 @@ Use `headingLevelMax` in either `Delta` backend or `deltaToTypst` to fit Quill h
 
 The converter handles paragraphs, headings, ordered and bullet lists, styled text, explicit links, and image inserts. When a Delta contains an image, use `imagePath` to map its source to a local Typst path, then provide the image bytes through `files` when compiling. Image dimensions in utility mode are interpreted as points. Both `deltaToTypst` and the Typst `Delta` preserve an image's Quill `attributes.alt` as PDF alternative text; they do not infer it from image metadata. Unsupported formats and non-image embeds are ignored. Prepend a page setup or include the generated source in a Typst template as needed. The utility and Typst `Delta` share the same Delta-to-source implementation; existing jsPDF layouts are not translated.
 
-Both node renderers and `deltaToTypst` accept explicit link targets that pass `URL.canParse` without a base URL. This is a syntax check, not a scheme allowlist; restrict schemes in your application if link targets are untrusted. Plain text is not autolinked by the node or Delta APIs. Handwritten `.typ` source follows Typst's native rules.
+Both node renderers and `deltaToTypst` accept explicit link targets that pass `URL.canParse` without a base URL. This is a syntax check, not a scheme allowlist; restrict schemes in your application if explicit targets are untrusted.
+
+`Paragraph`, `Delta`, lists, and `deltaToTypst` detect bare `http://` and `https://` URLs within a single text run. Set `autoLinkBehavior` on the renderer, override it on a node, or pass it directly to `deltaToTypst`: `'linkUnstyled'` (default) keeps the text styling, `'link'` adds link styling, and `'none'` writes no automatic annotations. Explicit links are unaffected. `Text` and handwritten `.typ` keep their existing behavior; PDF viewers can still recognize URLs on their own.
 
 ## Rebuild the bundled engines
 
