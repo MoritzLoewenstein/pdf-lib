@@ -18,6 +18,8 @@ npm install jspdf@^4.2.1 @pdf-lib/standard-fonts@1.0.0
 
 The package ships its own Typst compiler. Both Typst entry points work without installing compiler peers, and Delta-to-source conversion does not load WASM.
 
+Both node renderers accept `title`, `author`, and `language` as PDF metadata options. Use a language code such as `'de'` or `'en'`. For Typst, this also controls shaping and hyphenation; jsPDF writes metadata only and ignores language codes outside its built-in list.
+
 ## Build PDFs with Typst nodes
 
 ```ts

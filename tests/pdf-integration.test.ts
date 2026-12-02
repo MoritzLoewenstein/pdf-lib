@@ -60,6 +60,28 @@ async function firstPage(data: Uint8Array) {
 	}
 }
 
+it.each([jspdf, typst])(
+	'writes document metadata to the PDF (%#)',
+	async (engine) => {
+		const title = 'Forschungsbericht "Klima"';
+		const author = 'Jörg Example';
+		const renderer = new engine.Renderer({ title, author, language: 'de' });
+		const task = getDocument({
+			data: new Uint8Array(await renderer.toArrayBuffer()),
+		});
+		try {
+			const { info } = await (await task.promise).getMetadata();
+			expect(info).toMatchObject({
+				Title: title,
+				Author: author,
+				Language: 'de',
+			});
+		} finally {
+			await task.destroy();
+		}
+	},
+);
+
 it.each(['jsPDF', 'Typst'])(
 	'renders only the selected bundled font coverage in %s',
 	async (engine) => {

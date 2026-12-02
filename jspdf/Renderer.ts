@@ -10,6 +10,7 @@ import {
 	type ColorInput,
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_PAGE_INSET,
+	type DocumentMetadata,
 	type EndOfDocumentBackground,
 	type FooterOptions,
 	type HeaderOptions,
@@ -23,7 +24,10 @@ export interface PageOptions {
 	orientation?: 'portrait' | 'landscape';
 }
 
-export interface RendererOptions extends PageOptions, PageInsets {
+export interface RendererOptions
+	extends PageOptions,
+		PageInsets,
+		DocumentMetadata {
 	headings?: Headings;
 	/** Extra vertical spacing between sibling list items, in design units. */
 	listItemGap?: number;
@@ -98,6 +102,9 @@ export class Renderer {
 		headings,
 		listItemGap,
 		fontPreset = defaultFontPreset,
+		title,
+		author,
+		language,
 	}: RendererOptions = {}) {
 		this.headings = headings;
 		this.listItemGap = listItemGap;
@@ -108,6 +115,10 @@ export class Renderer {
 			format: 'a4',
 			putOnlyUsedFonts: true,
 		});
+		this.doc.setProperties({ title, author });
+		// jsPDF accepts only its built-in list of language codes and ignores others.
+		if (language)
+			this.doc.setLanguage(language as Parameters<jsPDF['setLanguage']>[0]);
 		this.#insetTop = insetTop;
 		this.#insetRight = insetRight;
 		this.#insetBottom = insetBottom;

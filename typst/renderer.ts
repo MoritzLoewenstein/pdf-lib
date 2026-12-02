@@ -4,6 +4,7 @@ import {
 	type ColorInput,
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_PAGE_INSET,
+	type DocumentMetadata,
 	type EndOfDocumentBackground,
 	type FooterOptions,
 	type HeaderOptions,
@@ -21,13 +22,13 @@ export interface PageOptions {
 export interface RendererOptions
 	extends PageOptions,
 		TypstRendererOptions,
-		PageInsets {
+		PageInsets,
+		DocumentMetadata {
 	headings?: Headings;
 	/** Extra vertical spacing between sibling list items, in design units. */
 	listItemGap?: number;
 	backgroundColor?: ColorInput;
 	backgroundImage?: string | null;
-	language?: string;
 }
 
 interface PageRenderContext {
@@ -405,7 +406,12 @@ export class Renderer {
 			});
 		}
 
-		const prefix = `#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, lang: ${quoted(this.language)}` : ''})\n#set block(spacing: 0pt)\n`;
+		const { title, author } = this.options;
+		const metadata = [
+			title === undefined ? '' : `title: text(${quoted(title)})`,
+			author === undefined ? '' : `author: ${quoted(author)}`,
+		].filter(Boolean);
+		const prefix = `${metadata.length ? `#set document(${metadata.join(', ')})\n` : ''}#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, lang: ${quoted(this.language)}` : ''})\n#set block(spacing: 0pt)\n`;
 		const { insetTop, insetRight, insetBottom, insetLeft } = this.#insets;
 		const left = this.length(insetLeft);
 		const right = this.length(insetRight);

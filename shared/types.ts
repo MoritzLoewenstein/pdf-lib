@@ -4,6 +4,13 @@ export type RGBColor = [number, number, number];
 export type RGBAColor = [number, number, number, number];
 export type ColorInput = string | RGBColor | RGBAColor;
 
+export interface DocumentMetadata {
+	title?: string;
+	author?: string;
+	/** Document language code, for example 'de' or 'en'. */
+	language?: string;
+}
+
 export interface PageInsets {
 	insetTop?: number;
 	insetRight?: number;
