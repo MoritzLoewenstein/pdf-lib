@@ -25,6 +25,7 @@ import type {
 	ListSettings,
 	ListStyle,
 	NodeSettings,
+	PageBreakSettings,
 	ParagraphSettings,
 	RowSettings,
 	SvgSettings,
@@ -201,6 +202,41 @@ export class Node {
 	}
 }
 
+/** A page boundary in document flow or a SplittableColumn. */
+export class PageBreak extends Node {
+	readonly skipIfEmpty: boolean;
+
+	constructor(
+		renderer: Renderer,
+		{ skipIfEmpty = true }: PageBreakSettings = {},
+	) {
+		super(renderer);
+		this.skipIfEmpty = skipIfEmpty;
+	}
+
+	get emptyFlowBox() {
+		return false;
+	}
+	get layoutContent() {
+		return true;
+	}
+	get hasFlowBreak() {
+		return true;
+	}
+	async prepareForRender() {
+		for (let parent = this.parent; parent; parent = parent.parent) {
+			if (!(parent instanceof SplittableColumn) || parent.fixedHeight >= 0) {
+				throw new Error(
+					'PageBreak nesting requires only variable-height SplittableColumn ancestors.',
+				);
+			}
+		}
+	}
+	async toTypst() {
+		return `#pagebreak(weak: ${this.skipIfEmpty})`;
+	}
+}
+
 /** A weak gap is discarded when Typst breaks the page between the siblings. */
 export function flowGap(node: Node, previous?: Node, breaks = false) {
 	return previous && !(breaks && previous.breakPageAfter)
@@ -272,14 +308,24 @@ export class Column extends Node {
 		last: boolean,
 		marginBottom = this.flowMarginBottom,
 		marginTop = this.flowMarginTop,
-	): Promise<string[]> {
-		const fragments: string[][] = [[]];
+	): Promise<(string | PageBreak)[]> {
+		const fragments: (string[] | PageBreak)[] = [];
+		let current: string[] = [];
+		const flush = () => {
+			fragments.push(current);
+			current = [];
+		};
 		let previous: Node | undefined;
 		for (const node of this.children) {
+			if (node instanceof PageBreak) {
+				flush();
+				fragments.push(node);
+				previous = undefined;
+				continue;
+			}
 			if (node.emptyFlowBox) {
 				if (node.hasFlowBreak) {
-					if (fragments.length === 1 || fragments.at(-1).length)
-						fragments.push([]);
+					if (!fragments.length || current.length) flush();
 					previous = undefined;
 				}
 				continue;
@@ -290,23 +336,35 @@ export class Column extends Node {
 					? await node.fragments(false, 0, top)
 					: [await node.toTypst(false, false, undefined, 0, top)];
 			for (const [i, chunk] of chunks.entries()) {
-				if (i) fragments.push([]);
-				if (chunk) fragments.at(-1).push(chunk);
+				if (i) flush();
+				if (chunk instanceof PageBreak) {
+					flush();
+					fragments.push(chunk);
+				} else if (chunk) current.push(chunk);
 			}
-			if (node.breakPageAfter) fragments.push([]);
-			previous = fragments.at(-1).length ? node : undefined;
+			if (node.breakPageAfter) flush();
+			previous = current.length ? node : undefined;
+		}
+		flush();
+		let lastContent = fragments.length - 1;
+		while (lastContent >= 0) {
+			const fragment = fragments[lastContent];
+			if (Array.isArray(fragment) && fragment.length) break;
+			lastContent--;
 		}
 		return Promise.all(
 			fragments.map((nodes, i) =>
-				nodes.length || fragments.length === 1
-					? this.toTypst(
-							last && i === fragments.length - 1,
-							false,
-							nodes.join('\n'),
-							i === fragments.length - 1 ? marginBottom : 0,
-							i === 0 ? marginTop : 0,
-						)
-					: '',
+				nodes instanceof PageBreak
+					? nodes
+					: nodes.length || fragments.length === 1
+						? this.toTypst(
+								last && i === lastContent,
+								false,
+								nodes.join('\n'),
+								i === fragments.length - 1 ? marginBottom : 0,
+								i === 0 ? marginTop : 0,
+							)
+						: '',
 			),
 		);
 	}

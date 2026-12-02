@@ -1,6 +1,7 @@
 import type { NodeSettings } from '../shared/types.ts';
 import { Column } from './Column.ts';
 import type { Node } from './Node.ts';
+import { PageBreak } from './PageBreak.ts';
 import type { Renderer } from './Renderer.ts';
 
 /**
@@ -19,6 +20,7 @@ export class SplittableColumn extends Column {
 	get hasFlowBreak(): boolean {
 		return this.children.some(
 			(node) =>
+				node instanceof PageBreak ||
 				node.breakPageAfter ||
 				(node instanceof SplittableColumn && node.hasFlowBreak),
 		);
@@ -53,11 +55,22 @@ export class SplittableColumn extends Column {
 		const originalNodes = [...this.children];
 		for (let i = 0; i < originalNodes.length; i++) {
 			const node = originalNodes[i];
+			if (node instanceof PageBreak) {
+				flush(false);
+				splits.push(node);
+				continue;
+			}
+			if (node instanceof SplittableColumn && node.hasFlowBreak) {
+				const parts = node.split(
+					currentY + node.flowOffset(nodes.at(-1)),
+					extraMargin + padding,
+				);
+				originalNodes.splice(i, 1, ...parts);
+				i--;
+				continue;
+			}
 			if (node.emptyFlowBox) {
-				if (
-					node.breakPageAfter ||
-					(node instanceof SplittableColumn && node.hasFlowBreak)
-				) {
+				if (node.breakPageAfter) {
 					if (nodes.length) flush(true);
 					else if (!splits.length) {
 						splits.push(node);
@@ -69,8 +82,9 @@ export class SplittableColumn extends Column {
 			const overflow =
 				currentY + node.flowHeight + node.gapAfter(nodes.at(-1)) > pageHeight;
 			if (
-				(node instanceof SplittableColumn && node.hasFlowBreak) ||
-				(overflow && node.splittable && node.flowHeight > pageHeight - freshY)
+				overflow &&
+				node.splittable &&
+				node.flowHeight > pageHeight - freshY
 			) {
 				const parts = node.split(
 					currentY + node.flowOffset(nodes.at(-1)),

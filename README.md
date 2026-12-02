@@ -114,6 +114,20 @@ Tables repeat their leading `headerRows` on continuation pages. Typst emits nati
 
 `headerRows` also marks semantic column headers in Typst, even on a single page; no separate `TableHeader` class is needed. Accessible first-column (row) headers are not currently supported. See the [table API and accessibility review](docs/table_review.md) for Typst's experimental alternative, pagination verification, and unsupported cases.
 
+## Explicit page breaks
+
+Both `/jspdf` (and the root import) and `/typst` export `PageBreak` and `PageBreakSettings`:
+
+```ts
+renderer.addNode(new Text(renderer, 'First page'));
+renderer.addNode(new PageBreak(renderer));
+renderer.addNode(new Text(renderer, 'Next page'));
+```
+
+`new PageBreak(renderer, { skipIfEmpty: true })` is the default, equivalent to Typst's `pagebreak(weak: true)`: leading and trailing breaks do not add blank pages, and consecutive weak breaks collapse. Set `skipIfEmpty: false` to preserve empty pages, including a leading or trailing blank page. Two consecutive strong breaks leave one blank page between content. Weak breaks adjacent to a strong break collapse into that strong break. Breaks discard sibling margins at the page boundary and do not count as zero-height body nodes or emit skipped-node warnings. Headers and footers still appear on intentional blank body pages.
+
+In both engines, place `PageBreak` directly in the renderer's document flow or inside any number of variable-height `SplittableColumn` ancestors. Each column is split around the break, retaining its styling and padding on its content fragments. Page breaks are not supported inside `Column`, `Row`, `SplittableRow`, fixed-height columns, explicit `addPage` content, headers, footers, or end-of-document decorations; these containers cannot propagate a page boundary to document flow. Use a break between those containers instead. Table cells accept text/runs, not layout nodes, so they cannot contain `PageBreak` either. These nesting limits are the same for both backends.
+
 ## Page insets and decoration spacing
 
 Both renderers default to `insetTop`, `insetRight`, `insetBottom`, and `insetLeft` of 36 design units (approximately 36 pt) each. The header, body and footer start at the same left inset. Use `renderer.contentWidth` for a full-width node; it accounts for both horizontal insets and the current orientation. Explicit node widths are not resized by the renderer. Use `0` on any edge for edge-to-edge placement there.

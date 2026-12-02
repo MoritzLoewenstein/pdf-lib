@@ -21,6 +21,7 @@ import {
 } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
 import { Node } from './Node.ts';
+import { PageBreak } from './PageBreak.ts';
 import { SplittableColumn } from './SplittableColumn.ts';
 
 export interface PageOptions {
@@ -731,6 +732,7 @@ export class Renderer {
 	#ignoredBodyNodes = new WeakSet<Node>();
 	/** @internal Report an empty body node once, even if layout revisits it. */
 	omitEmptyBodyNode(node: Node): boolean {
+		if (node instanceof SplittableColumn && node.hasFlowBreak) return false;
 		if (!node.emptyFlowBox) return false;
 		if (!this.#ignoredBodyNodes.has(node)) {
 			this.#ignoredBodyNodes.add(node);
@@ -754,6 +756,7 @@ export class Renderer {
 		let currentPagePos = pageMargins + 0;
 		const nodes = [...this.#nodes];
 		let breakPageNext = false;
+		let forceEmptyPage = false;
 		for (let i = 0; i < nodes.length; i++) {
 			const node = nodes[i];
 			if (!(node instanceof Node)) {
@@ -762,12 +765,34 @@ export class Renderer {
 				currentPageContent = [];
 				currentPagePos = pageMargins;
 				breakPageNext = false;
+				forceEmptyPage = false;
+				continue;
+			}
+			if (node instanceof PageBreak) {
+				if (node.skipIfEmpty) {
+					// Defer weak breaks so an adjacent strong break consumes the same boundary.
+					breakPageNext = true;
+					continue;
+				}
+				pages.push(currentPageContent);
+				currentPageContent = [];
+				currentPagePos = pageMargins;
+				breakPageNext = false;
+				forceEmptyPage = true;
+				continue;
+			}
+			if (node instanceof SplittableColumn && node.hasFlowBreak) {
+				const splits = node.split(
+					breakPageNext
+						? pageMargins
+						: currentPagePos + node.flowOffset(currentPageContent.at(-1)),
+				);
+				nodes.splice(i, 1, ...splits);
+				i--;
 				continue;
 			}
 			if (this.omitEmptyBodyNode(node)) {
-				breakPageNext ||=
-					node.breakPageAfter ||
-					(node instanceof SplittableColumn && node.hasFlowBreak);
+				breakPageNext ||= node.breakPageAfter;
 				continue;
 			}
 			if (breakPageNext) {
@@ -779,9 +804,8 @@ export class Renderer {
 			const height = node.flowHeight;
 			const previousNode = currentPageContent.at(-1);
 			if (
-				(node instanceof SplittableColumn && node.hasFlowBreak) ||
 				currentPagePos + height + node.gapAfter(previousNode) >
-					this.doc.internal.pageSize.height
+				this.doc.internal.pageSize.height
 			) {
 				if (node.splittable) {
 					const splits = node.split(
@@ -823,9 +847,15 @@ export class Renderer {
 			}
 			currentPagePos += height + node.gapAfter(currentPageContent.at(-1));
 			currentPageContent.push(node);
+			forceEmptyPage = false;
 			breakPageNext = node.breakPageAfter;
 		}
 		if (this.#endOfDocumentNode) {
+			if (breakPageNext && currentPageContent.length) {
+				pages.push(currentPageContent);
+				currentPageContent = [];
+				currentPagePos = pageMargins;
+			}
 			if (
 				(currentPageContent.length > 0 || pages.length === 0) &&
 				this.#endOfDocumentNode.totalHeight + currentPagePos >
@@ -835,7 +865,7 @@ export class Renderer {
 				currentPageContent = [];
 			}
 			pages.push(currentPageContent);
-		} else if (currentPageContent.length > 0) {
+		} else if (currentPageContent.length > 0 || forceEmptyPage) {
 			pages.push(currentPageContent);
 		}
 		return pages;

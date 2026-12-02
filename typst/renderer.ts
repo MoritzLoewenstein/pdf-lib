@@ -16,7 +16,7 @@ import {
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import { quoted, typstColor, typstImageAlt } from './delta-to-typst.ts';
-import { flowGap, Node, SplittableColumn } from './nodes.ts';
+import { flowGap, Node, PageBreak, SplittableColumn } from './nodes.ts';
 
 type Orientation = 'portrait' | 'landscape';
 export interface PageOptions {
@@ -329,6 +329,13 @@ export class Renderer {
 
 	async #decoration(node: Node) {
 		await node.prepareForRender();
+		if (
+			[node, ...node.bodyDescendants].some((node) => node instanceof PageBreak)
+		) {
+			throw new Error(
+				'PageBreak is only supported in document flow, not fixed pages or decorations.',
+			);
+		}
 		this.#placement = [];
 		try {
 			await node.render(0, 0);
@@ -492,6 +499,14 @@ export class Renderer {
 			const isLast = index === sections.length - 1;
 			await Promise.all(nodes.map((node) => node.prepareForRender()));
 			const descendants = nodes.flatMap((node) => node.bodyDescendants);
+			if (
+				explicit &&
+				[...nodes, ...descendants].some((node) => node instanceof PageBreak)
+			) {
+				throw new Error(
+					'PageBreak is only supported in document flow, not fixed pages or decorations.',
+				);
+			}
 			const probes = [...new Set([...nodes, ...descendants])].filter(
 				(node) => node.layoutContent === undefined,
 			);
@@ -517,23 +532,48 @@ export class Renderer {
 			);
 			let body = '';
 			let lastIndex = flow.length - 1;
-			while (flow[lastIndex]?.emptyFlowBox) lastIndex--;
+			while (
+				flow[lastIndex]?.emptyFlowBox ||
+				flow[lastIndex] instanceof PageBreak
+			)
+				lastIndex--;
 			for (const [i, node] of flow.entries()) {
+				if (node instanceof PageBreak) {
+					// A leading weak break inside #page would otherwise create a blank page.
+					if (!node.skipIfEmpty || body.trim())
+						body += `${await node.toTypst()}\n`;
+					continue;
+				}
 				if (node.emptyFlowBox) {
-					body += `${pageBreak}\n`;
+					if (body.trim()) body += `${pageBreak}\n`;
 					continue;
 				}
 				const last = isLast && i === lastIndex && !this.#end;
 				const gap = flowGap(node, flow[i - 1], !explicit);
-				body += `\n${
+				const chunks =
 					node instanceof SplittableColumn && !explicit
-						? (await node.fragments(last, 0, gap)).join(`\n${pageBreak}\n`)
-						: await node.toTypst(last, false, undefined, 0, gap)
-				}\n`;
+						? await node.fragments(last, 0, gap)
+						: [await node.toTypst(last, false, undefined, 0, gap)];
+				for (const [j, chunk] of chunks.entries()) {
+					if (j && body.trim()) body += `${pageBreak}\n`;
+					if (chunk instanceof PageBreak) {
+						if (!chunk.skipIfEmpty || body.trim())
+							body += `${await chunk.toTypst()}\n`;
+					} else body += `\n${chunk}\n`;
+				}
 				if (node.breakPageAfter && !explicit) body += `${pageBreak}\n`;
 			}
 			if (isLast && this.#end) {
 				await this.#end.node.prepareForRender();
+				if (
+					[this.#end.node, ...this.#end.node.bodyDescendants].some(
+						(node) => node instanceof PageBreak,
+					)
+				) {
+					throw new Error(
+						'PageBreak is only supported in document flow, not fixed pages or decorations.',
+					);
+				}
 				body += this.#end.background
 					? await new Node(this, {
 							width: this.contentWidth,
@@ -546,6 +586,13 @@ export class Renderer {
 						)
 					: `#v(1fr)\n${await this.#end.node.toTypst()}`;
 			}
+			if (
+				!explicit &&
+				!body.trim() &&
+				sections.length > 1 &&
+				nodes.some((node) => node.hasFlowBreak)
+			)
+				continue;
 			const footerText = footerFactory
 				? `#context { if pdf-lib-footers.len() == 0 { [#metadata(${quoted(orientation)}) <pdf-lib-page>] } else { pdf-lib-footers.at(here().page() - 1) } }`
 				: foot;

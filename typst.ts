@@ -12,6 +12,7 @@ export {
 	Image,
 	Node,
 	OrderedList,
+	PageBreak,
 	Paragraph,
 	Row,
 	SplittableColumn,

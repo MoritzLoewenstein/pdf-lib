@@ -33,6 +33,11 @@ export interface FooterOptions {
 	marginTop?: number;
 }
 
+export interface PageBreakSettings {
+	/** Skip an empty page boundary, like Typst's weak pagebreak. Defaults to true. */
+	skipIfEmpty?: boolean;
+}
+
 export interface BorderSettings {
 	width: number;
 	color: ColorInput;
