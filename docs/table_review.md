@@ -11,14 +11,18 @@ Reviewed against the bundled Typst **0.15.1** dependency and its generated WASM,
 Set `headerRows` to the number of contiguous leading rows that label the columns:
 
 ```ts
-new Table(renderer, [
-	new TableRow([new TableCell('Region'), new TableCell('Total')]),
-	new TableRow([new TableCell('North'), new TableCell('42')]),
-], { headerRows: 1, columnWidths: [180, 80] });
+new Table(
+	renderer,
+	[
+		new TableRow([new TableCell('Region'), new TableCell('Total')]),
+		new TableRow([new TableCell('North'), new TableCell('42')]),
+	],
+	{ headerRows: 1, columnWidths: [180, 80] },
+);
 ```
 
 - Typst emits a native `table` and wraps those leading rows in `table.header(repeat: true, ...)`. PDF structure inspection verifies `Table`, `TR`, `TH`, and `TD` tags. `headerRows` is semantic, not merely a request to repeat text or make it bold.
-- With `headerRows` omitted (default `0`), Typst still emits `Table`/`TR`/`TD` tags, but no header cells. Thus a header is not required for *table tagging*, but must be declared when the data has column labels. Do not mark an ordinary data row as a header just to obtain tags.
+- With `headerRows` omitted (default `0`), Typst still emits `Table`/`TR`/`TD` tags, but no header cells. Thus a header is not required for _table tagging_, but must be declared when the data has column labels. Do not mark an ordinary data row as a header just to obtain tags.
 - Typst explicitly recommends `table.header` even for a single-page table because it adds accessibility metadata. A separate TypeScript `TableHeader` wrapper would duplicate the existing setting without improving the output.
 - jsPDF repeats the same leading rows visually but emits **no PDF structure tags**, with or without `headerRows`. This API does not promise equivalent accessibility between engines.
 
