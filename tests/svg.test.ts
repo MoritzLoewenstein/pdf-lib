@@ -1,0 +1,151 @@
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { describe, expect, it } from 'vitest';
+import * as jspdf from '../index.ts';
+import * as typst from '../typst.ts';
+
+const fixture = new URL('./fixtures/vector.svg', import.meta.url);
+const source = await readFile(fixture, 'utf8');
+
+describe.each([
+	['jsPDF', jspdf],
+	['Typst', typst],
+] as const)('%s Svg', (_name, api) => {
+	it.each([
+		[{}, 100, 100],
+		[{ width: 180, height: 'auto' }, 180, 90],
+		[{ width: 'auto', height: 30 }, 60, 30],
+		[{ width: 'auto', height: 'auto' }, 240, 120],
+		[{ maxWidth: 180, maxHeight: 40 }, 80, 40],
+		[{ width: 60, height: 20, maxWidth: 120 }, 60, 20],
+	] as const)(
+		'resolves Image-compatible sizing %j',
+		async (settings, width, height) => {
+			const renderer = new api.Renderer();
+			const node = new api.Svg(renderer as never, source, { ...settings });
+			await node.prepareForRender();
+			expect(node.width).toBe(width);
+			expect(node.height).toBeCloseTo(renderer.toPDFUnit(height));
+		},
+	);
+
+	it.each([
+		['viewBox="10 20 300 75"', 300, 75],
+		['width="2in" height="25.4mm"', 192, 96],
+		['width="90pt" viewBox="0 0 300 75"', 120, 30],
+	])(
+		'reads intrinsic dimensions from %s',
+		async (attributes, width, height) => {
+			const renderer = new api.Renderer();
+			expect(
+				await renderer.getSvgDimensions(
+					`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}/>`,
+				),
+			).toEqual({ width, height });
+		},
+	);
+
+	it('loads file paths, file URLs, and data URLs', async () => {
+		const renderer = new api.Renderer();
+		for (const resource of [
+			fixture.pathname,
+			fixture.href,
+			`data:image/svg+xml;base64,${Buffer.from(source).toString('base64')}`,
+		]) {
+			expect(await renderer.getSvgDimensions(resource)).toEqual({
+				width: 240,
+				height: 120,
+			});
+		}
+	});
+
+	it('reuses HTTP resources and retries a failed load', async () => {
+		let requests = 0;
+		const server = createServer((_request, response) => {
+			requests++;
+			response.writeHead(requests === 1 ? 503 : 200, {
+				'Content-Type': 'image/svg+xml',
+			});
+			response.end(source);
+		});
+		await new Promise<void>((resolve) =>
+			server.listen(0, '127.0.0.1', resolve),
+		);
+		try {
+			const address = server.address();
+			if (typeof address !== 'object' || !address)
+				throw new Error('No server address');
+			const url = `http://127.0.0.1:${address.port}/vector.svg`;
+			const renderer = new api.Renderer();
+			await expect(renderer.getSvgDimensions(url)).rejects.toThrow('503');
+			expect(await renderer.getSvgDimensions(url)).toEqual({
+				width: 240,
+				height: 120,
+			});
+			expect(await renderer.getSvgDimensions(url)).toEqual({
+				width: 240,
+				height: 120,
+			});
+			expect(requests).toBe(2);
+		} finally {
+			await new Promise<void>((resolve, reject) =>
+				server.close((error) => (error ? reject(error) : resolve())),
+			);
+		}
+	});
+
+	it.each([
+		'<html/>',
+		'<svg width="0" height="10"/>',
+		'<svg width="100%" height="100%"/>',
+		'<svg><g></svg>',
+	])('rejects invalid intrinsic sizing: %s', async (xml) => {
+		const renderer = new api.Renderer();
+		await expect(renderer.getSvgDimensions(xml)).rejects.toThrow();
+	});
+});
+
+it('gives an actionable error for jsPDF Svg rendering in Node', async () => {
+	const renderer = new jspdf.Renderer();
+	renderer.addNode(new jspdf.Svg(renderer, source));
+	await expect(renderer.toArrayBuffer()).rejects.toThrow(
+		'Use the Typst backend for SVG in Node',
+	);
+});
+
+it('embeds Typst SVG vectors, node links and alt text without rasterizing', async () => {
+	const renderer = new typst.Renderer();
+	renderer.addNode(
+		new typst.Svg(renderer, source, {
+			width: 240,
+			height: 'auto',
+			link: 'https://example.org/node',
+			altText: 'Vector artwork',
+		}),
+	);
+	const task = getDocument({
+		data: new Uint8Array(await renderer.toArrayBuffer()),
+	});
+	try {
+		const pdf = await task.promise;
+		expect(pdf.numPages).toBe(1);
+		const page = await pdf.getPage(1);
+		const operations = await page.getOperatorList();
+		expect(operations.fnArray).toContain(OPS.constructPath);
+		expect(operations.fnArray).not.toContain(OPS.paintImageXObject);
+		expect(
+			(await page.getTextContent()).items.flatMap((item) =>
+				'str' in item ? [item.str] : [],
+			),
+		).toContain('SVG label');
+		expect(
+			(await page.getAnnotations()).map((annotation) => annotation.url),
+		).toContain('https://example.org/node');
+		expect(JSON.stringify(await page.getStructTree())).toContain(
+			'Vector artwork',
+		);
+	} finally {
+		await task.destroy();
+	}
+});

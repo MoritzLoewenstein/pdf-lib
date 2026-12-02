@@ -144,3 +144,9 @@ export interface ImageSettings extends Omit<NodeSettings, 'width'> {
 	/** Alternative text for the image in a tagged Typst PDF. */
 	altText?: string;
 }
+
+/** SVG viewport sizing follows Image; artwork remains vector content. */
+export interface SvgSettings extends ImageSettings {
+	/** SVG does not accept a raster image format override. */
+	type?: never;
+}

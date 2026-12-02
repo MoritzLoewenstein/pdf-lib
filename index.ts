@@ -8,6 +8,7 @@ export { Row } from './jspdf/Row.ts';
 export { SplittableColumn } from './jspdf/SplittableColumn.ts';
 export { SplittableRow } from './jspdf/SplittableRow.ts';
 export { SplittableText } from './jspdf/SplittableText.ts';
+export { Svg } from './jspdf/Svg.ts';
 export {
 	Table,
 	TableCell,

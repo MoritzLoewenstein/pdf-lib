@@ -11,14 +11,14 @@ export type { ImageSettings } from '../shared/types.ts';
  * @description Image node for rendering images.
  */
 export class Image extends Node {
-	#image: string;
+	protected readonly source: string;
 	constructor(renderer: Renderer, image: string, settings: ImageSettings = {}) {
 		const explicitWidth = settings.width;
 		const explicitHeight = settings.height;
 		const hasMaxBounds =
 			settings.maxWidth !== undefined || settings.maxHeight !== undefined;
 		super(renderer, settings as NodeSettings);
-		this.#image = image;
+		this.source = image;
 		const imageSettings = this.settings as {
 			width?: ImageDimension;
 			height?: ImageDimension;
@@ -34,6 +34,26 @@ export class Image extends Node {
 		const height =
 			typeof this.settings.height === 'number' ? this.settings.height : 0;
 		return this.renderer.toPDFUnit(height);
+	}
+
+	protected async dimensions(): Promise<{ width: number; height: number }> {
+		return this.renderer.getImageDimensions(this.source);
+	}
+
+	protected async draw(
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+	): Promise<void> {
+		await this.renderer.renderImage(
+			this.source,
+			this.settings.type,
+			x,
+			y,
+			width,
+			height,
+		);
 	}
 
 	async prepareForRender(): Promise<void> {
@@ -54,8 +74,7 @@ export class Image extends Node {
 
 		if (!needsAutoResolution && !needsFitToMaxBounds) return;
 
-		const { width: imageWidth, height: imageHeight } =
-			await this.renderer.getImageDimensions(this.#image);
+		const { width: imageWidth, height: imageHeight } = await this.dimensions();
 
 		if (imageWidth <= 0 || imageHeight <= 0) {
 			throw new Error('Image dimensions must be greater than zero.');
@@ -133,9 +152,7 @@ export class Image extends Node {
 		const height =
 			typeof this.settings.height === 'number' ? this.settings.height : 0;
 		await super.render(x, y, lastElementOfDocument);
-		await this.renderer.renderImage(
-			this.#image,
-			this.settings.type,
+		await this.draw(
 			x,
 			y,
 			this.renderer.toPDFUnit(width),

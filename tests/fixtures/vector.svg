@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120">
+  <title>SVG title metadata</title>
+  <desc>SVG description metadata</desc>
+  <defs>
+    <linearGradient id="colors"><stop stop-color="#1261a0"/><stop offset="1" stop-color="#18bc9c"/></linearGradient>
+    <clipPath id="round"><rect x="5" y="5" width="230" height="110" rx="14"/></clipPath>
+  </defs>
+  <g clip-path="url(#round)">
+    <rect width="240" height="120" fill="url(#colors)"/>
+    <path d="M 12 100 L 70 20 L 130 100 Z" fill="#ffcc33"/>
+    <a href="https://example.org/inside-svg"><title>Circle link</title><circle cx="188" cy="45" r="26" fill="white" opacity="0.6"/></a>
+    <text x="140" y="101" font-family="Helvetica, sans-serif" font-size="16" fill="white">SVG label</text>
+  </g>
+</svg>

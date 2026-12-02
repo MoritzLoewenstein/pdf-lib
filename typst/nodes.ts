@@ -18,6 +18,7 @@ import {
 	paragraphBlock,
 	type RichText,
 } from '../shared/rich-text.ts';
+import { svgSource } from '../shared/svg.ts';
 import type {
 	DeltaSettings,
 	ImageSettings,
@@ -26,6 +27,7 @@ import type {
 	NodeSettings,
 	ParagraphSettings,
 	RowSettings,
+	SvgSettings,
 	TextSettings,
 } from '../shared/types.ts';
 import { parseLink } from '../shared/util.ts';
@@ -562,7 +564,7 @@ export const [H1, H2, H3, H4, H5, H6] = ([1, 2, 3, 4, 5, 6] as const).map(
 );
 
 export class Image extends Node {
-	private readonly source: string;
+	protected readonly source: string;
 
 	constructor(
 		renderer: Renderer,
@@ -584,6 +586,9 @@ export class Image extends Node {
 			this.renderer.toPDFUnit(Number(this.settings.height) || 0),
 		);
 	}
+	protected async dimensions(): Promise<{ width: number; height: number }> {
+		return this.renderer.getImageDimensions(this.source);
+	}
 	async prepareForRender() {
 		const s = this.settings;
 		if (
@@ -593,7 +598,7 @@ export class Image extends Node {
 			!s.maxHeight
 		)
 			return;
-		const natural = await this.renderer.getImageDimensions(this.source);
+		const natural = await this.dimensions();
 		const ratio = natural.width / natural.height;
 		const width =
 			typeof s.width === 'number'
@@ -619,6 +624,25 @@ export class Image extends Node {
 			this.renderer.length(this.width),
 			this.renderer.length(this.settings.height),
 			'stretch',
+			this.settings.altText,
+		);
+	}
+}
+
+/** SVG is embedded natively; no browser DOM or jsPDF dependency is required. */
+export class Svg extends Image {
+	constructor(renderer: Renderer, source: string, settings: SvgSettings = {}) {
+		super(renderer, svgSource(source), settings);
+	}
+	protected async dimensions() {
+		return this.renderer.getSvgDimensions(this.source);
+	}
+	protected async content() {
+		return this.renderer.image(
+			this.source,
+			this.renderer.length(this.width),
+			this.renderer.length(this.settings.height),
+			'contain',
 			this.settings.altText,
 		);
 	}

@@ -1,5 +1,6 @@
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import type { Headings } from '../shared/headings.ts';
+import { svgDimensions, svgSource } from '../shared/svg.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
@@ -231,6 +232,13 @@ export class Renderer {
 		this.#assets.set(source, asset);
 		asset.catch(() => this.#assets.delete(source));
 		return asset;
+	}
+
+	async getSvgDimensions(
+		source: string,
+	): Promise<{ width: number; height: number }> {
+		const { bytes } = await this.#asset(svgSource(source));
+		return svgDimensions(new TextDecoder().decode(bytes));
 	}
 
 	async getImageDimensions(

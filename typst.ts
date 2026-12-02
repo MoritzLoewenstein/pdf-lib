@@ -17,6 +17,7 @@ export {
 	SplittableColumn,
 	SplittableRow,
 	SplittableText,
+	Svg,
 	Text,
 	UnorderedList,
 } from './typst/nodes.ts';

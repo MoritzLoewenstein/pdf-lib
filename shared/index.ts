@@ -26,5 +26,6 @@ export type {
 	RGBAColor,
 	RGBColor,
 	RowSettings,
+	SvgSettings,
 	TextSettings,
 } from './types.ts';

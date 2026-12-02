@@ -6,6 +6,7 @@ import {
 	jspdfFontFaces,
 } from '../shared/font-assets.ts';
 import type { Headings } from '../shared/headings.ts';
+import { svgDimensions, svgSource } from '../shared/svg.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
@@ -87,6 +88,7 @@ export class Renderer {
 	#imagePromises: Record<string, Promise<HTMLImageElement>> = {};
 	#browserImageBytes = new Map<string, Promise<Uint8Array>>();
 	#nodeImagePromises: Record<string, Promise<NodeImageInfo>> = {};
+	#svgPromises = new Map<string, Promise<string>>();
 	#fontPreset: FontPreset;
 	doc: jsPDF;
 	readonly defaultFont = bundledFontFamily;
@@ -250,6 +252,65 @@ export class Renderer {
 		});
 		this.#imagePromises[url] = promise;
 		return promise;
+	}
+
+	async #loadSvg(source: string): Promise<string> {
+		source = svgSource(source);
+		let promise = this.#svgPromises.get(source);
+		if (!promise) {
+			promise = (async () => {
+				if (
+					typeof window === 'undefined' &&
+					!/^(https?:|data:|blob:)/i.test(source)
+				) {
+					const { readFile } = await import('node:fs/promises');
+					return readFile(
+						source.startsWith('file:') ? new URL(source) : source,
+						'utf8',
+					);
+				}
+				const response = await fetch(source);
+				if (!response.ok)
+					throw new Error(`Failed to load SVG (${response.status}): ${source}`);
+				return response.text();
+			})();
+			this.#svgPromises.set(source, promise);
+			promise.catch(() => this.#svgPromises.delete(source));
+		}
+		return promise;
+	}
+
+	async getSvgDimensions(
+		source: string,
+	): Promise<{ width: number; height: number }> {
+		return svgDimensions(await this.#loadSvg(source));
+	}
+
+	/** Render trusted SVG as vector PDF content, using browser SVG text measurement. */
+	async renderSvg(
+		source: string,
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+	): Promise<void> {
+		if (typeof document === 'undefined' || typeof DOMParser === 'undefined') {
+			throw new Error(
+				'jsPDF Svg rendering requires a browser DOM and svg2pdf.js. Use the Typst backend for SVG in Node.',
+			);
+		}
+		const parsed = new DOMParser().parseFromString(
+			await this.#loadSvg(source),
+			'image/svg+xml',
+		);
+		if (
+			parsed.querySelector('parsererror') ||
+			parsed.documentElement.localName !== 'svg'
+		) {
+			throw new Error('Invalid SVG document.');
+		}
+		const { svg2pdf } = await import('svg2pdf.js');
+		await svg2pdf(parsed.documentElement, this.doc, { x, y, width, height });
 	}
 
 	#hasBrowserImageSupport(): boolean {

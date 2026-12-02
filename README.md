@@ -167,6 +167,34 @@ renderer.addNode(
 );
 ```
 
+## Render vector SVGs
+
+Both `/jspdf` and `/typst` export `Svg` and `SvgSettings`:
+
+```ts
+import { Svg } from '@moritzloewenstein/pdf-lib/typst';
+
+renderer.addNode(
+	new Svg(
+		renderer,
+		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><path d="M0 0h240v120H0z" fill="#1261a0"/></svg>',
+		{
+			width: 240,
+			height: 'auto',
+			altText: 'Blue rectangle',
+		},
+	),
+);
+```
+
+The source can be inline SVG XML, an HTTP(S), data or browser blob URL, or a local path / `file:` URL in Node. Browser URLs follow normal CORS rules. Sizing follows `Image`: default `100 × 100` viewport, numeric or `'auto'` dimensions, and `maxWidth` / `maxHeight` bounds that only shrink. Auto sizing uses SVG `width` / `height` (unitless/px, pt, pc, in, cm, mm, q) or `viewBox`; percentage-only SVGs without a viewBox need explicit numeric node dimensions. Intrinsic CSS-pixel sizes are treated as design units, like raster image dimensions. Typst fits the artwork inside the viewport without stretching; jsPDF follows the SVG's `preserveAspectRatio` (normally centered, proportional fitting).
+
+For jsPDF SVG output, additionally install `svg2pdf.js@^2.9.0`. It is loaded only when drawing an SVG. **jsPDF SVG rendering requires a full browser DOM**; plain Node and JSDOM are not supported by svg2pdf.js. Node callers receive an explicit error and can use Typst instead. Typst SVG output works in both Node and browsers without svg2pdf.js.
+
+Both backends preserve vector artwork rather than rasterizing the entire SVG. The checked fixture preserves paths, gradients, clipping, transparency, and extractable SVG text. SVG support is not the entire browser SVG specification: filters, foreign content, scripts, external resources and custom fonts may behave differently or be unsupported. Embed assets and test your actual artwork; relative resources inside a standalone SVG are not resolved against its original URL by this API. For jsPDF custom/non-ASCII SVG text, register matching fonts before rendering.
+
+Node-level `link` works in both backends. The checked SVG's internal `<a>` link survives in jsPDF but not Typst. Typst preserves `altText` as a tagged PDF Figure description; jsPDF is untagged and ignores it. SVG `<title>` / `<desc>` are not automatically promoted to PDF alternative text. Pass trusted SVG only: the jsPDF converter is not a sanitizer and can load referenced resources.
+
 ## Compile handwritten Typst
 
 To insert trusted native content into the Typst node flow, subclass Typst's `Node` and return the snippet from `content()`. The inherited `toTypst()` keeps the normal box and its margins; for multi-page content, override `splittable` to return `true` and use a breakable parent. The node renderer still owns page flow and header/footer spacing. Use renderer settings for decoration gaps; use whole-document compilation below for raw page setup, native page breaks, or custom page decorations. Raw page commands inside a node can fail compilation or bypass the renderer's spacing guarantees.
