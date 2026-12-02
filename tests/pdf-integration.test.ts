@@ -1484,13 +1484,15 @@ it('aligns the outer list with body text and indents nested items without losing
 it.each(['jspdf', 'typst', 'typst-util'])(
 	'aligns double-digit and wrapped list items, with configurable spacing in %s',
 	async (backend) => {
+		const firstLink = 'https://example.org/first-item';
 		const link = 'https://example.org/tenth-item';
 		const ops = [
-			{ insert: 'Welcome\n' },
+			{ insert: '1.\n10.\nWelcome\n' },
 			{
-				insert: 'Alpha words leading almost all the way to the edge\n',
-				attributes: { list: 'ordered' as const },
+				insert: 'Alpha words leading almost all the way to the edge',
+				attributes: { link: firstLink },
 			},
+			{ insert: '\n', attributes: { list: 'ordered' as const } },
 			...Array.from({ length: 9 }, (_, i) => [
 				{
 					insert: `Value ${i + 2}`,
@@ -1531,20 +1533,32 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 		type Items = typeof tight.items;
 		const label = (items: Items, text: string) =>
 			items.find((item) => item.str.trim().startsWith(text));
-		const alpha = spaced.items.find((item) => item.str.startsWith('Alpha'));
 		const continuation = spaced.items.find((item) =>
 			item.str.endsWith('the edge'),
 		);
-		const bodyStart = label(spaced.items, 'Welcome').transform[4];
-		expect(label(spaced.items, '1.').transform[4]).toBeCloseTo(bodyStart, 2);
-		expect(label(spaced.items, '10.').transform[4]).toBeCloseTo(bodyStart, 2);
-		expect(continuation.transform[4]).toBeCloseTo(alpha.transform[4], 2);
-		// PDF.js can combine the 10. glyphs and body into one text item. Its
-		// explicit link annotation still starts at the exact body position.
+		const welcome = label(spaced.items, 'Welcome');
+		const [controlOne, controlTen] = spaced.items.filter(
+			({ str, transform }) => str.trim() && transform[5] > welcome.transform[5],
+		);
+		const listItems = spaced.items.filter(
+			({ transform }) => transform[5] < welcome.transform[5],
+		);
+		const first = label(listItems, '1.');
+		const last = label(listItems, '10.');
+		expect(last.transform[4]).toBeCloseTo(welcome.transform[4], 2);
+		expect(first.transform[4] + controlOne.width).toBeCloseTo(
+			last.transform[4] + controlTen.width,
+			2,
+		);
+		// PDF.js can combine the marker and body into one text item. The
+		// explicit link annotations still start at the exact body position.
+		const firstBody = spaced.annotations.find(({ url }) => url === firstLink);
 		const tenth = spaced.annotations.find(({ url }) => url === link);
-		expect(tenth.rect[0]).toBeCloseTo(alpha.transform[4], 1);
+		expect(continuation.transform[4]).toBeCloseTo(firstBody.rect[0], 1);
+		expect(tenth.rect[0]).toBeCloseTo(firstBody.rect[0], 1);
 		const advance = (items: Items) =>
-			label(items, '9.').transform[5] - label(items, '10.').transform[5];
+			label(items, '9.').transform[5] -
+			items.findLast(({ str }) => str.trim().startsWith('10.')).transform[5];
 		expect(advance(spaced.items) - advance(tight.items)).toBeCloseTo(8, 1);
 	},
 );

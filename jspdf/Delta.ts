@@ -510,7 +510,14 @@ class RichTextFlow extends Node {
 			| { marker: DeltaListMarker; group: ListGroup; number: number }
 			| undefined,
 	): DeltaLineUnit[] {
-		const marker = item?.marker;
+		const marker = item && {
+			...item.marker,
+			xOffset:
+				item.marker.xOffset +
+				(item.marker.type === 'text'
+					? item.group.markerWidth - item.marker.width
+					: 0),
+		};
 		const textOffset = item
 			? item.marker.xOffset +
 				item.group.markerWidth +

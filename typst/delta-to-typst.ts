@@ -116,7 +116,7 @@ export function deltaSource(
 	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, lang: ${quoted(language)}` : ''}${options.fontColor ? `, fill: ${typstColor(options.fontColor) ?? 'black'}` : ''})`;
 	const out = [
 		'#set list(indent: 0pt)',
-		'#set enum(indent: 0pt, number-align: start)',
+		'#set enum(indent: 0pt)',
 		...['list', 'enum'].map(
 			(kind) =>
 				`#show ${kind}: it => { set list(indent: ${nestedIndent}pt); set enum(indent: ${nestedIndent}pt); it }`,
