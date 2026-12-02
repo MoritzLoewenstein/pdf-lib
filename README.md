@@ -169,6 +169,8 @@ renderer.addNode(
 
 ## Compile handwritten Typst
 
+To insert trusted native content into the Typst node flow, subclass Typst's `Node` and return the snippet from `content()`. The inherited `toTypst()` keeps the normal box and its margins; for multi-page content, override `splittable` to return `true` and use a breakable parent. The node renderer still owns page flow and header/footer spacing. Use renderer settings for decoration gaps; use whole-document compilation below for raw page setup, native page breaks, or custom page decorations. Raw page commands inside a node can fail compilation or bypass the renderer's spacing guarantees.
+
 In Node, pass the contents of a `.typ` file to `renderTypst`. Pass relative includes or assets in `files`; they are resolved relative to the virtual `/main.typ` and are available only for that call. The renderer does not resolve host files or remote packages. Compile errors reject with Typst diagnostics. Pass trusted source only.
 
 ```ts
