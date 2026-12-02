@@ -1,0 +1,226 @@
+export interface Diagnostic {
+	code:
+		| 'horizontal-overflow'
+		| 'vertical-overflow'
+		| 'invalid-nesting'
+		| 'invalid-page-break'
+		| 'empty-body-node'
+		| 'render-failed';
+	message: string;
+	/** Location in the authored layout tree, when available. */
+	path?: string;
+}
+
+export interface RenderDiagnostics {
+	errors: Diagnostic[];
+	warnings: Diagnostic[];
+}
+
+export interface RenderResult {
+	pdf: ArrayBuffer | null;
+	diagnostics: RenderDiagnostics;
+}
+
+export class LayoutFitError extends Error {}
+
+export function recordRenderFailure(
+	diagnostics: RenderDiagnostics,
+	error: unknown,
+) {
+	diagnostics.errors.push({
+		code:
+			error instanceof LayoutFitError ? 'vertical-overflow' : 'render-failed',
+		message: error instanceof Error ? error.message : String(error),
+	});
+}
+
+interface LayoutNode<N> {
+	readonly layoutChildren: readonly N[];
+	readonly settings: {
+		wrap?: boolean;
+		columnGap?: number;
+		width?: number | string;
+	};
+	readonly width: number;
+	readonly innerWidth: number;
+	readonly splittable: boolean;
+	readonly fixedHeight: number;
+	readonly minHeight: number;
+	readonly totalPaddingY: number;
+	readonly breakPageAfter: boolean;
+}
+
+interface LayoutEntry<N> {
+	node: N;
+	path: string;
+	parent?: N;
+	breakable: boolean;
+}
+
+export function inspectLayout<N extends LayoutNode<N>>(
+	root: N,
+	path: string,
+	flow: boolean,
+	{
+		Row,
+		Column,
+		PageBreak,
+	}: Record<
+		'Row' | 'Column' | 'PageBreak',
+		abstract new (
+			...args: never[]
+		) => N
+	>,
+	diagnostics: RenderDiagnostics,
+) {
+	const entries: LayoutEntry<N>[] = [];
+	const ancestors: N[] = [];
+	function visit(
+		node: N,
+		path: string,
+		canForceBreak: boolean,
+		canFragment: boolean,
+	) {
+		if (ancestors.includes(node)) {
+			diagnostics.errors.push({
+				code: 'invalid-nesting',
+				path,
+				message: 'A layout node cannot contain itself.',
+			});
+			return;
+		}
+		if (node instanceof PageBreak) {
+			if (!canForceBreak)
+				diagnostics.errors.push({
+					code: 'invalid-page-break',
+					path,
+					message:
+						'PageBreak requires document flow and only variable-height Column ancestors with breakInside: auto.',
+				});
+			return;
+		}
+		const kind =
+			node instanceof Row ? Row : node instanceof Column ? Column : undefined;
+		if (
+			kind &&
+			node.splittable &&
+			ancestors.some(
+				(ancestor) => ancestor instanceof kind && !ancestor.splittable,
+			)
+		) {
+			diagnostics.errors.push({
+				code: 'invalid-nesting',
+				path,
+				message: `A breakable ${kind.name} cannot be nested inside an indivisible ${kind.name}.`,
+			});
+		}
+		if (node.breakPageAfter && !canForceBreak) {
+			diagnostics.errors.push({
+				code: 'invalid-page-break',
+				path,
+				message: 'breakPageAfter has no page flow in this container.',
+			});
+		}
+		const breakable = canFragment && node.splittable && node.fixedHeight < 0;
+		entries.push({ node, path, parent: ancestors.at(-1), breakable });
+		ancestors.push(node);
+		for (const [i, child] of node.layoutChildren.entries()) {
+			visit(
+				child,
+				`${path}.children[${i}]`,
+				canForceBreak && node instanceof Column && breakable,
+				breakable,
+			);
+		}
+		ancestors.pop();
+	}
+	visit(root, path, flow, flow);
+	return entries;
+}
+
+export function checkWidths<N extends LayoutNode<N>>(
+	entries: readonly { node: N; path: string; parent?: N }[],
+	bodyWidth: number,
+	Row: abstract new (...args: never[]) => N & { wraps: readonly N[] },
+	errors: Diagnostic[],
+	width = (node: N) => node.width,
+) {
+	for (const { node, parent, path } of entries) {
+		const available = parent?.innerWidth ?? bodyWidth;
+		const lines =
+			node instanceof Row ? (node.wraps.length ? node.wraps : [node]) : [];
+		const tracks = Math.max(
+			0,
+			...lines.map(
+				({ layoutChildren: children }) =>
+					children.reduce((sum, child) => sum + width(child), 0) +
+					Math.max(0, children.length - 1) * (node.settings.columnGap ?? 0),
+			),
+		);
+		if (width(node) - available > 1e-8) {
+			errors.push({
+				code: 'horizontal-overflow',
+				path,
+				message: `${node.constructor.name} is ${width(node).toFixed(2)} units wide; available width is ${available.toFixed(2)}.`,
+			});
+		} else if (lines.length && tracks - node.innerWidth > 1e-8) {
+			errors.push({
+				code: 'horizontal-overflow',
+				path,
+				message: `Row tracks need ${tracks.toFixed(2)} units; inner width is ${node.innerWidth.toFixed(2)}.${node.settings.wrap ? '' : ' Enable wrap or reduce the track widths.'}`,
+			});
+		}
+	}
+}
+
+export function heightLimits<N extends LayoutNode<N>>(
+	entries: readonly LayoutEntry<N>[],
+	available: number,
+	toPDFUnit: (value: number) => number,
+) {
+	const inner = new Map<N, number>();
+	return entries.map((entry) => {
+		const { node, parent } = entry;
+		const limit = inner.get(parent) ?? available;
+		inner.set(
+			node,
+			Math.min(limit, node.fixedHeight < 0 ? limit : node.fixedHeight) -
+				toPDFUnit(node.totalPaddingY),
+		);
+		return { ...entry, limit };
+	});
+}
+
+export function checkHeight(
+	{
+		node,
+		path,
+		breakable,
+		limit,
+	}: {
+		node: { fixedHeight: number; minHeight: number };
+		path: string;
+		breakable: boolean;
+		limit: number;
+	},
+	height: number,
+	errors: Diagnostic[],
+) {
+	const fixed = node.fixedHeight;
+	if (fixed >= 0 && height > fixed + 0.01) {
+		errors.push({
+			code: 'vertical-overflow',
+			path,
+			message: `Content needs ${height.toFixed(2)} mm; fixed height is ${fixed.toFixed(2)} mm.`,
+		});
+	} else if (
+		Math.max(breakable ? node.minHeight : height, fixed) >
+		limit + 0.01
+	) {
+		errors.push({
+			code: 'vertical-overflow',
+			path,
+			message: `${node.constructor.name} needs ${Math.max(breakable ? node.minHeight : height, fixed).toFixed(2)} mm; available height is ${limit.toFixed(2)} mm.`,
+		});
+	}
+}

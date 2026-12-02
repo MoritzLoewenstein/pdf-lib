@@ -9,8 +9,9 @@ import {
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
 import * as jspdf from '../../index.ts';
-import { Delta, Renderer, SplittableColumn, Text } from '../../index.ts';
+import { Column, Delta, Renderer, Text } from '../../index.ts';
 import { pdfTestCases } from '../../playground/cases/index.ts';
+import { renderPdf } from '../render-pdf.ts';
 import { extractPdfSnapshot } from './extract-pdf-snapshot.ts';
 
 const FIXED_NOW_ISO = '2026-01-01T00:00:00.000Z';
@@ -33,7 +34,7 @@ describe('PDF regression', () => {
 				deterministic: true,
 			});
 
-			const pdfBuffer = await renderer.toArrayBuffer();
+			const pdfBuffer = await renderPdf(renderer);
 			const snapshot = await extractPdfSnapshot(pdfBuffer);
 
 			expect(snapshot).toMatchSnapshot();
@@ -60,7 +61,7 @@ describe('Renderer regression', () => {
 			);
 			const {
 				pages: [{ items }],
-			} = await extractPdfSnapshot(await renderer.toArrayBuffer());
+			} = await extractPdfSnapshot(await renderPdf(renderer));
 			const byBaseline = new Map<number, typeof items>();
 			for (const item of items) {
 				if (!item.text.trim()) continue;
@@ -127,7 +128,7 @@ describe('Renderer regression', () => {
 			);
 			const {
 				pages: [{ items }],
-			} = await extractPdfSnapshot(await renderer.toArrayBuffer());
+			} = await extractPdfSnapshot(await renderPdf(renderer));
 			return ['ALLGEMEINER TEIL', 'WrapOne', 'WrapTwo', 'ROTATED'].map(
 				(text) => {
 					const item = items.find((item) => item.text === text);
@@ -172,7 +173,7 @@ describe('Renderer regression', () => {
 		renderer.addNode(delta);
 
 		const task = getDocument({
-			data: new Uint8Array(await renderer.toArrayBuffer()),
+			data: new Uint8Array(await renderPdf(renderer)),
 			useWorkerFetch: false,
 			standardFontDataUrl:
 				path.resolve('node_modules/pdfjs-dist/standard_fonts') + path.sep,
@@ -214,7 +215,7 @@ describe('Renderer regression', () => {
 					{ font: 'helvetica', fontSize: 18, width: 510 },
 				),
 			);
-			const pdf = await renderer.toArrayBuffer();
+			const pdf = await renderPdf(renderer);
 			expect(Buffer.from(pdf).includes('/FontFile2')).toBe(false);
 			const {
 				pages: [{ items }],
@@ -251,7 +252,7 @@ describe('Renderer regression', () => {
 		);
 		const {
 			pages: [{ items }],
-		} = await extractPdfSnapshot(await renderer.toArrayBuffer());
+		} = await extractPdfSnapshot(await renderPdf(renderer));
 		const [bold, lastWord, finalLine, manualLine] = [
 			'Spiel',
 			'guter',
@@ -281,7 +282,7 @@ describe('Renderer regression', () => {
 		);
 		const {
 			pages: [{ items }],
-		} = await extractPdfSnapshot(await renderer.toArrayBuffer());
+		} = await extractPdfSnapshot(await renderPdf(renderer));
 		const text = items.filter((item) => item.text.trim());
 		expect(text.map((item) => item.text.trim())).toEqual([
 			'A B',
@@ -312,7 +313,7 @@ describe('Renderer regression', () => {
 			),
 		);
 		const task = getDocument({
-			data: new Uint8Array(await renderer.toArrayBuffer()),
+			data: new Uint8Array(await renderPdf(renderer)),
 			verbosity: VerbosityLevel.ERRORS,
 			useWorkerFetch: false,
 			standardFontDataUrl:
@@ -354,7 +355,7 @@ describe('Renderer regression', () => {
 			}),
 		);
 		const { pageCount, pages } = await extractPdfSnapshot(
-			await renderer.toArrayBuffer(),
+			await renderPdf(renderer),
 		);
 		expect(pageCount).toBe(2);
 		const lines = pages.flatMap(({ items }) => {
@@ -441,7 +442,7 @@ describe('Renderer regression', () => {
 					},
 				),
 			);
-			const pdf = await renderer.toArrayBuffer();
+			const pdf = await renderPdf(renderer);
 			const raw = Buffer.from(pdf).toString('latin1');
 			const {
 				pages: [{ items }],
@@ -473,7 +474,7 @@ describe('Renderer regression', () => {
 				width: 200,
 			}),
 		);
-		const pdf = await renderer.toArrayBuffer();
+		const pdf = await renderPdf(renderer);
 		const raw = Buffer.from(pdf).toString('latin1');
 		const {
 			pages: [{ items }],
@@ -503,7 +504,7 @@ describe('Renderer regression', () => {
 				{ font: 'helvetica' },
 			),
 		);
-		const raw = Buffer.from(await renderer.toArrayBuffer()).toString('latin1');
+		const raw = Buffer.from(await renderPdf(renderer)).toString('latin1');
 		expect(raw).toContain('/Encoding /WinAnsiEncoding');
 		expect(raw).not.toContain('/FontFile2');
 	});
@@ -513,7 +514,7 @@ describe('Renderer regression', () => {
 		renderer.addNode(
 			new Delta(renderer, [{ insert: 'München – 24 °C, m², m³, µm und €.\n' }]),
 		);
-		const raw = Buffer.from(await renderer.toArrayBuffer()).toString('latin1');
+		const raw = Buffer.from(await renderPdf(renderer)).toString('latin1');
 		expect(raw).toContain('/BaseFont /Source#20Sans#203');
 		expect(raw).toContain('/FontFile2');
 	});
@@ -583,7 +584,7 @@ describe('Renderer regression', () => {
 				);
 			}
 
-			const pdf = await renderer.toArrayBuffer();
+			const pdf = await renderPdf(renderer);
 			const raw = Buffer.from(pdf).toString('latin1');
 			expect(raw).toMatch(
 				/\/BaseFont \/Helvetica\s+\/Subtype \/Type1\s+\/Encoding \/WinAnsiEncoding/,
@@ -680,7 +681,8 @@ describe('Renderer regression', () => {
 			const renderer = new Renderer({ insetTop: 0, insetBottom: 24 });
 			if (${kind !== 'multipage'}) renderer.addNode(new Node(renderer, { minHeight: 287 }));
 			renderer.addNode(new Delta(renderer, { ops: ${JSON.stringify(ops)} }, { width: 200, paddingY: 8 }));
-			process.stdout.write(new Uint8Array(await renderer.toArrayBuffer()).toBase64());
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			process.stdout.write(pdf ? new Uint8Array(pdf).toBase64() : JSON.stringify(diagnostics.errors));
 		`,
 				],
 				{ encoding: 'utf8', timeout: 5000 },
@@ -688,14 +690,18 @@ describe('Renderer regression', () => {
 
 			expect(result.error, result.stderr).toBeUndefined();
 			expect(result.status, result.stderr).toBe(0);
+			if (kind === 'oversized') {
+				expect(JSON.parse(result.stdout)).toMatchObject([
+					{ code: 'vertical-overflow' },
+				]);
+				return;
+			}
 			const bytes = Buffer.from(result.stdout, 'base64');
 			const snapshot = await extractPdfSnapshot(Uint8Array.from(bytes).buffer);
 			expect(snapshot.pageCount).toBe(kind === 'multipage' ? 4 : 2);
 			expect(
 				snapshot.pages.flatMap((page) => page.items.map((item) => item.text)),
-			).toEqual(
-				kind === 'multipage' ? labels : kind === 'short' ? ['Next page'] : [],
-			);
+			).toEqual(kind === 'multipage' ? labels : ['Next page']);
 			if (kind === 'short') expect(snapshot.pages[0].items).toEqual([]);
 			for (const page of snapshot.pages) {
 				for (const item of page.items) {
@@ -725,13 +731,13 @@ describe('Renderer regression', () => {
 			);
 			renderer.addNode(
 				nested
-					? new SplittableColumn(renderer, { width: 100 }).addNode(node)
+					? new Column(renderer, { breakInside: 'auto', width: 100 }).addNode(
+							node,
+						)
 					: node,
 			);
 
-			const { pages } = await extractPdfSnapshot(
-				await renderer.toArrayBuffer(),
-			);
+			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
 			const text = pages.map(({ items }) => {
 				const lines = new Map<number, string>();
 				for (const { y, text } of items)

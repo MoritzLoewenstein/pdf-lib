@@ -3,6 +3,7 @@ import { assert, expect, it } from 'vitest';
 import { Node as JsPdfNode } from '../jspdf/Node.ts';
 import { Renderer as JsPdfRenderer } from '../jspdf/Renderer.ts';
 import { Table as JsPdfTable } from '../jspdf/Table.ts';
+import type { RenderResult } from '../shared/layout-diagnostics.ts';
 import type { RichText } from '../shared/rich-text.ts';
 import { TableCell, TableRow, type TableSettings } from '../shared/table.ts';
 import { Node as TypstNode } from '../typst/nodes.ts';
@@ -41,7 +42,8 @@ function renderTable(
 		.toArrayBuffer();
 }
 
-async function pdfPages(buffer: ArrayBuffer) {
+async function pdfPages({ pdf: buffer, diagnostics }: RenderResult) {
+	assert(buffer, JSON.stringify(diagnostics.errors));
 	const task = getDocument({
 		data: new Uint8Array(buffer),
 		standardFontDataUrl: new URL(
@@ -232,30 +234,27 @@ it.each(engines)(
 	},
 );
 
-it('rejects a body row that cannot fit with its repeated header in jsPDF', async () => {
-	await expect(
-		renderTable('jsPDF', [row('Header'), row('Body')], {
-			width: 525,
-			cellPadding: 210,
-			headerRows: 1,
-		}),
-	).rejects.toThrow(/Table row 2 and its header do not fit/);
-});
-
-it('lets Typst overflow an oversized row rather than continuing that row on the next page', async () => {
-	const pages = await pdfPages(
-		await renderTable(
-			'Typst',
-			[row('Header'), row(`Start ${'word '.repeat(180)}End`), row('Next')],
-			{ width: 70, headerRows: 1 },
-		),
-	);
-	expect(pages).toHaveLength(2);
-	const first = pages[0].items.map(({ str }) => str).join(' ');
-	expect(first).toMatch(/^Header Start word/);
-	expect(first).not.toContain('End');
-	expect(pages[1].items.map(({ str }) => str)).toEqual(['Header', 'Next']);
-});
+it.each(engines)(
+	'%s rejects a body row that cannot fit with its repeated header',
+	async (engine) => {
+		const { pdf, diagnostics } = await renderTable(
+			engine,
+			[row('Header'), row('Body')],
+			{
+				width: 520,
+				cellPadding: 210,
+				headerRows: 1,
+			},
+		);
+		expect(pdf).toBeNull();
+		expect(diagnostics.errors).toMatchObject([
+			{
+				code: 'vertical-overflow',
+				message: expect.stringMatching(/row .*header.* do not fit/i),
+			},
+		]);
+	},
+);
 
 it('validates rectangular rows, column widths, and the header length', () => {
 	const renderer = new JsPdfRenderer();

@@ -8,6 +8,11 @@ export type {
 } from './delta.ts';
 export type { FontPreset } from './font-assets.ts';
 export type { HeadingLevel, HeadingStyle, Headings } from './headings.ts';
+export type {
+	Diagnostic,
+	RenderDiagnostics,
+	RenderResult,
+} from './layout-diagnostics.ts';
 export type { RichText, RichTextRun } from './rich-text.ts';
 export { ListItem } from './rich-text.ts';
 export type {
@@ -15,6 +20,7 @@ export type {
 	BorderSettings,
 	BorderSide,
 	ColorInput,
+	ColumnSettings,
 	DeltaSettings,
 	EndOfDocumentBackground,
 	ImageSettings,

@@ -4,6 +4,7 @@ import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
 import * as jspdf from '../index.ts';
 import * as typst from '../typst.ts';
+import { renderPdf } from './render-pdf.ts';
 
 const fixture = new URL('./fixtures/vector.svg', import.meta.url);
 const source = await readFile(fixture, 'utf8');
@@ -109,9 +110,14 @@ describe.each([
 it('gives an actionable error for jsPDF Svg rendering in Node', async () => {
 	const renderer = new jspdf.Renderer();
 	renderer.addNode(new jspdf.Svg(renderer, source));
-	await expect(renderer.toArrayBuffer()).rejects.toThrow(
-		'Use the Typst backend for SVG in Node',
-	);
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	expect(pdf).toBeNull();
+	expect(diagnostics.errors).toMatchObject([
+		{
+			code: 'render-failed',
+			message: expect.stringContaining('Use the Typst backend for SVG in Node'),
+		},
+	]);
 });
 
 it('embeds Typst SVG vectors, node links and alt text without rasterizing', async () => {
@@ -125,7 +131,7 @@ it('embeds Typst SVG vectors, node links and alt text without rasterizing', asyn
 		}),
 	);
 	const task = getDocument({
-		data: new Uint8Array(await renderer.toArrayBuffer()),
+		data: new Uint8Array(await renderPdf(renderer)),
 	});
 	try {
 		const pdf = await task.promise;

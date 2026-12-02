@@ -1,7 +1,8 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { expect, it, vi } from 'vitest';
+import { assert, expect, it } from 'vitest';
 import * as jspdf from '../index.ts';
 import * as typst from '../typst.ts';
+import { renderPdf } from './render-pdf.ts';
 
 const cases: {
 	name: string;
@@ -59,66 +60,61 @@ for (const [backend, engine] of [
 ] as const) {
 	for (const depth of [0, 1, 2]) {
 		it(`${backend} PageBreak page counts and placement at nesting depth ${depth}`, async () => {
-			const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-			try {
-				for (const scenario of cases) {
-					warn.mockClear();
-					const renderer = new engine.Renderer({ insetTop: 0, insetBottom: 0 });
-					let parent:
-						| typeof renderer
-						| InstanceType<typeof engine.SplittableColumn> = renderer;
-					if (depth) {
-						const column = new engine.SplittableColumn(renderer as never, {
-							width: 200,
-						});
-						parent.addNode(column as never);
-						parent = column;
-					}
-					for (const token of scenario.nodes) {
-						const node =
-							typeof token === 'boolean'
-								? new engine.PageBreak(
-										renderer as never,
-										token ? {} : { skipIfEmpty: false },
-									)
-								: new engine.Text(renderer as never, token, {
-										width: 180,
-										fixedHeight:
-											token === 'Full'
-												? renderer.doc.internal.pageSize.height
-												: undefined,
-									});
-						parent.addNode(
-							(depth === 2
-								? new engine.SplittableColumn(renderer as never, {
-										width: 200,
-									}).addNode(node as never)
-								: node) as never,
+			for (const scenario of cases) {
+				const renderer = new engine.Renderer({ insetTop: 0, insetBottom: 0 });
+				let parent: typeof renderer | InstanceType<typeof engine.Column> =
+					renderer;
+				if (depth) {
+					const column = new engine.Column(renderer as never, {
+						breakInside: 'auto',
+						width: 200,
+					});
+					parent.addNode(column as never);
+					parent = column;
+				}
+				for (const token of scenario.nodes) {
+					const node =
+						typeof token === 'boolean'
+							? new engine.PageBreak(
+									renderer as never,
+									token ? {} : { skipIfEmpty: false },
+								)
+							: new engine.Text(renderer as never, token, {
+									width: 180,
+									fixedHeight:
+										token === 'Full'
+											? renderer.doc.internal.pageSize.height
+											: undefined,
+								});
+					parent.addNode(
+						(depth === 2
+							? new engine.Column(renderer as never, {
+									breakInside: 'auto',
+									width: 200,
+								}).addNode(node as never)
+							: node) as never,
+					);
+				}
+				const { pdf: buffer, diagnostics } = await renderer.toArrayBuffer();
+				assert(buffer, JSON.stringify(diagnostics.errors));
+				const task = getDocument({ data: new Uint8Array(buffer) });
+				try {
+					const pdf = await task.promise;
+					const pages: string[][] = [];
+					for (let i = 1; i <= pdf.numPages; i++) {
+						const { items } = await (await pdf.getPage(i)).getTextContent();
+						pages.push(
+							items.flatMap((item) =>
+								'str' in item && item.str.trim() ? [item.str] : [],
+							),
 						);
 					}
-					const task = getDocument({
-						data: new Uint8Array(await renderer.toArrayBuffer()),
-					});
-					try {
-						const pdf = await task.promise;
-						const pages: string[][] = [];
-						for (let i = 1; i <= pdf.numPages; i++) {
-							const { items } = await (await pdf.getPage(i)).getTextContent();
-							pages.push(
-								items.flatMap((item) =>
-									'str' in item && item.str.trim() ? [item.str] : [],
-								),
-							);
-						}
-						expect(pages, scenario.name).toEqual(scenario.pages);
-					} finally {
-						await task.destroy();
-					}
-					if (scenario.nodes.length)
-						expect(warn, scenario.name).not.toHaveBeenCalled();
+					expect(pages, scenario.name).toEqual(scenario.pages);
+				} finally {
+					await task.destroy();
 				}
-			} finally {
-				warn.mockRestore();
+				if (scenario.nodes.length)
+					expect(diagnostics.warnings, scenario.name).toEqual([]);
 			}
 		}, 60000);
 	}
@@ -134,7 +130,8 @@ for (const [backend, engine] of [
 				) as never,
 		);
 		renderer.addNode(
-			new engine.SplittableColumn(renderer as never, {
+			new engine.Column(renderer as never, {
+				breakInside: 'auto',
 				width: 220,
 				paddingY: 7,
 			}).addNodes([
@@ -147,7 +144,7 @@ for (const [backend, engine] of [
 			] as never[]) as never,
 		);
 		const task = getDocument({
-			data: new Uint8Array(await renderer.toArrayBuffer()),
+			data: new Uint8Array(await renderPdf(renderer)),
 		});
 		try {
 			const pdf = await task.promise;
@@ -180,7 +177,7 @@ for (const [backend, engine] of [
 			new engine.Text(renderer as never, 'End') as never,
 		);
 		const task = getDocument({
-			data: new Uint8Array(await renderer.toArrayBuffer()),
+			data: new Uint8Array(await renderPdf(renderer)),
 		});
 		try {
 			const pdf = await task.promise;
@@ -206,13 +203,13 @@ for (const [backend, engine] of [
 		renderer.addNode(new engine.Text(renderer as never, 'A') as never);
 		renderer.addNode(new engine.PageBreak(renderer as never) as never);
 		renderer.addNode(
-			new engine.SplittableColumn(renderer as never).addNodes([
+			new engine.Column(renderer as never, { breakInside: 'auto' }).addNodes([
 				new engine.PageBreak(renderer as never, { skipIfEmpty: false }),
 				new engine.Text(renderer as never, 'B'),
 			] as never[]) as never,
 		);
 		const task = getDocument({
-			data: new Uint8Array(await renderer.toArrayBuffer()),
+			data: new Uint8Array(await renderPdf(renderer)),
 		});
 		try {
 			const pdf = await task.promise;
@@ -255,15 +252,15 @@ for (const [backend, engine] of [
 						});
 						renderer.addNode(
 							(nested
-								? new engine.SplittableColumn(renderer as never).addNode(
-										marker as never,
-									)
+								? new engine.Column(renderer as never, {
+										breakInside: 'auto',
+									}).addNode(marker as never)
 								: marker) as never,
 						);
 					}
 				}
 				const task = getDocument({
-					data: new Uint8Array(await renderer.toArrayBuffer()),
+					data: new Uint8Array(await renderPdf(renderer)),
 				});
 				try {
 					const pdf = await task.promise;
@@ -287,7 +284,7 @@ for (const [backend, engine] of [
 	for (const kind of [
 		'Column',
 		'Row',
-		'SplittableRow',
+		'auto Row',
 		'fixed column',
 		'opaque ancestor',
 		'explicit',
@@ -299,7 +296,8 @@ for (const [backend, engine] of [
 			const renderer = new engine.Renderer();
 			renderer.addNode(new engine.Text(renderer as never, 'Body') as never);
 			const marker = new engine.PageBreak(renderer as never);
-			const column = new engine.SplittableColumn(renderer as never, {
+			const column = new engine.Column(renderer as never, {
+				breakInside: 'auto',
 				width: 220,
 			}).addNode(marker as never);
 			if (kind === 'explicit') renderer.addPage(column as never);
@@ -311,15 +309,23 @@ for (const [backend, engine] of [
 				renderer.addNode(column as never);
 			} else if (kind === 'opaque ancestor') {
 				renderer.addNode(
-					new engine.Column(renderer as never).addNode(
-						column as never,
-					) as never,
+					new engine.Column(renderer as never, {
+						breakInside: 'avoid',
+					}).addNode(column as never) as never,
 				);
-			} else
+			} else {
+				const Container = kind === 'Column' ? engine.Column : engine.Row;
 				renderer.addNode(
-					new engine[kind](renderer as never).addNode(marker as never) as never,
+					new Container(renderer as never, {
+						breakInside: kind === 'auto Row' ? 'auto' : 'avoid',
+					}).addNode(marker as never) as never,
 				);
-			await expect(renderer.toArrayBuffer()).rejects.toThrow(/PageBreak/);
+			}
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors).toContainEqual(
+				expect.objectContaining({ code: 'invalid-page-break' }),
+			);
 		});
 	}
 }

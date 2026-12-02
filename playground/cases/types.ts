@@ -46,8 +46,7 @@ type NodeConstructor<Args extends unknown[], Result extends Node = Node> = new (
 export interface PdfTestEngine {
 	Renderer: new (options?: jspdf.RendererOptions) => Renderer;
 	Node: NodeConstructor<[settings?: jspdf.NodeSettings]>;
-	Column: NodeConstructor<[settings?: jspdf.NodeSettings], Container>;
-	SplittableColumn: PdfTestEngine['Column'];
+	Column: NodeConstructor<[settings?: jspdf.ColumnSettings], Container>;
 	Row: NodeConstructor<
 		[settings?: ConstructorParameters<typeof jspdf.Row>[1]],
 		Container

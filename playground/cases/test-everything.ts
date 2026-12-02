@@ -13,10 +13,7 @@ export const testEverythingCase: PdfTestCase = {
 	name: 'test-everything',
 	description:
 		'Two-page climate brief with typography, rotated wrapping, images, tables, links, lists, and page decorations.',
-	build(
-		{ Column, Delta, Image, Row, SplittableColumn, SplittableText, Text },
-		renderer,
-	) {
+	build({ Column, Delta, Image, Row, SplittableText, Text }, renderer) {
 		const text = (
 			content: string,
 			settings?: ConstructorParameters<typeof Text>[2],
@@ -208,7 +205,7 @@ export const testEverythingCase: PdfTestCase = {
 		);
 		renderer.addNode(overview);
 
-		const detail = new SplittableColumn(renderer, { width });
+		const detail = new Column(renderer, { breakInside: 'auto', width });
 		detail.addNode(
 			text('Measures and follow-up', {
 				headingLevel: 1,

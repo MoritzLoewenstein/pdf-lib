@@ -20,6 +20,7 @@ import {
 } from '../shared/rich-text.ts';
 import { svgSource } from '../shared/svg.ts';
 import type {
+	ColumnSettings,
 	DeltaSettings,
 	ImageSettings,
 	ListSettings,
@@ -128,6 +129,10 @@ export class Node {
 	get bodyDescendants(): Node[] {
 		return [];
 	}
+	/** @internal Direct children in the authored layout tree. */
+	get layoutChildren(): readonly Node[] {
+		return [];
+	}
 	get hasFlowBreak(): boolean {
 		return this.breakPageAfter;
 	}
@@ -163,12 +168,13 @@ export class Node {
 		body?: string,
 		marginBottom = this.flowMarginBottom,
 		marginTop = this.flowMarginTop,
+		measureNaturalHeight = false,
 	): Promise<string> {
 		const { settings: s, renderer: r } = this;
 		const height =
 			last && s.fillLastPage
 				? '1fr'
-				: this.fixedHeight >= 0
+				: this.fixedHeight >= 0 && !measureNaturalHeight
 					? `${this.fixedHeight}mm`
 					: undefined;
 		const width = stretchCell
@@ -202,7 +208,7 @@ export class Node {
 	}
 }
 
-/** A page boundary in document flow or a SplittableColumn. */
+/** A page boundary in document flow or a breakable Column. */
 export class PageBreak extends Node {
 	readonly skipIfEmpty: boolean;
 
@@ -223,15 +229,6 @@ export class PageBreak extends Node {
 	get hasFlowBreak() {
 		return true;
 	}
-	async prepareForRender() {
-		for (let parent = this.parent; parent; parent = parent.parent) {
-			if (!(parent instanceof SplittableColumn) || parent.fixedHeight >= 0) {
-				throw new Error(
-					'PageBreak nesting requires only variable-height SplittableColumn ancestors.',
-				);
-			}
-		}
-	}
 	async toTypst() {
 		return `#pagebreak(weak: ${this.skipIfEmpty})`;
 	}
@@ -246,6 +243,24 @@ export function flowGap(node: Node, previous?: Node, breaks = false) {
 
 export class Column extends Node {
 	protected children: Node[] = [];
+	constructor(renderer: Renderer, settings: ColumnSettings = {}) {
+		super(renderer, settings);
+	}
+	get layoutChildren(): readonly Node[] {
+		return this.children;
+	}
+	get splittable() {
+		return (
+			(this.settings.breakInside ?? 'auto') === 'auto' && this.fixedHeight < 0
+		);
+	}
+	get hasFlowBreak() {
+		return (
+			this.breakPageAfter ||
+			(this.splittable && this.children.some((node) => node.hasFlowBreak))
+		);
+	}
+
 	addNode(node: Node): this {
 		this.children.push(node.setParent(this));
 		return this;
@@ -332,7 +347,7 @@ export class Column extends Node {
 			}
 			const top = flowGap(node, previous, true);
 			const chunks =
-				node instanceof SplittableColumn
+				node instanceof Column && node.splittable
 					? await node.fragments(false, 0, top)
 					: [await node.toTypst(false, false, undefined, 0, top)];
 			for (const [i, chunk] of chunks.entries()) {
@@ -370,17 +385,6 @@ export class Column extends Node {
 	}
 }
 
-export class SplittableColumn extends Column {
-	get splittable() {
-		return true;
-	}
-	get hasFlowBreak() {
-		return (
-			this.breakPageAfter || this.children.some((node) => node.hasFlowBreak)
-		);
-	}
-}
-
 export class Row extends Node {
 	nodes: Node[] = [];
 	wraps: Row[] = [];
@@ -392,6 +396,14 @@ export class Row extends Node {
 			fillHeight: true,
 			...settings,
 		});
+	}
+	get layoutChildren(): readonly Node[] {
+		return this.nodes;
+	}
+	get splittable() {
+		return (
+			(this.settings.breakInside ?? 'auto') === 'auto' && this.fixedHeight < 0
+		);
 	}
 	addNode(node: Node, dontWrap = false): this {
 		return this.addNodes([node], dontWrap);
@@ -465,8 +477,10 @@ export class Row extends Node {
 					: this.renderer.length(node.width),
 			);
 			const stretch = this.settings.fillHeight || node.settings.fullHeight;
+			// One unbreakable cell makes Typst keep the entire grid row together.
+			// The node's own block still controls whether the cell's content can split.
 			cells.push(
-				`grid.cell(breakable: ${this.splittable && node.splittable}${stretch ? `, ${node.frame}` : ''})[${await node.toTypst(false, stretch)}]`,
+				`grid.cell(breakable: ${this.splittable}${stretch ? `, ${node.frame}` : ''})[${await node.toTypst(false, stretch)}]`,
 			);
 		}
 		// A flexible spacer track has a gutter on each side.
@@ -474,12 +488,6 @@ export class Row extends Node {
 			? this.settings.columnGap / 2
 			: this.settings.columnGap;
 		return `#grid(columns: (${tracks.join(', ')},), column-gutter: ${this.renderer.length(gutter)}, ${cells.join(', ')})`;
-	}
-}
-
-export class SplittableRow extends Row {
-	get splittable() {
-		return true;
 	}
 }
 
@@ -708,13 +716,17 @@ export class Svg extends Image {
 
 class RichTextFlow extends Node {
 	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
+	readonly #images = new Map<
+		Extract<ReturnType<typeof parseDeltaBlocks>[number], { type: 'image' }>,
+		Image
+	>();
 	constructor(
 		renderer: Renderer,
 		blocks: ReturnType<typeof parseDeltaBlocks>,
 		settings: DeltaSettings = {},
 	) {
 		super(renderer, {
-			width: 525,
+			width: Math.min(525, renderer.contentWidth),
 			fontSize: 12,
 			linkColor: '#1a0dab',
 			lineHeightMultiplier: 1.2,
@@ -722,6 +734,34 @@ class RichTextFlow extends Node {
 			...settings,
 		});
 		this.blocks = blocks;
+		for (const block of blocks) {
+			if (block.type !== 'image') continue;
+			const a = block.attributes;
+			this.#images.set(
+				block,
+				new Image(renderer, block.source, {
+					width: deltaDimension(a.width) ?? 'auto',
+					height: deltaDimension(a.height) ?? 'auto',
+					maxWidth: Math.min(
+						this.innerWidth,
+						settings.imageMaxWidth ?? Infinity,
+					),
+					maxHeight: settings.imageMaxHeight,
+					paddingTop: settings.imageMarginTop ?? settings.imageMarginY ?? 4,
+					paddingBottom: settings.imageMarginBottom ?? 1,
+					link: a.link,
+					altText: a.alt,
+				}),
+			);
+		}
+	}
+	get layoutChildren(): readonly Node[] {
+		return [...this.#images.values()];
+	}
+	async prepareForRender() {
+		await Promise.all(
+			this.layoutChildren.map((node) => node.prepareForRender()),
+		);
 	}
 	get splittable() {
 		return true;
@@ -793,30 +833,10 @@ class RichTextFlow extends Node {
 		};
 		const assets = new Map(
 			await Promise.all(
-				this.blocks.flatMap((block) =>
-					block.type === 'image'
-						? [
-								(async () => {
-									const a = block.attributes;
-									const image = new Image(r, block.source, {
-										width: deltaDimension(a.width) ?? 'auto',
-										height: deltaDimension(a.height) ?? 'auto',
-										maxWidth: Math.min(
-											this.innerWidth,
-											s.imageMaxWidth ?? Infinity,
-										),
-										maxHeight: s.imageMaxHeight,
-										paddingTop: s.imageMarginTop ?? s.imageMarginY ?? 4,
-										paddingBottom: s.imageMarginBottom ?? 1,
-										link: a.link,
-										altText: a.alt,
-									});
-									await image.prepareForRender();
-									return [block, await image.toTypst()] as const;
-								})(),
-							]
-						: [],
-				),
+				Array.from(this.#images, async ([block, image]) => {
+					await image.prepareForRender();
+					return [block, await image.toTypst()] as const;
+				}),
 			),
 		);
 		const levels = Object.keys({ ...r.headings, ...s.headings });

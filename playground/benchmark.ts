@@ -98,7 +98,9 @@ async function benchmark(name: string, engine: PdfTestEngine) {
 	const start = performance.now();
 	let buffer: ArrayBuffer;
 	try {
-		buffer = await renderer.toArrayBuffer();
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		buffer = pdf;
 	} finally {
 		globalThis.fetch = fetch;
 	}

@@ -70,6 +70,11 @@ export class Node {
 		return this.#parent;
 	}
 
+	/** @internal Direct children in the authored layout tree. */
+	get layoutChildren(): readonly Node[] {
+		return [];
+	}
+
 	get totalPaddingY(): number {
 		return this.settings.paddingTop + this.settings.paddingBottom;
 	}

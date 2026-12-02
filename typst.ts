@@ -15,8 +15,6 @@ export {
 	PageBreak,
 	Paragraph,
 	Row,
-	SplittableColumn,
-	SplittableRow,
 	SplittableText,
 	Svg,
 	Text,

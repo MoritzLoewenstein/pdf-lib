@@ -21,6 +21,77 @@ export class Row extends Node {
 		this.settings.fillHeight = settings.fillHeight ?? true;
 	}
 
+	get layoutChildren(): readonly Node[] {
+		return this.nodes;
+	}
+
+	get splittable(): boolean {
+		return (
+			(this.settings.breakInside ?? 'auto') === 'auto' && this.fixedHeight < 0
+		);
+	}
+
+	split(startingY: number, extraMargin = 0): Row[] {
+		const pageHeight = this.renderer.doc.internal.pageSize.height;
+		const freshY = this.renderer.totalPageMargins + extraMargin;
+		if (!this.splittable || this.flowHeight <= pageHeight - freshY)
+			return [this];
+		if (this.wraps.length) {
+			return this.wraps.map((line, i) =>
+				new Row(this.renderer, {
+					...line.settings,
+					wrap: false,
+					marginTop: i === 0 ? this.settings.marginTop : 0,
+					marginBottom:
+						i === this.wraps.length - 1 ? this.settings.marginBottom : 0,
+					breakPageAfter: i === this.wraps.length - 1 && this.breakPageAfter,
+				}).addNodes(line.nodes),
+			);
+		}
+		const padding = this.renderer.toPDFUnit(this.totalPaddingY);
+		if (pageHeight - freshY - padding <= 0) return [this];
+		const remaining = pageHeight - startingY - padding;
+		// An intact cell that needs more room moves the first fragment to a fresh page.
+		const start = this.nodes.some(
+			(node) =>
+				(!node.splittable || node.fixedHeight >= 0) &&
+				node.flowHeight > remaining,
+		)
+			? freshY
+			: startingY;
+		const columns = this.nodes.map((node) => {
+			const parts =
+				node.splittable &&
+				node.fixedHeight < 0 &&
+				node.flowHeight > pageHeight - start - padding
+					? node.split(start + padding, extraMargin + padding)
+					: [node];
+			return parts.length ? parts : [node];
+		});
+		const count = Math.max(0, ...columns.map((parts) => parts.length));
+		if (count <= 1) return [this];
+		return Array.from({ length: count }, (_, i) =>
+			new Row(this.renderer, {
+				...this.settings,
+				wrap: false,
+				breakInside: 'avoid',
+				marginTop: i === 0 ? this.settings.marginTop : 0,
+				breakPageAfter: i < count - 1 || this.breakPageAfter,
+			}).addNodes(
+				columns.map((parts, column) => {
+					if (parts[i]) return parts[i];
+					const source = this.nodes[column];
+					return new Node(this.renderer, {
+						width: source.width,
+						fullHeight: true,
+						backgroundColor: source.settings.backgroundColor,
+						border: source.settings.border,
+					});
+				}),
+			),
+		);
+	}
+
 	/**
 	 * @description Add a node to the row
 	 * @param {Node} node the node to add to the row
@@ -62,7 +133,11 @@ export class Row extends Node {
 		}
 		const maxNodeHeight =
 			this.nodes.length > 0
-				? Math.max(...this.nodes.map((node) => node.height))
+				? Math.max(
+						...this.nodes.map((node) =>
+							Math.max(node.height, node.fixedHeight),
+						),
+					)
 				: 0;
 		return Math.max(
 			maxNodeHeight + this.renderer.toPDFUnit(this.totalPaddingY),
@@ -131,12 +206,8 @@ export class Row extends Node {
 			return;
 		}
 		await super.render(x, y, lastElementOfDocument);
-		const height = this.height;
-		if (this.settings.fillHeight)
-			this.nodes.forEach((node) => {
-				node.fixedHeight = height;
-			});
-
+		const height =
+			this.renderedAtHeight - this.renderer.toPDFUnit(this.totalPaddingY);
 		const positions = layoutRow(
 			this.innerWidth,
 			this.settings.columnGap,
@@ -146,10 +217,17 @@ export class Row extends Node {
 		);
 		const childY = y + this.renderer.toPDFUnit(this.settings.paddingTop);
 		for (const [i, { left }] of positions.entries()) {
-			await this.nodes[i].render(
-				x + this.renderer.toPDFUnit(this.settings.paddingX + left),
-				childY,
-			);
+			const node = this.nodes[i];
+			const fixedHeight = node.fixedHeight;
+			if (this.settings.fillHeight) node.fixedHeight = height;
+			try {
+				await node.render(
+					x + this.renderer.toPDFUnit(this.settings.paddingX + left),
+					childY,
+				);
+			} finally {
+				node.fixedHeight = fixedHeight;
+			}
 		}
 	}
 }

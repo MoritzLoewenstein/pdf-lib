@@ -6,8 +6,6 @@ export { PageBreak } from './jspdf/PageBreak.ts';
 export type { PageOptions, RendererOptions } from './jspdf/Renderer.ts';
 export { Renderer } from './jspdf/Renderer.ts';
 export { Row } from './jspdf/Row.ts';
-export { SplittableColumn } from './jspdf/SplittableColumn.ts';
-export { SplittableRow } from './jspdf/SplittableRow.ts';
 export { SplittableText } from './jspdf/SplittableText.ts';
 export { Svg } from './jspdf/Svg.ts';
 export {

@@ -1,5 +1,7 @@
 # Layout nodes review
 
+> This review describes the original layout API. The current `breakInside` policy and render diagnostics are documented in the [README](../README.md#layout-and-render-diagnostics).
+
 Keep `Row` and `Column` as useful layout concepts, but consolidate their `Splittable*` variants behind an explicit fragmentation option in a future version. First define and enforce overflow behavior: today an unsplittable node is not a guarantee that its contents fit on a page.
 
 This is a review, not an API implementation. It answers the **Layout Nodes Review** questions from the supplied task attachment. Source baseline: commit `b1294a4`; reviewed on 2026-12-02. The historical `review.md` and `rework.md` were read before their planned removal. Their decisions to keep both engines, keep normal-flow columns, and limit margin collapse to nonnegative vertical siblings inform this recommendation.

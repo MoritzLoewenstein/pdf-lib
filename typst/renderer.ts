@@ -1,5 +1,14 @@
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import type { Headings } from '../shared/headings.ts';
+import {
+	checkHeight,
+	checkWidths,
+	heightLimits,
+	inspectLayout,
+	type RenderDiagnostics,
+	type RenderResult,
+	recordRenderFailure,
+} from '../shared/layout-diagnostics.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
 import {
 	type AutoLinkBehavior,
@@ -16,7 +25,8 @@ import {
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import { quoted, typstColor, typstImageAlt } from './delta-to-typst.ts';
-import { flowGap, Node, PageBreak, SplittableColumn } from './nodes.ts';
+import { Column, flowGap, Node, PageBreak, Row } from './nodes.ts';
+import { Table } from './table.ts';
 
 type Orientation = 'portrait' | 'landscape';
 export interface PageOptions {
@@ -54,7 +64,8 @@ export class Renderer {
 	#fonts: (string | Uint8Array)[];
 	#compiler?: ReturnType<typeof createCompiler>;
 	#placement?: string[];
-	#pending?: Promise<ArrayBuffer>;
+	#pending?: Promise<RenderResult>;
+	#diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
 	#explicitPageMargins?: number;
 	lineHeightFactor = 1.2;
 	/** Page geometry and line-height compatibility only; this is not a jsPDF instance. */
@@ -327,15 +338,17 @@ export class Renderer {
 		this.#place(await node.toTypst(last), x, y);
 	}
 
-	async #decoration(node: Node) {
+	async #decoration(node: Node, path: string) {
+		const entries = this.#inspect(node, path, false);
+		if (this.#diagnostics.errors.length) return '';
 		await node.prepareForRender();
-		if (
-			[node, ...node.bodyDescendants].some((node) => node instanceof PageBreak)
-		) {
-			throw new Error(
-				'PageBreak is only supported in document flow, not fixed pages or decorations.',
-			);
-		}
+		checkWidths(
+			entries,
+			this.contentWidth,
+			Row,
+			this.#diagnostics.errors,
+			(node) => (typeof node.settings.width === 'number' ? node.width : 0),
+		);
 		this.#placement = [];
 		try {
 			await node.render(0, 0);
@@ -370,6 +383,92 @@ export class Renderer {
 
 	#ignoredBodyNodes = new WeakSet<Node>();
 	#nativeEmptyNodes = new WeakSet<Node>();
+	#inspect(node: Node, path: string, flow: boolean) {
+		return inspectLayout(
+			node,
+			path,
+			flow,
+			{ Row, Column, PageBreak },
+			this.#diagnostics,
+		);
+	}
+
+	async #checkLayout(
+		entries: ReturnType<typeof inspectLayout<Node>>,
+		height: number,
+		prefix: string,
+	) {
+		const limits = heightLimits(entries, height, (n) => this.toPDFUnit(n));
+		for (const entry of limits) {
+			if (entry.breakable) checkHeight(entry, 0, this.#diagnostics.errors);
+		}
+		const probes = limits.filter(
+			({ node, breakable }) =>
+				!breakable ||
+				node.layoutContent === undefined ||
+				typeof node.settings.width !== 'number',
+		);
+		const measurements = await Promise.all(
+			probes.map(async ({ node, parent }) => {
+				const source = await node.toTypst(false, false, undefined, 0, 0, true);
+				return `{
+				let size = measure(block(width: ${this.length(Math.max(0, parent?.innerWidth ?? this.contentWidth))})[${source}])
+				let natural-width = ${typeof node.settings.width === 'number' ? '0' : `measure([${source}]).width / 1mm`}
+				(size.height / 1mm, natural-width)
+			},`;
+			}),
+		);
+		const tableProbes = await Promise.all(
+			limits
+				.filter(({ node, breakable }) => breakable && node instanceof Table)
+				.map(async (entry) => ({
+					...entry,
+					fragments: await (entry.node as Table).fitFragments(),
+				})),
+		);
+		const widths = new Map<Node, number>();
+		if (measurements.length || tableProbes.length) {
+			const compiler = await this.#loadCompiler();
+			const tableMeasurements = tableProbes.map(
+				({ node, fragments }) =>
+					`(${fragments.map((source) => `measure(block(width: ${this.length(node.width)})[${source}]).height / 1mm,`).join('\n')}),`,
+			);
+			const [[sizes, tableHeights]] = await compiler<
+				[[number, number][], number[][]]
+			>(
+				`${prefix}#context [#metadata(((${measurements.join('\n')}), (${tableMeasurements.join('\n')}))) <pdf-lib-body-sizes>]`,
+				{ files: await this.#files() },
+				'<pdf-lib-body-sizes>',
+			);
+			for (const [i, entry] of probes.entries()) {
+				const { node } = entry;
+				const [height, width] = sizes[i];
+				if (node.layoutContent === undefined && height === 0)
+					this.#nativeEmptyNodes.add(node);
+				if (typeof node.settings.width !== 'number')
+					widths.set(node, this.fromPDFUnit(width) - 0.01);
+				if (!entry.breakable)
+					checkHeight(entry, height, this.#diagnostics.errors);
+			}
+			for (const [i, { path, limit }] of tableProbes.entries()) {
+				if (tableHeights[i].some((height) => height > limit + 0.01)) {
+					this.#diagnostics.errors.push({
+						code: 'vertical-overflow',
+						path,
+						message:
+							'A table row and its repeated header do not fit in a fresh page body.',
+					});
+				}
+			}
+		}
+		checkWidths(
+			entries,
+			this.contentWidth,
+			Row,
+			this.#diagnostics.errors,
+			(node) => widths.get(node) ?? node.width,
+		);
+	}
 	/** @internal Used for native content without JavaScript height metrics. */
 	isNativeEmpty(node: Node) {
 		return this.#nativeEmptyNodes.has(node);
@@ -378,17 +477,28 @@ export class Renderer {
 		if (!node.emptyFlowBox) return false;
 		if (!this.#ignoredBodyNodes.has(node)) {
 			this.#ignoredBodyNodes.add(node);
-			console.warn(
-				`Skipping zero-height body node (${node.constructor.name}).`,
-			);
+			this.#diagnostics.warnings.push({
+				code: 'empty-body-node',
+				message: `Skipping zero-height body node (${node.constructor.name}).`,
+			});
 		}
 		return true;
 	}
 
-	async #render(): Promise<ArrayBuffer> {
+	async #render(): Promise<ArrayBuffer | null> {
 		this.#ignoredBodyNodes = new WeakSet();
 		this.#nativeEmptyNodes = new WeakSet();
 		const defaultOrientation = this.options.orientation ?? 'portrait';
+		for (const [i, entry] of this.#nodes.entries()) {
+			if (entry instanceof Node) this.#inspect(entry, `body[${i}]`, true);
+			else if (entry.content instanceof Node)
+				this.#inspect(entry.content, `explicitPage[${i + 1}]`, false);
+		}
+		if (this.#header) this.#inspect(this.#header.node, 'header', false);
+		if (this.#footer?.node instanceof Node)
+			this.#inspect(this.#footer.node, 'footer', false);
+		if (this.#end) this.#inspect(this.#end.node, 'endOfDocument', false);
+		if (this.#diagnostics.errors.length) return null;
 		const compiler = await this.#loadCompiler();
 		const background = this.options.backgroundImage
 			? await this.image(this.options.backgroundImage, '100%', '100%')
@@ -448,12 +558,15 @@ export class Renderer {
 			if (decorations.has(orientation)) continue;
 			this.#setOrientation(orientation);
 			const head = this.#header
-				? await this.#decoration(this.#header.node)
+				? await this.#decoration(this.#header.node, 'header')
 				: '';
 			const footNode =
 				footerFactory?.({ pageNumber: 1, totalPages: 1 }) ?? this.#footer?.node;
 			const foot =
-				footNode instanceof Node ? await this.#decoration(footNode) : '';
+				footNode instanceof Node
+					? await this.#decoration(footNode, 'footer')
+					: '';
+			if (this.#diagnostics.errors.length) return null;
 			let top = this.#header?.options.height;
 			let bottom = this.#footer?.options.height;
 			if ((head && top === undefined) || (foot && bottom === undefined)) {
@@ -497,34 +610,19 @@ export class Renderer {
 				}
 			}
 			const isLast = index === sections.length - 1;
+			const layout = nodes.flatMap((node, i) =>
+				this.#inspect(
+					node,
+					explicit ? `explicitPage[${index + 1}]` : `body[${index}][${i}]`,
+					!explicit,
+				),
+			);
+			if (this.#diagnostics.errors.length) return null;
 			await Promise.all(nodes.map((node) => node.prepareForRender()));
 			const descendants = nodes.flatMap((node) => node.bodyDescendants);
-			if (
-				explicit &&
-				[...nodes, ...descendants].some((node) => node instanceof PageBreak)
-			) {
-				throw new Error(
-					'PageBreak is only supported in document flow, not fixed pages or decorations.',
-				);
-			}
-			const probes = [...new Set([...nodes, ...descendants])].filter(
-				(node) => node.layoutContent === undefined,
-			);
-			if (probes.length) {
-				const measurements = await Promise.all(
-					probes.map(
-						async (node) =>
-							`measure(block(width: ${this.length(node.parent?.innerWidth ?? this.contentWidth)})[${await node.toTypst(false, false, undefined, 0, 0)}]).height / 1mm,`,
-					),
-				);
-				const [heights] = await compiler<number[]>(
-					`${prefix}#context [#metadata((${measurements.join('\n')})) <pdf-lib-body-heights>]`,
-					{ files: await this.#files() },
-					'<pdf-lib-body-heights>',
-				);
-				for (const [i, node] of probes.entries())
-					if (heights[i] === 0) this.#nativeEmptyNodes.add(node);
-			}
+			const bodyHeight = this.doc.internal.pageSize.height - pageMargins;
+			await this.#checkLayout(layout, bodyHeight, prefix);
+			if (this.#diagnostics.errors.length) return null;
 			for (const node of descendants) this.#omitEmptyBodyNode(node);
 			const flow = nodes.filter(
 				(node) =>
@@ -551,7 +649,7 @@ export class Renderer {
 				const last = isLast && i === lastIndex && !this.#end;
 				const gap = flowGap(node, flow[i - 1], !explicit);
 				const chunks =
-					node instanceof SplittableColumn && !explicit
+					node instanceof Column && node.splittable && !explicit
 						? await node.fragments(last, 0, gap)
 						: [await node.toTypst(last, false, undefined, 0, gap)];
 				for (const [j, chunk] of chunks.entries()) {
@@ -565,15 +663,12 @@ export class Renderer {
 			}
 			if (isLast && this.#end) {
 				await this.#end.node.prepareForRender();
-				if (
-					[this.#end.node, ...this.#end.node.bodyDescendants].some(
-						(node) => node instanceof PageBreak,
-					)
-				) {
-					throw new Error(
-						'PageBreak is only supported in document flow, not fixed pages or decorations.',
-					);
-				}
+				await this.#checkLayout(
+					this.#inspect(this.#end.node, 'endOfDocument', false),
+					bodyHeight,
+					prefix,
+				);
+				if (this.#diagnostics.errors.length) return null;
 				body += this.#end.background
 					? await new Node(this, {
 							width: this.contentWidth,
@@ -596,14 +691,7 @@ export class Renderer {
 			const footerText = footerFactory
 				? `#context { if pdf-lib-footers.len() == 0 { [#metadata(${quoted(orientation)}) <pdf-lib-page>] } else { pdf-lib-footers.at(here().page() - 1) } }`
 				: foot;
-			if (explicit) {
-				const { height } = this.doc.internal.pageSize;
-				const available = height - pageMargins;
-				const bodyWidth = this.toPDFUnit(this.contentWidth);
-				const nodeWidth =
-					typeof flow[0]?.settings.width === 'number' ? flow[0].width : 0;
-				body = `#context {\n let body = [${body}]\n let size = measure(block(width: ${bodyWidth}mm)[#body])\n if size.height > ${available + 0.01}mm or ${nodeWidth} > ${this.fromPDFUnit(bodyWidth) + 0.01} { panic("Content does not fit on explicit ${orientation} page.") }\n block(breakable: false, body)\n}`;
-			}
+			if (explicit) body = `#block(breakable: false)[${body}]`;
 			const header = `#block(height: ${this.length(top)}, inset: (top: ${this.length(insetTop)}))[#align(top)[${head}]]`;
 			const footer = `#block(height: ${this.length(bottom)}, inset: (bottom: ${this.length(insetBottom)}))[#align(bottom)[${footerText}]]`;
 			templates.push(
@@ -627,30 +715,47 @@ export class Renderer {
 							pageNumber: i + 1,
 							totalPages: orientations.length,
 						}),
+						'footer',
 					),
 				);
 			}
 		}
+		if (this.#diagnostics.errors.length) return null;
 		const pdf: Uint8Array = await compiler(source(footers), {
 			files: await this.#files(),
 		});
 		return pdf.slice().buffer;
 	}
 
-	toArrayBuffer(): Promise<ArrayBuffer> {
-		this.#pending ??= this.#render().finally(() => {
+	toArrayBuffer(): Promise<RenderResult> {
+		this.#pending ??= this.#renderResult().finally(() => {
 			this.#setOrientation(this.options.orientation ?? 'portrait');
 			this.#pending = undefined;
 		});
 		return this.#pending;
 	}
+	async #renderResult(): Promise<RenderResult> {
+		const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
+		this.#diagnostics = diagnostics;
+		let pdf: ArrayBuffer | null = null;
+		try {
+			pdf = await this.#render();
+		} catch (error) {
+			recordRenderFailure(diagnostics, error);
+		}
+		return { pdf, diagnostics };
+	}
 
-	async save(name: string, debug = false): Promise<void> {
-		const pdf = await this.toArrayBuffer();
+	async save(
+		name: string,
+		debug = false,
+	): Promise<{ diagnostics: RenderDiagnostics }> {
+		const { pdf, diagnostics } = await this.toArrayBuffer();
+		if (!pdf) return { diagnostics };
 		if (typeof document === 'undefined') {
 			const { writeFile } = await import('node:fs/promises');
 			await writeFile(`${name}.pdf`, new Uint8Array(pdf));
-			return;
+			return { diagnostics };
 		}
 		const url = URL.createObjectURL(
 			new Blob([pdf], { type: 'application/pdf' }),
@@ -663,5 +768,6 @@ export class Renderer {
 			link.click();
 		}
 		setTimeout(() => URL.revokeObjectURL(url), 60_000);
+		return { diagnostics };
 	}
 }

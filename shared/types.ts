@@ -75,7 +75,12 @@ export interface EndOfDocumentBackground {
 	border?: BorderSettings;
 }
 
-export interface RowSettings extends NodeSettings {
+export interface ColumnSettings extends NodeSettings {
+	/** Allow page fragmentation (`auto`, the default) or keep the box intact (`avoid`). */
+	breakInside?: 'auto' | 'avoid';
+}
+
+export interface RowSettings extends ColumnSettings {
 	justify?: 'space-between' | 'flex-start';
 	/** Minimum horizontal space between adjacent columns, in design units. */
 	columnGap?: number;

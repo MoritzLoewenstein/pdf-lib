@@ -171,7 +171,7 @@ export const riskProfileCase: PdfTestCase = {
 			);
 
 		const firstPage = new Column(renderer, {
-			width: CONTENT_WIDTH,
+			width: MAIN_WIDTH + 24,
 			paddingX: 12,
 			paddingTop: 12,
 			paddingBottom: 0,
@@ -293,7 +293,7 @@ export const riskProfileCase: PdfTestCase = {
 		);
 
 		const secondPage = new Column(renderer, {
-			width: CONTENT_WIDTH,
+			width: MAIN_WIDTH + 24,
 			paddingX: 12,
 			paddingTop: 8,
 			paddingBottom: 0,

@@ -6,6 +6,15 @@ import {
 	jspdfFontFaces,
 } from '../shared/font-assets.ts';
 import type { Headings } from '../shared/headings.ts';
+import {
+	checkHeight,
+	checkWidths,
+	heightLimits,
+	inspectLayout,
+	type RenderDiagnostics,
+	type RenderResult,
+	recordRenderFailure,
+} from '../shared/layout-diagnostics.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
 import {
 	type AutoLinkBehavior,
@@ -20,9 +29,10 @@ import {
 	type PageInsets,
 } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
+import { Column } from './Column.ts';
 import { Node } from './Node.ts';
 import { PageBreak } from './PageBreak.ts';
-import { SplittableColumn } from './SplittableColumn.ts';
+import { Row } from './Row.ts';
 
 export interface PageOptions {
 	orientation?: 'portrait' | 'landscape';
@@ -582,6 +592,8 @@ export class Renderer {
 
 	async #prepareFooter(node: Node | null): Promise<void> {
 		if (!node) return;
+		this.#inspect(node, 'footer', false);
+		if (this.#diagnostics.errors.length) return;
 		await node.prepareForRender();
 		if (!this.#footerHeightExplicit) {
 			this.#footerHeight = this.fromPDFUnit(node.totalHeight);
@@ -594,8 +606,26 @@ export class Renderer {
 	 */
 	async #render(): Promise<void> {
 		this.#ignoredBodyNodes = new WeakSet();
+		const body = this.#nodes.flatMap((node, i) =>
+			node instanceof Node ? this.#inspect(node, `body[${i}]`, true) : [],
+		);
+		const header = this.#headerNode
+			? this.#inspect(this.#headerNode, 'header', false)
+			: [];
+		const end = this.#endOfDocumentNode
+			? this.#inspect(this.#endOfDocumentNode, 'endOfDocument', false)
+			: [];
+		if (this.#diagnostics.errors.length) return;
 		await this.#prepareNodes();
+		if (this.#diagnostics.errors.length) return;
+		const bodyHeight =
+			this.doc.internal.pageSize.height - this.totalPageMargins;
+		this.#checkLayout(body, bodyHeight);
+		this.#checkLayout(end, bodyHeight);
+		this.#checkLayout(header, this.toPDFUnit(this.#headerHeight));
+		if (this.#diagnostics.errors.length) return;
 		const pages = this.#splitPages();
+		if (this.#diagnostics.errors.length) return;
 		const lastPage = pages.at(-1);
 		const lastPageIsEmpty = Array.isArray(lastPage) && lastPage.length === 0;
 		const defaultHeaderHeight = this.#headerHeight;
@@ -623,17 +653,12 @@ export class Renderer {
 					typeof page.content === 'function'
 						? await page.content()
 						: page.content;
+				const entries = this.#inspect(node, `explicitPage[${i + 1}]`, false);
+				if (this.#diagnostics.errors.length) return;
 				await node.prepareForRender();
+				this.#checkLayout(entries, size.height - this.totalPageMargins);
+				if (this.#diagnostics.errors.length) return;
 				nodes = this.omitEmptyBodyNode(node) ? [] : [node];
-				if (
-					nodes.length &&
-					(node.flowHeight + this.totalPageMargins > size.height ||
-						node.width - this.contentWidth > 1e-8)
-				) {
-					throw new Error(
-						`Content does not fit on explicit ${orientation} page ${i + 1}.`,
-					);
-				}
 			}
 			this.doc.setFillColor(
 				this.#backgroundColor[0],
@@ -673,8 +698,18 @@ export class Renderer {
 			}
 			if (Array.isArray(page)) {
 				explicitFooter = this.#getFooter(context);
-				await explicitFooter?.prepareForRender();
+				if (explicitFooter) {
+					this.#inspect(explicitFooter, 'footer', false);
+					if (this.#diagnostics.errors.length) return;
+					await explicitFooter.prepareForRender();
+				}
 			}
+			if (explicitFooter)
+				this.#checkLayout(
+					this.#inspect(explicitFooter, 'footer', false),
+					this.toPDFUnit(this.#footerHeight),
+				);
+			if (this.#diagnostics.errors.length) return;
 			await this.#renderFooter(explicitFooter);
 			this.#headerHeight = defaultHeaderHeight;
 			this.#footerHeight = defaultFooterHeight;
@@ -730,15 +765,42 @@ export class Renderer {
 	}
 
 	#ignoredBodyNodes = new WeakSet<Node>();
+	#diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
+	#inspect(node: Node, path: string, flow: boolean) {
+		return inspectLayout(
+			node,
+			path,
+			flow,
+			{ Row, Column, PageBreak },
+			this.#diagnostics,
+		);
+	}
+	#checkLayout(
+		entries: ReturnType<typeof inspectLayout<Node>>,
+		height: number,
+	) {
+		checkWidths(entries, this.contentWidth, Row, this.#diagnostics.errors);
+		for (const entry of heightLimits(entries, height, (n) =>
+			this.toPDFUnit(n),
+		)) {
+			const { node } = entry;
+			checkHeight(
+				entry,
+				node.fixedHeight >= 0 ? node.height : node.flowHeight,
+				this.#diagnostics.errors,
+			);
+		}
+	}
 	/** @internal Report an empty body node once, even if layout revisits it. */
 	omitEmptyBodyNode(node: Node): boolean {
-		if (node instanceof SplittableColumn && node.hasFlowBreak) return false;
+		if (node instanceof Column && node.hasFlowBreak) return false;
 		if (!node.emptyFlowBox) return false;
 		if (!this.#ignoredBodyNodes.has(node)) {
 			this.#ignoredBodyNodes.add(node);
-			console.warn(
-				`Skipping zero-height body node (${node.constructor.name}).`,
-			);
+			this.#diagnostics.warnings.push({
+				code: 'empty-body-node',
+				message: `Skipping zero-height body node (${node.constructor.name}).`,
+			});
 		}
 		return true;
 	}
@@ -781,7 +843,7 @@ export class Renderer {
 				forceEmptyPage = true;
 				continue;
 			}
-			if (node instanceof SplittableColumn && node.hasFlowBreak) {
+			if (node instanceof Column && node.hasFlowBreak) {
 				const splits = node.split(
 					breakPageNext
 						? pageMargins
@@ -807,7 +869,7 @@ export class Renderer {
 				currentPagePos + height + node.gapAfter(previousNode) >
 				this.doc.internal.pageSize.height
 			) {
-				if (node.splittable) {
+				if (node.splittable && node.fixedHeight < 0) {
 					const splits = node.split(
 						currentPagePos + node.flowOffset(previousNode),
 						0,
@@ -822,8 +884,14 @@ export class Renderer {
 						continue;
 					}
 				}
-				// An indivisible node moves intact to a fresh page. If it is taller
-				// than a page, preserve the existing overflow policy, but place it once.
+				if (height + pageMargins > this.doc.internal.pageSize.height + 0.01) {
+					this.#diagnostics.errors.push({
+						code: 'vertical-overflow',
+						message: `${node.constructor.name} could not produce a fragment that fits a fresh page body.`,
+					});
+					continue;
+				}
+				// An indivisible node that fits a fresh page moves there intact.
 				const nextPage: Node[] = [];
 				currentPagePos = pageMargins;
 				while (currentPageContent.at(-1)?.dontBreakAfter) {
@@ -905,18 +973,40 @@ export class Renderer {
 	 * @param {String} name Name of the file to save. Without file ending.
 	 * @param {Boolean} debug If true, the PDF will not be downloaded, but opened in a new tab instead.
 	 */
-	async save(name: string, debug = false): Promise<void> {
-		await this.#render();
-		if (debug) this.doc.output('dataurlnewwindow');
-		else this.doc.save(`${name}.pdf`);
+	async save(
+		name: string,
+		debug = false,
+	): Promise<{ diagnostics: RenderDiagnostics }> {
+		const { pdf, diagnostics } = await this.toArrayBuffer();
+		if (pdf) {
+			if (debug) this.doc.output('dataurlnewwindow');
+			else this.doc.save(`${name}.pdf`);
+		}
+		return { diagnostics };
 	}
 
 	/**
 	 * @description Render and return the PDF document as an ArrayBuffer.
 	 */
-	async toArrayBuffer(): Promise<ArrayBuffer> {
-		await this.#render();
-		return this.doc.output('arraybuffer') as ArrayBuffer;
+	#pending?: Promise<RenderResult>;
+	toArrayBuffer(): Promise<RenderResult> {
+		this.#pending ??= this.#renderResult().finally(() => {
+			this.#pending = undefined;
+		});
+		return this.#pending;
+	}
+
+	async #renderResult(): Promise<RenderResult> {
+		const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
+		this.#diagnostics = diagnostics;
+		let pdf: ArrayBuffer | null = null;
+		try {
+			await this.#render();
+			if (!diagnostics.errors.length) pdf = this.doc.output('arraybuffer');
+		} catch (error) {
+			recordRenderFailure(diagnostics, error);
+		}
+		return { pdf, diagnostics };
 	}
 
 	/**

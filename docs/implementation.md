@@ -120,7 +120,7 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 ### Engine: jsPDF
 
 - Status: Available for nonnegative vertical sibling margins and empty flow nodes.
-- Implementation: [`Node.gapAfter`/`flowOffset`](../jspdf/Node.ts), [`Column`](../jspdf/Column.ts), [`SplittableColumn`](../jspdf/SplittableColumn.ts), and [`Renderer`](../jspdf/Renderer.ts) use the larger adjacent nonnegative margin for fitting and drawing, omit outer gaps, and skip zero-height body boxes with one warning per render while preserving requested breaks. [Integration tests](../tests/pdf-integration.test.ts) cover page edges, nested columns, collapsed fitting, empty boxes, and negative-margin rejection.
+- Implementation: [`Node.gapAfter`/`flowOffset`](../jspdf/Node.ts), [`Column`](../jspdf/Column.ts), and [`Renderer`](../jspdf/Renderer.ts) use the larger adjacent nonnegative margin for fitting and drawing, omit outer gaps, and skip zero-height body boxes with one diagnostic warning per node and render while preserving requested breaks. [Integration tests](../tests/pdf-integration.test.ts) cover page edges, nested columns, collapsed fitting, empty boxes, and negative-margin rejection.
 - Issues: This is deliberately not full CSS margin collapsing: no negative margins, parent-child propagation, empty-block chains, horizontal collapse, or flex-item collapse. Decorations and padding are outside the policy.
 
 ### Engine: typst
@@ -134,8 +134,8 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 ### Engine: jsPDF
 
 - Status: Available with oversized-content and fragmentation limitations.
-- Implementation: [`Renderer.#splitPages`](../jspdf/Renderer.ts) builds pages from measured flow boxes. [`SplittableText`](../jspdf/SplittableText.ts) divides native-wrapped lines; [`SplittableColumn`](../jspdf/SplittableColumn.ts) groups children; [`SplittableRow`](../jspdf/SplittableRow.ts) fragments children and inserts empty column placeholders; [`RichTextFlow.split`](../jspdf/Delta.ts) partitions prepared line/image units. [Regressions](../tests/regression/jspdf-regression.test.ts) cover short, oversized, and multipage Delta content without hanging; fixture snapshots cover nested splittable layout.
-- Issues: Neither jsPDF nor Yoga performs this document pagination. Oversized indivisible content can overflow; splittable-row code logs and places unsplittable overflowing children. This is not a general widow/orphan or CSS fragmentation implementation, and not every nested flag combination has an explicit assertion.
+- Implementation: [`Renderer.#splitPages`](../jspdf/Renderer.ts) builds pages from measured flow boxes. [`SplittableText`](../jspdf/SplittableText.ts) divides native-wrapped lines; `breakInside: 'auto'` lets [`Column`](../jspdf/Column.ts) group children and [`Row`](../jspdf/Row.ts) fragment cells or wrap lines; [`RichTextFlow.split`](../jspdf/Delta.ts) partitions prepared line/image units. [Diagnostics tests](../tests/layout-diagnostics.test.ts) cover fresh-page fit, nested break policies, and mixed-height row continuations.
+- Issues: Neither jsPDF nor Yoga performs this document pagination. An indivisible box or fragment that overflows reports an error instead of being painted off-page. This is not a general widow/orphan or CSS fragmentation implementation and does not check painted ink bounds.
 
 ### Engine: typst
 
@@ -147,8 +147,8 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 
 ### Engine: jsPDF
 
-- Status: Available in document flow and variable-height `SplittableColumn` chains.
-- Implementation: [`PageBreak`](../jspdf/PageBreak.ts), [`Renderer`](../jspdf/Renderer.ts), and [`SplittableColumn`](../jspdf/SplittableColumn.ts) pass explicit boundary markers through column splitting. The paginator defers weak boundaries until real content arrives and materializes strong boundaries immediately, including intentional blank pages. [PDF tests](../tests/page-break.test.ts) check page content and counts, including around explicit pages and decorations.
+- Status: Available in document flow and chains of variable-height Columns with `breakInside: 'auto'`.
+- Implementation: [`PageBreak`](../jspdf/PageBreak.ts), [`Renderer`](../jspdf/Renderer.ts), and [`Column`](../jspdf/Column.ts) pass explicit boundary markers through column splitting. The paginator defers weak boundaries until real content arrives and materializes strong boundaries immediately, including intentional blank pages. [PDF tests](../tests/page-break.test.ts) check page content and counts, including around explicit pages and decorations.
 - Issues: A break cannot appear inside a row or fixed/indivisible box, a fixed `addPage` body, or a header or footer. It does not turn an oversized box into breakable content.
 
 ### Engine: typst
@@ -237,9 +237,9 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 
 ### Engine: typst
 
-- Status: Available with native table tags and semantic column headers; oversized rows can clip.
+- Status: Available with native table tags and semantic column headers; oversized rows are rejected.
 - Implementation: [`Table`](../typst/table.ts) emits native `table`, `table.header(repeat: true)`, and unbreakable cells. Typst owns row sizing, page breaks, header repetition, and table tags. [Table tests](../tests/table.test.ts) check continuation content plus actual `Table`/`TR`/`TH`/`TD` structure roles.
-- Issues: An oversized unbreakable row may overflow or clip instead of being rejected. The [table review](./table_review.md) records why first-column row headers are not supported by the bundled compiler, plus limits on row splitting, spans, and automatic column widths.
+- Issues: Oversized rows are rejected by measuring them with the repeated header. The [table review](./table_review.md) records why first-column row headers are not supported by the bundled compiler, plus limits on row splitting, spans, and automatic column widths.
 
 ## Feature: Image auto dimensions and maximum bounds
 

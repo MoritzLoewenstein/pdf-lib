@@ -1,3 +1,4 @@
+import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import {
 	type TableRow,
 	type TableSettings,
@@ -127,7 +128,7 @@ export class Table extends TableFragment {
 		const header = this.rows.slice(0, headerRows);
 		const headerHeight = header.reduce((sum, row) => sum + row.height, 0);
 		if (freshY + headerHeight > pageHeight) {
-			throw new RangeError('Table header does not fit in a page body.');
+			throw new LayoutFitError('Table header does not fit in a page body.');
 		}
 		if (headerRows === this.rows.length) return [this];
 
@@ -138,7 +139,7 @@ export class Table extends TableFragment {
 			const row = this.rows[i];
 			if (y + row.height > pageHeight) {
 				if (freshY + headerHeight + row.height > pageHeight) {
-					throw new RangeError(
+					throw new LayoutFitError(
 						`Table row ${i + 1} and its header do not fit in a page body.`,
 					);
 				}

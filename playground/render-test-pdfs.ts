@@ -92,7 +92,10 @@ async function main(): Promise<void> {
 
 		await testCase.build(engine, renderer, context);
 		const outputBasePath = path.join(outputDir, testCase.name);
-		await renderer.save(outputBasePath);
+		const { diagnostics } = await renderer.save(outputBasePath);
+		if (diagnostics.errors.length)
+			throw new Error(JSON.stringify(diagnostics.errors));
+		for (const warning of diagnostics.warnings) console.warn(warning.message);
 		console.log(`Rendered: ${outputBasePath}.pdf`);
 	}
 }

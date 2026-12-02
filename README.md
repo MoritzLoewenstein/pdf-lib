@@ -24,9 +24,9 @@ Both node renderers accept `title`, `author`, and `language` as PDF metadata opt
 
 ```ts
 import {
+	Column,
 	Delta,
 	Renderer,
-	SplittableColumn,
 	Text,
 } from '@moritzloewenstein/pdf-lib/typst';
 
@@ -36,7 +36,10 @@ const renderer = new Renderer({
 	insetRight: 32,
 });
 renderer.addNode(
-	new SplittableColumn(renderer, { width: renderer.contentWidth }).addNodes([
+	new Column(renderer, {
+		width: renderer.contentWidth,
+		breakInside: 'auto',
+	}).addNodes([
 		new Text(renderer, 'Risikoprofil', {
 			fontSize: 22,
 			dontBreakAfter: true,
@@ -54,7 +57,8 @@ renderer.setFooter(
 	({ pageNumber, totalPages }) =>
 		new Text(renderer, `Seite ${pageNumber} von ${totalPages}`),
 );
-const pdf = await renderer.toArrayBuffer();
+const { pdf, diagnostics } = await renderer.toArrayBuffer();
+if (pdf === null) console.error(diagnostics.errors);
 ```
 
 In a browser, pass `wasmUrl` to `new Renderer({ wasmUrl, ... })` as shown for the utility below. Typst owns text shaping, wrapping, hyphenation and page flow. Choose `language: 'de'` for German. Custom fonts use their embedded family names and can be loaded through `fonts` or `registerFont`.
@@ -62,6 +66,21 @@ In a browser, pass `wasmUrl` to `new Renderer({ wasmUrl, ... })` as shown for th
 This is not a pixel-identical drop-in replacement: `renderer.doc` supports page dimensions and `setLineHeightFactor`, not arbitrary jsPDF methods. Synchronous text metrics are estimates, and `Node.split()` does not expose Typst's generated fragments. For body-node customizations, override `toTypst()` rather than drawing through `render(x, y)`; the coordinate hook runs for headers and footers only. If a footer factory varies text length enough to need extra lines, reserve its full height with `setFooter(factory, { height })`.
 
 To migrate from the old class names, replace `DeltaNode`, `TextNode`, and `SplittableTextNode` with `Delta`, `Text`, and `SplittableText`. The decoration methods are now `setHeader`, `setFooter`, and `setEndOfDocument`. The base `Node` and generic `addNode`/`addNodes` names are unchanged.
+
+## Layout and render diagnostics
+
+Both node renderers return `{ pdf, diagnostics }` from `toArrayBuffer()` and `{ diagnostics }` from `save(name, debug?)`. Diagnostics contain `errors` and `warnings` arrays with a `code`, `message`, and, for tree validation, a `path`. A layout or rendering error returns `pdf: null`; `save()` does not write or open a PDF in that case. Warnings alone do not prevent output. For example, an omitted zero-height body node reports `empty-body-node`. Input rejected while constructing a node (such as a negative margin) still throws at construction time.
+
+`Row` and `Column` default to `breakInside: 'auto'`, replacing `SplittableRow` and `SplittableColumn`. `'auto'` allows fragmentation at supported boundaries; it does not make an indivisible child breakable. Set `'avoid'` to move the whole box intact to a fresh page if it does not fit the remaining space. Fixed-height boxes remain intact. `Row.wrap` is separate: it wraps cells horizontally, regardless of the page fragmentation policy.
+
+Rendering rejects these layouts:
+
+- A box wider than the body or its parent's inner width, or a row line whose tracks and gaps exceed the row's inner width. A single oversized cell still fails with `wrap: true`. Width limits use the page orientation, insets and ancestor padding.
+- An indivisible box or fragment too tall for a **fresh** page body after insets, header/footer reservations and ancestor padding, or content that needs more than its box's fixed height. A table row must fit together with its repeated header.
+- An `auto` Row under an indivisible Row, or an `auto` Column under an indivisible Column, even through other containers. Nested variable-height `auto` Columns are valid. Layout cycles are invalid.
+- A `PageBreak` or `breakPageAfter` with no path to the document flow (see below).
+
+These are layout-box checks, not an ink-bounds audit of every glyph, stroke, or custom painter. The engines still differ in shaping, available breakpoints and pagination; this does not add CSS fragmentation rules or widow/orphan control. [The layout review](docs/layout_review.md) describes the original limitations and tradeoffs.
 
 ## Build content without Quill
 
@@ -110,7 +129,7 @@ for (const node of content) renderer.addNode(node);
 
 Set `orderedList: { indent, gap }` and `unorderedList: { indent, gap }` on the renderer, a list node, or `Delta`. `indent` is the inset before a list's markers, measured from the containing flow or the parent item's text edge for nested lists. `gap` adds space between sibling items. Node options override renderer defaults field by field. Without an override, top-level lists have no extra inset and nested lists retain a small default inset. For `deltaToTypst`, the same options take points rather than design units. To migrate `listItemGap`, set `gap` for both list kinds; the old depth-based `listIndent` is replaced by the per-list inset. Ordered markers grow to the left so their distance to the text stays constant and wrapped lines align with the item text.
 
-Tables repeat their leading `headerRows` on continuation pages. Typst emits native PDF table tags; jsPDF tables are untagged. Rows stay intact: jsPDF rejects a row that cannot fit on a page with its repeated header, and Typst can clip an oversized row. Split very tall content into multiple rows.
+Tables repeat their leading `headerRows` on continuation pages. Typst emits native PDF table tags; jsPDF tables are untagged. Rows stay intact: both engines report an error if a row cannot fit on a page with its repeated header. Split very tall content into multiple rows.
 
 `headerRows` also marks semantic column headers in Typst, even on a single page; no separate `TableHeader` class is needed. Accessible first-column (row) headers are not currently supported. See the [table API and accessibility review](docs/table_review.md) for Typst's experimental alternative, pagination verification, and unsupported cases.
 
@@ -126,7 +145,7 @@ renderer.addNode(new Text(renderer, 'Next page'));
 
 `new PageBreak(renderer, { skipIfEmpty: true })` is the default, equivalent to Typst's `pagebreak(weak: true)`: leading and trailing breaks do not add blank pages, and consecutive weak breaks collapse. Set `skipIfEmpty: false` to preserve empty pages, including a leading or trailing blank page. Two consecutive strong breaks leave one blank page between content. Weak breaks adjacent to a strong break collapse into that strong break. Breaks discard sibling margins at the page boundary and do not count as zero-height body nodes or emit skipped-node warnings. Headers and footers still appear on intentional blank body pages.
 
-In both engines, place `PageBreak` directly in the renderer's document flow or inside any number of variable-height `SplittableColumn` ancestors. Each column is split around the break, retaining its styling and padding on its content fragments. Page breaks are not supported inside `Column`, `Row`, `SplittableRow`, fixed-height columns, explicit `addPage` content, headers, footers, or end-of-document decorations; these containers cannot propagate a page boundary to document flow. Use a break between those containers instead. Table cells accept text/runs, not layout nodes, so they cannot contain `PageBreak` either. These nesting limits are the same for both backends.
+In both engines, place `PageBreak` directly in document flow or inside a chain of variable-height Columns with `breakInside: 'auto'`. Each column is split around the break, retaining its styling and padding. The same ancestor rules apply to `breakPageAfter` on a node. Neither option is valid inside a Row, an indivisible Column, explicit `addPage` content, or a page decoration. Place the break between those containers instead. Table cells accept text/runs, not layout nodes, so they cannot contain `PageBreak` either.
 
 ## Page insets and decoration spacing
 

@@ -67,7 +67,7 @@ These are real PDF compilations and text/structure extractions, not assertions a
 
 ### Unsupported cases and limits
 
-- Rows are unbreakable. jsPDF rejects a body row that cannot fit with its repeated header in a fresh page body. Typst can overflow/clip oversized rows; the existing regression verifies that the missing tail is not continued on the next page. Split tall content into multiple rows. The no-orphan finding is not a promise to repair oversized rows or headers.
+- Rows are unbreakable. Both renderers now report `vertical-overflow` when a row cannot fit with its repeated header in a fresh page body. Split tall content into multiple rows. The no-orphan finding is not a promise to repair oversized rows or headers.
 - `headerRows` always repeats and applies to every cell in those leading rows. The node API has no semantic-but-nonrepeating header, repeated footer, mid-table/replacement header, per-cell header exception, or explicit row/column header association API. Native Typst supports more of these cases than the wrapper exposes.
 - Only rectangular, single-span cells are exposed: no `rowspan`, `colspan`, or arbitrary cell coordinates. Widths are even via `width` or fixed via `columnWidths`; these settings are mutually exclusive. Rich-text cell content is not raw Typst source.
 - The review verifies PDF text, page assignment, and structure roles. It does not certify PDF/UA conformance, assistive-technology behavior, or all possible nested layouts, fonts, custom page sizes, and oversized inputs. The compiler uses default PDF export options rather than requesting PDF/UA validation.
