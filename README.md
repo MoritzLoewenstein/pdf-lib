@@ -79,7 +79,7 @@ import {
 	TableRow,
 } from '@moritzloewenstein/pdf-lib/typst';
 
-const renderer = new Renderer({ listItemGap: 4 });
+const renderer = new Renderer({ orderedList: { gap: 4 } });
 const content = [
 	new H2(renderer, 'Report'),
 	new Paragraph(
@@ -106,7 +106,9 @@ const content = [
 for (const node of content) renderer.addNode(node);
 ```
 
-`Paragraph`, list items and table cells accept plain text or runs styled with `bold`, `italic`, `color`, `underline`, `strikethrough` and `link`. Font size and line height apply to the whole paragraph, not individual runs. `UnorderedList` works like `OrderedList`; pass nested lists as the second `ListItem` argument, for example `[{ type: 'unordered', items: [new ListItem('Detail')] }]`. Override `listItemGap` on a list or `Delta` to change the renderer default. Use `new Heading(renderer, 2, 'Title')` or `H1` through `H6` for plain-text headings.
+`Paragraph`, list items and table cells accept plain text or runs styled with `bold`, `italic`, `color`, `underline`, `strikethrough` and `link`. Font size and line height apply to the whole paragraph, not individual runs. `UnorderedList` works like `OrderedList`; pass nested lists as the second `ListItem` argument, for example `[{ type: 'unordered', items: [new ListItem('Detail')] }]`. Use `new Heading(renderer, 2, 'Title')` or `H1` through `H6` for plain-text headings.
+
+Set `orderedList: { indent, gap }` and `unorderedList: { indent, gap }` on the renderer, a list node, or `Delta`. `indent` is the inset before a list's markers, measured from the containing flow or the parent item's text edge for nested lists. `gap` adds space between sibling items. Node options override renderer defaults field by field. Without an override, top-level lists have no extra inset and nested lists retain a small default inset. For `deltaToTypst`, the same options take points rather than design units. To migrate `listItemGap`, set `gap` for both list kinds; the old depth-based `listIndent` is replaced by the per-list inset. Ordered markers grow to the left so their distance to the text stays constant and wrapped lines align with the item text.
 
 Tables repeat their leading `headerRows` on continuation pages. Typst emits native PDF table tags; jsPDF tables are untagged. Rows stay intact: jsPDF rejects a row that cannot fit on a page with its repeated header, and Typst can clip an oversized row. Split very tall content into multiple rows.
 
@@ -227,7 +229,7 @@ const source = deltaToTypst(
 );
 ```
 
-Quill heading levels 1–6 default to **bold**, with sizes of 1.6×, 1.4×, 1.25×, 1.15×, 1.05×, and 1× the body font size. The top margin is 0.6× the heading size and the bottom margin is 0.3×, so a heading sits closer to the text it introduces. Both `Delta` backends and `deltaToTypst` accept the same `headings` map: override any combination of `size`, `weight` (`'bold'` or `'normal'`), `marginTop`, and `marginBottom` per level. Use `0` to remove a margin. Sizes, margins and `listItemGap` are in points in `deltaToTypst` and in design units in node APIs. Quill `size` on the block's terminating newline sets the block font size. Inline `size` is ignored; inline weight and other styling still apply.
+Quill heading levels 1–6 default to **bold**, with sizes of 1.6×, 1.4×, 1.25×, 1.15×, 1.05×, and 1× the body font size. The top margin is 0.6× the heading size and the bottom margin is 0.3×, so a heading sits closer to the text it introduces. Both `Delta` backends and `deltaToTypst` accept the same `headings` map: override any combination of `size`, `weight` (`'bold'` or `'normal'`), `marginTop`, and `marginBottom` per level. Use `0` to remove a margin. Sizes and margins are in points in `deltaToTypst` and in design units in node APIs. Quill `size` on the block's terminating newline sets the block font size. Inline `size` is ignored; inline weight and other styling still apply.
 
 Use `headingLevelMax` in either `Delta` backend or `deltaToTypst` to fit Quill headings below an existing document heading. With `headingLevelMax: 4`, H1 becomes H4, H2 becomes H5, and H3–H6 become H6. Styles are looked up using the resulting level. The default is `1`, which preserves the original levels.
 

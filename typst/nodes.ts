@@ -22,6 +22,7 @@ import type {
 	DeltaSettings,
 	ImageSettings,
 	ListSettings,
+	ListStyle,
 	NodeSettings,
 	ParagraphSettings,
 	RowSettings,
@@ -635,7 +636,6 @@ class RichTextFlow extends Node {
 			fontSize: 12,
 			linkColor: '#1a0dab',
 			lineHeightMultiplier: 1.2,
-			listIndent: 18,
 			underlineLinks: true,
 			...settings,
 		});
@@ -699,6 +699,16 @@ class RichTextFlow extends Node {
 	protected async content() {
 		const s: DeltaSettings = this.settings as DeltaSettings;
 		const r = this.renderer;
+		const listStyle = (
+			defaults?: ListStyle,
+			overrides?: ListStyle,
+		): ListStyle => {
+			const indent = overrides?.indent ?? defaults?.indent;
+			return {
+				indent: indent === undefined ? undefined : r.points(indent),
+				gap: r.points(overrides?.gap ?? defaults?.gap ?? 0),
+			};
+		};
 		const assets = new Map(
 			await Promise.all(
 				this.blocks.flatMap((block) =>
@@ -763,8 +773,8 @@ class RichTextFlow extends Node {
 				autoLinkBehavior: s.autoLinkBehavior ?? r.autoLinkBehavior,
 				underlineLinks: s.underlineLinks,
 				lineHeightMultiplier: s.lineHeightMultiplier,
-				listIndent: r.points(s.listIndent),
-				listItemGap: r.points(s.listItemGap ?? r.listItemGap ?? 0),
+				orderedList: listStyle(r.orderedList, s.orderedList),
+				unorderedList: listStyle(r.unorderedList, s.unorderedList),
 				underlineThickness:
 					s.underlineThickness === undefined
 						? undefined

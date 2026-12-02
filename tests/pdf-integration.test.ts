@@ -1503,20 +1503,20 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 		];
 		async function render(gap: number) {
 			if (backend === 'jspdf') {
-				const renderer = new JsPdfRenderer({ listItemGap: gap + 1 });
+				const renderer = new JsPdfRenderer({ orderedList: { gap: gap + 1 } });
 				return new Uint8Array(
 					await renderer
 						.addNode(
 							new JsPdfDeltaNode(renderer, ops, {
 								width: 128,
-								listItemGap: gap,
+								orderedList: { gap },
 							}),
 						)
 						.toArrayBuffer(),
 				);
 			}
 			if (backend === 'typst') {
-				const renderer = new Renderer({ listItemGap: gap });
+				const renderer = new Renderer({ orderedList: { gap } });
 				return new Uint8Array(
 					await renderer
 						.addNode(new Delta(renderer, ops, { width: 128 }))
@@ -1524,7 +1524,7 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 				);
 			}
 			return renderTypst(
-				`#set page(width: 158pt, height: 600pt, margin: 15pt)\n${deltaToTypst(ops, { fontSize: 12, listItemGap: gap })}`,
+				`#set page(width: 158pt, height: 600pt, margin: 15pt)\n${deltaToTypst(ops, { fontSize: 12, orderedList: { gap } })}`,
 			);
 		}
 		const [tight, spaced] = await Promise.all(
@@ -1558,8 +1558,64 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 		expect(tenth.rect[0]).toBeCloseTo(firstBody.rect[0], 1);
 		const advance = (items: Items) =>
 			label(items, '9.').transform[5] -
-			items.findLast(({ str }) => str.trim().startsWith('10.')).transform[5];
+			label([...items].reverse(), '10.').transform[5];
 		expect(advance(spaced.items) - advance(tight.items)).toBeCloseTo(8, 1);
+	},
+);
+
+it.each(engines)(
+	'$name keeps ordered and unordered list styles independent',
+	async ({ engine }) => {
+		const url = 'https://example.org/';
+		const markers = ['one', 'two', 'three', 'four'];
+		async function render(custom: boolean) {
+			const renderer = new engine.Renderer(
+				custom
+					? {
+							orderedList: { indent: 11, gap: 19 },
+							unorderedList: { indent: 23, gap: 8 },
+						}
+					: {},
+			);
+			const ops = markers.flatMap((name, index) => [
+				{ insert: name, attributes: { link: `${url}${name}` } },
+				{
+					insert: '\n',
+					attributes: {
+						list: index < 2 ? ('ordered' as const) : ('bullet' as const),
+					},
+				},
+			]);
+			renderer.addNode(
+				new engine.Delta(
+					renderer,
+					ops,
+					custom ? { orderedList: { gap: 3 } } : {},
+				),
+			);
+			const { annotations } = await firstPage(
+				new Uint8Array(await renderer.toArrayBuffer()),
+			);
+			return markers.map(
+				(name) =>
+					annotations.find(({ url: link }) => link === `${url}${name}`).rect,
+			);
+		}
+		const [baseline, custom] = await Promise.all([render(false), render(true)]);
+		for (const [index, indent, gap] of [
+			[0, 11, 3],
+			[2, 23, 8],
+		]) {
+			expect(custom[index][0] - baseline[index][0]).toBeCloseTo(indent, 1);
+			expect(custom[index + 1][0] - baseline[index + 1][0]).toBeCloseTo(
+				indent,
+				1,
+			);
+			const baselineAdvance = baseline[index][3] - baseline[index + 1][3];
+			expect(
+				custom[index][3] - custom[index + 1][3] - baselineAdvance,
+			).toBeCloseTo(gap, 1);
+		}
 	},
 );
 

@@ -192,9 +192,6 @@ class RichTextFlow extends Node {
 		this.settings.linkColor = settings.linkColor ?? '#1a0dab';
 		this.settings.lineHeightMultiplier = settings.lineHeightMultiplier ?? 1.2;
 		this.settings.textAlign = settings.textAlign ?? 'left';
-		this.settings.listIndent = settings.listIndent ?? 18;
-		this.settings.listItemGap =
-			settings.listItemGap ?? renderer.listItemGap ?? 0;
 		this.settings.imageMarginY = settings.imageMarginY ?? 4;
 		this.settings.imageMarginTop =
 			settings.imageMarginTop ?? this.settings.imageMarginY;
@@ -252,14 +249,18 @@ class RichTextFlow extends Node {
 		const blocks = this.blocks;
 		const units: DeltaRenderUnit[] = [];
 		const listGroups = new Map<number, ListGroup>();
+		let depth = -1;
 		const listItems = blocks.map((block) => {
 			const type = block.type === 'line' && this.#getListType(block.attributes);
 			if (!type) {
 				listGroups.clear();
+				depth = -1;
 				return undefined;
 			}
 			const { indent } = block.attributes;
-			const depth = Number.isSafeInteger(indent) ? Math.max(0, indent) : 0;
+			depth = Number.isSafeInteger(indent)
+				? Math.min(Math.max(0, indent), depth + 1)
+				: 0;
 			for (const level of listGroups.keys())
 				if (level > depth) listGroups.delete(level);
 			let group = listGroups.get(depth);
@@ -268,15 +269,14 @@ class RichTextFlow extends Node {
 				listGroups.set(depth, group);
 			}
 			const number = ++group.count;
-			const offset = this.renderer.toPDFUnit(depth * this.settings.listIndent);
 			const style = this.#styleFromAttributes(
 				block.attributes,
 				true,
 				deltaFontSize(block.attributes.size, this.settings.fontSize),
 			);
-			const marker = this.#createListMarker(type, `${number}.`, offset, style);
+			const marker = this.#createListMarker(type, `${number}.`, style);
 			group.markerWidth = Math.max(group.markerWidth, marker.width);
-			return { marker, group, number };
+			return { marker, group, number, depth };
 		});
 		const images = await Promise.all(
 			blocks.map((block) =>
@@ -284,6 +284,8 @@ class RichTextFlow extends Node {
 			),
 		);
 
+		const listOffsets: { trackStart: number; textOffset: number }[] = [];
+		const markerGap = this.renderer.toPDFUnit(4);
 		for (const [index, block] of blocks.entries()) {
 			if (block.type === 'image') {
 				const imageUnit = images[index];
@@ -334,11 +336,36 @@ class RichTextFlow extends Node {
 					this.#linePrimaryFont = family;
 				}
 			}
-			const lineUnits = this.#createLineUnits(
-				block,
-				headingStyle,
-				listItems[index],
-			);
+			const item = listItems[index];
+			let placement:
+				| { marker: DeltaListMarker; textOffset: number; gap: number }
+				| undefined;
+			if (item) {
+				const { marker, group, number, depth } = item;
+				const key = group.type === 'ordered' ? 'orderedList' : 'unorderedList';
+				const list = (this.settings as ListSettings)[key];
+				const defaults = this.renderer[key];
+				const indent = list?.indent ?? defaults?.indent;
+				const parent = listOffsets[depth - 1];
+				// Explicit insets start at the parent's text; an unset nested
+				// inset preserves the existing 18-unit marker-to-marker step.
+				const trackStart =
+					indent === undefined
+						? parent
+							? parent.trackStart + this.renderer.toPDFUnit(18)
+							: 0
+						: (parent?.textOffset ?? 0) + this.renderer.toPDFUnit(indent);
+				const trackEnd = trackStart + group.markerWidth;
+				marker.xOffset = trackEnd - marker.width;
+				const textOffset = trackEnd + markerGap;
+				listOffsets[depth] = { trackStart, textOffset };
+				placement = {
+					marker,
+					textOffset,
+					gap: number > 1 ? (list?.gap ?? defaults?.gap ?? 0) : 0,
+				};
+			}
+			const lineUnits = this.#createLineUnits(block, headingStyle, placement);
 			units.push(...lineUnits);
 		}
 
@@ -507,22 +534,10 @@ class RichTextFlow extends Node {
 		block: ParsedLineBlock,
 		headingStyle: Required<DeltaHeadingStyle> | undefined,
 		item:
-			| { marker: DeltaListMarker; group: ListGroup; number: number }
+			| { marker: DeltaListMarker; textOffset: number; gap: number }
 			| undefined,
 	): DeltaLineUnit[] {
-		const marker = item && {
-			...item.marker,
-			xOffset:
-				item.marker.xOffset +
-				(item.marker.type === 'text'
-					? item.group.markerWidth - item.marker.width
-					: 0),
-		};
-		const textOffset = item
-			? item.marker.xOffset +
-				item.group.markerWidth +
-				this.renderer.toPDFUnit(4)
-			: 0;
+		const textOffset = item?.textOffset ?? 0;
 		const availableTextWidth = Math.max(
 			this.renderer.toPDFUnit(this.innerWidth) - textOffset,
 			1,
@@ -581,10 +596,7 @@ class RichTextFlow extends Node {
 			const lineHeight = this.#lineHeightForFontSize(baseFontSize);
 			const marginTop =
 				units.length === 0
-					? this.renderer.toPDFUnit(
-							headingStyle?.marginTop ??
-								(item?.number > 1 ? this.settings.listItemGap : 0),
-						)
+					? this.renderer.toPDFUnit(headingStyle?.marginTop ?? item?.gap ?? 0)
 					: 0;
 			units.push({
 				type: 'line',
@@ -595,7 +607,7 @@ class RichTextFlow extends Node {
 				blank: block.segments.length === 0 && !item,
 				marginTop,
 				marginBottom: 0,
-				marker: units.length === 0 ? marker : undefined,
+				marker: units.length === 0 ? item?.marker : undefined,
 			});
 			lineRuns = [];
 			lineWidth = 0;
@@ -825,14 +837,13 @@ class RichTextFlow extends Node {
 	#createListMarker(
 		listType: Exclude<ListType, null>,
 		markerText: string,
-		xOffset: number,
 		style: DeltaTextStyle,
 	): DeltaListMarker {
 		if (listType === 'ordered') {
 			return {
 				type: 'text',
 				text: markerText,
-				xOffset,
+				xOffset: 0,
 				width: this.#measureText(markerText, style),
 				style,
 			};
@@ -843,7 +854,7 @@ class RichTextFlow extends Node {
 		);
 		return {
 			type: 'bullet',
-			xOffset,
+			xOffset: 0,
 			width: radius * 2,
 			radius,
 			color: style.color,

@@ -15,6 +15,7 @@ import {
 	type EndOfDocumentBackground,
 	type FooterOptions,
 	type HeaderOptions,
+	type ListOptions,
 	type PageInsets,
 } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
@@ -28,11 +29,10 @@ export interface PageOptions {
 export interface RendererOptions
 	extends PageOptions,
 		PageInsets,
-		DocumentMetadata {
+		DocumentMetadata,
+		ListOptions {
 	headings?: Headings;
 	autoLinkBehavior?: AutoLinkBehavior;
-	/** Extra vertical spacing between sibling list items, in design units. */
-	listItemGap?: number;
 	fontPreset?: FontPreset;
 	backgroundColor?: ColorInput;
 	backgroundImage?: string | null;
@@ -92,7 +92,8 @@ export class Renderer {
 	readonly defaultFont = bundledFontFamily;
 	readonly headings?: Headings;
 	readonly autoLinkBehavior: AutoLinkBehavior;
-	readonly listItemGap?: number;
+	readonly orderedList?: RendererOptions['orderedList'];
+	readonly unorderedList?: RendererOptions['unorderedList'];
 
 	constructor({
 		orientation = 'portrait',
@@ -104,7 +105,8 @@ export class Renderer {
 		backgroundImage = null,
 		headings,
 		autoLinkBehavior = 'linkUnstyled',
-		listItemGap,
+		orderedList,
+		unorderedList,
 		fontPreset = defaultFontPreset,
 		title,
 		author,
@@ -112,7 +114,8 @@ export class Renderer {
 	}: RendererOptions = {}) {
 		this.headings = headings;
 		this.autoLinkBehavior = autoLinkBehavior;
-		this.listItemGap = listItemGap;
+		this.orderedList = orderedList;
+		this.unorderedList = unorderedList;
 		this.#fontPreset = fontPreset;
 		this.#orientation = orientation;
 		this.doc = new jsPDF({

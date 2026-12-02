@@ -18,7 +18,11 @@ import {
 	type HeadingLevel,
 	headingStyle as resolveHeadingStyle,
 } from '../shared/headings.ts';
-import type { AutoLinkBehavior, ColorInput } from '../shared/types.ts';
+import type {
+	AutoLinkBehavior,
+	ColorInput,
+	ListOptions,
+} from '../shared/types.ts';
 import { parseLink } from '../shared/util.ts';
 
 export type {
@@ -28,7 +32,8 @@ export type {
 	QuillDelta,
 } from '../shared/delta.ts';
 
-export interface DeltaToTypstOptions {
+/** List indents and gaps are in points here, like other converter lengths. */
+export interface DeltaToTypstOptions extends ListOptions {
 	font?: string;
 	fontSize?: number;
 	/** Override Quill heading styles by level. Sizes and margins are in points. */
@@ -46,9 +51,6 @@ export interface DeltaToTypstOptions {
 	underlineLinks?: boolean;
 	underlineThickness?: number;
 	lineHeightMultiplier?: number;
-	listIndent?: number;
-	/** Extra vertical spacing between sibling list items, in points. */
-	listItemGap?: number;
 	/** Map image insert URLs to local Typst asset paths. The converter does not fetch assets. */
 	imagePath?: (source: string) => string | undefined;
 }
@@ -111,16 +113,26 @@ export function deltaSource(
 	const fontSize = deltaDimension(options.fontSize) ?? 11;
 	const fonts = (...families: string[]) =>
 		`(${[...new Set([...families, fallbackFont, bundledFontFamily])].map(quoted).join(', ')},)`;
-	// Nested lists already start after the parent marker, so reserve an em for that native gutter.
-	const nestedIndent = Math.max(0, (options.listIndent ?? 18) - fontSize);
+	const listStyles = [
+		['list', options.unorderedList],
+		['enum', options.orderedList],
+	] as const;
+	// Native nested lists start at the parent body's edge, past its marker track.
+	const nestedRules = listStyles
+		.flatMap(([kind, settings]) =>
+			settings?.indent === undefined
+				? [`set ${kind}(indent: ${Math.max(0, 18 - fontSize)}pt);`]
+				: [],
+		)
+		.join(' ');
 	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, lang: ${quoted(language)}` : ''}${options.fontColor ? `, fill: ${typstColor(options.fontColor) ?? 'black'}` : ''})`;
 	const out = [
-		'#set list(indent: 0pt)',
-		'#set enum(indent: 0pt)',
-		...['list', 'enum'].map(
-			(kind) =>
-				`#show ${kind}: it => { set list(indent: ${nestedIndent}pt); set enum(indent: ${nestedIndent}pt); it }`,
+		...listStyles.map(
+			([kind, settings]) => `#set ${kind}(indent: ${settings?.indent ?? 0}pt)`,
 		),
+		...(nestedRules
+			? listStyles.map(([kind]) => `#show ${kind}: it => { ${nestedRules} it }`)
+			: []),
 		'',
 	];
 	let listDepth = -1;
@@ -247,9 +259,13 @@ export function deltaSource(
 		previousWasParagraph = !headingStyle;
 	}
 	if (!outerMargins) gap(trailingMargin);
-	const listGap = options.listItemGap;
-	const body = listGap
-		? `#context {\n let spacing = par.leading + ${listGap}pt\n set list(spacing: spacing)\n set enum(spacing: spacing)\n [${out.join('\n')}]\n}`
+	const spacingRules = listStyles.flatMap(([kind, settings]) =>
+		settings?.gap
+			? [`set ${kind}(spacing: par.leading + ${settings.gap}pt)`]
+			: [],
+	);
+	const body = spacingRules.length
+		? `#context {\n ${spacingRules.join('\n ')}\n [${out.join('\n')}]\n}`
 		: out.join('\n');
 	return `${style}\n${options.lineHeightMultiplier === undefined ? `#set par(justify: ${justify})\n${body}` : typstParagraphs(body, justify, options.lineHeightMultiplier)}`;
 }

@@ -103,11 +103,19 @@ export interface ParagraphSettings extends NodeSettings {
 	textAlign?: 'left' | 'justify';
 }
 
-export interface ListSettings extends ParagraphSettings {
-	listIndent?: number;
-	/** Extra vertical spacing between sibling list items, in design units. */
-	listItemGap?: number;
+export interface ListStyle {
+	/** Horizontal inset before the markers, relative to the containing flow. */
+	indent?: number;
+	/** Extra vertical spacing between sibling items. */
+	gap?: number;
 }
+
+export interface ListOptions {
+	orderedList?: ListStyle;
+	unorderedList?: ListStyle;
+}
+
+export interface ListSettings extends ParagraphSettings, ListOptions {}
 
 export interface DeltaSettings extends ListSettings {
 	/** Override the bundled fallback font. jsPDF requires a registered Identity-H TrueType family. */

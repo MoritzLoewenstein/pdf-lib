@@ -9,6 +9,7 @@ import {
 	type EndOfDocumentBackground,
 	type FooterOptions,
 	type HeaderOptions,
+	type ListOptions,
 	type PageInsets,
 } from '../shared/types.ts';
 import type { TypstRendererOptions } from './compiler.ts';
@@ -24,11 +25,10 @@ export interface RendererOptions
 	extends PageOptions,
 		TypstRendererOptions,
 		PageInsets,
-		DocumentMetadata {
+		DocumentMetadata,
+		ListOptions {
 	headings?: Headings;
 	autoLinkBehavior?: AutoLinkBehavior;
-	/** Extra vertical spacing between sibling list items, in design units. */
-	listItemGap?: number;
 	backgroundColor?: ColorInput;
 	backgroundImage?: string | null;
 }
@@ -85,8 +85,11 @@ export class Renderer {
 	get autoLinkBehavior(): AutoLinkBehavior {
 		return this.options.autoLinkBehavior ?? 'linkUnstyled';
 	}
-	get listItemGap() {
-		return this.options.listItemGap;
+	get orderedList() {
+		return this.options.orderedList;
+	}
+	get unorderedList() {
+		return this.options.unorderedList;
 	}
 	/** Available page width between the insets, in node design units. */
 	get contentWidth(): number {

@@ -1,6 +1,11 @@
 export type { DeltaHeadingStyle, DeltaHeadings } from './shared/delta.ts';
 export type { FontPreset } from './shared/font-assets.ts';
 export type {
+	AutoLinkBehavior,
+	ListOptions,
+	ListStyle,
+} from './shared/types.ts';
+export type {
 	TypstDocumentOptions,
 	TypstRendererOptions,
 } from './typst/compiler.ts';
