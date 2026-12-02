@@ -18,13 +18,9 @@ jobs:
         with:
           node-version: "26"
           registry-url: https://npm.pkg.github.com
-          package-manager-cache: false
+          cache: npm
       - run: npm ci
-      - name: Build Typst compiler WASM
-        run: |
-          rustup toolchain install 1.93.0 --profile minimal --target wasm32-unknown-unknown --component rust-docs
-          cargo +1.93.0 install --locked wasm-bindgen-cli --version 0.2.130
-          npm run build:typst
+      - uses: $/.github/actions/build-typst
       - run: npm run build
       - name: Pack release
         id: pack

@@ -1,0 +1,40 @@
+name: Build Typst compiler WASM
+description: Reuse generated WASM for unchanged native inputs and Cargo dependencies for rebuilds
+runs:
+  using: composite
+  steps:
+    # No fallback keys: generated files must match every native build input.
+    # Cache only generated files, never the checked-in declarations or notices.
+    - name: Restore Typst compiler
+      id: wasm
+      uses: actions/cache@v6.1.0
+      with:
+        path: |
+          typst/wasm/pkg/compiler.js
+          typst/wasm/pkg/compiler_bg.wasm
+          typst/wasm/RUST_LIBRARY_COPYRIGHT.html
+        key: typst-wasm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/build-typst/action.yml', 'typst/wasm/Cargo.*', 'typst/wasm/rust-toolchain.toml', 'typst/wasm/build.sh', 'typst/wasm/src/**') }}
+    - name: Restore Cargo build cache
+      if: steps.wasm.outputs.cache-hit != 'true'
+      uses: actions/cache@v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          ~/.cargo/bin/wasm-bindgen
+          typst/wasm/target
+        key: typst-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('typst/wasm/rust-toolchain.toml') }}-${{ hashFiles('typst/wasm/Cargo.*') }}
+        # Cargo validates dependency fingerprints after a lockfile change.
+        restore-keys: |
+          typst-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('typst/wasm/rust-toolchain.toml') }}-
+    - name: Install native toolchain and build
+      if: steps.wasm.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: typst/wasm
+      run: |
+        # rustup reads the checked-in toolchain, target and components.
+        rustup toolchain install --no-self-update
+        if [ "$(wasm-bindgen --version 2>/dev/null || true)" != 'wasm-bindgen 0.2.130' ]; then
+          cargo install --locked wasm-bindgen-cli --version 0.2.130
+        fi
+        sh build.sh
