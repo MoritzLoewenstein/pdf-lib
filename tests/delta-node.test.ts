@@ -46,6 +46,7 @@ function createRendererMock(pageHeight = 1000) {
 		toPt: (value: number) => value,
 		totalPageMargins: 50,
 		marginBottom: 0,
+		contentWidth: 1000,
 		getImageDimensions: vi.fn(async () => ({ width: 200, height: 100 })),
 		renderImage: vi.fn<Renderer['renderImage']>(),
 	};

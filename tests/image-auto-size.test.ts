@@ -63,6 +63,7 @@ function createRendererMock(fixtures: ImageFixture[]) {
 			},
 		},
 		marginBottom: 0,
+		contentWidth: 3000,
 	};
 	const mock = renderer as typeof renderer & Renderer;
 	mock.renderImage.mockResolvedValue(mock);
@@ -146,6 +147,26 @@ describe('Image auto sizing', () => {
 			0,
 			111,
 			55,
+		);
+	});
+
+	it('scales both dimensions at the default body-width limit', async () => {
+		const renderer = createRendererMock([TEST_IMAGE]);
+		renderer.contentWidth = 160;
+		const image = new Image(renderer, TEST_IMAGE.path, {
+			width: 240,
+			height: 90,
+		});
+
+		await image.render(0, 0);
+
+		expect(renderer.renderImage).toHaveBeenCalledWith(
+			TEST_IMAGE.path,
+			'PNG',
+			0,
+			0,
+			160,
+			60,
 		);
 	});
 

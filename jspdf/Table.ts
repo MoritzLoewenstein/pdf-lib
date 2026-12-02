@@ -15,7 +15,7 @@ type MeasuredRow = { cells: Paragraph[]; height: number };
 type TableLayout = ReturnType<typeof tableLayout>;
 
 class TableFragment extends Node {
-	protected readonly layout: TableLayout;
+	protected layout: TableLayout;
 	protected rows: MeasuredRow[];
 
 	constructor(
@@ -24,7 +24,10 @@ class TableFragment extends Node {
 		rows: MeasuredRow[] = [],
 		breakPageAfter = false,
 	) {
-		super(renderer, { width: layout.width, breakPageAfter });
+		super(renderer, {
+			width: layout.width,
+			breakPageAfter,
+		});
 		this.layout = layout;
 		this.rows = rows;
 	}
@@ -80,6 +83,7 @@ class TableFragment extends Node {
  */
 export class Table extends TableFragment {
 	readonly #sourceRows: readonly TableRow[];
+	readonly #tableSettings: TableSettings;
 
 	constructor(
 		renderer: Renderer,
@@ -88,6 +92,8 @@ export class Table extends TableFragment {
 	) {
 		super(renderer, tableLayout(rows, settings, renderer.contentWidth));
 		this.#sourceRows = rows;
+		this.#tableSettings = { ...settings };
+		this.settings.maxWidth = settings.maxWidth;
 	}
 
 	get splittable(): boolean {
@@ -99,8 +105,15 @@ export class Table extends TableFragment {
 	}
 
 	async prepareForRender(): Promise<void> {
-		if (this.rows.length) return;
-		const { renderer, layout } = this;
+		const { renderer } = this;
+		const layout = tableLayout(
+			this.#sourceRows,
+			this.#tableSettings,
+			renderer.contentWidth,
+		);
+		if (this.rows.length && layout.width === this.layout.width) return;
+		this.layout = layout;
+		this.settings.width = layout.width;
 		const padding = renderer.toPDFUnit(layout.cellPadding);
 		this.rows = await Promise.all(
 			this.#sourceRows.map(async (row) => {

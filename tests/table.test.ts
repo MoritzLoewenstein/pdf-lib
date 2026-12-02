@@ -72,6 +72,22 @@ async function pdfPages({ pdf: buffer, diagnostics }: RenderResult) {
 }
 
 it.each(engines)(
+	'%s scales actual table tracks at maxWidth',
+	async (engine) => {
+		const [{ items }] = await pdfPages(
+			await renderTable(engine, [row('Left', 'Right')], {
+				columnWidths: [150, 100],
+				maxWidth: 175,
+			}),
+		);
+		const left = items.find(({ str }) => str === 'Left');
+		const right = items.find(({ str }) => str === 'Right');
+		assert(left && right);
+		expect(right.transform[4] - left.transform[4]).toBeCloseTo(105, 0);
+	},
+);
+
+it.each(engines)(
 	'%s repeats a contiguous header and moves a wrapped row intact',
 	async (engine) => {
 		const url = 'https://example.org/record';

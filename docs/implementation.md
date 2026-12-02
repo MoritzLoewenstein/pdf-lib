@@ -134,14 +134,14 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 ### Engine: jsPDF
 
 - Status: Available with oversized-content and fragmentation limitations.
-- Implementation: [`Renderer.#splitPages`](../jspdf/Renderer.ts) builds pages from measured flow boxes. [`SplittableText`](../jspdf/SplittableText.ts) divides native-wrapped lines; `breakInside: 'auto'` lets [`Column`](../jspdf/Column.ts) group children and [`Row`](../jspdf/Row.ts) fragment cells or wrap lines; [`RichTextFlow.split`](../jspdf/Delta.ts) partitions prepared line/image units. [Diagnostics tests](../tests/layout-diagnostics.test.ts) cover fresh-page fit, nested break policies, and mixed-height row continuations.
+- Implementation: [`Renderer.#splitPages`](../jspdf/Renderer.ts) builds pages from measured flow boxes. `breakInside: 'auto'` lets [`Text`](../jspdf/Text.ts) divide wrapped lines, [`Column`](../jspdf/Column.ts) group children, and [`Row`](../jspdf/Row.ts) fragment cells or wrap lines; [`RichTextFlow.split`](../jspdf/Delta.ts) partitions prepared line/image units. [Diagnostics tests](../tests/layout-diagnostics.test.ts) cover fresh-page fit, nested break policies, and mixed-height row continuations.
 - Issues: Neither jsPDF nor Yoga performs this document pagination. An indivisible box or fragment that overflows reports an error instead of being painted off-page. This is not a general widow/orphan or CSS fragmentation implementation and does not check painted ink bounds.
 
 ### Engine: typst
 
 - Status: Available; actual fragments are not accessible through the JS node API.
 - Implementation: [`Node.toTypst`](../typst/nodes.ts) maps splittability to native block/grid breakability. Typst performs natural page breaking. `Column.fragments` and [`Renderer`](../typst/renderer.ts) separately lower nested `breakPageAfter` into page breaks. [Integration tests](../tests/pdf-integration.test.ts) cover multipage flow and explicit breaks without a trailing blank page.
-- Issues: `split()` does not return native fragments and `Text.lines` is not a list of compiler-wrapped lines. Fixed-height nodes are unbreakable. A class named `Splittable*` does not make arbitrary oversized native content safely breakable.
+- Issues: `split()` does not return native fragments and `Text.lines` is not a list of compiler-wrapped lines. Fixed-height nodes and rotated text are unbreakable. `breakInside: 'auto'` does not make arbitrary oversized native content safely breakable.
 
 ## Feature: PageBreak and intentional blank pages
 
@@ -162,7 +162,7 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 ### Engine: jsPDF
 
 - Status: Available when the kept content fits on a fresh page.
-- Implementation: [`Renderer`](../jspdf/Renderer.ts) and [`SplittableColumn`](../jspdf/SplittableColumn.ts) move a fitting chain of preceding `dontBreakAfter` boxes onto the next page. [`RichTextFlow.split`](../jspdf/Delta.ts) groups heading lines, intervening blanks, and following content. [PDF regressions](../tests/regression/jspdf-regression.test.ts) exercise wrapped Delta headings with nested/non-nested flow; [integration tests](../tests/pdf-integration.test.ts) compare plain headings with the flag enabled/disabled.
+- Implementation: [`Renderer`](../jspdf/Renderer.ts) and [`Column`](../jspdf/Column.ts) move a fitting chain of preceding `dontBreakAfter` boxes onto the next page. [`RichTextFlow.split`](../jspdf/Delta.ts) groups heading lines, intervening blanks, and following content. [PDF regressions](../tests/regression/jspdf-regression.test.ts) exercise wrapped Delta headings with nested/non-nested flow; [integration tests](../tests/pdf-integration.test.ts) compare plain headings with the flag enabled/disabled.
 - Issues: Keeping content together is conditional on the group fitting a fresh page. It is not an unconditional no-break guarantee or a full paragraph orphan-control mechanism.
 
 ### Engine: typst
@@ -289,7 +289,7 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 
 - Status: Available; variable-height footer factories need a sufficient reserved height.
 - Implementation: [`Renderer`](../jspdf/Renderer.ts) measures/reserves decorations, paginates, calls the footer factory with known page/total counts, draws repeated decorations, switches native A4 orientation, and validates content on explicitly unsplittable pages. [Integration tests](../tests/pdf-integration.test.ts) cover aligned insets, external decoration gaps, mixed portrait/landscape pages, and oversized explicit-page rejection; [basic-layout snapshots](../tests/regression/jspdf-regression.test.ts) cover repeating numbered decorations.
-- Issues: Footer preparation starts from a page-1/total-1 sample. A later factory result that grows beyond the reserved height does not trigger global body repagination; reserve an explicit sufficient height. Fixed explicit node widths are not automatically resized for page orientation.
+- Issues: Footer preparation starts from a page-1/total-1 sample. A later factory result that grows beyond the reserved height does not trigger global body repagination; reserve an explicit sufficient height. The default `maxWidth` follows the page orientation; numeric `width` is a requested width, not a relative size that expands when the page gets wider.
 
 ### Engine: typst
 

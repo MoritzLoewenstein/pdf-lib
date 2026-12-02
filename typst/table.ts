@@ -14,8 +14,9 @@ export { TableCell, TableRow, type TableSettings } from '../shared/table.ts';
  * Rows are unbreakable and must fit a fresh page with the repeated header.
  */
 export class Table extends Node {
-	readonly #layout: ReturnType<typeof tableLayout>;
+	#layout: ReturnType<typeof tableLayout>;
 	readonly #rows: readonly TableRow[];
+	readonly #tableSettings: TableSettings;
 
 	constructor(
 		renderer: Renderer,
@@ -23,9 +24,19 @@ export class Table extends Node {
 		settings: TableSettings = {},
 	) {
 		const layout = tableLayout(rows, settings, renderer.contentWidth);
-		super(renderer, { width: layout.width });
+		super(renderer, { width: layout.width, maxWidth: settings.maxWidth });
 		this.#layout = layout;
 		this.#rows = rows;
+		this.#tableSettings = { ...settings };
+	}
+
+	async prepareForRender() {
+		this.#layout = tableLayout(
+			this.#rows,
+			this.#tableSettings,
+			this.renderer.contentWidth,
+		);
+		this.settings.width = this.#layout.width;
 	}
 
 	get splittable(): boolean {

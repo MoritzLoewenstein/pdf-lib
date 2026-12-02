@@ -25,7 +25,7 @@ import {
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import { quoted, typstColor, typstImageAlt } from './delta-to-typst.ts';
-import { Column, flowGap, Node, PageBreak, Row } from './nodes.ts';
+import { Column, flowGap, Node, Page, PageBreak, Row } from './nodes.ts';
 import { Table } from './table.ts';
 
 type Orientation = 'portrait' | 'landscape';
@@ -185,6 +185,7 @@ export class Renderer {
 	}
 
 	addNode(node: Node): this {
+		if (node instanceof Page) return this.addPage(node, node);
 		this.#nodes.push(node);
 		return this;
 	}
@@ -347,7 +348,7 @@ export class Renderer {
 			this.contentWidth,
 			Row,
 			this.#diagnostics.errors,
-			(node) => (typeof node.settings.width === 'number' ? node.width : 0),
+			(node) => (node.settings.width === 'fit-content' ? 0 : node.width),
 		);
 		this.#placement = [];
 		try {
@@ -383,13 +384,14 @@ export class Renderer {
 
 	#ignoredBodyNodes = new WeakSet<Node>();
 	#nativeEmptyNodes = new WeakSet<Node>();
-	#inspect(node: Node, path: string, flow: boolean) {
+	#inspect(node: Node, path: string, flow: boolean, singlePage = false) {
 		return inspectLayout(
 			node,
 			path,
 			flow,
-			{ Row, Column, PageBreak },
+			{ Row, Column, Page, PageBreak },
 			this.#diagnostics,
+			singlePage,
 		);
 	}
 
@@ -406,14 +408,14 @@ export class Renderer {
 			({ node, breakable }) =>
 				!breakable ||
 				node.layoutContent === undefined ||
-				typeof node.settings.width !== 'number',
+				node.settings.width === 'fit-content',
 		);
 		const measurements = await Promise.all(
 			probes.map(async ({ node, parent }) => {
 				const source = await node.toTypst(false, false, undefined, 0, 0, true);
 				return `{
 				let size = measure(block(width: ${this.length(Math.max(0, parent?.innerWidth ?? this.contentWidth))})[${source}])
-				let natural-width = ${typeof node.settings.width === 'number' ? '0' : `measure([${source}]).width / 1mm`}
+				let natural-width = ${node.settings.width === 'fit-content' ? `measure([${source}]).width / 1mm` : '0'}
 				(size.height / 1mm, natural-width)
 			},`;
 			}),
@@ -445,7 +447,7 @@ export class Renderer {
 				const [height, width] = sizes[i];
 				if (node.layoutContent === undefined && height === 0)
 					this.#nativeEmptyNodes.add(node);
-				if (typeof node.settings.width !== 'number')
+				if (node.settings.width === 'fit-content')
 					widths.set(node, this.fromPDFUnit(width) - 0.01);
 				if (!entry.breakable)
 					checkHeight(entry, height, this.#diagnostics.errors);
@@ -492,7 +494,7 @@ export class Renderer {
 		for (const [i, entry] of this.#nodes.entries()) {
 			if (entry instanceof Node) this.#inspect(entry, `body[${i}]`, true);
 			else if (entry.content instanceof Node)
-				this.#inspect(entry.content, `explicitPage[${i + 1}]`, false);
+				this.#inspect(entry.content, `explicitPage[${i + 1}]`, false, true);
 		}
 		if (this.#header) this.#inspect(this.#header.node, 'header', false);
 		if (this.#footer?.node instanceof Node)
@@ -615,6 +617,7 @@ export class Renderer {
 					node,
 					explicit ? `explicitPage[${index + 1}]` : `body[${index}][${i}]`,
 					!explicit,
+					explicit,
 				),
 			);
 			if (this.#diagnostics.errors.length) return null;

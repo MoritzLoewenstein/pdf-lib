@@ -31,6 +31,7 @@ import {
 import { convertColor } from '../shared/util.ts';
 import { Column } from './Column.ts';
 import { Node } from './Node.ts';
+import { Page } from './Page.ts';
 import { PageBreak } from './PageBreak.ts';
 import { Row } from './Row.ts';
 
@@ -653,7 +654,12 @@ export class Renderer {
 					typeof page.content === 'function'
 						? await page.content()
 						: page.content;
-				const entries = this.#inspect(node, `explicitPage[${i + 1}]`, false);
+				const entries = this.#inspect(
+					node,
+					`explicitPage[${i + 1}]`,
+					false,
+					true,
+				);
 				if (this.#diagnostics.errors.length) return;
 				await node.prepareForRender();
 				this.#checkLayout(entries, size.height - this.totalPageMargins);
@@ -766,13 +772,14 @@ export class Renderer {
 
 	#ignoredBodyNodes = new WeakSet<Node>();
 	#diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
-	#inspect(node: Node, path: string, flow: boolean) {
+	#inspect(node: Node, path: string, flow: boolean, singlePage = false) {
 		return inspectLayout(
 			node,
 			path,
 			flow,
-			{ Row, Column, PageBreak },
+			{ Row, Column, Page, PageBreak },
 			this.#diagnostics,
+			singlePage,
 		);
 	}
 	#checkLayout(
@@ -1070,6 +1077,7 @@ export class Renderer {
 	 * @returns {Renderer} The renderer instance.
 	 */
 	addNode(node: Node): this {
+		if (node instanceof Page) return this.addPage(node, node);
 		this.#nodes.push(node);
 		return this;
 	}

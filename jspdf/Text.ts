@@ -2,6 +2,7 @@ import { Font, FontNames } from '@pdf-lib/standard-fonts';
 import type { TextOptionsLight } from 'jspdf';
 import type { HeadingLevel } from '../shared/headings.ts';
 import { textHeadingSettings } from '../shared/headings.ts';
+import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import type { TextSettings } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
 import { Node } from './Node.ts';
@@ -65,7 +66,12 @@ export class Text extends Node {
 			}
 			splitLimit = Math.max(height - padding, 1);
 		} else {
-			splitLimit = this.renderer.toPDFUnit(this.innerWidth);
+			const width =
+				this.settings.width === 'fit-content'
+					? Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity) -
+						this.settings.paddingX * 2
+					: this.innerWidth;
+			splitLimit = this.renderer.toPDFUnit(width);
 		}
 		this.#lines = this.renderer.doc.splitTextToSize(this.#text, splitLimit, {
 			fontSize: this.renderer.toPt(
@@ -144,6 +150,54 @@ export class Text extends Node {
 		return this.#lines;
 	}
 
+	get splittable(): boolean {
+		return (
+			(this.settings.breakInside ??
+				(this.settings.headingLevel ? 'avoid' : 'auto')) === 'auto' &&
+			this.fixedHeight < 0 &&
+			this.settings.textOrientation !== 'bottom-to-top'
+		);
+	}
+
+	split(startingY: number, extraMargin = 0, atPageStart = false): Text[] {
+		if (!this.splittable || !this.lines.length) return [this];
+		const pageHeight = this.renderer.doc.internal.pageSize.height;
+		const freshY = this.renderer.totalPageMargins + extraMargin;
+		const padding = this.renderer.toPDFUnit(this.totalPaddingY);
+		const height = (lines: string[]) =>
+			Math.max(this.minHeight, this.calculateTextHeight(lines) + padding);
+		let y = startingY + (atPageStart ? 0 : this.flowMarginTop);
+		const parts: string[][] = [];
+		let current: string[] = [];
+		for (const line of this.lines) {
+			if (y + height([...current, line]) > pageHeight + 1e-8) {
+				if (current.length) parts.push(current);
+				current = [];
+				y = freshY;
+				if (y + height([line]) > pageHeight + 1e-8)
+					throw new LayoutFitError('A text line does not fit in a page body.');
+			}
+			current.push(line);
+		}
+		parts.push(current);
+		if (parts.length === 1) return [this];
+		return parts.map((lines, i) => {
+			const last = i === parts.length - 1;
+			const part = new Text(this.renderer, lines.join('\n'), {
+				...this.settings,
+				width: this.width,
+				breakInside: 'avoid',
+				marginTop: i === 0 ? this.settings.marginTop : 0,
+				marginBottom: last ? this.settings.marginBottom : 0,
+				breakPageAfter: last && this.breakPageAfter,
+				dontBreakAfter: last && this.dontBreakAfter,
+				fillLastPage: last && this.settings.fillLastPage,
+			});
+			part.#lines = lines;
+			return part;
+		});
+	}
+
 	get flowMarginTop(): number {
 		return this.renderer.toPDFUnit(this.settings.marginTop ?? 0);
 	}
@@ -182,16 +236,14 @@ export class Text extends Node {
 				this.settings.textOrientation === 'bottom-to-top'
 					? textDimensions.h
 					: textDimensions.w;
-			return this.renderer.fromPDFUnit(
-				Math.min(
-					this.parent?.innerWidth ?? this.renderer.doc.internal.pageSize.width,
-					visualWidth +
-						this.renderer.toPDFUnit(this.settings.paddingX) * 2 +
-						0.1, // +0.1 is needed to make sure the text is not cut off
-				),
+			return Math.min(
+				this.maxWidth,
+				this.parent?.innerWidth ?? Infinity,
+				this.renderer.fromPDFUnit(visualWidth + 0.1) +
+					this.settings.paddingX * 2,
 			);
 		}
-		return this.settings.width;
+		return super.width;
 	}
 
 	/**

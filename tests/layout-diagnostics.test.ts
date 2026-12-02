@@ -9,6 +9,135 @@ for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],
 ] as const) {
+	it(`${backend} fragments Text by default without losing lines, and rejects avoid for the same text`, async () => {
+		const lines = Array.from({ length: 85 }, (_, i) => `Line ${i + 1}`);
+		for (const breakInside of [undefined, 'avoid'] as const) {
+			const renderer = new engine.Renderer();
+			const r = renderer as never;
+			renderer.addNode(
+				new engine.Text(r, lines.join('\n'), { breakInside }) as never,
+			);
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			if (breakInside === 'avoid') {
+				expect(pdf).toBeNull();
+				expect(diagnostics.errors).toMatchObject([
+					{ code: 'vertical-overflow' },
+				]);
+			} else {
+				assert(pdf, JSON.stringify(diagnostics.errors));
+				const { pages } = await extractPdfSnapshot(pdf);
+				expect(pages.length).toBeGreaterThan(1);
+				expect(
+					pages.flatMap(({ items }) =>
+						items.map(({ text }) => text).filter(Boolean),
+					),
+				).toEqual(lines);
+			}
+		}
+	});
+
+	it(`${backend} starts and ends each Page on its own sheet and uses its orientation for the width cap`, async () => {
+		const renderer = new engine.Renderer({
+			orientation: 'landscape',
+			insetLeft: 24,
+			insetRight: 48,
+		});
+		const r = renderer as never;
+		renderer.addNode(new engine.Text(r, 'BEFORE') as never);
+		for (const orientation of [undefined, 'landscape'] as const) {
+			const page = new engine.Page(r, { orientation, breakInside: 'auto' });
+			const outer = new engine.Column(r, { width: 1000, breakInside: 'avoid' });
+			const inner = new engine.Column(r, { width: 1000 });
+			inner.addNode(
+				new engine.Text(r, orientation ?? 'portrait', {
+					width: 1000,
+					textAlign: 'right',
+				}) as never,
+			);
+			outer.addNode(inner as never);
+			page.addNode(outer as never);
+			renderer.addNode(page as never);
+		}
+		renderer.addNode(new engine.Text(r, 'AFTER') as never);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const { pages } = await extractPdfSnapshot(pdf);
+		expect(
+			pages.map(({ width, height, items }) => [width > height, items[0]?.text]),
+		).toEqual([
+			[true, 'BEFORE'],
+			[false, 'portrait'],
+			[true, 'landscape'],
+			[true, 'AFTER'],
+		]);
+		for (const {
+			width,
+			items: [title],
+		} of pages.slice(1, 3))
+			expect(width - title.x - title.width).toBeCloseTo(48, 0);
+	});
+
+	it(`${backend} rejects aggregate overflow and forced breaks on a Page, and rejects nested Page`, async () => {
+		for (const reason of [
+			'vertical-overflow',
+			'invalid-page-break',
+			'invalid-nesting',
+		]) {
+			const renderer = new engine.Renderer();
+			const r = renderer as never;
+			const page = new engine.Page(r, {
+				orientation: 'landscape',
+				breakInside: 'auto',
+			});
+			if (reason === 'vertical-overflow') {
+				page.addNodes(
+					['FIRST', 'SECOND'].map(
+						(text) => new engine.Text(r, text, { fixedHeight: 100 }),
+					) as never,
+				);
+			} else if (reason === 'invalid-page-break') {
+				page.addNode(new engine.PageBreak(r) as never);
+			} else {
+				page.addNode(
+					new engine.Column(r).addNode(new engine.Page(r) as never) as never,
+				);
+			}
+			renderer.addNode(page as never);
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors).toMatchObject([
+				{ code: reason, path: expect.stringContaining('explicitPage') },
+			]);
+		}
+	});
+
+	it(`${backend} wraps both fixed and fit-content text at maxWidth in the resulting PDF`, async () => {
+		const renderer = new engine.Renderer({ insetLeft: 24 });
+		const r = renderer as never;
+		for (const width of [200, 'fit-content'] as const) {
+			renderer.addNode(
+				new engine.Text(r, 'ALPHA BRAVO CHARLIE DELTA', {
+					width,
+					maxWidth: 80,
+					paddingX: 5,
+				}) as never,
+			);
+		}
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const { pages } = await extractPdfSnapshot(pdf);
+		expect(pages).toHaveLength(1);
+		const lines = pages[0].items.filter(({ text }) => text.trim());
+		expect(lines.length).toBeGreaterThanOrEqual(4);
+		for (const { x, width } of lines) {
+			expect(x).toBeCloseTo(29, 0);
+			expect(x + width).toBeLessThanOrEqual(99.5);
+		}
+		expect(lines.map(({ text }) => text.trim()).join(' ')).toBe(
+			'ALPHA BRAVO CHARLIE DELTA ALPHA BRAVO CHARLIE DELTA',
+		);
+	});
+
 	it(`${backend} reports row widths including insets, padding and gaps, and never saves an invalid layout`, async () => {
 		const renderer = new engine.Renderer({ insetLeft: 51, insetRight: 29 });
 		const r = renderer as never;
@@ -21,6 +150,7 @@ for (const [backend, engine] of [
 		renderer.addNode(
 			new engine.Row(r, {
 				width: renderer.contentWidth + 1,
+				maxWidth: renderer.contentWidth + 1,
 				wrap: true,
 			}) as never,
 		);
@@ -193,6 +323,25 @@ for (const [backend, engine] of [
 				items.map(({ text }) => text.trim()).filter(Boolean),
 			),
 		).toEqual([['First', 'Second'], ['Third'], ['After']]);
+	});
+
+	it(`${backend} validates the resolved width of an auto-sized header image`, async () => {
+		const renderer = new engine.Renderer();
+		const source = fileURLToPath(
+			new URL('../images/logo.png', import.meta.url),
+		);
+		renderer.setHeader(
+			new engine.Image(renderer as never, source, {
+				width: 'auto',
+				height: 100,
+				maxWidth: renderer.contentWidth + 1,
+			}) as never,
+		);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		expect(pdf).toBeNull();
+		expect(diagnostics.errors).toMatchObject([
+			{ code: 'horizontal-overflow', path: 'header' },
+		]);
 	});
 
 	it(`${backend} rejects an indivisible Delta image taller than a fresh body`, async () => {

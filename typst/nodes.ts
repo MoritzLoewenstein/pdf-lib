@@ -11,6 +11,7 @@ import {
 	headingStyle,
 	textHeadingSettings,
 } from '../shared/headings.ts';
+import { fitImageSize } from '../shared/image-size.ts';
 import { validateMargins } from '../shared/margins.ts';
 import {
 	type ListItem,
@@ -27,6 +28,7 @@ import type {
 	ListStyle,
 	NodeSettings,
 	PageBreakSettings,
+	PageSettings,
 	ParagraphSettings,
 	RowSettings,
 	SvgSettings,
@@ -82,8 +84,13 @@ export class Node {
 			(this.settings.paddingBottom ?? this.settings.paddingY ?? 0)
 		);
 	}
+	get maxWidth(): number {
+		return this.settings.maxWidth ?? this.renderer.contentWidth;
+	}
 	get width() {
-		return typeof this.settings.width === 'number' ? this.settings.width : 0;
+		return typeof this.settings.width === 'number'
+			? Math.min(this.settings.width, this.maxWidth)
+			: 0;
 	}
 	get innerWidth() {
 		return this.width - 2 * (this.settings.paddingX ?? 0);
@@ -177,11 +184,13 @@ export class Node {
 				: this.fixedHeight >= 0 && !measureNaturalHeight
 					? `${this.fixedHeight}mm`
 					: undefined;
-		const width = stretchCell
-			? '100%'
-			: s.width === 'fit-content' || s.width === 'auto'
-				? 'auto'
-				: r.length(this.width);
+		const fit = s.width === 'fit-content' && !(this instanceof Page);
+		const width =
+			stretchCell && !fit
+				? '100%'
+				: fit
+					? 'fitted-width'
+					: r.length(this.width);
 		const inset = `(x: ${r.length(s.paddingX ?? 0)}, top: ${r.length(s.paddingTop ?? s.paddingY ?? 0)}, bottom: ${r.length(s.paddingBottom ?? s.paddingY ?? 0)})`;
 		const frame = stretchCell ? '' : `, ${this.frame}`;
 		const content = body ?? (await this.content());
@@ -190,10 +199,15 @@ export class Node {
 			? Math.max(0, this.minHeight - r.toPDFUnit(this.totalPaddingY))
 			: 0;
 		const sized = minHeight
-			? `#grid(columns: (${width === 'auto' ? 'auto' : '1fr'}, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${inner}], [#block(width: 0pt, height: ${minHeight}mm)])`
+			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${inner}], [#block(width: 0pt, height: ${minHeight}mm)])`
 			: inner;
 		const gap = marginTop ? `#v(${r.length(marginTop)}, weak: true)\n` : '';
-		return `${gap}#block(width: ${width}, ${height ? `height: ${height}, ` : ''}inset: ${inset}, breakable: ${!height && this.splittable}, sticky: ${this.dontBreakAfter}, above: 0pt, below: ${r.length(marginBottom)}${frame})[\n${sized}\n]`;
+		const block = `block(width: ${width}, ${height ? `height: ${height}, ` : ''}inset: ${inset}, breakable: ${!height && this.splittable}, sticky: ${this.dontBreakAfter}, above: 0pt, below: ${r.length(marginBottom)}${frame})[\n${sized}\n]`;
+		if (!fit) return `${gap}#${block}`;
+		const cap = r.length(
+			Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
+		);
+		return `${gap}#context { let fitted-width = calc.min(${cap}, measure(block(inset: ${inset})[${inner}]).width); ${block} }`;
 	}
 
 	get frame(): string {
@@ -385,6 +399,30 @@ export class Column extends Node {
 	}
 }
 
+/** A top-level column occupying exactly one page. */
+export class Page extends Column {
+	readonly orientation: NonNullable<PageSettings['orientation']>;
+
+	constructor(renderer: Renderer, settings: PageSettings = {}) {
+		super(renderer, settings);
+		this.orientation = settings.orientation ?? 'portrait';
+		this.settings.width = settings.width;
+	}
+
+	get splittable(): boolean {
+		return false;
+	}
+
+	get width(): number {
+		return Math.min(
+			typeof this.settings.width === 'number'
+				? this.settings.width
+				: this.renderer.contentWidth,
+			this.maxWidth,
+		);
+	}
+}
+
 export class Row extends Node {
 	nodes: Node[] = [];
 	wraps: Row[] = [];
@@ -502,6 +540,14 @@ export class Text extends Node {
 		});
 		this.text = text;
 	}
+	get splittable(): boolean {
+		return (
+			(this.settings.breakInside ??
+				(this.settings.headingLevel ? 'avoid' : 'auto')) === 'auto' &&
+			this.fixedHeight < 0 &&
+			this.settings.textOrientation !== 'bottom-to-top'
+		);
+	}
 	get lines() {
 		return this.text.split(/\r?\n/);
 	}
@@ -527,8 +573,8 @@ export class Text extends Node {
 	get width() {
 		if (this.settings.width !== 'fit-content') return super.width;
 		return Math.min(
-			this.parent?.innerWidth ??
-				this.renderer.fromPDFUnit(this.renderer.doc.internal.pageSize.width),
+			this.maxWidth,
+			this.parent?.innerWidth ?? Infinity,
 			this.renderer.fromPDFUnit(
 				Math.max(
 					...this.lines.map((line) =>
@@ -595,12 +641,6 @@ export class Text extends Node {
 	}
 }
 
-export class SplittableText extends Text {
-	get splittable() {
-		return true;
-	}
-}
-
 export class Heading extends Text {
 	constructor(
 		renderer: Renderer,
@@ -631,6 +671,8 @@ export const [H1, H2, H3, H4, H5, H6] = ([1, 2, 3, 4, 5, 6] as const).map(
 
 export class Image extends Node {
 	protected readonly source: string;
+	protected imageHeight: number;
+	#imageWidth?: number;
 
 	constructor(
 		renderer: Renderer,
@@ -645,50 +687,34 @@ export class Image extends Node {
 			...settings,
 		} as NodeSettings);
 		this.source = source;
+		this.imageHeight = Number(this.settings.height) || 0;
+	}
+	get width() {
+		return this.#imageWidth ?? super.width;
 	}
 	get height() {
-		return Math.max(
-			this.minHeight,
-			this.renderer.toPDFUnit(Number(this.settings.height) || 0),
-		);
+		return Math.max(this.minHeight, this.renderer.toPDFUnit(this.imageHeight));
 	}
 	protected async dimensions(): Promise<{ width: number; height: number }> {
 		return this.renderer.getImageDimensions(this.source);
 	}
 	async prepareForRender() {
 		const s = this.settings;
-		if (
-			s.width !== 'auto' &&
-			s.height !== 'auto' &&
-			!s.maxWidth &&
-			!s.maxHeight
-		)
-			return;
-		const natural = await this.dimensions();
-		const ratio = natural.width / natural.height;
-		const width =
-			typeof s.width === 'number'
-				? s.width
-				: typeof s.height === 'number'
-					? s.height * ratio
-					: natural.width;
-		const height = typeof s.height === 'number' ? s.height : width / ratio;
-		const scale = Math.min(
-			1,
-			(s.maxWidth ?? Infinity) / width,
-			(s.maxHeight ?? Infinity) / height,
+		const { width, height } = await fitImageSize(
+			typeof s.width === 'number' ? s.width : 'auto',
+			s.height,
+			this.maxWidth,
+			s.maxHeight ?? Infinity,
+			() => this.dimensions(),
 		);
-		if (!(scale > 0))
-			throw new Error(
-				'Image maxWidth and maxHeight must be greater than zero.',
-			);
-		[s.width, s.height] = [width * scale, height * scale];
+		this.#imageWidth = width;
+		this.imageHeight = height;
 	}
 	protected async content() {
 		return this.renderer.image(
 			this.source,
 			this.renderer.length(this.width),
-			this.renderer.length(this.settings.height),
+			this.renderer.length(this.imageHeight),
 			'stretch',
 			this.settings.altText,
 		);
@@ -707,7 +733,7 @@ export class Svg extends Image {
 		return this.renderer.image(
 			this.source,
 			this.renderer.length(this.width),
-			this.renderer.length(this.settings.height),
+			this.renderer.length(this.imageHeight),
 			'contain',
 			this.settings.altText,
 		);
@@ -726,7 +752,7 @@ class RichTextFlow extends Node {
 		settings: DeltaSettings = {},
 	) {
 		super(renderer, {
-			width: Math.min(525, renderer.contentWidth),
+			width: 525,
 			fontSize: 12,
 			linkColor: '#1a0dab',
 			lineHeightMultiplier: 1.2,
@@ -742,10 +768,6 @@ class RichTextFlow extends Node {
 				new Image(renderer, block.source, {
 					width: deltaDimension(a.width) ?? 'auto',
 					height: deltaDimension(a.height) ?? 'auto',
-					maxWidth: Math.min(
-						this.innerWidth,
-						settings.imageMaxWidth ?? Infinity,
-					),
 					maxHeight: settings.imageMaxHeight,
 					paddingTop: settings.imageMarginTop ?? settings.imageMarginY ?? 4,
 					paddingBottom: settings.imageMarginBottom ?? 1,
@@ -760,7 +782,13 @@ class RichTextFlow extends Node {
 	}
 	async prepareForRender() {
 		await Promise.all(
-			this.layoutChildren.map((node) => node.prepareForRender()),
+			this.layoutChildren.map((node) => {
+				node.settings.maxWidth = Math.min(
+					this.innerWidth,
+					this.settings.imageMaxWidth ?? Infinity,
+				);
+				return node.prepareForRender();
+			}),
 		);
 	}
 	get splittable() {

@@ -64,14 +64,16 @@ export function inspectLayout<N extends LayoutNode<N>>(
 	{
 		Row,
 		Column,
+		Page,
 		PageBreak,
 	}: Record<
-		'Row' | 'Column' | 'PageBreak',
+		'Row' | 'Column' | 'Page' | 'PageBreak',
 		abstract new (
 			...args: never[]
 		) => N
 	>,
 	diagnostics: RenderDiagnostics,
+	singlePage = false,
 ) {
 	const entries: LayoutEntry<N>[] = [];
 	const ancestors: N[] = [];
@@ -89,6 +91,14 @@ export function inspectLayout<N extends LayoutNode<N>>(
 			});
 			return;
 		}
+		if (node instanceof Page && (node !== root || !singlePage)) {
+			diagnostics.errors.push({
+				code: 'invalid-nesting',
+				path,
+				message: 'Page must be a top-level document node.',
+			});
+			return;
+		}
 		if (node instanceof PageBreak) {
 			if (!canForceBreak)
 				diagnostics.errors.push({
@@ -102,6 +112,7 @@ export function inspectLayout<N extends LayoutNode<N>>(
 		const kind =
 			node instanceof Row ? Row : node instanceof Column ? Column : undefined;
 		if (
+			!singlePage &&
 			kind &&
 			node.splittable &&
 			ancestors.some(

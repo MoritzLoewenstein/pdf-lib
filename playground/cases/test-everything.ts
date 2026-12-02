@@ -13,7 +13,7 @@ export const testEverythingCase: PdfTestCase = {
 	name: 'test-everything',
 	description:
 		'Two-page climate brief with typography, rotated wrapping, images, tables, links, lists, and page decorations.',
-	build({ Column, Delta, Image, Row, SplittableText, Text }, renderer) {
+	build({ Column, Delta, Image, Row, Text }, renderer) {
 		const text = (
 			content: string,
 			settings?: ConstructorParameters<typeof Text>[2],
@@ -289,7 +289,7 @@ export const testEverythingCase: PdfTestCase = {
 		detail.addNode(comparison);
 		detail.addNode(section('Acceptance criteria'));
 		detail.addNode(
-			new SplittableText(
+			new Text(
 				renderer,
 				'01  Verify the shaded area at the south entrance.\n02  Photograph the drainage route after the next storm.\n03  Confirm that the second page footer shows the correct total.',
 				{

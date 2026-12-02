@@ -168,7 +168,7 @@ class RichTextFlow extends Node {
 	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
 	#units: DeltaRenderUnit[] = [];
 	#contentHeight = 0;
-	#prepared = false;
+	#preparedWidth?: number;
 	#fallbackOverride?: string;
 	#fallbackFont?: string;
 	#linePrimaryFont?: string;
@@ -235,7 +235,7 @@ class RichTextFlow extends Node {
 	}
 
 	async prepareForRender(): Promise<void> {
-		if (this.#prepared) return;
+		if (this.#preparedWidth === this.width) return;
 
 		if (!this.settings.font) {
 			await this.renderer.prepareDefaultFont?.();
@@ -374,7 +374,7 @@ class RichTextFlow extends Node {
 	}
 
 	split(startingY: number, extraMargin = 0, atPageStart = false): Node[] {
-		if (!this.#prepared) return [this];
+		if (this.#preparedWidth === undefined) return [this];
 
 		const ownExtraMargin = this.renderer.toPDFUnit(this.totalPaddingY);
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
@@ -527,7 +527,7 @@ class RichTextFlow extends Node {
 			(sum, unit) => sum + unit.height,
 			0,
 		);
-		this.#prepared = true;
+		this.#preparedWidth = this.width;
 	}
 
 	#createLineUnits(

@@ -36,6 +36,7 @@ function createRendererMock() {
 		fromPDFUnit: (value: number) => value,
 		toPt: (value: number) => value,
 		marginBottom: 0,
+		contentWidth: 1000,
 		totalPageMargins: 100,
 	};
 	return renderer as typeof renderer & Renderer;

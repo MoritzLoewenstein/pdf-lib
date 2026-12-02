@@ -19,7 +19,9 @@ export class TableRow {
 export interface TableSettings {
 	/** Width in design units for even columns. Defaults to the renderer's content width. */
 	width?: number;
-	/** Fixed column widths in design units. Omit `width` when providing these. */
+	/** Maximum table width in design units. Defaults to the active page's content width. */
+	maxWidth?: number;
+	/** Column widths in design units, scaled proportionally when capped. Omit `width` when setting these. */
 	columnWidths?: readonly number[];
 	/**
 	 * Number of leading rows to repeat as column headers. Defaults to zero.
@@ -57,9 +59,17 @@ export function tableLayout(
 	if (settings.columnWidths && settings.width !== undefined) {
 		throw new RangeError('Set either Table width or columnWidths, not both.');
 	}
-	const columnWidths = settings.columnWidths
+	const requestedWidths = settings.columnWidths
 		? [...settings.columnWidths]
 		: Array<number>(columns).fill((settings.width ?? defaultWidth) / columns);
+	const requestedWidth = requestedWidths.reduce((sum, width) => sum + width, 0);
+	if (!Number.isFinite(requestedWidth) || requestedWidth <= 0)
+		throw new RangeError('Table width must be finite and positive.');
+	const scale = Math.min(
+		1,
+		(settings.maxWidth ?? defaultWidth) / requestedWidth,
+	);
+	const columnWidths = requestedWidths.map((width) => width * scale);
 	if (
 		columnWidths.length !== columns ||
 		columnWidths.some(
@@ -70,8 +80,10 @@ export function tableLayout(
 			'Give each table column a finite width greater than twice the cell padding.',
 		);
 	}
-	const width = columnWidths.reduce((sum, columnWidth) => sum + columnWidth, 0);
-	if (!Number.isFinite(width))
-		throw new RangeError('Table width must be finite.');
-	return { width, columnWidths, headerRows, cellPadding };
+	return {
+		width: requestedWidth * scale,
+		columnWidths,
+		headerRows,
+		cellPadding,
+	};
 }

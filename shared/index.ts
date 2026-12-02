@@ -29,6 +29,7 @@ export type {
 	ListStyle,
 	NodeSettings,
 	PageBreakSettings,
+	PageSettings,
 	ParagraphSettings,
 	RGBAColor,
 	RGBColor,

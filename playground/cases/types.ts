@@ -52,7 +52,6 @@ export interface PdfTestEngine {
 		Container
 	>;
 	Text: NodeConstructor<[text: string, settings?: jspdf.TextSettings]>;
-	SplittableText: PdfTestEngine['Text'];
 	Image: NodeConstructor<
 		[source: string, settings?: ConstructorParameters<typeof jspdf.Image>[2]]
 	>;

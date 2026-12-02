@@ -47,6 +47,8 @@ export type BorderSide = 'top' | 'right' | 'bottom' | 'left';
 
 export interface NodeSettings {
 	width?: number | 'fit-content';
+	/** Maximum box width in design units. Defaults to the active page's content width. */
+	maxWidth?: number;
 	/** Outside the box. Omitted at the start of a page. */
 	marginTop?: number;
 	/** Outside the box. Omitted at the end of a page. */
@@ -80,6 +82,12 @@ export interface ColumnSettings extends NodeSettings {
 	breakInside?: 'auto' | 'avoid';
 }
 
+export interface PageSettings extends NodeSettings {
+	orientation?: 'portrait' | 'landscape';
+	/** Ignored: a Page never fragments. */
+	breakInside?: ColumnSettings['breakInside'];
+}
+
 export interface RowSettings extends ColumnSettings {
 	justify?: 'space-between' | 'flex-start';
 	/** Minimum horizontal space between adjacent columns, in design units. */
@@ -89,6 +97,8 @@ export interface RowSettings extends ColumnSettings {
 }
 
 export interface TextSettings extends NodeSettings {
+	/** Allow horizontal text to fragment (`auto`) or keep it intact (`avoid`, the default for headings). */
+	breakInside?: 'auto' | 'avoid';
 	headingLevel?: HeadingLevel;
 	fontSize?: number;
 	fontWeight?: string;
@@ -149,7 +159,7 @@ export interface ImageSettings extends Omit<NodeSettings, 'width'> {
 	type?: string;
 	height?: number | 'auto';
 	width?: number | 'auto';
-	maxWidth?: number;
+	maxWidth?: NodeSettings['maxWidth'];
 	maxHeight?: number;
 	/** Alternative text for the image in a tagged Typst PDF. */
 	altText?: string;

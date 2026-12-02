@@ -156,8 +156,14 @@ export class Node {
 		return this.width - this.settings.paddingX * 2;
 	}
 
+	get maxWidth(): number {
+		return this.settings.maxWidth ?? this.renderer.contentWidth;
+	}
+
 	get width(): number {
-		return typeof this.settings.width === 'number' ? this.settings.width : 0;
+		return typeof this.settings.width === 'number'
+			? Math.min(this.settings.width, this.maxWidth)
+			: 0;
 	}
 
 	get isSplittable(): boolean {

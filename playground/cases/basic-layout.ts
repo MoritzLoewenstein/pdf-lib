@@ -8,7 +8,7 @@ const longParagraph = Array.from({ length: 70 }, (_, index) => {
 export const basicLayoutCase: PdfTestCase = {
 	name: 'basic-layout',
 	description: 'Header, row layout, and multi-page splittable text.',
-	build({ Row, Column, SplittableText, Text }, renderer, context) {
+	build({ Row, Column, Text }, renderer, context) {
 		const renderedAt = context?.nowIso ?? new Date().toISOString();
 
 		const headerRow = new Row(renderer, {
@@ -110,7 +110,7 @@ export const basicLayoutCase: PdfTestCase = {
 			),
 		);
 		card.addNode(
-			new SplittableText(renderer, longParagraph, {
+			new Text(renderer, longParagraph, {
 				width: 501,
 				fontSize: 11,
 				paddingX: 6,
