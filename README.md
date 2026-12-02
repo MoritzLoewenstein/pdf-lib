@@ -110,6 +110,8 @@ for (const node of content) renderer.addNode(node);
 
 Tables repeat their leading `headerRows` on continuation pages. Typst emits native PDF table tags; jsPDF tables are untagged. Rows stay intact: jsPDF rejects a row that cannot fit on a page with its repeated header, and Typst can clip an oversized row. Split very tall content into multiple rows.
 
+`headerRows` also marks semantic column headers in Typst, even on a single page; no separate `TableHeader` class is needed. Accessible first-column (row) headers are not currently supported. See the [table API and accessibility review](docs/table_review.md) for Typst's experimental alternative, pagination verification, and unsupported cases.
+
 ## Page insets and decoration spacing
 
 Both renderers default to `insetTop`, `insetRight`, `insetBottom`, and `insetLeft` of 36 design units (approximately 36 pt) each. The header, body and footer start at the same left inset. Use `renderer.contentWidth` for a full-width node; it accounts for both horizontal insets and the current orientation. Explicit node widths are not resized by the renderer. Use `0` on any edge for edge-to-edge placement there.

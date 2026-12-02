@@ -21,7 +21,10 @@ export interface TableSettings {
 	width?: number;
 	/** Fixed column widths in design units. Omit `width` when providing these. */
 	columnWidths?: readonly number[];
-	/** Number of leading rows to use as a repeating header. Defaults to zero. */
+	/**
+	 * Number of leading rows to repeat as column headers. Defaults to zero.
+	 * Typst tags their cells as headers; jsPDF is untagged. Not for row headers.
+	 */
 	headerRows?: number;
 	/** Inset on all sides of each cell, in design units. Defaults to 4. */
 	cellPadding?: number;

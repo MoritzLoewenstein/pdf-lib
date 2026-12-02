@@ -167,30 +167,68 @@ it.each(engines)(
 		const [
 			{
 				items: [left, right],
+				structure,
 			},
 		] = await pdfPages(
 			await renderTable(engine, [row('Left', 'Right')], { width: 240 }),
 		);
 		expect([left.str, right.str]).toEqual(['Left', 'Right']);
 		expect(right.transform[4] - left.transform[4]).toBeCloseTo(120, 0);
+		if (engine === 'Typst') {
+			expect(structure).toMatchObject({
+				role: 'Root',
+				children: [
+					{
+						role: 'Document',
+						children: [
+							{
+								role: 'Table',
+								children: [
+									{ role: 'TR', children: [{ role: 'TD' }, { role: 'TD' }] },
+								],
+							},
+						],
+					},
+				],
+			});
+		} else {
+			expect(structure).toBeNull();
+		}
 	},
 );
 
 it.each(engines)(
 	'%s does not orphan a header when the first body row must move',
 	async (engine) => {
-		const pages = await pdfPages(
-			await renderTable(
-				engine,
-				[row('Header'), row('Body')],
-				{ headerRows: 1 },
-				812,
-			),
-		);
-		expect(pages.map(({ items }) => items.map(({ str }) => str))).toEqual([
-			[],
-			['Header', 'Body'],
-		]);
+		for (const { headers, body, filler } of [
+			{ headers: ['Header'], body: 'Body', filler: 812 },
+			{
+				headers: ['Header', 'Units'],
+				body: `Start ${'wrapped words '.repeat(5)}End`,
+				filler: 750,
+			},
+		]) {
+			const settings = { width: 100, headerRows: headers.length };
+			const header = headers.map((text) => row(text));
+			const words = [...headers, ...body.split(/\s+/)];
+			// The header alone fits here; only adding the body forces a move.
+			const headerOnly = await pdfPages(
+				await renderTable(engine, header, settings, filler),
+			);
+			expect(
+				headerOnly.map(({ items }) => items.map(({ str }) => str)),
+			).toEqual([headers]);
+			for (const offset of [0, filler]) {
+				const pages = await pdfPages(
+					await renderTable(engine, [...header, row(body)], settings, offset),
+				);
+				expect(
+					pages.map(({ items }) =>
+						items.flatMap(({ str }) => str.split(/\s+/)),
+					),
+				).toEqual(offset ? [[], words] : [words]);
+			}
+		}
 	},
 );
 
