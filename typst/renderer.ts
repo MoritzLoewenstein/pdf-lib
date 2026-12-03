@@ -463,7 +463,7 @@ export class Renderer {
 			for (const [i, entry] of lines.entries()) {
 				checkHeight(
 					{ ...entry, breakable: false },
-					lineHeights[i] + this.toPDFUnit(entry.node.totalPaddingY),
+					lineHeights[i] + this.toPDFUnit(entry.node.totalInsetY),
 					this.#diagnostics.errors,
 				);
 			}

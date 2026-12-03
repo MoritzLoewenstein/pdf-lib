@@ -1,6 +1,7 @@
 import type { PdfTestCase, PdfTestEngine, Renderer } from './types.ts';
 
 const CONTENT_WIDTH = 525;
+const INNER_WIDTH = CONTENT_WIDTH - 2 * (12 + 1);
 const CARD_WIDTH = 160;
 
 function createOrientationCard(
@@ -15,14 +16,13 @@ function createOrientationCard(
 		paddingRight: 8,
 		paddingTop: 8,
 		paddingBottom: 8,
-		borderWidth: 1,
-		borderColor: '#c8c8c8',
+		border: '1pt solid #c8c8c8',
 		backgroundColor: '#f8f8f8',
 	});
 
 	card.addNode(
 		new Text(renderer, title, {
-			width: CARD_WIDTH - 16,
+			width: CARD_WIDTH - 2 * (8 + 1),
 			fontSize: 9,
 			fontWeight: 'bold',
 			textAlign: 'center',
@@ -32,15 +32,14 @@ function createOrientationCard(
 
 	card.addNode(
 		new Text(renderer, 'BOTTOM TO TOP', {
-			width: CARD_WIDTH - 16,
+			width: CARD_WIDTH - 2 * (8 + 1),
 			minHeight: renderer.toPDFUnit(120),
 			height: 120,
 			paddingLeft: 8,
 			paddingRight: 8,
 			paddingTop: 8,
 			paddingBottom: 12,
-			borderWidth: 1,
-			borderColor: '#9a9a9a',
+			border: '1pt solid #9a9a9a',
 			backgroundColor: '#ffffff',
 			fontSize: 10,
 			textAlign,
@@ -64,13 +63,12 @@ export const textOrientationCase: PdfTestCase = {
 			paddingTop: 12,
 			paddingBottom: 12,
 			backgroundColor: '#fafafa',
-			borderWidth: 1,
-			borderColor: '#d8d8d8',
+			border: '1pt solid #d8d8d8',
 		});
 
 		content.addNode(
 			new Text(renderer, 'Bottom-to-top text: anchors and wrapping', {
-				width: 501,
+				width: INNER_WIDTH,
 				fontSize: 16,
 				fontWeight: 'bold',
 				marginBottom: 10,
@@ -82,7 +80,7 @@ export const textOrientationCase: PdfTestCase = {
 				renderer,
 				'1. Compare the three anchors: the same label should move from bottom to middle to top.',
 				{
-					width: 501,
+					width: INNER_WIDTH,
 					fontSize: 10,
 					marginBottom: 6,
 				},
@@ -90,7 +88,7 @@ export const textOrientationCase: PdfTestCase = {
 		);
 
 		const alignmentRow = new Row(renderer, {
-			width: 501,
+			width: INNER_WIDTH,
 			justifyContent: 'space-between',
 			fillHeight: false,
 			marginBottom: 12,
@@ -112,7 +110,7 @@ export const textOrientationCase: PdfTestCase = {
 				renderer,
 				'2. A, B, C should read from left to right as three evenly spaced lines with a common bottom anchor.',
 				{
-					width: 501,
+					width: INNER_WIDTH,
 					fontSize: 10,
 					marginBottom: 4,
 				},
@@ -121,15 +119,14 @@ export const textOrientationCase: PdfTestCase = {
 
 		content.addNode(
 			new Text(renderer, 'LINE A\nLINE B\nLINE C', {
-				width: 501,
+				width: INNER_WIDTH,
 				minHeight: renderer.toPDFUnit(120),
 				height: 120,
 				paddingLeft: 10,
 				paddingRight: 10,
 				paddingTop: 10,
 				paddingBottom: 12,
-				borderWidth: 1,
-				borderColor: '#9a9a9a',
+				border: '1pt solid #9a9a9a',
 				backgroundColor: '#ffffff',
 				fontSize: 10,
 				textAlign: 'left',
@@ -143,14 +140,17 @@ export const textOrientationCase: PdfTestCase = {
 				renderer,
 				'3. Both labels are 40 pt wide. Only the 140 pt box should wrap; the 220 pt control fits one line.',
 				{
-					width: 501,
+					width: INNER_WIDTH,
 					fontSize: 10,
 					marginBottom: 4,
 				},
 			),
 		);
 
-		const wrapping = new Row(renderer, { width: 501, fillHeight: false });
+		const wrapping = new Row(renderer, {
+			width: INNER_WIDTH,
+			fillHeight: false,
+		});
 		for (const [height, note] of [
 			[
 				140,
@@ -177,8 +177,7 @@ export const textOrientationCase: PdfTestCase = {
 							fontWeight: 'bold',
 							textAlign: 'center',
 							textOrientation: 'bottom-to-top',
-							borderWidth: 1,
-							borderColor: '#9a9a9a',
+							border: '1pt solid #9a9a9a',
 							backgroundColor: '#fef3c7',
 						}),
 					)
@@ -192,8 +191,7 @@ export const textOrientationCase: PdfTestCase = {
 							paddingTop: 8,
 							paddingBottom: 8,
 							backgroundColor: '#ffffff',
-							borderWidth: 1,
-							borderColor: '#9a9a9a',
+							border: '1pt solid #9a9a9a',
 						}),
 					),
 			);

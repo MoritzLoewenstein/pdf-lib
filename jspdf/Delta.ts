@@ -203,7 +203,7 @@ class RichTextFlow extends Node {
 
 	get height(): number {
 		return Math.max(
-			this.#contentHeight + this.renderer.toPDFUnit(this.totalPaddingY),
+			this.#contentHeight + this.renderer.toPDFUnit(this.totalInsetY),
 			this.minHeight,
 		);
 	}
@@ -373,11 +373,11 @@ class RichTextFlow extends Node {
 	split(startingY: number, extraMargin = 0, atPageStart = false): Node[] {
 		if (this.#preparedWidth === undefined) return [this];
 
-		const ownExtraMargin = this.renderer.toPDFUnit(this.totalPaddingY);
+		const ownExtraMargin = this.renderer.toPDFUnit(this.totalInsetY);
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
 		const newPageStartY =
 			this.renderer.totalPageMargins +
-			this.renderer.toPDFUnit(this.totalPaddingY) +
+			this.renderer.toPDFUnit(this.totalInsetY) +
 			extraMargin;
 		let currentY = startingY + ownExtraMargin;
 		let pageStart = atPageStart;
@@ -486,8 +486,8 @@ class RichTextFlow extends Node {
 			atPageStart,
 		);
 
-		const contentX = x + this.renderer.toPDFUnit(this.settings.paddingLeft);
-		let currentY = y + this.renderer.toPDFUnit(this.settings.paddingTop);
+		const contentX = x + this.renderer.toPDFUnit(this.insets.left);
+		let currentY = y + this.renderer.toPDFUnit(this.insets.top);
 		let pageStart = atPageStart;
 		for (const unit of this.#units) {
 			if (unit.type === 'line') {

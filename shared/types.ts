@@ -38,9 +38,26 @@ export interface PageBreakSettings {
 	skipIfEmpty?: boolean;
 }
 
-export type BorderSide = 'top' | 'right' | 'bottom' | 'left';
+/** The `pt` suffix uses the same design units as numeric borderWidth. */
+export type BorderShorthand = `${number}pt solid #${string}` | 'unset';
 
-export interface NodeSettings<Width = number | 'fit-content', Height = number> {
+export interface BorderSettings {
+	border?: BorderShorthand;
+	/** Global width in design units. Defaults to 1. */
+	borderWidth?: number;
+	/** Global color. Defaults to black. */
+	borderColor?: ColorInput;
+	/** Without a style or shorthand, no border is drawn. */
+	borderStyle?: 'solid';
+	borderTop?: BorderShorthand;
+	borderRight?: BorderShorthand;
+	borderBottom?: BorderShorthand;
+	borderLeft?: BorderShorthand;
+	borderSides?: never;
+}
+
+export interface NodeSettings<Width = number | 'fit-content', Height = number>
+	extends BorderSettings {
 	width?: Width;
 	/** Maximum box width in design units. Defaults to the active page's content width. */
 	maxWidth?: number;
@@ -57,13 +74,6 @@ export interface NodeSettings<Width = number | 'fit-content', Height = number> {
 	paddingY?: never;
 	fixedHeight?: never;
 	breakPageAfter?: never;
-	border?: never;
-	/** Stroke width in design units. Defaults to 0 (no border). */
-	borderWidth?: number;
-	/** Defaults to black. */
-	borderColor?: ColorInput;
-	/** Physical edges to draw. Defaults to all four; an empty array draws none. */
-	borderSides?: BorderSide[];
 	fillLastPage?: boolean;
 	backgroundColor?: ColorInput | null;
 	link?: string | null;
@@ -77,10 +87,9 @@ export interface NodeSettings<Width = number | 'fit-content', Height = number> {
 	[key: string]: any;
 }
 
-export type EndOfDocumentBackground = Pick<
-	NodeSettings,
-	'backgroundColor' | 'borderWidth' | 'borderColor'
->;
+export interface EndOfDocumentBackground extends BorderSettings {
+	backgroundColor?: ColorInput | null;
+}
 
 export interface ColumnSettings extends NodeSettings {
 	/** Allow page fragmentation (`auto`, the default) or keep the box intact (`avoid`). */

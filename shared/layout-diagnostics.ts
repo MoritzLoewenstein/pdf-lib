@@ -48,7 +48,7 @@ interface LayoutNode<N> {
 	readonly splittable: boolean;
 	readonly fixedHeight: number;
 	readonly minHeight: number;
-	readonly totalPaddingY: number;
+	readonly totalInsetY: number;
 }
 
 interface LayoutEntry<N> {
@@ -225,7 +225,8 @@ export function checkWidths<N extends LayoutNode<N>>(
 			errors.push({
 				code: 'invalid-geometry',
 				path,
-				message: 'The box width must accommodate its horizontal padding.',
+				message:
+					'The box width must accommodate its horizontal padding and borders.',
 			});
 			continue;
 		}
@@ -265,12 +266,13 @@ export function heightLimits<N extends LayoutNode<N>>(
 	return entries.map((entry) => {
 		const { node, parent } = entry;
 		const limit = inner.get(parent) ?? available;
+		const insetHeight = toPDFUnit(node.totalInsetY);
 		inner.set(
 			node,
 			Math.min(limit, node.fixedHeight < 0 ? limit : node.fixedHeight) -
-				toPDFUnit(node.totalPaddingY),
+				insetHeight,
 		);
-		return { ...entry, limit };
+		return { ...entry, limit, insetHeight };
 	});
 }
 
@@ -280,30 +282,34 @@ export function checkHeight(
 		path,
 		breakable,
 		limit,
+		insetHeight,
 	}: {
 		node: { fixedHeight: number; minHeight: number };
 		path: string;
 		breakable: boolean;
 		limit: number;
+		insetHeight: number;
 	},
 	height: number,
 	errors: Diagnostic[],
 ) {
 	const fixed = node.fixedHeight;
+	height = Math.max(height, insetHeight);
+	const required = Math.max(
+		breakable ? Math.max(node.minHeight, insetHeight) : height,
+		fixed,
+	);
 	if (fixed >= 0 && height > fixed + 0.01) {
 		errors.push({
 			code: 'vertical-overflow',
 			path,
 			message: `Content needs ${height.toFixed(2)} mm; fixed height is ${fixed.toFixed(2)} mm.`,
 		});
-	} else if (
-		Math.max(breakable ? node.minHeight : height, fixed) >
-		limit + 0.01
-	) {
+	} else if (required > limit + 0.01) {
 		errors.push({
 			code: 'vertical-overflow',
 			path,
-			message: `${node.constructor.name} needs ${Math.max(breakable ? node.minHeight : height, fixed).toFixed(2)} mm; available height is ${limit.toFixed(2)} mm.`,
+			message: `${node.constructor.name} needs ${required.toFixed(2)} mm; available height is ${limit.toFixed(2)} mm.`,
 		});
 	}
 }

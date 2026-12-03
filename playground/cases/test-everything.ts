@@ -6,7 +6,7 @@ const ink = '#102a43';
 const muted = '#486581';
 const accent = '#096b72';
 const pale = '#e5f5f3';
-const border = { borderWidth: 1, borderColor: '#bcccdc' };
+const border = '1pt solid #bcccdc';
 const logo = fileURLToPath(new URL('../../images/logo.png', import.meta.url));
 
 export const testEverythingCase: PdfTestCase = {
@@ -102,9 +102,7 @@ export const testEverythingCase: PdfTestCase = {
 				paddingTop: 10,
 				paddingBottom: 10,
 				backgroundColor: pale,
-				borderWidth: 2,
-				borderColor: accent,
-				borderSides: ['top'],
+				borderTop: `2pt solid ${accent}`,
 			});
 			card.addNode(
 				text(value, {
@@ -161,11 +159,11 @@ export const testEverythingCase: PdfTestCase = {
 				paddingRight: 12,
 				paddingTop: 10,
 				paddingBottom: 10,
-				...border,
+				border,
 			})
 				.addNode(
 					text('Heat and heavy rain', {
-						width: 427,
+						width: 425,
 						fontWeight: 'bold',
 						marginBottom: 4,
 					}),
@@ -173,7 +171,7 @@ export const testEverythingCase: PdfTestCase = {
 				.addNode(
 					text(
 						'Shade the south courtyard before summer. Protect ground-floor equipment and verify the path of runoff.',
-						{ width: 427, marginBottom: 8 },
+						{ width: 425, marginBottom: 8 },
 					),
 				)
 				.addNode(
@@ -220,7 +218,7 @@ export const testEverythingCase: PdfTestCase = {
 					paddingRight: 12,
 					paddingTop: 8,
 					paddingBottom: 8,
-					...border,
+					border,
 				},
 			),
 		);
@@ -265,8 +263,7 @@ export const testEverythingCase: PdfTestCase = {
 						color: heading ? '#ffffff' : ink,
 						fontWeight: heading ? 'bold' : 'normal',
 						backgroundColor,
-						...border,
-						borderSides: ['bottom'],
+						borderBottom: border,
 					}),
 				);
 			}
@@ -309,12 +306,12 @@ export const testEverythingCase: PdfTestCase = {
 					paddingRight: 10,
 					paddingTop: 8,
 					paddingBottom: 8,
-					...border,
+					border,
 				})
 					.addNode(
-						text(caption, { width: 235, fontWeight: 'bold', marginBottom: 6 }),
+						text(caption, { width: 233, fontWeight: 'bold', marginBottom: 6 }),
 					)
-					.addNode(text(paragraph, { width: 235, textAlign })),
+					.addNode(text(paragraph, { width: 233, textAlign })),
 			);
 		}
 		detail.addNode(comparison);

@@ -18,13 +18,12 @@ export const deltaNodeCase: PdfTestCase = {
 			paddingTop: 12,
 			paddingBottom: 12,
 			backgroundColor: '#fafafa',
-			borderWidth: 1,
-			borderColor: '#d8d8d8',
+			border: '1pt solid #d8d8d8',
 		});
 
 		content.addNode(
 			new Text(renderer, 'Quill Delta: styles, lists and embeds', {
-				width: 501,
+				width: 499,
 				fontSize: 16,
 				fontWeight: 'bold',
 				marginBottom: 10,
@@ -40,7 +39,7 @@ export const deltaNodeCase: PdfTestCase = {
 					'3. Embeds: the linked logo comes first, then the square image, then the end marker.',
 				].join('\n'),
 				{
-					width: 501,
+					width: 499,
 					fontSize: 10,
 					marginBottom: 8,
 				},
@@ -129,13 +128,12 @@ export const deltaNodeCase: PdfTestCase = {
 					],
 				},
 				{
-					width: 501,
+					width: 499,
 					paddingLeft: 8,
 					paddingRight: 8,
 					paddingTop: 8,
 					paddingBottom: 8,
-					borderWidth: 1,
-					borderColor: '#a9a9a9',
+					border: '1pt solid #a9a9a9',
 					backgroundColor: '#ffffff',
 					marginBottom: 0,
 				},

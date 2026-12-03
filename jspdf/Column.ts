@@ -37,7 +37,7 @@ export class Column extends Node {
 
 	split(startingY: number, extraMargin = 0): Node[] {
 		if (!this.splittable) return [this];
-		const padding = this.renderer.toPDFUnit(this.totalPaddingY);
+		const padding = this.renderer.toPDFUnit(this.totalInsetY);
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
 		const freshY = this.renderer.totalPageMargins + padding + extraMargin;
 		let currentY = startingY + padding;
@@ -161,7 +161,7 @@ export class Column extends Node {
 			nodes.reduce(
 				(height, node, i) =>
 					height + node.flowHeight + node.gapAfter(nodes[i - 1]),
-				this.renderer.toPDFUnit(this.totalPaddingY),
+				this.renderer.toPDFUnit(this.totalInsetY),
 			),
 			this.minHeight,
 		);
@@ -197,7 +197,7 @@ export class Column extends Node {
 		atPageStart = false,
 	): Promise<void> {
 		await super.render(x, y, lastElementOfDocument, atPageStart);
-		let currentY = y + this.renderer.toPDFUnit(this.settings.paddingTop);
+		let currentY = y + this.renderer.toPDFUnit(this.insets.top);
 		const nodes = this.children.filter((node) => !node.emptyFlowBox);
 		for (const [i, node] of nodes.entries()) {
 			const previous = nodes[i - 1];
@@ -205,13 +205,14 @@ export class Column extends Node {
 			if (i === nodes.length - 1 && node.floatBottom) {
 				nodeY =
 					y +
-					this.height -
+					this.renderedAtHeight -
+					this.renderer.toPDFUnit(this.insets.bottom) -
 					node.flowHeight -
 					(previous ? node.flowMarginTop : 0);
 			}
 
 			await node.render(
-				x + this.renderer.toPDFUnit(this.settings.paddingLeft),
+				x + this.renderer.toPDFUnit(this.insets.left),
 				nodeY,
 				false,
 				i === 0,

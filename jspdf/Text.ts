@@ -57,7 +57,7 @@ export class Text extends Node {
 		let splitLimit: number;
 		if (this.settings.textOrientation === 'bottom-to-top') {
 			const lines = this.#text.split(/\r?\n/);
-			const padding = this.renderer.toPDFUnit(this.totalPaddingY);
+			const padding = this.renderer.toPDFUnit(this.totalInsetY);
 			const height = this.#getVerticalAvailableHeight();
 			// Use the same padded measurement as the natural height before asking jsPDF to wrap.
 			if (this.#textDimensions(lines).w + padding <= height) {
@@ -69,7 +69,7 @@ export class Text extends Node {
 			const width =
 				this.settings.width === 'fit-content'
 					? Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity) -
-						this.totalPaddingX
+						this.totalInsetX
 					: this.innerWidth;
 			splitLimit = this.renderer.toPDFUnit(width);
 		}
@@ -156,7 +156,7 @@ export class Text extends Node {
 		return Math.max(
 			this.minHeight,
 			(line ? this.calculateTextHeight(line) : 0) +
-				this.renderer.toPDFUnit(this.totalPaddingY),
+				this.renderer.toPDFUnit(this.totalInsetY),
 		);
 	}
 
@@ -173,7 +173,7 @@ export class Text extends Node {
 		if (!this.splittable || !this.lines.length) return [this];
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
 		const freshY = this.renderer.totalPageMargins + extraMargin;
-		const padding = this.renderer.toPDFUnit(this.totalPaddingY);
+		const padding = this.renderer.toPDFUnit(this.totalInsetY);
 		const height = (lines: string[]) =>
 			Math.max(this.minHeight, this.calculateTextHeight(lines) + padding);
 		let y = startingY + (atPageStart ? 0 : this.flowMarginTop);
@@ -230,7 +230,7 @@ export class Text extends Node {
 				? textDimensions.w
 				: textDimensions.h;
 		return Math.max(
-			textHeight + this.renderer.toPDFUnit(this.totalPaddingY),
+			textHeight + this.renderer.toPDFUnit(this.totalInsetY),
 			this.minHeight,
 		);
 	}
@@ -248,7 +248,7 @@ export class Text extends Node {
 			return Math.min(
 				this.maxWidth,
 				this.parent?.innerWidth ?? Infinity,
-				this.renderer.fromPDFUnit(visualWidth + 0.1) + this.totalPaddingX,
+				this.renderer.fromPDFUnit(visualWidth + 0.1) + this.totalInsetX,
 			);
 		}
 		return super.width;
@@ -311,7 +311,7 @@ export class Text extends Node {
 		};
 		let textX =
 			x +
-			this.renderer.toPDFUnit(this.settings.paddingLeft) +
+			this.renderer.toPDFUnit(this.insets.left) +
 			(this.settings.textAlign === 'right'
 				? this.renderer.toPDFUnit(this.innerWidth)
 				: this.settings.textAlign === 'center'
@@ -320,17 +320,15 @@ export class Text extends Node {
 		const renderedHeight = this.renderedAtHeight ?? this.height;
 		let textY =
 			this.settings.textOrientation === 'bottom-to-top'
-				? y +
-					renderedHeight -
-					this.renderer.toPDFUnit(this.settings.paddingBottom)
-				: y + this.renderer.toPDFUnit(this.settings.paddingTop);
+				? y + renderedHeight - this.renderer.toPDFUnit(this.insets.bottom)
+				: y + this.renderer.toPDFUnit(this.insets.top);
 		const rotated = this.settings.textOrientation === 'bottom-to-top';
 		const verticalAlign =
 			this.settings.verticalAlign ?? (rotated ? 'middle' : 'top');
 		const crossAxisFactor =
 			verticalAlign === 'bottom' ? 1 : verticalAlign === 'middle' ? 0.5 : 0;
 		if (rotated) {
-			const innerLeft = x + this.renderer.toPDFUnit(this.settings.paddingLeft);
+			const innerLeft = x + this.renderer.toPDFUnit(this.insets.left);
 			const innerWidth = this.renderer.toPDFUnit(this.innerWidth);
 			const { w: advance, h: rotatedTextWidth } = this.#textDimensions(
 				this.#lines,
@@ -341,7 +339,7 @@ export class Text extends Node {
 			textOptions.angle = 90;
 			const spare = Math.max(
 				0,
-				textY - y - this.renderer.toPDFUnit(this.settings.paddingTop) - advance,
+				textY - y - this.renderer.toPDFUnit(this.insets.top) - advance,
 			);
 			if (this.settings.textAlign === 'center') textY -= spare / 2;
 			else if (this.settings.textAlign === 'right') textY -= spare;
@@ -352,7 +350,7 @@ export class Text extends Node {
 			}
 			if (crossAxisFactor) {
 				const innerHeight =
-					renderedHeight - this.renderer.toPDFUnit(this.totalPaddingY);
+					renderedHeight - this.renderer.toPDFUnit(this.totalInsetY);
 				textY +=
 					Math.max(innerHeight - this.calculateTextHeight(this.#lines), 0) *
 					crossAxisFactor;
@@ -376,7 +374,7 @@ export class Text extends Node {
 						: 0;
 			const advance = this.#textDimensions(this.#lines).w;
 			const innerHeight =
-				renderedHeight - this.renderer.toPDFUnit(this.totalPaddingY);
+				renderedHeight - this.renderer.toPDFUnit(this.totalInsetY);
 			for (const [i, line] of this.#lines.entries()) {
 				const lineX = textX + i * lineAdvance;
 				const lineWidth = doc.getTextWidth(line);

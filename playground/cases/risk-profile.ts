@@ -54,8 +54,7 @@ function createLabeledField(
 			paddingRight: 6,
 			paddingTop: 4,
 			paddingBottom: 4,
-			borderWidth: 1,
-			borderColor: '#8c8c8c',
+			border: '1pt solid #8c8c8c',
 		}),
 	);
 	return field;
@@ -89,8 +88,7 @@ function createTableRow(
 				paddingRight: 4,
 				paddingTop: 4,
 				paddingBottom: 4,
-				borderWidth: 1,
-				borderColor: '#9b9b9b',
+				border: '1pt solid #9b9b9b',
 				backgroundColor: labelBg,
 			}),
 		)
@@ -103,8 +101,7 @@ function createTableRow(
 				paddingRight: 4,
 				paddingTop: 4,
 				paddingBottom: 4,
-				borderWidth: 1,
-				borderColor: '#9b9b9b',
+				border: '1pt solid #9b9b9b',
 				backgroundColor: valueBg,
 			}),
 		)
@@ -117,8 +114,7 @@ function createTableRow(
 				paddingRight: 4,
 				paddingTop: 4,
 				paddingBottom: 4,
-				borderWidth: 1,
-				borderColor: '#9b9b9b',
+				border: '1pt solid #9b9b9b',
 				backgroundColor: labelBg,
 			}),
 		)
@@ -131,8 +127,7 @@ function createTableRow(
 				paddingRight: 4,
 				paddingTop: 4,
 				paddingBottom: 4,
-				borderWidth: 1,
-				borderColor: '#9b9b9b',
+				border: '1pt solid #9b9b9b',
 				backgroundColor: valueBg,
 			}),
 		);
@@ -169,13 +164,12 @@ export const riskProfileCase: PdfTestCase = {
 					paddingRight: 6,
 					paddingTop: 6,
 					paddingBottom: 6,
-					borderWidth: 1,
-					borderColor: '#b0b0b0',
+					border: '1pt solid #b0b0b0',
 					backgroundColor: '#f5f5f5',
 				})
 					.addNode(
 						new Text(renderer, 'LOGO PLACEHOLDER', {
-							width: 163,
+							width: 161,
 							fontSize: 11,
 							fontWeight: 'bold',
 							textAlign: 'center',
@@ -183,7 +177,7 @@ export const riskProfileCase: PdfTestCase = {
 					)
 					.addNode(
 						new Text(renderer, 'KUMA PRO FIT', {
-							width: 163,
+							width: 161,
 							fontSize: 8,
 							textAlign: 'center',
 						}),
@@ -312,8 +306,7 @@ export const riskProfileCase: PdfTestCase = {
 				paddingBottom: 5,
 				paddingLeft: 7,
 				paddingRight: 7,
-				borderWidth: 1,
-				borderColor: '#5f97bf',
+				border: '1pt solid #5f97bf',
 			}),
 		);
 
@@ -370,14 +363,13 @@ export const riskProfileCase: PdfTestCase = {
 			paddingTop: 6,
 			paddingBottom: 6,
 			minHeight: renderer.toPDFUnit(92),
-			borderWidth: 1,
-			borderColor: '#8f8f8f',
+			border: '1pt solid #8f8f8f',
 			backgroundColor: '#e6eef5',
 		});
 		leftImage
 			.addNode(
 				new Text(renderer, 'Nordrampe', {
-					width: 236,
+					width: 234,
 					fontSize: 12,
 					fontWeight: 'bold',
 					textAlign: 'center',
@@ -398,14 +390,13 @@ export const riskProfileCase: PdfTestCase = {
 			paddingTop: 6,
 			paddingBottom: 6,
 			minHeight: renderer.toPDFUnit(92),
-			borderWidth: 1,
-			borderColor: '#8f8f8f',
+			border: '1pt solid #8f8f8f',
 			backgroundColor: '#e6eef5',
 		});
 		rightImage
 			.addNode(
 				new Text(renderer, 'Projektkennung', {
-					width: 236,
+					width: 234,
 					fontSize: 12,
 					fontWeight: 'bold',
 					textAlign: 'center',

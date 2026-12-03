@@ -1151,11 +1151,196 @@ function pdfStrokes({
 		else if (op === OPS.constructPath && args[0] === OPS.stroke) {
 			const bounds = [Infinity, Infinity, -Infinity, -Infinity];
 			Util.axialAlignedBoundingBox(args[2], state.matrix, bounds);
-			return [{ ...state, top: bounds[3] + state.thickness / 2 }];
+			return [{ ...state, bounds, top: bounds[3] + state.thickness / 2 }];
 		}
 		return [];
 	});
 }
+
+function pdfFills({
+	fnArray,
+	argsArray,
+}: Awaited<ReturnType<typeof firstPage>>['operations']) {
+	let state = { matrix: [1, 0, 0, 1, 0, 0], color: '#000000' };
+	const stack: (typeof state)[] = [];
+	return fnArray.flatMap((op, i) => {
+		const args = argsArray[i];
+		if (op === OPS.save) stack.push({ ...state });
+		else if (op === OPS.restore) state = stack.pop() ?? state;
+		else if (op === OPS.transform)
+			state.matrix = Util.transform(state.matrix, args);
+		else if (op === OPS.setFillRGBColor) state.color = args[0];
+		else if (op === OPS.constructPath && args[0] === OPS.fill) {
+			const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+			Util.axialAlignedBoundingBox(args[2], state.matrix, bounds);
+			return [{ color: state.color, bounds }];
+		}
+		return [];
+	});
+}
+
+it.each(engines)(
+	'$name draws solid borders with independent sides and shared width units',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ insetLeft: 32, insetTop: 24 });
+		const row = new engine.Row(renderer, {
+			width: 440,
+			columnGap: 28,
+			justifyContent: 'flex-start',
+		});
+		const options: jspdf.BorderSettings[] = [
+			{ borderWidth: 7, borderColor: '#f00' },
+			{ borderStyle: 'solid' },
+			{ border: 'unset', borderBottom: '5.5pt solid #0f0' },
+			{
+				borderRight: '6pt solid #00ffff80',
+				borderBottom: '5.5pt solid #0f0',
+				borderTop: 'unset',
+				border: '2pt solid #f00',
+				borderWidth: 5.5,
+				borderColor: '#00f',
+			},
+		];
+		for (const border of options) {
+			row.addNode(
+				new engine.Node(renderer, {
+					width: 88,
+					height: 46,
+					backgroundColor: '#eeeeee',
+					...border,
+				}),
+			);
+		}
+		renderer.addNode(row);
+		const { operations } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const points = (units: number) => (renderer.toPDFUnit(units) * 72) / 25.4;
+		const fills = pdfFills(operations);
+		const defaultStroke = pdfStrokes(operations).find(
+			({ color }) => color === '#000000',
+		);
+		if (defaultStroke)
+			expect(defaultStroke.thickness).toBeCloseTo(points(1), 3);
+		else
+			expect(
+				fills.some(
+					({ color, bounds }) =>
+						color === '#000000' &&
+						Math.abs(bounds[2] - bounds[0] - points(1)) < 0.005,
+				),
+			).toBe(true);
+		const colored = fills.filter(
+			({ color }) => !/^#([0-9a-f]{2})\1\1$/.test(color),
+		);
+		expect(colored.map(({ color }) => color).sort()).toEqual([
+			'#0000ff',
+			'#00ff00',
+			'#00ff00',
+			'#00ffff',
+		]);
+		const left = colored.find(({ color }) => color === '#0000ff');
+		const right = colored.find(({ color }) => color === '#00ffff');
+		assert(left && right);
+		expect(left.bounds[0]).toBeCloseTo(points(380), 2);
+		expect(left.bounds[2]).toBeCloseTo(points(385.5), 2);
+		expect(right.bounds[0]).toBeCloseTo(points(462), 2);
+		expect(right.bounds[2]).toBeCloseTo(points(468), 2);
+		for (const bottom of colored.filter(({ color }) => color === '#00ff00')) {
+			expect(bottom.bounds[1]).toBeCloseTo((297 * 72) / 25.4 - points(70), 2);
+			expect(bottom.bounds[3] - bottom.bounds[1]).toBeCloseTo(points(5.5), 2);
+		}
+	},
+);
+
+it.each(engines)(
+	'$name reserves border and padding space before paginating',
+	async ({ engine }) => {
+		for (const border of [false, true]) {
+			const renderer = new engine.Renderer({
+				insetTop: 0,
+				insetBottom: 0,
+				insetLeft: 32,
+			});
+			const pageHeight = renderer.fromPDFUnit(297);
+			renderer.addNode(new engine.Node(renderer, { height: pageHeight - 56 }));
+			renderer.addNode(
+				new engine.Column(renderer, {
+					width: 180,
+					breakInside: 'avoid',
+					paddingLeft: 5,
+					paddingTop: 4,
+					marginTop: 3,
+					borderLeft: border ? '11pt solid #00f' : 'unset',
+					borderBottom: border ? '14pt solid #0f0' : 'unset',
+				}).addNode(
+					new engine.Text(renderer, 'MARKER', { width: 100, height: 45 }),
+				),
+			);
+			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+			expect(pages).toHaveLength(border ? 2 : 1);
+			const marker = pages.at(-1)?.items.find(({ text }) => text === 'MARKER');
+			assert(marker);
+			expect(marker.x).toBeCloseTo(
+				(renderer.toPDFUnit(37 + (border ? 11 : 0)) * 72) / 25.4,
+				1,
+			);
+		}
+	},
+);
+
+it('draws one jsPDF border per wrapped row fragment, not per line', async () => {
+	const renderer = new jspdf.Renderer({ insetTop: 0, insetBottom: 0 });
+	renderer.addNode(new jspdf.Node(renderer, { height: 40 }));
+	renderer.addNode(
+		new jspdf.Row(renderer, {
+			width: 180,
+			flexWrap: 'wrap',
+			borderTop: '18pt solid #f00',
+			borderBottom: '32pt solid #0f0',
+		}).addNodes(
+			Array.from(
+				{ length: 8 },
+				(_, index) =>
+					new jspdf.Text(renderer, `ITEM ${index}`, {
+						width: 120,
+						height: 110,
+					}),
+			),
+		),
+	);
+	const pdf = await renderPdf(renderer);
+	const { pages } = await extractPdfSnapshot(pdf.slice(0));
+	expect(pages.map(({ items }) => items.map(({ text }) => text))).toEqual([
+		['ITEM 0', 'ITEM 1', 'ITEM 2', 'ITEM 3', 'ITEM 4', 'ITEM 5'],
+		['ITEM 6', 'ITEM 7'],
+	]);
+	const { operations } = await firstPage(new Uint8Array(pdf));
+	expect(
+		pdfFills(operations).filter(({ color }) => color === '#ff0000'),
+	).toHaveLength(1);
+	expect(
+		pdfFills(operations).filter(({ color }) => color === '#00ff00'),
+	).toHaveLength(1);
+});
+
+it.each(engines)(
+	'$name reports invalid border shorthand',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		renderer.addNode(
+			new engine.Node(renderer, { height: 20, border: '2pt solid #xyz' }),
+		);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		expect(pdf).toBeNull();
+		expect(diagnostics.errors).toMatchObject([
+			{
+				code: 'render-failed',
+				message: expect.stringContaining('Invalid border shorthand'),
+			},
+		]);
+	},
+);
 
 it('preserves native Typst underline metrics for a custom font', async () => {
 	const font = 'DejaVu Sans';

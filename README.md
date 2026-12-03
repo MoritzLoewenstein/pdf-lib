@@ -181,7 +181,13 @@ Set `columnGap` (default `0`) for the minimum horizontal gap between adjacent ch
 
 ## Draw node borders
 
-Set `borderWidth` in design units (default `0`) and `borderColor` (default black). `borderSides` is an optional list of physical edges (`'top'`, `'right'`, `'bottom'`, `'left'`). Omit it to draw all four, pass `[]` to draw none, or use `{ borderWidth: 1, borderColor: '#555555', borderSides: ['bottom'] }` for just the bottom edge. Selected edges share the same width and color. The stroke does not change layout or padding.
+Use `border`, `borderTop`, `borderRight`, `borderBottom`, or `borderLeft` with `'<width>pt solid <hex color>'` (for example, `'1.5pt solid #555'`) or `'unset'`. The `pt` suffix is part of the shorthand syntax: the number uses the same design units as numeric `borderWidth`. Shorthands accept three-, six-, or eight-digit hex colors.
+
+By default, a border is invisible: `borderWidth` defaults to `1`, `borderColor` to black, and `borderStyle` is unset. Set `borderStyle: 'solid'` to draw a black outline with the default width. A width of `0` draws nothing.
+
+The global `border` shorthand is applied first, then `borderWidth`, `borderColor`, and `borderStyle`, and finally each side shorthand, regardless of property order. For example, `{ border: '1pt solid #555', borderTop: 'unset', borderBottom: '2pt solid #000' }` removes the top edge and changes the bottom edge. Replace `borderSides` with side shorthands; `{ borderBottom: '1pt solid #555' }` draws only the bottom edge.
+
+The box order is content → padding → border → margin. Like CSS `box-sizing: border-box`, an explicit `width` or `height` includes both padding and border, but not margins. For example, a width of `100`, padding of `8` on both sides, and a `2pt` border on both sides leave `80` design units for content. Auto-sized boxes include the border in their measurements, including when deciding what fits on a page.
 
 ## Align text inside a box
 

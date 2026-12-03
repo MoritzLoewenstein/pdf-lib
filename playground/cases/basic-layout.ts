@@ -18,8 +18,7 @@ export const basicLayoutCase: PdfTestCase = {
 			paddingTop: 6,
 			paddingBottom: 6,
 			justifyContent: 'space-between',
-			borderWidth: 1,
-			borderColor: '#d0d0d0',
+			border: '1pt solid #d0d0d0',
 			backgroundColor: '#fafafa',
 			fillHeight: false,
 		});
@@ -48,13 +47,12 @@ export const basicLayoutCase: PdfTestCase = {
 			paddingBottom: 12,
 			marginBottom: 12,
 			backgroundColor: '#f4f4f4',
-			borderWidth: 1,
-			borderColor: '#1a1a1a',
+			border: '1pt solid #1a1a1a',
 		});
 
 		card.addNode(
 			new Text(renderer, 'Basic layout: alignment and page flow', {
-				width: 501,
+				width: 499,
 				fontSize: 24,
 				fontWeight: 'bold',
 				marginBottom: 8,
@@ -65,7 +63,7 @@ export const basicLayoutCase: PdfTestCase = {
 				renderer,
 				'1. Row: blue cards share a top edge and sit against opposite sides of the gray frame. Only the narrow card wraps.',
 				{
-					width: 501,
+					width: 499,
 					fontSize: 11,
 					marginBottom: 6,
 				},
@@ -73,15 +71,14 @@ export const basicLayoutCase: PdfTestCase = {
 		);
 
 		const metadataRow = new Row(renderer, {
-			width: 501,
+			width: 499,
 			paddingLeft: 8,
 			paddingRight: 8,
 			paddingTop: 6,
 			paddingBottom: 6,
 			marginBottom: 10,
 			justifyContent: 'space-between',
-			borderWidth: 1,
-			borderColor: '#cccccc',
+			border: '1pt solid #cccccc',
 			fillHeight: false,
 		});
 
@@ -116,7 +113,7 @@ export const basicLayoutCase: PdfTestCase = {
 				renderer,
 				'2. Follow 01 through 70 without gaps or repeats. The split may differ; each page repeats the header and numbers its footer.',
 				{
-					width: 501,
+					width: 499,
 					fontSize: 11,
 					marginBottom: 6,
 				},
@@ -124,14 +121,13 @@ export const basicLayoutCase: PdfTestCase = {
 		);
 		card.addNode(
 			new Text(renderer, longParagraph, {
-				width: 501,
+				width: 499,
 				fontSize: 11,
 				paddingLeft: 6,
 				paddingRight: 6,
 				paddingTop: 6,
 				paddingBottom: 6,
-				borderWidth: 1,
-				borderColor: '#9a9a9a',
+				border: '1pt solid #9a9a9a',
 			}),
 		);
 
@@ -146,8 +142,7 @@ export const basicLayoutCase: PdfTestCase = {
 					paddingTop: 6,
 					paddingBottom: 6,
 					justifyContent: 'space-between',
-					borderWidth: 1,
-					borderColor: '#cccccc',
+					border: '1pt solid #cccccc',
 					backgroundColor: '#f8f8f8',
 					fillHeight: false,
 				});

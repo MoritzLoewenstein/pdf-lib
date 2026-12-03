@@ -1,3 +1,4 @@
+import { boxInsets, resolveBorders } from '../shared/borders.ts';
 import type { DeltaOperation, QuillDelta } from '../shared/delta.ts';
 import {
 	deltaBlocks,
@@ -74,11 +75,16 @@ export class Node {
 	get dontBreakAfter() {
 		return this.settings.dontBreakAfter ?? false;
 	}
-	protected get totalPaddingX() {
-		return (this.settings.paddingLeft ?? 0) + (this.settings.paddingRight ?? 0);
+	protected get insets() {
+		return boxInsets(this.settings);
 	}
-	get totalPaddingY() {
-		return (this.settings.paddingTop ?? 0) + (this.settings.paddingBottom ?? 0);
+	protected get totalInsetX() {
+		const { left, right } = this.insets;
+		return left + right;
+	}
+	get totalInsetY() {
+		const { top, bottom } = this.insets;
+		return top + bottom;
 	}
 	get maxWidth(): number {
 		return this.settings.maxWidth ?? this.renderer.contentWidth;
@@ -89,13 +95,10 @@ export class Node {
 			: 0;
 	}
 	get innerWidth() {
-		return this.width - this.totalPaddingX;
+		return this.width - this.totalInsetX;
 	}
 	get height() {
-		return Math.max(
-			this.minHeight,
-			this.renderer.toPDFUnit(this.totalPaddingY),
-		);
+		return Math.max(this.minHeight, this.renderer.toPDFUnit(this.totalInsetY));
 	}
 	get flowMarginTop(): number {
 		return this.settings.marginTop ?? 0;
@@ -116,7 +119,7 @@ export class Node {
 	get layoutContent(): boolean | undefined {
 		if (this.settings.fullHeight || this.settings.fillLastPage) return true;
 		if (this.fixedHeight >= 0) return this.fixedHeight > 0;
-		if (this.minHeight > 0 || this.totalPaddingY > 0) return true;
+		if (this.minHeight > 0 || this.totalInsetY > 0) return true;
 		return this.hasBodyContent;
 	}
 	protected get hasBodyContent(): boolean | undefined {
@@ -167,7 +170,7 @@ export class Node {
 	/** Generate native layout, not coordinates or pre-wrapped text. */
 	async toTypst(
 		last = false,
-		stretchCell = false,
+		stretchCell: boolean | 'frame' = false,
 		body?: string,
 		marginBottom = this.flowMarginBottom,
 		marginTop = this.flowMarginTop,
@@ -187,18 +190,29 @@ export class Node {
 				: fit
 					? 'fitted-width'
 					: r.length(this.width);
-		const inset = `(left: ${r.length(s.paddingLeft ?? 0)}, right: ${r.length(s.paddingRight ?? 0)}, top: ${r.length(s.paddingTop ?? 0)}, bottom: ${r.length(s.paddingBottom ?? 0)})`;
-		const frame = stretchCell ? '' : `, ${this.frame}`;
+		const inset = `(${Object.entries(this.insets)
+			.map(([side, value]) => `${side}: ${r.length(value)}`)
+			.join(', ')})`;
+		const borders = resolveBorders(s);
+		const frame = stretchCell === 'frame' ? '' : this.borderFrame(borders);
 		const content = body ?? (await this.content());
 		const inner = withLink(content, parseLink(s.link));
 		const minHeight = !height
-			? Math.max(0, this.minHeight - r.toPDFUnit(this.totalPaddingY))
+			? Math.max(0, this.minHeight - r.toPDFUnit(this.totalInsetY))
 			: 0;
 		const sized = minHeight
 			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${inner}], [#block(width: 0pt, height: ${minHeight}mm)])`
 			: inner;
 		const gap = marginTop ? `#v(${r.length(marginTop)}, weak: true)\n` : '';
-		const block = `block(width: ${width}, ${height ? `height: ${height}, ` : ''}inset: ${inset}, breakable: ${!height && this.splittable}, sticky: ${this.dontBreakAfter}, above: 0pt, below: ${r.length(marginBottom)}${frame})[\n${sized}\n]`;
+		const fill = !stretchCell && typstColor(s.backgroundColor);
+		// A negative outset also shrinks Typst's fill. Paint a full-size matte
+		// underneath translucent borders so their color is uniform across the edge.
+		const separateFill =
+			fill && Object.values(borders).some((edge) => edge && edge.opacity < 1);
+		const flow = `breakable: ${!height && this.splittable}, sticky: ${this.dontBreakAfter}, above: 0pt, below: ${r.length(marginBottom)}`;
+		const block = separateFill
+			? `block(width: ${width}, ${height ? `height: ${height}, ` : ''}${flow}, fill: ${fill})[\n#block(width: ${width}, ${height ? 'height: 100%, ' : ''}inset: ${inset}, breakable: ${!height && this.splittable}, spacing: 0pt, ${frame})[\n${sized}\n]\n]`
+			: `block(width: ${width}, ${height ? `height: ${height}, ` : ''}inset: ${inset}, ${flow}, fill: ${fill || 'none'}${frame ? `, ${frame}` : ''})[\n${sized}\n]`;
 		if (!fit) return `${gap}#${block}`;
 		const cap = r.length(
 			Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
@@ -206,16 +220,24 @@ export class Node {
 		return `${gap}#context { let fitted-width = calc.min(${cap}, measure(block(inset: ${inset})[${inner}]).width); ${block} }`;
 	}
 
-	get frame(): string {
-		const s = this.settings;
-		const color = typstColor(s.backgroundColor);
-		const width = s.borderWidth ?? 0;
-		const border = width > 0 && typstColor(s.borderColor ?? '#000000');
-		const sides = ['top', 'right', 'bottom', 'left'] as const;
-		const stroke = border
-			? `(${sides.map((side) => `${side}: ${!s.borderSides || s.borderSides.includes(side) ? `${this.renderer.length(width)} + ${border}` : 'none'}`).join(', ')})`
-			: 'none';
-		return `fill: ${color ?? 'none'}, stroke: ${stroke}`;
+	borderFrame(resolved = resolveBorders(this.settings)): string {
+		const borders = Object.entries(resolved);
+		if (!borders.some(([, edge]) => edge)) return '';
+		const stroke = borders
+			.map(
+				([side, edge]) =>
+					`${side}: ${edge ? `${this.renderer.length(edge.width)} + ${typstColor([...edge.color, edge.opacity])}` : 'none'}`,
+			)
+			.join(', ');
+		// Typst joins block strokes at their centerlines. Move each centerline
+		// inward by half its width so the whole joined border stays in the box.
+		const outset = borders
+			.map(
+				([side, edge]) =>
+					`${side}: ${this.renderer.length(-(edge?.width ?? 0) / 2)}`,
+			)
+			.join(', ');
+		return `stroke: (${stroke}), outset: (${outset})`;
 	}
 }
 
@@ -295,7 +317,7 @@ export class Column extends Node {
 					sum +
 					(node.fixedHeight >= 0 ? node.fixedHeight : node.height) +
 					this.renderer.toPDFUnit(flowGap(node, children[i - 1])),
-				this.renderer.toPDFUnit(this.totalPaddingY),
+				this.renderer.toPDFUnit(this.totalInsetY),
 			),
 		);
 	}
@@ -470,7 +492,7 @@ export class Row extends Node {
 			: Math.max(0, ...this.nodes.map((node) => node.totalHeight));
 		return Math.max(
 			this.minHeight,
-			height + this.renderer.toPDFUnit(this.totalPaddingY),
+			height + this.renderer.toPDFUnit(this.totalInsetY),
 		);
 	}
 	protected get hasBodyContent() {
@@ -489,6 +511,14 @@ export class Row extends Node {
 		const spread = this.settings.justifyContent === 'space-between';
 		const tracks: string[] = [];
 		const cells: string[] = [];
+		const stretchBorder =
+			!this.splittable ||
+			(this.nodes.every((node) => !node.splittable) &&
+				this.nodes.some(
+					(node) =>
+						(this.settings.fillHeight || node.settings.fullHeight) &&
+						node.borderFrame(),
+				));
 		for (const node of this.nodes) {
 			if (spread && tracks.length) {
 				tracks.push('1fr');
@@ -500,10 +530,13 @@ export class Row extends Node {
 					: this.renderer.length(node.width),
 			);
 			const stretch = this.settings.fillHeight || node.settings.fullHeight;
-			// One unbreakable cell makes Typst keep the entire grid row together.
-			// The node's own block still controls whether the cell's content can split.
+			const frame = stretch && stretchBorder ? node.borderFrame() : '';
+			// Only a nonfragmenting cell exposes its final height to layout().
+			const overlay = frame
+				? `#layout(size => place(top + left, rect(width: size.width, height: size.height, ${frame})))\n`
+				: '';
 			cells.push(
-				`grid.cell(breakable: ${this.splittable}${stretch ? `, ${node.frame}` : ''})[${await node.toTypst(false, stretch)}]`,
+				`grid.cell(breakable: ${this.splittable && !stretchBorder}${stretch ? `, fill: ${typstColor(node.settings.backgroundColor) ?? 'none'}` : ''})[${overlay}${await node.toTypst(false, frame ? 'frame' : stretch)}]`,
 			);
 		}
 		// A flexible spacer track has a gutter on each side.
@@ -552,7 +585,7 @@ export class Text extends Node {
 		return Math.max(
 			this.minHeight,
 			this.calculateTextHeight(this.lines) +
-				this.renderer.toPDFUnit(this.totalPaddingY),
+				this.renderer.toPDFUnit(this.totalInsetY),
 		);
 	}
 	get width() {
@@ -566,7 +599,7 @@ export class Text extends Node {
 						this.renderer.getTextWidth(line, this.settings.fontSize),
 					),
 				),
-			) + this.totalPaddingX,
+			) + this.totalInsetX,
 		);
 	}
 	protected get minHeightAlign() {
@@ -619,7 +652,7 @@ export class Text extends Node {
 					: 'center';
 		const height =
 			this.fixedHeight >= 0
-				? `${Math.max(0, this.fixedHeight - this.renderer.toPDFUnit(this.totalPaddingY))}mm`
+				? `${Math.max(0, this.fixedHeight - this.renderer.toPDFUnit(this.totalInsetY))}mm`
 				: 'auto';
 		const width = s.width === 'fit-content' ? 'auto' : '100%';
 		// Align the lines in reading coordinates, independently of the rotated block.
@@ -695,6 +728,7 @@ export class Image extends Node {
 			this.maxWidth,
 			s.maxHeight ?? Infinity,
 			() => this.dimensions(),
+			{ width: this.totalInsetX, height: this.totalInsetY },
 		);
 		this.#imageWidth = width;
 		this.imageHeight = height;
@@ -702,8 +736,8 @@ export class Image extends Node {
 	protected async content() {
 		return this.renderer.image(
 			this.source,
-			this.renderer.length(this.width),
-			this.renderer.length(this.imageHeight),
+			this.renderer.length(this.innerWidth),
+			this.renderer.length(this.imageHeight - this.totalInsetY),
 			'stretch',
 			this.settings.alt,
 		);
@@ -721,8 +755,8 @@ export class Svg extends Image {
 	protected async content() {
 		return this.renderer.image(
 			this.source,
-			this.renderer.length(this.width),
-			this.renderer.length(this.imageHeight),
+			this.renderer.length(this.innerWidth),
+			this.renderer.length(this.imageHeight - this.totalInsetY),
 			'contain',
 			this.settings.alt,
 		);

@@ -70,6 +70,7 @@ export class Image extends Node {
 			this.maxWidth,
 			this.settings.maxHeight ?? Infinity,
 			() => this.dimensions(),
+			{ width: this.totalInsetX, height: this.totalInsetY },
 		);
 	}
 
@@ -87,6 +88,12 @@ export class Image extends Node {
 	): Promise<void> {
 		await this.prepareForRender();
 		await super.render(x, y, lastElementOfDocument);
-		await this.draw(x, y, this.renderer.toPDFUnit(this.width), this.height);
+		const { left, top } = this.insets;
+		await this.draw(
+			x + this.renderer.toPDFUnit(left),
+			y + this.renderer.toPDFUnit(top),
+			this.renderer.toPDFUnit(this.innerWidth),
+			this.height - this.renderer.toPDFUnit(this.totalInsetY),
+		);
 	}
 }

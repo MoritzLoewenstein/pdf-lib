@@ -1,4 +1,5 @@
 import type { GState } from 'jspdf';
+import { boxInsets, resolveBorders } from '../shared/borders.ts';
 import { validateMargins } from '../shared/margins.ts';
 import type { NodeSettings } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
@@ -27,14 +28,6 @@ export class Node {
 		this.settings.paddingRight = settings.paddingRight ?? 0;
 		this.settings.paddingTop = settings.paddingTop ?? 0;
 		this.settings.paddingBottom = settings.paddingBottom ?? 0;
-		this.settings.borderWidth = settings.borderWidth ?? 0;
-		this.settings.borderColor = settings.borderColor ?? [0, 0, 0];
-		this.settings.borderSides = settings.borderSides || [
-			'top',
-			'right',
-			'bottom',
-			'left',
-		];
 		this.settings.fillLastPage = settings.fillLastPage || false;
 		this.settings.backgroundColor = settings.backgroundColor || null;
 		this.settings.link = settings.link || null;
@@ -75,12 +68,18 @@ export class Node {
 		return [];
 	}
 
-	protected get totalPaddingX(): number {
-		return this.settings.paddingLeft + this.settings.paddingRight;
+	protected get insets() {
+		return boxInsets(this.settings);
 	}
 
-	get totalPaddingY(): number {
-		return this.settings.paddingTop + this.settings.paddingBottom;
+	protected get totalInsetX(): number {
+		const { left, right } = this.insets;
+		return left + right;
+	}
+
+	get totalInsetY(): number {
+		const { top, bottom } = this.insets;
+		return top + bottom;
 	}
 
 	get minHeight(): number {
@@ -95,10 +94,7 @@ export class Node {
 	}
 
 	get height(): number {
-		return Math.max(
-			this.minHeight,
-			this.renderer.toPDFUnit(this.totalPaddingY),
-		);
+		return Math.max(this.minHeight, this.renderer.toPDFUnit(this.totalInsetY));
 	}
 
 	get renderedAtHeight(): number | null {
@@ -157,7 +153,7 @@ export class Node {
 	}
 
 	get innerWidth(): number {
-		return this.width - this.totalPaddingX;
+		return this.width - this.totalInsetX;
 	}
 
 	get maxWidth(): number {
@@ -238,55 +234,7 @@ export class Node {
 			);
 			this.renderer.doc.setGState(new GraphicsState({ opacity: 1 }));
 		}
-		if (this.settings.borderWidth > 0) {
-			this.renderer.doc.setLineWidth(
-				this.renderer.toPDFUnit(this.settings.borderWidth),
-			);
-			const color = convertColor(this.settings.borderColor);
-			this.renderer.doc.setDrawColor(color[0], color[1], color[2]);
-			if (
-				this.settings.borderSides.includes('top') &&
-				this.settings.borderSides.includes('right') &&
-				this.settings.borderSides.includes('bottom') &&
-				this.settings.borderSides.includes('left')
-			) {
-				this.renderer.doc.rect(
-					x,
-					y,
-					this.renderer.toPDFUnit(this.width),
-					renderingHeight,
-				);
-				this.renderer.doc.stroke();
-			} else {
-				if (this.settings.borderSides.includes('top')) {
-					this.renderer.doc.line(
-						x,
-						y,
-						x + this.renderer.toPDFUnit(this.width),
-						y,
-					);
-				}
-				if (this.settings.borderSides.includes('right')) {
-					this.renderer.doc.line(
-						x + this.renderer.toPDFUnit(this.width),
-						y,
-						x + this.renderer.toPDFUnit(this.width),
-						y + renderingHeight,
-					);
-				}
-				if (this.settings.borderSides.includes('bottom')) {
-					this.renderer.doc.line(
-						x,
-						y + renderingHeight,
-						x + this.renderer.toPDFUnit(this.width),
-						y + renderingHeight,
-					);
-				}
-				if (this.settings.borderSides.includes('left')) {
-					this.renderer.doc.line(x, y, x, y + renderingHeight);
-				}
-			}
-		}
+		this.#renderBorder(x, y, renderingHeight);
 		const link = parseLink(this.settings.link);
 		if (link) {
 			this.renderer.doc.link(
@@ -299,5 +247,40 @@ export class Node {
 				},
 			);
 		}
+	}
+
+	#renderBorder(x: number, y: number, height: number) {
+		const edges = Object.values(resolveBorders(this.settings));
+		if (!edges.some(Boolean)) return;
+		const { doc } = this.renderer;
+		const width = this.renderer.toPDFUnit(this.width);
+		const [t, r, b, l] = edges.map((edge) =>
+			this.renderer.toPDFUnit(edge?.width ?? 0),
+		);
+		const outer = [
+			[x, y],
+			[x + width, y],
+			[x + width, y + height],
+			[x, y + height],
+		];
+		const inner = [
+			[x + l, y + t],
+			[x + width - r, y + t],
+			[x + width - r, y + height - b],
+			[x + l, y + height - b],
+		];
+		const GraphicsState = doc.GState as unknown as typeof GState;
+		doc.saveGraphicsState();
+		for (const [i, edge] of edges.entries()) {
+			if (!edge) continue;
+			const next = (i + 1) % edges.length;
+			doc.setFillColor(...edge.color);
+			doc.setGState(new GraphicsState({ opacity: edge.opacity }));
+			doc.moveTo(outer[i][0], outer[i][1]);
+			for (const [px, py] of [outer[next], inner[next], inner[i]])
+				doc.lineTo(px, py);
+			doc.close().fill();
+		}
+		doc.restoreGraphicsState();
 	}
 }

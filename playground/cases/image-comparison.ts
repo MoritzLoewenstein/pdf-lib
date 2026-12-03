@@ -36,16 +36,16 @@ export function addImageComparisons(
 
 	for (const [index, sample] of samples.entries()) {
 		const [frameWidth, frameHeight] = sample.frame;
+		// Each edge adds two units of padding and one unit of border.
 		const frame = new Column(renderer, {
-			width: frameWidth + 4,
-			height: frameHeight + 4,
-			minHeight: renderer.toPDFUnit(frameHeight + 4),
+			width: frameWidth + 6,
+			height: frameHeight + 6,
+			minHeight: renderer.toPDFUnit(frameHeight + 6),
 			paddingLeft: 2,
 			paddingRight: 2,
 			paddingTop: 2,
 			paddingBottom: 2,
-			borderWidth: 1,
-			borderColor: '#3d699e',
+			border: '1pt solid #3d699e',
 			backgroundColor: '#ddeafa',
 		}).addNode(
 			new Image(renderer, path.resolve('images', sample.file), sample.settings),

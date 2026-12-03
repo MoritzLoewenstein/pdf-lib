@@ -17,7 +17,8 @@ export type { RichText, RichTextRun } from './rich-text.ts';
 export { ListItem } from './rich-text.ts';
 export type {
 	AutoLinkBehavior,
-	BorderSide,
+	BorderSettings,
+	BorderShorthand,
 	ColorInput,
 	ColumnSettings,
 	DeltaSettings,
