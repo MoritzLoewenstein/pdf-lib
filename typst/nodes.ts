@@ -57,9 +57,9 @@ export class Node {
 	constructor(renderer: Renderer, settings: NodeSettings = {}) {
 		validateMargins(settings.marginTop, settings.marginBottom);
 		this.renderer = renderer;
-		this.settings = { ...settings, width: settings.width || 100 };
+		this.settings = { ...settings, width: settings.width ?? 100 };
 		this.fixedHeight = settings.fixedHeight ?? -1;
-		this.minHeight = settings.minHeight || 0;
+		this.minHeight = settings.minHeight ?? 0;
 	}
 
 	setParent(parent: Node): this {
@@ -599,10 +599,14 @@ export class Text extends Node {
 			? layout
 			: `#show heading: set block(above: 0pt, below: 0pt, sticky: false)\n#heading(level: ${level})[${layout}]`;
 	}
-	private textLayout() {
+	/** @internal Native probe for one indivisible line in the actual font. */
+	lineProbe() {
+		return this.text.trim() ? this.textLayout(['I']) : '';
+	}
+	private textLayout(lines = this.lines) {
 		const s = this.settings;
 		const weight = String(s.fontWeight ?? 'normal').toLowerCase();
-		const text = this.lines
+		const text = lines
 			.map((line) => `#text(${quoted(line)})`)
 			.join('#linebreak()');
 		const font = this.renderer.fontFamily(s.font);

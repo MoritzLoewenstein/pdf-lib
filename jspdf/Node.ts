@@ -19,12 +19,12 @@ export class Node {
 	constructor(renderer: Renderer, settings: NodeSettings = {}) {
 		validateMargins(settings.marginTop, settings.marginBottom);
 		this.settings = settings;
-		this.settings.width = settings.width || 100;
+		this.settings.width = settings.width ?? 100;
 		this.settings.marginBottom = settings.marginBottom || 0;
-		this.settings.paddingX = settings.paddingX || 0;
-		this.settings.paddingTop = settings.paddingTop || settings.paddingY || 0;
+		this.settings.paddingX = settings.paddingX ?? 0;
+		this.settings.paddingTop = settings.paddingTop ?? settings.paddingY ?? 0;
 		this.settings.paddingBottom =
-			settings.paddingBottom || settings.paddingY || 0;
+			settings.paddingBottom ?? settings.paddingY ?? 0;
 		this.settings.border = settings.border || {
 			width: 0,
 			color: [0, 0, 0],
@@ -39,7 +39,7 @@ export class Node {
 		this.settings.backgroundColor = settings.backgroundColor || null;
 		this.settings.link = settings.link || null;
 		this.fixedHeight = settings.fixedHeight ?? -1;
-		this.#minHeight = settings.minHeight || 0;
+		this.#minHeight = settings.minHeight ?? 0;
 		this.settings.fullHeight = settings.fullHeight || false;
 		this.settings.dontBreakAfter = settings.dontBreakAfter || false;
 		this.settings.breakPageAfter = settings.breakPageAfter || false;

@@ -308,7 +308,7 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 ### Engine: typst
 
 - Status: Available in specific container contexts; parity across flag combinations is unverified.
-- Implementation: [`Row` and `Node.toTypst`](../typst/nodes.ts) use stretched grid cells and a final `1fr` block; a final `floatBottom` child in a fixed-height column gets a `v(1fr)` spacer. [`Renderer`](../typst/renderer.ts) emits fractional remaining space for end-of-document content/background.
+- Implementation: [`Row` and `Node.toTypst`](../typst/nodes.ts) use stretched grid cells and a final `1fr` block; a final `floatBottom` child in a fixed-height column gets a `v(1fr)` spacer. [`Renderer`](../typst/renderer.ts) places end-of-document content as a bottom float that reserves space and moves to a fresh page if necessary. Its optional background frames the ending block.
 - Issues: These are contextual mappings, not a direct reimplementation of jsPDF coordinates. In particular, `floatBottom` is emitted only for the final child of a fixed-height column. Current integration tests do not comprehensively assert parity across these flags, so source support should not be rated as fully verified parity.
 
 ## Feature: Quill Delta and typed-content normalization

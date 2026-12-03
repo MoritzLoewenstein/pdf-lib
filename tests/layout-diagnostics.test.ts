@@ -167,35 +167,191 @@ for (const [backend, engine] of [
 		expect(await renderer.save('/dev/null/invalid')).toEqual({ diagnostics });
 	});
 
-	it(`${backend} detects incompatible fragmentation through intervening containers`, async () => {
-		const renderer = new engine.Renderer();
-		const r = renderer as never;
+	it(`${backend} accepts auto Row and Column inside avoid, but doesn't silently fragment them`, async () => {
 		for (const [Outer, Middle] of [
 			[engine.Row, engine.Column],
 			[engine.Column, engine.Row],
 		] as const) {
-			const inner = new Outer(r, { width: 100, breakInside: 'auto' });
-			const middle = new Middle(r, { width: 110 }).addNode(inner as never);
-			renderer.addNode(
-				new Outer(r, { width: 120, breakInside: 'avoid' }).addNode(
-					middle as never,
-				) as never,
-			);
+			for (const height of [20, 300]) {
+				const renderer = new engine.Renderer();
+				const r = renderer as never;
+				const inner = new Outer(r, { width: 100 }).addNode(
+					new engine.Text(r, 'Nested', {
+						width: 80,
+						minHeight: height,
+					}) as never,
+				);
+				const middle = new Middle(r, { width: 110 }).addNode(inner as never);
+				renderer.addNode(
+					new Outer(r, { width: 120, breakInside: 'avoid' }).addNode(
+						middle as never,
+					) as never,
+				);
+				const { pdf, diagnostics } = await renderer.toArrayBuffer();
+				if (height === 20) {
+					assert(pdf, JSON.stringify(diagnostics.errors));
+					const { pages } = await extractPdfSnapshot(pdf);
+					expect(pages).toHaveLength(1);
+					expect(pages[0].items[0]?.text).toBe('Nested');
+				} else {
+					expect(pdf).toBeNull();
+					expect(diagnostics.errors.length).toBeGreaterThan(0);
+					expect(
+						diagnostics.errors.every(
+							({ code }) => code === 'vertical-overflow',
+						),
+					).toBe(true);
+				}
+			}
 		}
+	});
+
+	it(`${backend} rejects an indivisible oversized line in otherwise breakable Text`, async () => {
+		const renderer = new engine.Renderer();
+		renderer.addNode(
+			new engine.Text(renderer as never, 'I', {
+				width: 300,
+				fontSize: 1000,
+			}) as never,
+		);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		expect(pdf).toBeNull();
+		expect(diagnostics.errors).toMatchObject([
+			{ code: 'vertical-overflow', path: expect.stringContaining('body') },
+		]);
+	});
+
+	it(`${backend} diagnoses shared node instances and nodes from a foreign renderer`, async () => {
+		const renderer = new engine.Renderer();
+		const r = renderer as never;
+		const text = new engine.Text(r, 'Shared');
+		renderer.addNode(new engine.Column(r).addNode(text as never) as never);
+		renderer.addNode(new engine.Column(r).addNode(text as never) as never);
+		renderer.addNode(
+			new engine.Text(new engine.Renderer() as never, 'Foreign') as never,
+		);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(pdf).toBeNull();
 		expect(diagnostics.errors).toMatchObject([
 			{
 				code: 'invalid-nesting',
-				path: expect.stringMatching(/\.children\[0\]\.children\[0\]$/),
-				message: expect.stringContaining('indivisible Row'),
+				path: 'body[1].children[0]',
+				message: expect.stringContaining('body[0].children[0]'),
 			},
 			{
 				code: 'invalid-nesting',
-				path: expect.stringMatching(/\.children\[0\]\.children\[0\]$/),
-				message: expect.stringContaining('indivisible Column'),
+				path: 'body[2]',
+				message: expect.stringContaining('different renderer'),
 			},
 		]);
+	});
+
+	it(`${backend} diagnoses invalid box and page geometry rather than producing a PDF`, async () => {
+		for (const [options, settings, message] of [
+			[{}, { maxWidth: NaN }, 'maxWidth'],
+			[{}, { width: 40, paddingX: 25 }, 'horizontal padding'],
+			[
+				{ insetTop: 450, insetBottom: 450 },
+				{},
+				'positive body width and height',
+			],
+		] as const) {
+			const renderer = new engine.Renderer(options);
+			renderer.addNode(
+				new engine.Column(renderer as never, {
+					...settings,
+					minHeight: 10,
+				}) as never,
+			);
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors).toMatchObject([
+				{ code: 'invalid-geometry', message: expect.stringContaining(message) },
+			]);
+		}
+	});
+
+	it(`${backend} auto-reserves space for static decorations and rejects inadequate explicit slots`, async () => {
+		for (const slot of [undefined, 'header', 'footer'] as const) {
+			const renderer = new engine.Renderer();
+			const r = renderer as never;
+			renderer.setHeader(
+				new engine.Text(r, 'HEADER1\nHEADER2', {
+					width: 150,
+					fontSize: 24,
+				}) as never,
+				{ height: slot === 'header' ? 5 : undefined },
+			);
+			if (!slot) renderer.addNode(new engine.Text(r, 'BODY') as never);
+			renderer.setFooter(
+				new engine.Text(r, 'FOOTER1\nFOOTER2', {
+					width: 150,
+					fontSize: 24,
+				}) as never,
+				{ height: slot === 'footer' ? 5 : undefined },
+			);
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			if (slot) {
+				expect(pdf).toBeNull();
+				expect(diagnostics.errors).toMatchObject([
+					{ code: 'vertical-overflow', path: slot },
+				]);
+			} else {
+				assert(pdf, JSON.stringify(diagnostics.errors));
+				const {
+					pages: [{ items }],
+				} = await extractPdfSnapshot(pdf);
+				const baseline = (label: string) =>
+					items.find(({ text }) => text === label)?.y;
+				expect(baseline('HEADER2')).toBeGreaterThan(baseline('BODY'));
+				expect(baseline('BODY')).toBeGreaterThan(baseline('FOOTER1'));
+			}
+		}
+	});
+
+	it(`${backend} validates the actual footer returned for a later page`, async () => {
+		const renderer = new engine.Renderer();
+		const r = renderer as never;
+		renderer.setFooter(
+			({ pageNumber }) =>
+				new engine.Text(r, pageNumber === 1 ? 'Short' : 'Longer\nSecond line', {
+					width: 150,
+				}) as never,
+		);
+		renderer.addNode(
+			new engine.Text(r, 'ONE', { breakPageAfter: true }) as never,
+		);
+		renderer.addNode(new engine.Text(r, 'TWO') as never);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		expect(pdf).toBeNull();
+		expect(diagnostics.errors).toMatchObject([
+			{ code: 'vertical-overflow', path: expect.stringMatching(/^footer/) },
+		]);
+	});
+
+	it(`${backend} places the document ending on a new page only when needed`, async () => {
+		for (const height of [120, 260]) {
+			const renderer = new engine.Renderer();
+			const r = renderer as never;
+			renderer.addNode(
+				new engine.Text(r, 'BODY', {
+					width: 100,
+					fixedHeight: height,
+				}) as never,
+			);
+			renderer.setEndOfDocument(
+				new engine.Text(r, 'END', { width: 100, fixedHeight: 30 }) as never,
+			);
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			assert(pdf, JSON.stringify(diagnostics.errors));
+			const { pages } = await extractPdfSnapshot(pdf);
+			expect(
+				pages.map(({ items }) => items.map(({ text }) => text).filter(Boolean)),
+			).toEqual(height === 120 ? [['BODY', 'END']] : [['BODY'], ['END']]);
+			const ending = pages.at(-1)?.items.find(({ text }) => text === 'END');
+			expect(ending?.y).toBeGreaterThan(95);
+			expect(ending?.y).toBeLessThan(120);
+		}
 	});
 
 	it(`${backend} moves an exact-fit Column intact and rejects one taller than the fresh body`, async () => {

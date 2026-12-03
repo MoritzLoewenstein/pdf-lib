@@ -2187,7 +2187,6 @@ it.each([
 		});
 		add(start('First', 390, { marginTop: 60, marginBottom: 8 }));
 		add(empty);
-		add(empty);
 		add(
 			start('Fits after collapse', 438, { marginTop: 12, marginBottom: 300 }),
 		);

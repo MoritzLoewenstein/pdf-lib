@@ -2,6 +2,7 @@ export interface Diagnostic {
 	code:
 		| 'horizontal-overflow'
 		| 'vertical-overflow'
+		| 'invalid-geometry'
 		| 'invalid-nesting'
 		| 'invalid-page-break'
 		| 'empty-body-node'
@@ -35,6 +36,7 @@ export function recordRenderFailure(
 }
 
 interface LayoutNode<N> {
+	readonly renderer: object;
 	readonly layoutChildren: readonly N[];
 	readonly settings: {
 		wrap?: boolean;
@@ -57,23 +59,66 @@ interface LayoutEntry<N> {
 	breakable: boolean;
 }
 
+export function checkGeometry(
+	values: Record<string, unknown>,
+	path: string,
+	errors: Diagnostic[],
+) {
+	for (const [key, value] of Object.entries(values)) {
+		if (
+			value === undefined ||
+			(key === 'width' && (value === 'fit-content' || value === 'auto')) ||
+			(key === 'height' && value === 'auto') ||
+			(key === 'fixedHeight' && value === -1) ||
+			(typeof value === 'number' && Number.isFinite(value) && value >= 0)
+		)
+			continue;
+		errors.push({
+			code: 'invalid-geometry',
+			path,
+			message: `${key} must be a finite nonnegative size (got ${String(value)}).`,
+		});
+	}
+}
+
+export function checkPageBody(
+	width: number,
+	height: number,
+	path: string,
+	errors: Diagnostic[],
+) {
+	if (
+		!Number.isFinite(width) ||
+		!Number.isFinite(height) ||
+		width <= 0 ||
+		height <= 0
+	)
+		errors.push({
+			code: 'invalid-geometry',
+			path,
+			message:
+				'Page insets and decorations must leave a positive body width and height.',
+		});
+}
+
 export function inspectLayout<N extends LayoutNode<N>>(
 	root: N,
 	path: string,
 	flow: boolean,
 	{
-		Row,
 		Column,
 		Page,
 		PageBreak,
 	}: Record<
-		'Row' | 'Column' | 'Page' | 'PageBreak',
+		'Column' | 'Page' | 'PageBreak',
 		abstract new (
 			...args: never[]
 		) => N
 	>,
 	diagnostics: RenderDiagnostics,
+	renderer: object,
 	singlePage = false,
+	owners?: Map<N, string>,
 ) {
 	const entries: LayoutEntry<N>[] = [];
 	const ancestors: N[] = [];
@@ -91,6 +136,24 @@ export function inspectLayout<N extends LayoutNode<N>>(
 			});
 			return;
 		}
+		if (node?.renderer !== renderer) {
+			diagnostics.errors.push({
+				code: 'invalid-nesting',
+				path,
+				message: 'This node belongs to a different renderer.',
+			});
+			return;
+		}
+		const owner = owners?.get(node);
+		if (owner !== undefined && owner !== path) {
+			diagnostics.errors.push({
+				code: 'invalid-nesting',
+				path,
+				message: `This node is already placed at ${owner}. Create a separate node for each placement.`,
+			});
+			return;
+		}
+		owners?.set(node, path);
 		if (node instanceof Page && (node !== root || !singlePage)) {
 			diagnostics.errors.push({
 				code: 'invalid-nesting',
@@ -109,22 +172,30 @@ export function inspectLayout<N extends LayoutNode<N>>(
 				});
 			return;
 		}
-		const kind =
-			node instanceof Row ? Row : node instanceof Column ? Column : undefined;
-		if (
-			!singlePage &&
-			kind &&
-			node.splittable &&
-			ancestors.some(
-				(ancestor) => ancestor instanceof kind && !ancestor.splittable,
-			)
-		) {
-			diagnostics.errors.push({
-				code: 'invalid-nesting',
-				path,
-				message: `A breakable ${kind.name} cannot be nested inside an indivisible ${kind.name}.`,
-			});
-		}
+		const settings = node.settings as Record<string, unknown>;
+		checkGeometry(
+			Object.fromEntries(
+				[
+					'width',
+					'maxWidth',
+					'height',
+					'maxHeight',
+					'paddingX',
+					'paddingY',
+					'paddingTop',
+					'paddingBottom',
+					'columnGap',
+					'fontSize',
+				].map((key) => [key, settings[key]]),
+			),
+			path,
+			diagnostics.errors,
+		);
+		checkGeometry(
+			{ fixedHeight: node.fixedHeight, minHeight: node.minHeight },
+			path,
+			diagnostics.errors,
+		);
 		if (node.breakPageAfter && !canForceBreak) {
 			diagnostics.errors.push({
 				code: 'invalid-page-break',
@@ -157,6 +228,14 @@ export function checkWidths<N extends LayoutNode<N>>(
 	width = (node: N) => node.width,
 ) {
 	for (const { node, parent, path } of entries) {
+		if (!Number.isFinite(node.innerWidth) || node.innerWidth < 0) {
+			errors.push({
+				code: 'invalid-geometry',
+				path,
+				message: 'The box width must accommodate its horizontal padding.',
+			});
+			continue;
+		}
 		const available = parent?.innerWidth ?? bodyWidth;
 		const lines =
 			node instanceof Row ? (node.wraps.length ? node.wraps : [node]) : [];

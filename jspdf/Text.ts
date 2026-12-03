@@ -20,13 +20,13 @@ export class Text extends Node {
 	constructor(renderer: Renderer, text: string, settings: TextSettings = {}) {
 		settings = textHeadingSettings(settings, renderer.headings);
 		super(renderer, settings);
-		this.settings.fontSize = settings.fontSize || 12;
+		this.settings.fontSize = settings.fontSize ?? 12;
 		this.settings.fontWeight = settings.fontWeight || 'normal';
 		this.settings.font = settings.font || undefined;
 		this.settings.fontColor = settings.fontColor || '#000000';
 		this.settings.textAlign = settings.textAlign || 'left';
 		this.settings.textOrientation = settings.textOrientation || 'horizontal';
-		this.settings.width = settings.width || 'fit-content';
+		this.settings.width = settings.width ?? 'fit-content';
 		this.#text = text;
 	}
 
@@ -148,6 +148,16 @@ export class Text extends Node {
 
 	get lines(): string[] {
 		return this.#lines;
+	}
+
+	/** @internal Height of the smallest nonempty fragment. */
+	get minimumFragmentHeight(): number {
+		const line = this.lines.find((line) => line.trim());
+		return Math.max(
+			this.minHeight,
+			(line ? this.calculateTextHeight(line) : 0) +
+				this.renderer.toPDFUnit(this.totalPaddingY),
+		);
 	}
 
 	get splittable(): boolean {

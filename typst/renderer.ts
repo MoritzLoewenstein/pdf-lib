@@ -1,7 +1,9 @@
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import type { Headings } from '../shared/headings.ts';
 import {
+	checkGeometry,
 	checkHeight,
+	checkPageBody,
 	checkWidths,
 	heightLimits,
 	inspectLayout,
@@ -25,7 +27,7 @@ import {
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import { quoted, typstColor, typstImageAlt } from './delta-to-typst.ts';
-import { Column, flowGap, Node, Page, PageBreak, Row } from './nodes.ts';
+import { Column, flowGap, Node, Page, PageBreak, Row, Text } from './nodes.ts';
 import { Table } from './table.ts';
 
 type Orientation = 'portrait' | 'landscape';
@@ -340,7 +342,7 @@ export class Renderer {
 	}
 
 	async #decoration(node: Node, path: string) {
-		const entries = this.#inspect(node, path, false);
+		const entries = this.#inspect(node, path, false, false, true);
 		if (this.#diagnostics.errors.length) return '';
 		await node.prepareForRender();
 		checkWidths(
@@ -384,14 +386,23 @@ export class Renderer {
 
 	#ignoredBodyNodes = new WeakSet<Node>();
 	#nativeEmptyNodes = new WeakSet<Node>();
-	#inspect(node: Node, path: string, flow: boolean, singlePage = false) {
+	#owners = new Map<Node, string>();
+	#inspect(
+		node: Node,
+		path: string,
+		flow: boolean,
+		singlePage = false,
+		claim = false,
+	) {
 		return inspectLayout(
 			node,
 			path,
 			flow,
-			{ Row, Column, Page, PageBreak },
+			{ Column, Page, PageBreak },
 			this.#diagnostics,
+			this,
 			singlePage,
+			claim ? this.#owners : undefined,
 		);
 	}
 
@@ -428,20 +439,35 @@ export class Renderer {
 					fragments: await (entry.node as Table).fitFragments(),
 				})),
 		);
+		const lines = limits.flatMap((entry) => {
+			const source =
+				entry.breakable && entry.node instanceof Text && entry.node.lineProbe();
+			return source ? [{ ...entry, source }] : [];
+		});
 		const widths = new Map<Node, number>();
-		if (measurements.length || tableProbes.length) {
+		if (measurements.length || tableProbes.length || lines.length) {
 			const compiler = await this.#loadCompiler();
 			const tableMeasurements = tableProbes.map(
 				({ node, fragments }) =>
 					`(${fragments.map((source) => `measure(block(width: ${this.length(node.width)})[${source}]).height / 1mm,`).join('\n')}),`,
 			);
-			const [[sizes, tableHeights]] = await compiler<
-				[[number, number][], number[][]]
+			const lineMeasurements = lines.map(
+				({ source }) => `measure([${source}]).height / 1mm,`,
+			);
+			const [[sizes, tableHeights, lineHeights]] = await compiler<
+				[[number, number][], number[][], number[]]
 			>(
-				`${prefix}#context [#metadata(((${measurements.join('\n')}), (${tableMeasurements.join('\n')}))) <pdf-lib-body-sizes>]`,
+				`${prefix}#context [#metadata(((${measurements.join('\n')}), (${tableMeasurements.join('\n')}), (${lineMeasurements.join('\n')}))) <pdf-lib-body-sizes>]`,
 				{ files: await this.#files() },
 				'<pdf-lib-body-sizes>',
 			);
+			for (const [i, entry] of lines.entries()) {
+				checkHeight(
+					{ ...entry, breakable: false },
+					lineHeights[i] + this.toPDFUnit(entry.node.totalPaddingY),
+					this.#diagnostics.errors,
+				);
+			}
 			for (const [i, entry] of probes.entries()) {
 				const { node } = entry;
 				const [height, width] = sizes[i];
@@ -490,16 +516,37 @@ export class Renderer {
 	async #render(): Promise<ArrayBuffer | null> {
 		this.#ignoredBodyNodes = new WeakSet();
 		this.#nativeEmptyNodes = new WeakSet();
+		this.#owners.clear();
+		checkGeometry(
+			{
+				...this.#insets,
+				headerHeight: this.#header?.options.height,
+				footerHeight: this.#footer?.options.height,
+				headerGap: this.#headerGap,
+				footerGap: this.#footerGap,
+			},
+			'renderer',
+			this.#diagnostics.errors,
+		);
 		const defaultOrientation = this.options.orientation ?? 'portrait';
 		for (const [i, entry] of this.#nodes.entries()) {
-			if (entry instanceof Node) this.#inspect(entry, `body[${i}]`, true);
+			if (entry instanceof Node)
+				this.#inspect(entry, `body[${i}]`, true, false, true);
 			else if (entry.content instanceof Node)
-				this.#inspect(entry.content, `explicitPage[${i + 1}]`, false, true);
+				this.#inspect(
+					entry.content,
+					`explicitPage[${i + 1}]`,
+					false,
+					true,
+					true,
+				);
 		}
-		if (this.#header) this.#inspect(this.#header.node, 'header', false);
+		if (this.#header)
+			this.#inspect(this.#header.node, 'header', false, false, true);
 		if (this.#footer?.node instanceof Node)
-			this.#inspect(this.#footer.node, 'footer', false);
-		if (this.#end) this.#inspect(this.#end.node, 'endOfDocument', false);
+			this.#inspect(this.#footer.node, 'footer', false, false, true);
+		if (this.#end)
+			this.#inspect(this.#end.node, 'endOfDocument', false, false, true);
 		if (this.#diagnostics.errors.length) return null;
 		const compiler = await this.#loadCompiler();
 		const background = this.options.backgroundImage
@@ -552,6 +599,30 @@ export class Renderer {
 		const right = this.length(insetRight);
 		const footerFactory =
 			typeof this.#footer?.node === 'function' ? this.#footer.node : undefined;
+		const measureDecorations = async (sources: string[]) => {
+			const measures = sources.map(
+				(source) =>
+					`measure(block(width: ${this.length(this.contentWidth)})[${source}]).height / 1mm,`,
+			);
+			const [sizes] = await compiler<number[]>(
+				`${prefix}#context [#metadata((${measures.join('')})) <pdf-lib-decoration>]`,
+				{ files: await this.#files() },
+				'<pdf-lib-decoration>',
+			);
+			return sizes;
+		};
+		const checkDecorationHeight = (
+			height: number,
+			reserved: number,
+			path: string,
+		) => {
+			if (height > this.toPDFUnit(reserved) + 0.01)
+				this.#diagnostics.errors.push({
+					code: 'vertical-overflow',
+					path,
+					message: `${path} needs ${height.toFixed(2)} mm; reserved height is ${this.toPDFUnit(reserved).toFixed(2)} mm.${path.startsWith('footer[') ? ' Set an explicit footer height that fits all pages.' : ''}`,
+				});
+		};
 		const decorations = new Map<
 			Orientation,
 			{ head: string; foot: string; top: number; bottom: number }
@@ -569,19 +640,13 @@ export class Renderer {
 					? await this.#decoration(footNode, 'footer')
 					: '';
 			if (this.#diagnostics.errors.length) return null;
-			let top = this.#header?.options.height;
-			let bottom = this.#footer?.options.height;
-			if ((head && top === undefined) || (foot && bottom === undefined)) {
-				const measure = (source: string) =>
-					`measure(block(width: ${this.length(this.contentWidth)})[${source}]).height / 1mm`;
-				const [sizes] = await compiler(
-					`${prefix}#context [#metadata((${measure(head)}, ${measure(foot)})) <pdf-lib-decoration>]`,
-					{ files: await this.#files() },
-					'<pdf-lib-decoration>',
-				);
-				top ??= this.fromPDFUnit(sizes[0]);
-				bottom ??= this.fromPDFUnit(sizes[1]);
-			}
+			const [headHeight, footHeight] =
+				head || foot ? await measureDecorations([head, foot]) : [0, 0];
+			const top = this.#header?.options.height ?? this.fromPDFUnit(headHeight);
+			const bottom =
+				this.#footer?.options.height ?? this.fromPDFUnit(footHeight);
+			checkDecorationHeight(headHeight, top, 'header');
+			if (!footerFactory) checkDecorationHeight(footHeight, bottom, 'footer');
 			decorations.set(orientation, {
 				head,
 				foot,
@@ -598,12 +663,22 @@ export class Renderer {
 			this.#setOrientation(orientation);
 			const { head, foot, top, bottom } = decorations.get(orientation);
 			const pageMargins = this.toPDFUnit(top + bottom);
+			const bodyHeight = this.doc.internal.pageSize.height - pageMargins;
+			checkPageBody(
+				this.contentWidth,
+				bodyHeight,
+				`section[${index}]`,
+				this.#diagnostics.errors,
+			);
+			if (this.#diagnostics.errors.length) return null;
 			const nodes: Node[] = [];
 			for (const entry of content) {
 				if (typeof entry === 'function') {
 					this.#explicitPageMargins = pageMargins;
 					try {
-						nodes.push(await entry());
+						const node = await entry();
+						this.#inspect(node, `pageFactory[${index}]`, false, true, true);
+						nodes.push(node);
 					} finally {
 						this.#explicitPageMargins = undefined;
 					}
@@ -623,7 +698,6 @@ export class Renderer {
 			if (this.#diagnostics.errors.length) return null;
 			await Promise.all(nodes.map((node) => node.prepareForRender()));
 			const descendants = nodes.flatMap((node) => node.bodyDescendants);
-			const bodyHeight = this.doc.internal.pageSize.height - pageMargins;
 			await this.#checkLayout(layout, bodyHeight, prefix);
 			if (this.#diagnostics.errors.length) return null;
 			for (const node of descendants) this.#omitEmptyBodyNode(node);
@@ -672,17 +746,14 @@ export class Renderer {
 					prefix,
 				);
 				if (this.#diagnostics.errors.length) return null;
-				body += this.#end.background
+				const end = await this.#end.node.toTypst();
+				const decorated = this.#end.background
 					? await new Node(this, {
 							width: this.contentWidth,
-							fillLastPage: true,
 							...this.#end.background,
-						}).toTypst(
-							true,
-							false,
-							`#v(1fr)\n${await this.#end.node.toTypst()}`,
-						)
-					: `#v(1fr)\n${await this.#end.node.toTypst()}`;
+						}).toTypst(false, false, end)
+					: end;
+				body += `\n#place(bottom, float: true, clearance: 0pt)[#align(top + left)[${decorated}]]`;
 			}
 			if (
 				!explicit &&
@@ -721,6 +792,17 @@ export class Renderer {
 						'footer',
 					),
 				);
+			}
+			for (const orientation of new Set(orientations)) {
+				this.#setOrientation(orientation);
+				const pages = orientations.flatMap((value, i) =>
+					value === orientation ? [i] : [],
+				);
+				const heights = await measureDecorations(pages.map((i) => footers[i]));
+				const reserved =
+					decorations.get(orientation).bottom - insetBottom - this.#footerGap;
+				for (const [i, page] of pages.entries())
+					checkDecorationHeight(heights[i], reserved, `footer[${page + 1}]`);
 			}
 		}
 		if (this.#diagnostics.errors.length) return null;

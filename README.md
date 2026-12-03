@@ -77,7 +77,8 @@ Rendering rejects these layouts:
 
 - A box wider than the body or its parent's inner width, or a row line whose tracks and gaps exceed the row's inner width. A single oversized cell still fails with `wrap: true`. Width limits use the page orientation, insets and ancestor padding.
 - An indivisible box or fragment too tall for a **fresh** page body after insets, header/footer reservations and ancestor padding, or content that needs more than its box's fixed height. A table row must fit together with its repeated header.
-- In ordinary document flow, an `auto` Row under an indivisible Row, or an `auto` Column under an indivisible Column, even through other containers. Nested variable-height `auto` Columns are valid. Layout cycles are invalid.
+- A layout cycle, a node placed in more than one location, or a node created for a different renderer. An indivisible parent suppresses automatic fragmentation of its descendants regardless of node type; nesting `auto` inside `avoid` is valid if the content fits.
+- Invalid geometry, including nonfinite dimensions, padding wider than its box, or insets and decoration reservations that leave no room for body content.
 - A `PageBreak` or `breakPageAfter` with no path to the document flow (see below).
 - A `Page` nested inside another node or used as a page decoration.
 
@@ -167,6 +168,8 @@ renderer.addNode(
 Both renderers default to `insetTop`, `insetRight`, `insetBottom`, and `insetLeft` of 36 design units (approximately 36 pt) each. The header, body and footer start at the same left inset. `renderer.contentWidth` accounts for both horizontal insets and the active orientation. Use `0` on any edge for edge-to-edge placement there.
 
 `setHeader(node, { marginBottom: 12 })` and `setFooter(node, { marginTop: 12 })` reserve space between the node and the body without moving the decoration itself. Each defaults to 12 design units when the decoration is present; use `0` to remove the gap. For space inside the decoration's background or border, set `paddingTop`, `paddingBottom`, or `paddingX` on the node instead.
+
+Omit `height` to have the renderer measure the header or footer content. A footer factory in automatically paginated flow uses a sample for that reservation; if the footer can grow on later pages, pass an explicit `height` in design units that accommodates the largest result. A decoration that exceeds its reserved height produces `vertical-overflow` rather than overlapping the body.
 
 To migrate, replace renderer `marginLeft` with `insetLeft`, and renderer `marginBottom` with `insetBottom`. Old header `{ margin }` becomes `{ marginBottom }`. To preserve the old footer position, add the old footer `{ margin }` to `insetBottom`; use `{ marginTop: 0 }` if no gap is desired. Set previously unused insets explicitly to `0` to avoid the new defaults. Unlike the previous left margin, `insetLeft` also aligns the header.
 
