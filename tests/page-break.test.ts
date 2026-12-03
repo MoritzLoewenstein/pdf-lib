@@ -81,9 +81,11 @@ for (const [backend, engine] of [
 								)
 							: new engine.Text(renderer as never, token, {
 									width: 180,
-									fixedHeight:
+									height:
 										token === 'Full'
-											? renderer.doc.internal.pageSize.height
+											? renderer.fromPDFUnit(
+													renderer.doc.internal.pageSize.height,
+												)
 											: undefined,
 								});
 					parent.addNode(
@@ -300,13 +302,13 @@ for (const [backend, engine] of [
 			const column = new engine.Column(renderer as never, {
 				breakInside: 'auto',
 				width: 220,
+				height: kind === 'fixed column' ? 80 : undefined,
 			}).addNode(marker as never);
 			if (kind === 'explicit') renderer.addPage(column as never);
 			else if (kind === 'header') renderer.setHeader(column as never);
 			else if (kind === 'footer') renderer.setFooter(column as never);
 			else if (kind === 'end') renderer.setEndOfDocument(column as never);
 			else if (kind === 'fixed column') {
-				column.fixedHeight = 30;
 				renderer.addNode(column as never);
 			} else if (kind === 'opaque ancestor') {
 				renderer.addNode(

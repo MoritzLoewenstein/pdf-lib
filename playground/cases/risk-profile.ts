@@ -18,7 +18,7 @@ function createSectionBar(
 		paddingTop: 5,
 		paddingBottom: 5,
 		backgroundColor: LIGHT_BLUE,
-		fontColor: '#ffffff',
+		color: '#ffffff',
 		fontWeight: 'bold',
 		fontSize: 9,
 		marginBottom: 10,
@@ -54,7 +54,8 @@ function createLabeledField(
 			paddingRight: 6,
 			paddingTop: 4,
 			paddingBottom: 4,
-			border: { width: 1, color: '#8c8c8c' },
+			borderWidth: 1,
+			borderColor: '#8c8c8c',
 		}),
 	);
 	return field;
@@ -74,7 +75,7 @@ function createTableRow(
 	const fontWeight = isHeader ? 'bold' : 'normal';
 	const row = new Row(renderer, {
 		width: MAIN_WIDTH,
-		justify: 'flex-start',
+		justifyContent: 'flex-start',
 		fillHeight: true,
 	});
 
@@ -88,7 +89,8 @@ function createTableRow(
 				paddingRight: 4,
 				paddingTop: 4,
 				paddingBottom: 4,
-				border: { width: 1, color: '#9b9b9b' },
+				borderWidth: 1,
+				borderColor: '#9b9b9b',
 				backgroundColor: labelBg,
 			}),
 		)
@@ -101,7 +103,8 @@ function createTableRow(
 				paddingRight: 4,
 				paddingTop: 4,
 				paddingBottom: 4,
-				border: { width: 1, color: '#9b9b9b' },
+				borderWidth: 1,
+				borderColor: '#9b9b9b',
 				backgroundColor: valueBg,
 			}),
 		)
@@ -114,7 +117,8 @@ function createTableRow(
 				paddingRight: 4,
 				paddingTop: 4,
 				paddingBottom: 4,
-				border: { width: 1, color: '#9b9b9b' },
+				borderWidth: 1,
+				borderColor: '#9b9b9b',
 				backgroundColor: labelBg,
 			}),
 		)
@@ -127,7 +131,8 @@ function createTableRow(
 				paddingRight: 4,
 				paddingTop: 4,
 				paddingBottom: 4,
-				border: { width: 1, color: '#9b9b9b' },
+				borderWidth: 1,
+				borderColor: '#9b9b9b',
 				backgroundColor: valueBg,
 			}),
 		);
@@ -146,7 +151,7 @@ export const riskProfileCase: PdfTestCase = {
 
 		const headerRow = new Row(renderer, {
 			width: CONTENT_WIDTH,
-			justify: 'space-between',
+			justifyContent: 'space-between',
 			fillHeight: false,
 		});
 
@@ -164,7 +169,8 @@ export const riskProfileCase: PdfTestCase = {
 					paddingRight: 6,
 					paddingTop: 6,
 					paddingBottom: 6,
-					border: { width: 1, color: '#b0b0b0' },
+					borderWidth: 1,
+					borderColor: '#b0b0b0',
 					backgroundColor: '#f5f5f5',
 				})
 					.addNode(
@@ -190,7 +196,6 @@ export const riskProfileCase: PdfTestCase = {
 			paddingRight: 12,
 			paddingTop: 12,
 			paddingBottom: 0,
-			breakPageAfter: true,
 		});
 
 		firstPage.addNode(
@@ -229,7 +234,7 @@ export const riskProfileCase: PdfTestCase = {
 					width: 485,
 					fontSize: 8,
 					fontWeight: 'bold',
-					fontColor: '#ffffff',
+					color: '#ffffff',
 					marginBottom: 2,
 				}),
 			)
@@ -237,7 +242,7 @@ export const riskProfileCase: PdfTestCase = {
 				new Text(renderer, 'UNTERNEHMENSFUNKTION: Fertigung und Logistik', {
 					width: 485,
 					fontSize: 8,
-					fontColor: '#ffffff',
+					color: '#ffffff',
 					marginBottom: 2,
 				}),
 			)
@@ -245,7 +250,7 @@ export const riskProfileCase: PdfTestCase = {
 				new Text(renderer, 'UNTERNEHMENSBRANCHE: Maschinenbau', {
 					width: 485,
 					fontSize: 8,
-					fontColor: '#ffffff',
+					color: '#ffffff',
 					marginBottom: 2,
 				}),
 			)
@@ -253,7 +258,7 @@ export const riskProfileCase: PdfTestCase = {
 				new Text(renderer, 'UNTERNEHMENSGRÖSSE: 240 Beschäftigte', {
 					width: 485,
 					fontSize: 8,
-					fontColor: '#ffffff',
+					color: '#ffffff',
 					marginBottom: 2,
 				}),
 			)
@@ -262,7 +267,7 @@ export const riskProfileCase: PdfTestCase = {
 					width: 485,
 					fontSize: 8,
 					fontWeight: 'bold',
-					fontColor: '#ffffff',
+					color: '#ffffff',
 					marginBottom: 2,
 				}),
 			)
@@ -270,7 +275,7 @@ export const riskProfileCase: PdfTestCase = {
 				new Text(renderer, `ERSTELLUNGSDATUM: ${renderedAt}`, {
 					width: 485,
 					fontSize: 8,
-					fontColor: '#ffffff',
+					color: '#ffffff',
 				}),
 			);
 
@@ -307,7 +312,8 @@ export const riskProfileCase: PdfTestCase = {
 				paddingBottom: 5,
 				paddingLeft: 7,
 				paddingRight: 7,
-				border: { width: 1, color: '#5f97bf' },
+				borderWidth: 1,
+				borderColor: '#5f97bf',
 			}),
 		);
 
@@ -352,7 +358,7 @@ export const riskProfileCase: PdfTestCase = {
 
 		const imageRow = new Row(renderer, {
 			width: MAIN_WIDTH,
-			justify: 'space-between',
+			justifyContent: 'space-between',
 			fillHeight: true,
 			marginBottom: 4,
 		});
@@ -364,7 +370,8 @@ export const riskProfileCase: PdfTestCase = {
 			paddingTop: 6,
 			paddingBottom: 6,
 			minHeight: renderer.toPDFUnit(92),
-			border: { width: 1, color: '#8f8f8f' },
+			borderWidth: 1,
+			borderColor: '#8f8f8f',
 			backgroundColor: '#e6eef5',
 		});
 		leftImage
@@ -391,7 +398,8 @@ export const riskProfileCase: PdfTestCase = {
 			paddingTop: 6,
 			paddingBottom: 6,
 			minHeight: renderer.toPDFUnit(92),
-			border: { width: 1, color: '#8f8f8f' },
+			borderWidth: 1,
+			borderColor: '#8f8f8f',
 			backgroundColor: '#e6eef5',
 		});
 		rightImage
@@ -416,7 +424,7 @@ export const riskProfileCase: PdfTestCase = {
 
 		const imageCaptionRow = new Row(renderer, {
 			width: MAIN_WIDTH,
-			justify: 'space-between',
+			justifyContent: 'space-between',
 			fillHeight: false,
 			marginBottom: 10,
 		});
@@ -536,6 +544,7 @@ export const riskProfileCase: PdfTestCase = {
 		);
 
 		renderer.addNode(firstPage);
+		renderer.addNode(new engine.PageBreak(renderer));
 		renderer.addNode(secondPage);
 
 		renderer.setHeader(headerRow, { marginBottom: 8 });
@@ -543,7 +552,7 @@ export const riskProfileCase: PdfTestCase = {
 			({ pageNumber, totalPages }) => {
 				const footer = new Row(renderer, {
 					width: CONTENT_WIDTH,
-					justify: 'space-between',
+					justifyContent: 'space-between',
 					fillHeight: false,
 				});
 				footer
@@ -551,7 +560,7 @@ export const riskProfileCase: PdfTestCase = {
 						new Text(renderer, 'c. KUMA PRO FIT', {
 							width: 210,
 							fontSize: 7,
-							fontColor: '#7f7f7f',
+							color: '#7f7f7f',
 						}),
 					)
 					.addNode(
@@ -563,7 +572,7 @@ export const riskProfileCase: PdfTestCase = {
 							{
 								width: 295,
 								fontSize: 7,
-								fontColor: '#7f7f7f',
+								color: '#7f7f7f',
 								textAlign: 'right',
 							},
 						),

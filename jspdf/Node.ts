@@ -10,6 +10,8 @@ import type { Renderer } from './Renderer.ts';
  */
 export class Node {
 	fixedHeight = -1;
+	/** @internal Continue a generated layout fragment on a new page. */
+	endsPage = false;
 	#parent: Node | null = null;
 	#renderedAtHeight: number | null = null;
 	#minHeight: number;
@@ -25,10 +27,8 @@ export class Node {
 		this.settings.paddingRight = settings.paddingRight ?? 0;
 		this.settings.paddingTop = settings.paddingTop ?? 0;
 		this.settings.paddingBottom = settings.paddingBottom ?? 0;
-		this.settings.border = settings.border || {
-			width: 0,
-			color: [0, 0, 0],
-		};
+		this.settings.borderWidth = settings.borderWidth ?? 0;
+		this.settings.borderColor = settings.borderColor ?? [0, 0, 0];
 		this.settings.borderSides = settings.borderSides || [
 			'top',
 			'right',
@@ -38,11 +38,11 @@ export class Node {
 		this.settings.fillLastPage = settings.fillLastPage || false;
 		this.settings.backgroundColor = settings.backgroundColor || null;
 		this.settings.link = settings.link || null;
-		this.fixedHeight = settings.fixedHeight ?? -1;
+		this.fixedHeight =
+			settings.height === undefined ? -1 : renderer.toPDFUnit(settings.height);
 		this.#minHeight = settings.minHeight ?? 0;
 		this.settings.fullHeight = settings.fullHeight || false;
 		this.settings.dontBreakAfter = settings.dontBreakAfter || false;
-		this.settings.breakPageAfter = settings.breakPageAfter || false;
 		this.settings.floatBottom = settings.floatBottom || false;
 
 		this.renderer = renderer;
@@ -186,10 +186,6 @@ export class Node {
 		return this.settings.dontBreakAfter ?? false;
 	}
 
-	get breakPageAfter(): boolean {
-		return this.settings.breakPageAfter ?? false;
-	}
-
 	/**
 	 * @description Hook for nodes that need async precomputation before pagination/rendering.
 	 */
@@ -242,11 +238,11 @@ export class Node {
 			);
 			this.renderer.doc.setGState(new GraphicsState({ opacity: 1 }));
 		}
-		if (this.settings.border.width > 0) {
+		if (this.settings.borderWidth > 0) {
 			this.renderer.doc.setLineWidth(
-				this.renderer.toPDFUnit(this.settings.border.width),
+				this.renderer.toPDFUnit(this.settings.borderWidth),
 			);
-			const color = convertColor(this.settings.border.color);
+			const color = convertColor(this.settings.borderColor);
 			this.renderer.doc.setDrawColor(color[0], color[1], color[2]);
 			if (
 				this.settings.borderSides.includes('top') &&

@@ -38,13 +38,14 @@ export function addImageComparisons(
 		const [frameWidth, frameHeight] = sample.frame;
 		const frame = new Column(renderer, {
 			width: frameWidth + 4,
-			fixedHeight: renderer.toPDFUnit(frameHeight + 4),
+			height: frameHeight + 4,
 			minHeight: renderer.toPDFUnit(frameHeight + 4),
 			paddingLeft: 2,
 			paddingRight: 2,
 			paddingTop: 2,
 			paddingBottom: 2,
-			border: { width: 1, color: '#3d699e' },
+			borderWidth: 1,
+			borderColor: '#3d699e',
 			backgroundColor: '#ddeafa',
 		}).addNode(
 			new Image(renderer, path.resolve('images', sample.file), sample.settings),
@@ -62,7 +63,7 @@ export function addImageComparisons(
 		renderer.addNode(
 			new Row(renderer, {
 				width,
-				justify: 'flex-start',
+				justifyContent: 'flex-start',
 				columnGap: 12,
 				fillHeight: false,
 				marginBottom: 14,

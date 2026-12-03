@@ -17,8 +17,9 @@ export const basicLayoutCase: PdfTestCase = {
 			paddingRight: 8,
 			paddingTop: 6,
 			paddingBottom: 6,
-			justify: 'space-between',
-			border: { width: 1, color: '#d0d0d0' },
+			justifyContent: 'space-between',
+			borderWidth: 1,
+			borderColor: '#d0d0d0',
 			backgroundColor: '#fafafa',
 			fillHeight: false,
 		});
@@ -47,7 +48,8 @@ export const basicLayoutCase: PdfTestCase = {
 			paddingBottom: 12,
 			marginBottom: 12,
 			backgroundColor: '#f4f4f4',
-			border: { width: 1, color: '#1a1a1a' },
+			borderWidth: 1,
+			borderColor: '#1a1a1a',
 		});
 
 		card.addNode(
@@ -77,8 +79,9 @@ export const basicLayoutCase: PdfTestCase = {
 			paddingTop: 6,
 			paddingBottom: 6,
 			marginBottom: 10,
-			justify: 'space-between',
-			border: { width: 1, color: '#cccccc' },
+			justifyContent: 'space-between',
+			borderWidth: 1,
+			borderColor: '#cccccc',
 			fillHeight: false,
 		});
 
@@ -127,7 +130,8 @@ export const basicLayoutCase: PdfTestCase = {
 				paddingRight: 6,
 				paddingTop: 6,
 				paddingBottom: 6,
-				border: { width: 1, color: '#9a9a9a' },
+				borderWidth: 1,
+				borderColor: '#9a9a9a',
 			}),
 		);
 
@@ -141,8 +145,9 @@ export const basicLayoutCase: PdfTestCase = {
 					paddingRight: 8,
 					paddingTop: 6,
 					paddingBottom: 6,
-					justify: 'space-between',
-					border: { width: 1, color: '#cccccc' },
+					justifyContent: 'space-between',
+					borderWidth: 1,
+					borderColor: '#cccccc',
 					backgroundColor: '#f8f8f8',
 					fillHeight: false,
 				});

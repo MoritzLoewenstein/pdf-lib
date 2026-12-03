@@ -18,7 +18,8 @@ export const deltaNodeCase: PdfTestCase = {
 			paddingTop: 12,
 			paddingBottom: 12,
 			backgroundColor: '#fafafa',
-			border: { width: 1, color: '#d8d8d8' },
+			borderWidth: 1,
+			borderColor: '#d8d8d8',
 		});
 
 		content.addNode(
@@ -133,7 +134,8 @@ export const deltaNodeCase: PdfTestCase = {
 					paddingRight: 8,
 					paddingTop: 8,
 					paddingBottom: 8,
-					border: { width: 1, color: '#a9a9a9' },
+					borderWidth: 1,
+					borderColor: '#a9a9a9',
 					backgroundColor: '#ffffff',
 					marginBottom: 0,
 				},

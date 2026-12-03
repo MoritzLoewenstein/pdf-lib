@@ -15,6 +15,7 @@ import {
 	type QuillDelta,
 } from '../shared/delta.ts';
 import { headingStyle as resolveHeadingStyle } from '../shared/headings.ts';
+import { fitImageSize } from '../shared/image-size.ts';
 import {
 	type ListItem,
 	listBlocks,
@@ -111,6 +112,7 @@ interface DeltaImageUnit {
 	format: string;
 	width: number;
 	imageHeight: number;
+	marginLeft: number;
 	marginTop: number;
 	marginBottom: number;
 	link: string | null;
@@ -186,19 +188,12 @@ class RichTextFlow extends Node {
 		this.settings.width =
 			typeof settings.width === 'number' ? settings.width : 525;
 		this.#fallbackOverride = settings.fallbackFont;
-		this.settings.font = settings.font || undefined;
+		this.settings.fontFamily = settings.fontFamily || undefined;
 		this.settings.fontSize = settings.fontSize ?? 12;
-		this.settings.fontColor = settings.fontColor ?? '#000000';
+		this.settings.color = settings.color ?? '#000000';
 		this.settings.linkColor = settings.linkColor ?? '#1a0dab';
-		this.settings.lineHeightMultiplier = settings.lineHeightMultiplier ?? 1.2;
+		this.settings.lineHeight = settings.lineHeight ?? 1.2;
 		this.settings.textAlign = settings.textAlign ?? 'left';
-		this.settings.imageMarginY = settings.imageMarginY ?? 4;
-		this.settings.imageMarginTop =
-			settings.imageMarginTop ?? this.settings.imageMarginY;
-		this.settings.imageMarginBottom = settings.imageMarginBottom ?? 1;
-		this.settings.imageType = settings.imageType ?? 'PNG';
-		this.settings.imageMaxWidth = settings.imageMaxWidth ?? undefined;
-		this.settings.imageMaxHeight = settings.imageMaxHeight ?? undefined;
 		this.settings.underlineLinks = settings.underlineLinks ?? true;
 	}
 
@@ -237,14 +232,14 @@ class RichTextFlow extends Node {
 	async prepareForRender(): Promise<void> {
 		if (this.#preparedWidth === this.width) return;
 
-		if (!this.settings.font) {
+		if (!this.settings.fontFamily) {
 			await this.renderer.prepareDefaultFont?.();
 			if (this.renderer.defaultFont) {
 				this.renderer.doc.setFont(this.renderer.defaultFont, 'normal');
 			}
 		}
 
-		this.#fontColor = convertColor(this.settings.fontColor);
+		this.#fontColor = convertColor(this.settings.color);
 		this.#linkColor = convertColor(this.settings.linkColor);
 		const blocks = this.blocks;
 		const units: DeltaRenderUnit[] = [];
@@ -312,7 +307,9 @@ class RichTextFlow extends Node {
 				const { doc } = this.renderer;
 				const previous = doc.getFont();
 				const family =
-					this.settings.font ?? this.renderer.defaultFont ?? previous.fontName;
+					this.settings.fontFamily ??
+					this.renderer.defaultFont ??
+					previous.fontName;
 				const segments = block.segments.map(({ text, attributes }) => ({
 					text: text.replace(/\r/g, ''),
 					style: this.#styleFromAttributes(
@@ -345,7 +342,7 @@ class RichTextFlow extends Node {
 				const key = group.type === 'ordered' ? 'orderedList' : 'unorderedList';
 				const list = (this.settings as ListSettings)[key];
 				const defaults = this.renderer[key];
-				const indent = list?.indent ?? defaults?.indent;
+				const indent = list?.marginLeft ?? defaults?.marginLeft;
 				const parent = listOffsets[depth - 1];
 				// Explicit insets start at the parent's text; an unset nested
 				// inset preserves the existing 18-unit marker-to-marker step.
@@ -462,13 +459,13 @@ class RichTextFlow extends Node {
 						: this.width,
 				marginBottom: isLastChunk ? this.settings.marginBottom : 0,
 				marginTop: index === 0 ? this.settings.marginTop : 0,
-				breakPageAfter: !isLastChunk || this.settings.breakPageAfter,
 			};
 			const splitNode = new RichTextFlow(
 				this.renderer,
 				this.blocks,
 				splitNodeSettings,
 			);
+			splitNode.endsPage = !isLastChunk;
 			if (this.parent) splitNode.setParent(this.parent);
 			splitNode.#setPreparedUnits(units);
 			return splitNode;
@@ -503,17 +500,18 @@ class RichTextFlow extends Node {
 			}
 
 			pageStart = false;
+			const imageX = contentX + unit.marginLeft;
 			const imageY = currentY + unit.marginTop;
 			await this.renderer.renderImage(
 				unit.source,
 				unit.format,
-				contentX,
+				imageX,
 				imageY,
 				unit.width,
 				unit.imageHeight,
 			);
 			if (unit.link) {
-				this.renderer.doc.link(contentX, imageY, unit.width, unit.imageHeight, {
+				this.renderer.doc.link(imageX, imageY, unit.width, unit.imageHeight, {
 					url: unit.link,
 				});
 			}
@@ -890,7 +888,7 @@ class RichTextFlow extends Node {
 
 		return {
 			font:
-				this.settings.font ??
+				this.settings.fontFamily ??
 				this.renderer.defaultFont ??
 				this.#linePrimaryFont,
 			fontStyle,
@@ -1004,9 +1002,7 @@ class RichTextFlow extends Node {
 	}
 
 	#lineHeightForFontSize(fontSize: number): number {
-		return (
-			this.renderer.toPDFUnit(fontSize) * this.settings.lineHeightMultiplier
-		);
+		return this.renderer.toPDFUnit(fontSize) * this.settings.lineHeight;
 	}
 
 	#stylesEqual(a: DeltaTextStyle, b: DeltaTextStyle): boolean {
@@ -1175,49 +1171,21 @@ class RichTextFlow extends Node {
 			return null;
 		}
 
-		const widthInput = deltaDimension(block.attributes.width);
-		const heightInput = deltaDimension(block.attributes.height);
-		const maxWidth =
-			typeof this.settings.imageMaxWidth === 'number'
-				? this.settings.imageMaxWidth
-				: this.innerWidth;
-		const maxHeight =
-			typeof this.settings.imageMaxHeight === 'number'
-				? this.settings.imageMaxHeight
-				: Number.POSITIVE_INFINITY;
-		const aspectRatio = dimensions.width / dimensions.height;
-
-		let width = widthInput;
-		let height = heightInput;
-		if (width === null && height === null) {
-			width = dimensions.width;
-			height = dimensions.height;
-		} else if (width === null && height !== null) {
-			width = height * aspectRatio;
-		} else if (height === null && width !== null) {
-			height = width / aspectRatio;
-		}
-
-		if (width === null || height === null) {
-			return null;
-		}
-
-		const widthLimit = Math.min(maxWidth, this.innerWidth);
-		const heightLimit = maxHeight;
-		const scale = Math.min(
-			widthLimit > 0 ? widthLimit / width : 1,
-			heightLimit > 0 ? heightLimit / height : 1,
-			1,
+		const options: DeltaSettings['image'] = this.settings.image;
+		const left = options?.marginLeft ?? 0;
+		const { width, height } = await fitImageSize(
+			deltaDimension(block.attributes.width) ?? 'auto',
+			deltaDimension(block.attributes.height) ?? 'auto',
+			Math.min(
+				this.innerWidth - left - (options?.marginRight ?? 0),
+				options?.maxWidth ?? Infinity,
+			),
+			options?.maxHeight ?? Infinity,
+			async () => dimensions,
 		);
-		if (Number.isFinite(scale) && scale > 0) {
-			width *= scale;
-			height *= scale;
-		}
 
-		const marginTop = this.renderer.toPDFUnit(this.settings.imageMarginTop);
-		const marginBottom = this.renderer.toPDFUnit(
-			this.settings.imageMarginBottom,
-		);
+		const marginTop = this.renderer.toPDFUnit(options?.marginTop ?? 4);
+		const marginBottom = this.renderer.toPDFUnit(options?.marginBottom ?? 1);
 		const imageHeight = this.renderer.toPDFUnit(height);
 		const imageWidth = this.renderer.toPDFUnit(width);
 		const format = this.#resolveImageFormat(
@@ -1231,6 +1199,7 @@ class RichTextFlow extends Node {
 			format,
 			width: imageWidth,
 			imageHeight,
+			marginLeft: this.renderer.toPDFUnit(left),
 			marginTop,
 			marginBottom,
 			link: parseLink(block.attributes.link),
@@ -1254,7 +1223,7 @@ class RichTextFlow extends Node {
 		if (extension === 'png') return 'PNG';
 		if (extension === 'jpg' || extension === 'jpeg') return 'JPEG';
 
-		const configuredType = String(this.settings.imageType).toUpperCase();
+		const configuredType = (this.settings.image?.type ?? 'PNG').toUpperCase();
 		if (configuredType === 'JPEG' || configuredType === 'PNG') {
 			return configuredType;
 		}

@@ -49,14 +49,15 @@ export class Node {
 	parent: Node | null = null;
 	fixedHeight: number;
 	minHeight: number;
-	settings: NodeSettings<NodeSettings['width'] | 'auto'>;
+	settings: NodeSettings<NodeSettings['width'] | 'auto', number | 'auto'>;
 	renderedAtHeight: number | null = null;
 
 	constructor(renderer: Renderer, settings: NodeSettings = {}) {
 		validateMargins(settings.marginTop, settings.marginBottom);
 		this.renderer = renderer;
 		this.settings = { ...settings, width: settings.width ?? 100 };
-		this.fixedHeight = settings.fixedHeight ?? -1;
+		this.fixedHeight =
+			settings.height === undefined ? -1 : renderer.toPDFUnit(settings.height);
 		this.minHeight = settings.minHeight ?? 0;
 	}
 
@@ -72,9 +73,6 @@ export class Node {
 	}
 	get dontBreakAfter() {
 		return this.settings.dontBreakAfter ?? false;
-	}
-	get breakPageAfter() {
-		return this.settings.breakPageAfter ?? false;
 	}
 	protected get totalPaddingX() {
 		return (this.settings.paddingLeft ?? 0) + (this.settings.paddingRight ?? 0);
@@ -139,7 +137,7 @@ export class Node {
 		return [];
 	}
 	get hasFlowBreak(): boolean {
-		return this.breakPageAfter;
+		return false;
 	}
 	get splittable() {
 		return false;
@@ -211,10 +209,11 @@ export class Node {
 	get frame(): string {
 		const s = this.settings;
 		const color = typstColor(s.backgroundColor);
-		const border = s.border && s.border.width > 0 && typstColor(s.border.color);
+		const width = s.borderWidth ?? 0;
+		const border = width > 0 && typstColor(s.borderColor ?? '#000000');
 		const sides = ['top', 'right', 'bottom', 'left'] as const;
 		const stroke = border
-			? `(${sides.map((side) => `${side}: ${!s.borderSides || s.borderSides.includes(side) ? `${this.renderer.length(s.border.width)} + ${border}` : 'none'}`).join(', ')})`
+			? `(${sides.map((side) => `${side}: ${!s.borderSides || s.borderSides.includes(side) ? `${this.renderer.length(width)} + ${border}` : 'none'}`).join(', ')})`
 			: 'none';
 		return `fill: ${color ?? 'none'}, stroke: ${stroke}`;
 	}
@@ -247,8 +246,8 @@ export class PageBreak extends Node {
 }
 
 /** A weak gap is discarded when Typst breaks the page between the siblings. */
-export function flowGap(node: Node, previous?: Node, breaks = false) {
-	return previous && !(breaks && previous.breakPageAfter)
+export function flowGap(node: Node, previous?: Node) {
+	return previous && !(previous instanceof PageBreak)
 		? Math.max(previous.flowMarginBottom, node.flowMarginTop)
 		: 0;
 }
@@ -267,10 +266,7 @@ export class Column extends Node {
 		);
 	}
 	get hasFlowBreak() {
-		return (
-			this.breakPageAfter ||
-			(this.splittable && this.children.some((node) => node.hasFlowBreak))
-		);
+		return this.splittable && this.children.some((node) => node.hasFlowBreak);
 	}
 
 	addNode(node: Node): this {
@@ -339,37 +335,25 @@ export class Column extends Node {
 		const fragments: (string[] | PageBreak)[] = [];
 		let current: string[] = [];
 		const flush = () => {
-			fragments.push(current);
+			if (current.length) fragments.push(current);
 			current = [];
 		};
 		let previous: Node | undefined;
 		for (const node of this.children) {
-			if (node instanceof PageBreak) {
-				flush();
-				fragments.push(node);
-				previous = undefined;
-				continue;
-			}
-			if (node.emptyFlowBox) {
-				if (node.hasFlowBreak) {
-					if (!fragments.length || current.length) flush();
-					previous = undefined;
-				}
-				continue;
-			}
-			const top = flowGap(node, previous, true);
+			if (node.emptyFlowBox && !node.hasFlowBreak) continue;
+			const top = flowGap(node, previous);
 			const chunks =
-				node instanceof Column && node.splittable
-					? await node.fragments(false, 0, top)
-					: [await node.toTypst(false, false, undefined, 0, top)];
-			for (const [i, chunk] of chunks.entries()) {
-				if (i) flush();
+				node instanceof PageBreak
+					? [node]
+					: node instanceof Column && node.hasFlowBreak
+						? await node.fragments(false, 0, top)
+						: [await node.toTypst(false, false, undefined, 0, top)];
+			for (const chunk of chunks) {
 				if (chunk instanceof PageBreak) {
 					flush();
 					fragments.push(chunk);
 				} else if (chunk) current.push(chunk);
 			}
-			if (node.breakPageAfter) flush();
 			previous = current.length ? node : undefined;
 		}
 		flush();
@@ -383,15 +367,13 @@ export class Column extends Node {
 			fragments.map((nodes, i) =>
 				nodes instanceof PageBreak
 					? nodes
-					: nodes.length || fragments.length === 1
-						? this.toTypst(
-								last && i === lastContent,
-								false,
-								nodes.join('\n'),
-								i === fragments.length - 1 ? marginBottom : 0,
-								i === 0 ? marginTop : 0,
-							)
-						: '',
+					: this.toTypst(
+							last && i === lastContent,
+							false,
+							nodes.join('\n'),
+							i === fragments.length - 1 ? marginBottom : 0,
+							i === 0 ? marginTop : 0,
+						),
 			),
 		);
 	}
@@ -426,11 +408,11 @@ export class Row extends Node {
 	wraps: Row[] = [];
 	constructor(renderer: Renderer, settings: RowSettings = {}) {
 		super(renderer, {
-			justify: 'space-between',
 			columnGap: 0,
-			wrap: false,
 			fillHeight: true,
 			...settings,
+			justifyContent: settings.justifyContent ?? 'space-between',
+			flexWrap: settings.flexWrap ?? 'nowrap',
 		});
 	}
 	get layoutChildren(): readonly Node[] {
@@ -452,7 +434,7 @@ export class Row extends Node {
 	}
 	wrap() {
 		this.wraps = [];
-		if (!this.settings.wrap) return;
+		if (this.settings.flexWrap !== 'wrap') return;
 		let used = 0;
 		for (const node of this.nodes) {
 			const previousRow = this.wraps.at(-1);
@@ -463,7 +445,11 @@ export class Row extends Node {
 				const row = new Row(this.renderer, {
 					...this.settings,
 					width: this.innerWidth,
-					wrap: false,
+					height:
+						typeof this.settings.height === 'number'
+							? this.settings.height
+							: undefined,
+					flexWrap: 'nowrap',
 					paddingLeft: 0,
 					paddingRight: 0,
 					paddingTop: 0,
@@ -500,7 +486,7 @@ export class Row extends Node {
 				'\n',
 			);
 		if (!this.nodes.length) return '';
-		const spread = this.settings.justify === 'space-between';
+		const spread = this.settings.justifyContent === 'space-between';
 		const tracks: string[] = [];
 		const cells: string[] = [];
 		for (const node of this.nodes) {
@@ -607,14 +593,14 @@ export class Text extends Node {
 		const text = lines
 			.map((line) => `#text(${quoted(line)})`)
 			.join('#linebreak()');
-		const font = this.renderer.fontFamily(s.font);
+		const font = this.renderer.fontFamily(s.fontFamily);
 		const align =
 			s.textAlign === 'right'
 				? 'right'
 				: s.textAlign === 'center'
 					? 'center'
 					: 'left';
-		const style = `#set text(font: (${quoted(font)}, ${quoted(bundledFontFamily)}), size: ${this.renderer.length(s.fontSize)}, fill: ${typstColor(s.fontColor) ?? 'black'}, weight: ${weight.includes('bold') ? '"bold"' : '"regular"'}, style: ${weight.includes('italic') ? '"italic"' : '"normal"'})`;
+		const style = `#set text(font: (${quoted(font)}, ${quoted(bundledFontFamily)}), size: ${this.renderer.length(s.fontSize)}, fill: ${typstColor(s.color) ?? 'black'}, weight: ${weight.includes('bold') ? '"bold"' : '"regular"'}, style: ${weight.includes('italic') ? '"italic"' : '"normal"'})`;
 		const paragraph = (body: string) =>
 			`${style}\n${typstParagraphs(body, s.textAlign === 'justify', this.renderer.lineHeightFactor)}`;
 		if (s.textOrientation !== 'bottom-to-top') {
@@ -683,13 +669,14 @@ export class Image extends Node {
 	) {
 		const auto =
 			settings.maxWidth !== undefined || settings.maxHeight !== undefined;
+		const { height = auto ? 'auto' : 100, ...nodeSettings } = settings;
 		super(renderer, {
 			width: auto ? 'auto' : 100,
-			height: auto ? 'auto' : 100,
-			...settings,
+			...nodeSettings,
 		} as NodeSettings);
 		this.source = source;
-		this.imageHeight = Number(this.settings.height) || 0;
+		this.settings.height = height;
+		this.imageHeight = typeof height === 'number' ? height : 0;
 	}
 	get width() {
 		return this.#imageWidth ?? super.width;
@@ -718,7 +705,7 @@ export class Image extends Node {
 			this.renderer.length(this.width),
 			this.renderer.length(this.imageHeight),
 			'stretch',
-			this.settings.altText,
+			this.settings.alt,
 		);
 	}
 }
@@ -737,7 +724,7 @@ export class Svg extends Image {
 			this.renderer.length(this.width),
 			this.renderer.length(this.imageHeight),
 			'contain',
-			this.settings.altText,
+			this.settings.alt,
 		);
 	}
 }
@@ -757,7 +744,7 @@ class RichTextFlow extends Node {
 			width: 525,
 			fontSize: 12,
 			linkColor: '#1a0dab',
-			lineHeightMultiplier: 1.2,
+			lineHeight: 1.2,
 			underlineLinks: true,
 			...settings,
 		});
@@ -770,11 +757,9 @@ class RichTextFlow extends Node {
 				new Image(renderer, block.source, {
 					width: deltaDimension(a.width) ?? 'auto',
 					height: deltaDimension(a.height) ?? 'auto',
-					maxHeight: settings.imageMaxHeight,
-					paddingTop: settings.imageMarginTop ?? settings.imageMarginY ?? 4,
-					paddingBottom: settings.imageMarginBottom ?? 1,
+					maxHeight: settings.image?.maxHeight,
 					link: a.link,
-					altText: a.alt,
+					alt: a.alt,
 				}),
 			);
 		}
@@ -783,11 +768,14 @@ class RichTextFlow extends Node {
 		return [...this.#images.values()];
 	}
 	async prepareForRender() {
+		const image: DeltaSettings['image'] = this.settings.image;
 		await Promise.all(
 			this.layoutChildren.map((node) => {
 				node.settings.maxWidth = Math.min(
-					this.innerWidth,
-					this.settings.imageMaxWidth ?? Infinity,
+					this.innerWidth -
+						(image?.marginLeft ?? 0) -
+						(image?.marginRight ?? 0),
+					image?.maxWidth ?? Infinity,
 				);
 				return node.prepareForRender();
 			}),
@@ -855,9 +843,9 @@ class RichTextFlow extends Node {
 			defaults?: ListStyle,
 			overrides?: ListStyle,
 		): ListStyle => {
-			const indent = overrides?.indent ?? defaults?.indent;
+			const indent = overrides?.marginLeft ?? defaults?.marginLeft;
 			return {
-				indent: indent === undefined ? undefined : r.points(indent),
+				marginLeft: indent === undefined ? undefined : r.points(indent),
 				gap: r.points(overrides?.gap ?? defaults?.gap ?? 0),
 			};
 		};
@@ -865,7 +853,11 @@ class RichTextFlow extends Node {
 			await Promise.all(
 				Array.from(this.#images, async ([block, image]) => {
 					await image.prepareForRender();
-					return [block, await image.toTypst()] as const;
+					const options = s.image;
+					return [
+						block,
+						`#pad(left: ${r.length(options?.marginLeft ?? 0)}, right: ${r.length(options?.marginRight ?? 0)}, top: ${r.length(options?.marginTop ?? 4)}, bottom: ${r.length(options?.marginBottom ?? 1)})[${await image.toTypst()}]`,
+					] as const;
 				}),
 			),
 		);
@@ -873,7 +865,7 @@ class RichTextFlow extends Node {
 		return deltaSource(
 			this.blocks,
 			{
-				font: r.fontFamily(s.font),
+				font: r.fontFamily(s.fontFamily),
 				fallbackFont: s.fallbackFont && r.fontFamily(s.fallbackFont),
 				fontSize: r.points(s.fontSize),
 				language: s.language ?? r.language,
@@ -900,11 +892,11 @@ class RichTextFlow extends Node {
 						];
 					}),
 				),
-				fontColor: s.fontColor,
+				fontColor: s.color,
 				linkColor: s.linkColor,
 				autoLinkBehavior: s.autoLinkBehavior ?? r.autoLinkBehavior,
 				underlineLinks: s.underlineLinks,
-				lineHeightMultiplier: s.lineHeightMultiplier,
+				lineHeightMultiplier: s.lineHeight,
 				orderedList: listStyle(r.orderedList, s.orderedList),
 				unorderedList: listStyle(r.unorderedList, s.unorderedList),
 				underlineThickness:

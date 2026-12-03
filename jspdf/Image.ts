@@ -16,10 +16,10 @@ export class Image extends Node {
 	#size?: { width: number; height: number };
 	constructor(renderer: Renderer, image: string, settings: ImageSettings = {}) {
 		const explicitWidth = settings.width;
-		const explicitHeight = settings.height;
+		const { height: explicitHeight, ...nodeSettings } = settings;
 		const hasMaxBounds =
 			settings.maxWidth !== undefined || settings.maxHeight !== undefined;
-		super(renderer, { ...settings } as NodeSettings);
+		super(renderer, nodeSettings as NodeSettings);
 		this.source = image;
 		const imageSettings = this.settings as {
 			width?: ImageDimension;

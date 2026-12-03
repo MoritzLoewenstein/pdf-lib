@@ -231,8 +231,7 @@ describe('Delta', () => {
 			},
 			{
 				width: 300,
-				imageMarginTop: 0,
-				imageMarginBottom: 0,
+				image: { marginTop: 0, marginBottom: 0 },
 			},
 		);
 		node.setParent(parent);
@@ -262,8 +261,7 @@ describe('Delta', () => {
 			},
 			{
 				width: 300,
-				imageMarginTop: 0,
-				imageMarginBottom: 0,
+				image: { marginTop: 0, marginBottom: 0 },
 			},
 		);
 		node.setParent(parent);
@@ -293,9 +291,8 @@ describe('Delta', () => {
 			},
 			{
 				width: 300,
-				lineHeightMultiplier: 1.6,
-				imageMarginTop: 0,
-				imageMarginBottom: 0,
+				lineHeight: 1.6,
+				image: { marginTop: 0, marginBottom: 0 },
 			},
 		);
 		node.setParent(parent);
@@ -329,8 +326,7 @@ describe('Delta', () => {
 			},
 			{
 				width: 300,
-				imageMarginTop: 0,
-				imageMarginBottom: 0,
+				image: { marginTop: 0, marginBottom: 0 },
 			},
 		);
 		node.setParent(parent);
@@ -362,8 +358,7 @@ describe('Delta', () => {
 				},
 				{
 					width: 300,
-					imageMarginTop: 0,
-					imageMarginBottom: 0,
+					image: { marginTop: 0, marginBottom: 0 },
 				},
 			);
 			node.setParent(parent);

@@ -22,8 +22,8 @@ export class Text extends Node {
 		super(renderer, settings);
 		this.settings.fontSize = settings.fontSize ?? 12;
 		this.settings.fontWeight = settings.fontWeight || 'normal';
-		this.settings.font = settings.font || undefined;
-		this.settings.fontColor = settings.fontColor || '#000000';
+		this.settings.fontFamily = settings.fontFamily || undefined;
+		this.settings.color = settings.color || '#000000';
 		this.settings.textAlign = settings.textAlign || 'left';
 		this.settings.textOrientation = settings.textOrientation || 'horizontal';
 		this.settings.width = settings.width ?? 'fit-content';
@@ -42,7 +42,7 @@ export class Text extends Node {
 	}
 
 	async prepareForRender(): Promise<void> {
-		if (!this.settings.font) {
+		if (!this.settings.fontFamily) {
 			await this.renderer.prepareDefaultFont?.();
 		}
 		this.#splitLines();
@@ -199,7 +199,6 @@ export class Text extends Node {
 				breakInside: 'avoid',
 				marginTop: i === 0 ? this.settings.marginTop : 0,
 				marginBottom: last ? this.settings.marginBottom : 0,
-				breakPageAfter: last && this.breakPageAfter,
 				dontBreakAfter: last && this.dontBreakAfter,
 				fillLastPage: last && this.settings.fillLastPage,
 			});
@@ -265,7 +264,7 @@ export class Text extends Node {
 		);
 		const defaultFont = this.renderer.defaultFont;
 		const font =
-			this.settings.font ??
+			this.settings.fontFamily ??
 			(defaultFont && this.renderer.doc.getFontList?.()[defaultFont]
 				? defaultFont
 				: undefined);
@@ -296,7 +295,7 @@ export class Text extends Node {
 			this.#splitLines();
 		}
 		this.#setFont();
-		const fontColor = convertColor(this.settings.fontColor) as [
+		const fontColor = convertColor(this.settings.color) as [
 			number,
 			number,
 			number,

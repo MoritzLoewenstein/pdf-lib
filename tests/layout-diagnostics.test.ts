@@ -92,7 +92,8 @@ for (const [backend, engine] of [
 			if (reason === 'vertical-overflow') {
 				page.addNodes(
 					['FIRST', 'SECOND'].map(
-						(text) => new engine.Text(r, text, { fixedHeight: 100 }),
+						(text) =>
+							new engine.Text(r, text, { height: renderer.fromPDFUnit(100) }),
 					) as never,
 				);
 			} else if (reason === 'invalid-page-break') {
@@ -144,7 +145,7 @@ for (const [backend, engine] of [
 		const r = renderer as never;
 		const box = {
 			width: 130,
-			fixedHeight: renderer.toPDFUnit(84),
+			height: 84,
 			paddingLeft: 7,
 			paddingRight: 23,
 		};
@@ -194,7 +195,7 @@ for (const [backend, engine] of [
 			new engine.Row(r, {
 				width: renderer.contentWidth + 1,
 				maxWidth: renderer.contentWidth + 1,
-				wrap: true,
+				flexWrap: 'wrap',
 			}) as never,
 		);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
@@ -366,9 +367,8 @@ for (const [backend, engine] of [
 					width: 150,
 				}) as never,
 		);
-		renderer.addNode(
-			new engine.Text(r, 'ONE', { breakPageAfter: true }) as never,
-		);
+		renderer.addNode(new engine.Text(r, 'ONE') as never);
+		renderer.addNode(new engine.PageBreak(r) as never);
 		renderer.addNode(new engine.Text(r, 'TWO') as never);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(pdf).toBeNull();
@@ -384,11 +384,14 @@ for (const [backend, engine] of [
 			renderer.addNode(
 				new engine.Text(r, 'BODY', {
 					width: 100,
-					fixedHeight: height,
+					height: renderer.fromPDFUnit(height),
 				}) as never,
 			);
 			renderer.setEndOfDocument(
-				new engine.Text(r, 'END', { width: 100, fixedHeight: 30 }) as never,
+				new engine.Text(r, 'END', {
+					width: 100,
+					height: renderer.fromPDFUnit(30),
+				}) as never,
 			);
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			assert(pdf, JSON.stringify(diagnostics.errors));
@@ -448,16 +451,16 @@ for (const [backend, engine] of [
 			width: 130,
 			paddingLeft: 10,
 			paddingRight: 10,
-			fixedHeight: 30,
+			height: renderer.fromPDFUnit(30),
 		});
 		card.addNodes([
 			new engine.Text(r, 'The line is still inside the physical page.', {
 				width: 112,
-				fixedHeight: 18,
+				height: renderer.fromPDFUnit(18),
 			}),
 			new engine.Text(r, 'The combined height does not fit.', {
 				width: 105,
-				fixedHeight: 18,
+				height: renderer.fromPDFUnit(18),
 			}),
 		] as never);
 		renderer.addNode(card as never);
@@ -483,15 +486,24 @@ for (const [backend, engine] of [
 		const chapter = new engine.Column(r, {
 			width: 100,
 		}).addNodes([
-			new engine.Text(r, 'First', { width: 90, fixedHeight: 160 }),
-			new engine.Text(r, 'Second', { width: 90, fixedHeight: 150 }),
+			new engine.Text(r, 'First', {
+				width: 90,
+				height: renderer.fromPDFUnit(160),
+			}),
+			new engine.Text(r, 'Second', {
+				width: 90,
+				height: renderer.fromPDFUnit(150),
+			}),
 		] as never);
 		const row = new engine.Row(r, {
 			width: 200,
 			fillHeight: false,
 		}).addNodes([
 			chapter,
-			new engine.Text(r, 'Side', { width: 70, fixedHeight: 100 }),
+			new engine.Text(r, 'Side', {
+				width: 70,
+				height: renderer.fromPDFUnit(100),
+			}),
 		] as never);
 		renderer.addNode(row as never);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
@@ -509,16 +521,19 @@ for (const [backend, engine] of [
 		const r = renderer as never;
 		const row = new engine.Row(r, {
 			width: 110,
-			wrap: true,
+			flexWrap: 'wrap',
 			breakInside: 'auto',
-			breakPageAfter: true,
 		});
 		for (const label of ['First', 'Second', 'Third']) {
 			row.addNode(
-				new engine.Text(r, label, { width: 60, fixedHeight: 100 }) as never,
+				new engine.Text(r, label, {
+					width: 60,
+					height: renderer.fromPDFUnit(100),
+				}) as never,
 			);
 		}
 		renderer.addNode(row as never);
+		renderer.addNode(new engine.PageBreak(r) as never);
 		renderer.addNode(new engine.Text(r, 'After', { width: 85 }) as never);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		assert(pdf, JSON.stringify(diagnostics.errors));

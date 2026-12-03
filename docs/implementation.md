@@ -65,7 +65,7 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 
 - Status: Available; plain and rich-text nodes have different line-height contracts.
 - Implementation: [`Text`](../jspdf/Text.ts) uses standard-fonts `FontBBox` or jsPDF TrueType ascender/descender metadata, sets the first alphabetic baseline from ascent, and floors line advance at ascent + descent. [`RichTextFlow`](../jspdf/Delta.ts) separately sums unkerned AFM WinAnsi advances to match emitted `Tj` text, falling back to jsPDF widths for other fonts. [PDF regressions](../tests/regression/jspdf-regression.test.ts) check `AVAVAV` advances and leading; [integration tests](../tests/pdf-integration.test.ts) check font-box floors in both orientations.
-- Issues: `Text` and rich text are distinct contracts: rich-text line height is `fontSize * lineHeightMultiplier`, not the `Text` font-box floor. Unknown plain-text font metrics fall back to 800/-200 units. The renderer's generic `getTextHeight` is a simple estimate, not the same calculation as `Text.height`.
+- Issues: `Text` and rich text are distinct contracts: rich-text line height is `fontSize * lineHeight`, not the `Text` font-box floor. Unknown plain-text font metrics fall back to 800/-200 units. The renderer's generic `getTextHeight` is a simple estimate, not the same calculation as `Text.height`.
 
 ### Engine: typst
 
@@ -101,7 +101,7 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 - Implementation: [`Text` and `Node.toTypst`](../typst/nodes.ts) map middle to `horizon`, use native alignment, and use a grid/minimum-height track when required. The same [integration tests](../tests/pdf-integration.test.ts) inspect emitted positions.
 - Issues: The legacy names describe physical cross-axis placement for rotated text, not CSS `vertical-align`. No general rich-paragraph alignment API is implied.
 
-## Feature: Row wrap, columnGap, and justify
+## Feature: Row flexWrap, columnGap, and justifyContent
 
 ### Engine: jsPDF
 
@@ -140,7 +140,7 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 ### Engine: typst
 
 - Status: Available; actual fragments are not accessible through the JS node API.
-- Implementation: [`Node.toTypst`](../typst/nodes.ts) maps splittability to native block/grid breakability. Typst performs natural page breaking. `Column.fragments` and [`Renderer`](../typst/renderer.ts) separately lower nested `breakPageAfter` into page breaks. [Integration tests](../tests/pdf-integration.test.ts) cover multipage flow and explicit breaks without a trailing blank page.
+- Implementation: [`Node.toTypst`](../typst/nodes.ts) maps splittability to native block/grid breakability. Typst performs natural page breaking. `Column.fragments` and [`Renderer`](../typst/renderer.ts) lift nested `PageBreak` markers to the document flow. [Integration tests](../tests/pdf-integration.test.ts) cover multipage flow and explicit breaks without a trailing blank page.
 - Issues: `split()` does not return native fragments and `Text.lines` is not a list of compiler-wrapped lines. Fixed-height nodes and rotated text are unbreakable. `breakInside: 'auto'` does not make arbitrary oversized native content safely breakable.
 
 ## Feature: PageBreak and intentional blank pages
@@ -253,7 +253,7 @@ Pure option mappings such as font color/weight, title and author metadata, ordin
 
 - Status: Available for supported sources; less direct edge-case coverage than jsPDF.
 - Implementation: [`Image.prepareForRender`](../typst/nodes.ts) calculates dimensions/max-bound scaling in JS before emitting native `image(..., fit: "stretch")`. Typst `Delta` constructs these image nodes with available-width limits. [Integration tests](../tests/pdf-integration.test.ts) exercise images in the node-built report and converted Delta; direct utility conversion instead emits native `fit: "contain"` with optional point dimensions.
-- Issues: Do not mistake the presence of native `image` for native implementation of this adapter's sizing policy. The dedicated auto-size unit suite currently imports only jsPDF; Typst's edge-case matrix is less directly covered. Utility conversion does not use the node sizing algorithm. `altText`/Quill `alt` are native Typst PDF metadata, verified separately by integration tests, not visible captions.
+- Issues: Do not mistake the presence of native `image` for native implementation of this adapter's sizing policy. The dedicated auto-size unit suite currently imports only jsPDF; Typst's edge-case matrix is less directly covered. Utility conversion does not use the node sizing algorithm. Node `alt` and Quill `attributes.alt` are native Typst PDF metadata, verified separately by integration tests, not visible captions.
 
 ## Feature: image acquisition, intrinsic-size decoding, and JPEG orientation
 

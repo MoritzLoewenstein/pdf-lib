@@ -15,7 +15,8 @@ function createOrientationCard(
 		paddingRight: 8,
 		paddingTop: 8,
 		paddingBottom: 8,
-		border: { width: 1, color: '#c8c8c8' },
+		borderWidth: 1,
+		borderColor: '#c8c8c8',
 		backgroundColor: '#f8f8f8',
 	});
 
@@ -33,12 +34,13 @@ function createOrientationCard(
 		new Text(renderer, 'BOTTOM TO TOP', {
 			width: CARD_WIDTH - 16,
 			minHeight: renderer.toPDFUnit(120),
-			fixedHeight: renderer.toPDFUnit(120),
+			height: 120,
 			paddingLeft: 8,
 			paddingRight: 8,
 			paddingTop: 8,
 			paddingBottom: 12,
-			border: { width: 1, color: '#9a9a9a' },
+			borderWidth: 1,
+			borderColor: '#9a9a9a',
 			backgroundColor: '#ffffff',
 			fontSize: 10,
 			textAlign,
@@ -62,7 +64,8 @@ export const textOrientationCase: PdfTestCase = {
 			paddingTop: 12,
 			paddingBottom: 12,
 			backgroundColor: '#fafafa',
-			border: { width: 1, color: '#d8d8d8' },
+			borderWidth: 1,
+			borderColor: '#d8d8d8',
 		});
 
 		content.addNode(
@@ -88,7 +91,7 @@ export const textOrientationCase: PdfTestCase = {
 
 		const alignmentRow = new Row(renderer, {
 			width: 501,
-			justify: 'space-between',
+			justifyContent: 'space-between',
 			fillHeight: false,
 			marginBottom: 12,
 		});
@@ -120,12 +123,13 @@ export const textOrientationCase: PdfTestCase = {
 			new Text(renderer, 'LINE A\nLINE B\nLINE C', {
 				width: 501,
 				minHeight: renderer.toPDFUnit(120),
-				fixedHeight: renderer.toPDFUnit(120),
+				height: 120,
 				paddingLeft: 10,
 				paddingRight: 10,
 				paddingTop: 10,
 				paddingBottom: 12,
-				border: { width: 1, color: '#9a9a9a' },
+				borderWidth: 1,
+				borderColor: '#9a9a9a',
 				backgroundColor: '#ffffff',
 				fontSize: 10,
 				textAlign: 'left',
@@ -157,14 +161,14 @@ export const textOrientationCase: PdfTestCase = {
 			wrapping.addNode(
 				new Row(renderer, {
 					width: 242,
-					justify: 'flex-start',
+					justifyContent: 'flex-start',
 					columnGap: 8,
 					fillHeight: false,
 				})
 					.addNode(
 						new Text(renderer, 'UBERSICHT UBER DIE KLIMARISIKEN', {
 							width: 40,
-							fixedHeight: renderer.toPDFUnit(height),
+							height: height,
 							paddingLeft: 4,
 							paddingRight: 4,
 							paddingTop: 6,
@@ -173,7 +177,8 @@ export const textOrientationCase: PdfTestCase = {
 							fontWeight: 'bold',
 							textAlign: 'center',
 							textOrientation: 'bottom-to-top',
-							border: { width: 1, color: '#9a9a9a' },
+							borderWidth: 1,
+							borderColor: '#9a9a9a',
 							backgroundColor: '#fef3c7',
 						}),
 					)
@@ -187,7 +192,8 @@ export const textOrientationCase: PdfTestCase = {
 							paddingTop: 8,
 							paddingBottom: 8,
 							backgroundColor: '#ffffff',
-							border: { width: 1, color: '#9a9a9a' },
+							borderWidth: 1,
+							borderColor: '#9a9a9a',
 						}),
 					),
 			);

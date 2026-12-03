@@ -52,7 +52,6 @@ interface PageRenderContext {
 }
 type Footer = Node | ((context: PageRenderContext) => Node);
 type PageContent = Node | (() => Node | Promise<Node>);
-const pageBreak = '#pagebreak(weak: true)';
 
 export class Renderer {
 	private readonly options: RendererOptions;
@@ -305,10 +304,10 @@ export class Renderer {
 		width: string,
 		height: string,
 		fit = 'stretch',
-		altText?: string,
+		alt?: string,
 	) {
 		const { name } = await this.#asset(source);
-		return `#image(${quoted(name)}, width: ${width}, height: ${height}, fit: ${quoted(fit)}${typstImageAlt(altText)})`;
+		return `#image(${quoted(name)}, width: ${width}, height: ${height}, fit: ${quoted(fit)}${typstImageAlt(alt)})`;
 	}
 
 	async renderImage(
@@ -713,30 +712,21 @@ export class Renderer {
 			)
 				lastIndex--;
 			for (const [i, node] of flow.entries()) {
-				if (node instanceof PageBreak) {
-					// A leading weak break inside #page would otherwise create a blank page.
-					if (!node.skipIfEmpty || body.trim())
-						body += `${await node.toTypst()}\n`;
-					continue;
-				}
-				if (node.emptyFlowBox) {
-					if (body.trim()) body += `${pageBreak}\n`;
-					continue;
-				}
 				const last = isLast && i === lastIndex && !this.#end;
-				const gap = flowGap(node, flow[i - 1], !explicit);
+				const gap = flowGap(node, flow[i - 1]);
 				const chunks =
-					node instanceof Column && node.splittable && !explicit
-						? await node.fragments(last, 0, gap)
-						: [await node.toTypst(last, false, undefined, 0, gap)];
-				for (const [j, chunk] of chunks.entries()) {
-					if (j && body.trim()) body += `${pageBreak}\n`;
+					node instanceof PageBreak
+						? [node]
+						: node instanceof Column && node.hasFlowBreak && !explicit
+							? await node.fragments(last, 0, gap)
+							: [await node.toTypst(last, false, undefined, 0, gap)];
+				for (const chunk of chunks) {
 					if (chunk instanceof PageBreak) {
+						// A leading weak break inside #page would otherwise create a blank page.
 						if (!chunk.skipIfEmpty || body.trim())
 							body += `${await chunk.toTypst()}\n`;
 					} else body += `\n${chunk}\n`;
 				}
-				if (node.breakPageAfter && !explicit) body += `${pageBreak}\n`;
 			}
 			if (isLast && this.#end) {
 				await this.#end.node.prepareForRender();

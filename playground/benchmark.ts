@@ -18,12 +18,11 @@ const photos = [
 );
 
 async function benchmark(name: string, engine: PdfTestEngine) {
-	const { Renderer, Column, Row, Text, Image } = engine;
+	const { Renderer, Column, Row, Text, Image, PageBreak } = engine;
 	const renderer = new Renderer();
 	for (let page = 1; page <= 50; page++) {
 		const sheet = new Column(renderer, {
 			width: 510,
-			breakPageAfter: page !== 50,
 		});
 		sheet.addNode(
 			new Text(renderer, `Landscape survey ${page}`, {
@@ -42,7 +41,7 @@ async function benchmark(name: string, engine: PdfTestEngine) {
 			row.addNode(
 				new Text(renderer, `SECTOR ${section + 1}`, {
 					width: 30,
-					fixedHeight: renderer.toPDFUnit(125),
+					height: 125,
 					textOrientation: 'bottom-to-top',
 					backgroundColor: '#eeeeee',
 				}),
@@ -68,6 +67,7 @@ async function benchmark(name: string, engine: PdfTestEngine) {
 			sheet.addNode(row);
 		}
 		renderer.addNode(sheet);
+		if (page !== 50) renderer.addNode(new PageBreak(renderer));
 	}
 
 	// Time real image requests (including response bodies) without an artificial prefetch.

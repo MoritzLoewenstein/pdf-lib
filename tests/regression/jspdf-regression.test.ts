@@ -172,7 +172,7 @@ describe('Renderer regression', () => {
 				},
 			],
 		});
-		delta.settings.fontColor = '#663300';
+		delta.settings.color = '#663300';
 		delta.settings.linkColor = '#3300CC';
 		renderer.addNode(delta);
 
@@ -216,7 +216,7 @@ describe('Renderer regression', () => {
 				new Delta(
 					renderer,
 					[{ insert: normal }, { insert: 'Fett', attributes: { bold: true } }],
-					{ font: 'helvetica', fontSize: 18, width: 510 },
+					{ fontFamily: 'helvetica', fontSize: 18, width: 510 },
 				),
 			);
 			const pdf = await renderPdf(renderer);
@@ -251,7 +251,7 @@ describe('Renderer regression', () => {
 					},
 					{ insert: '\nNeue Zeile\n' },
 				],
-				{ width, font: 'courier', fontSize: 12, textAlign: 'justify' },
+				{ width, fontFamily: 'courier', fontSize: 12, textAlign: 'justify' },
 			),
 		);
 		const {
@@ -279,7 +279,7 @@ describe('Renderer regression', () => {
 		renderer.addNode(
 			new Delta(renderer, [{ insert: 'A B dunkel\nKlimarisikoplanung\n' }], {
 				width: 60,
-				font: 'courier',
+				fontFamily: 'courier',
 				fontSize: 12,
 				textAlign: 'justify',
 			}),
@@ -313,7 +313,12 @@ describe('Renderer regression', () => {
 					{ insert: 'guter Rat heute geht', attributes: { link: url } },
 					{ insert: ' zu\n' },
 				],
-				{ width: 100, font: 'courier', fontSize: 12, textAlign: 'justify' },
+				{
+					width: 100,
+					fontFamily: 'courier',
+					fontSize: 12,
+					textAlign: 'justify',
+				},
 			),
 		);
 		const task = getDocument({
@@ -353,7 +358,7 @@ describe('Renderer regression', () => {
 		renderer.addNode(
 			new Delta(renderer, [{ insert: `${expected.join(' ')} Ende\n` }], {
 				width: 100,
-				font: 'courier',
+				fontFamily: 'courier',
 				fontSize: 12,
 				textAlign: 'justify',
 			}),
@@ -391,14 +396,14 @@ describe('Renderer regression', () => {
 		},
 		{
 			name: 'Helvetica',
-			font: 'helvetica',
+			fontFamily: 'helvetica',
 			fontSize: 11,
 			stroke: 0.55,
 			offset: 0.825,
 		},
 		{
 			name: 'custom thickness',
-			font: 'helvetica',
+			fontFamily: 'helvetica',
 			fontSize: 11,
 			underlineThickness: 2,
 			stroke: 2,
@@ -414,7 +419,7 @@ describe('Renderer regression', () => {
 	])(
 		'positions the underline top edge relative to the baseline: $name',
 		async ({
-			font,
+			fontFamily,
 			fontSize,
 			underlineThickness,
 			missingMetrics,
@@ -439,10 +444,10 @@ describe('Renderer regression', () => {
 					],
 					{
 						width: 240,
-						font,
+						fontFamily,
 						fontSize,
 						underlineThickness,
-						lineHeightMultiplier: 1.8,
+						lineHeight: 1.8,
 					},
 				),
 			);
@@ -473,7 +478,7 @@ describe('Renderer regression', () => {
 		const text = 'aaa jpy aa';
 		renderer.addNode(
 			new Delta(renderer, [{ insert: text, attributes: { underline: true } }], {
-				font: 'courier',
+				fontFamily: 'courier',
 				fontSize: 12,
 				width: 200,
 			}),
@@ -505,7 +510,7 @@ describe('Renderer regression', () => {
 			new Delta(
 				renderer,
 				[{ insert: 'München – 24 °C, m², m³, µm und €.\n' }],
-				{ font: 'helvetica' },
+				{ fontFamily: 'helvetica' },
 			),
 		);
 		const raw = Buffer.from(await renderPdf(renderer)).toString('latin1');
@@ -558,7 +563,7 @@ describe('Renderer regression', () => {
 							...(!fallbackFont ? [{ insert: `${symbols}\n` }] : []),
 						],
 					},
-					{ width: 240, font: 'helvetica', fallbackFont },
+					{ width: 240, fontFamily: 'helvetica', fallbackFont },
 				),
 			);
 			// A 12 pt line fits one of these graphemes, but not two. The
@@ -569,7 +574,7 @@ describe('Renderer regression', () => {
 					{ ops: [{ insert: 'Ae\u0301👩‍💻☀️B\n' }] },
 					{
 						width: 12,
-						font: 'helvetica',
+						fontFamily: 'helvetica',
 						fallbackFont,
 					},
 				),
@@ -581,7 +586,7 @@ describe('Renderer regression', () => {
 						{ ops: [{ insert: 'A CO₂-X\n' }] },
 						{
 							width,
-							font: 'helvetica',
+							fontFamily: 'helvetica',
 							fallbackFont,
 						},
 					),
@@ -731,7 +736,7 @@ describe('Renderer regression', () => {
 					{ insert: '\n', attributes: { header: 2 } },
 					{ insert: `\n${tail.join('\n')}\n` },
 				],
-				{ width: 100, font: 'courier', fontSize: 12 },
+				{ width: 100, fontFamily: 'courier', fontSize: 12 },
 			);
 			renderer.addNode(
 				nested

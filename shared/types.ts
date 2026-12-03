@@ -38,14 +38,9 @@ export interface PageBreakSettings {
 	skipIfEmpty?: boolean;
 }
 
-export interface BorderSettings {
-	width: number;
-	color: ColorInput;
-}
-
 export type BorderSide = 'top' | 'right' | 'bottom' | 'left';
 
-export interface NodeSettings<Width = number | 'fit-content'> {
+export interface NodeSettings<Width = number | 'fit-content', Height = number> {
 	width?: Width;
 	/** Maximum box width in design units. Defaults to the active page's content width. */
 	maxWidth?: number;
@@ -60,25 +55,32 @@ export interface NodeSettings<Width = number | 'fit-content'> {
 	// Reject the removed options even though custom settings are allowed below.
 	paddingX?: never;
 	paddingY?: never;
-	border?: BorderSettings;
+	fixedHeight?: never;
+	breakPageAfter?: never;
+	border?: never;
+	/** Stroke width in design units. Defaults to 0 (no border). */
+	borderWidth?: number;
+	/** Defaults to black. */
+	borderColor?: ColorInput;
+	/** Physical edges to draw. Defaults to all four; an empty array draws none. */
 	borderSides?: BorderSide[];
 	fillLastPage?: boolean;
 	backgroundColor?: ColorInput | null;
 	link?: string | null;
-	fixedHeight?: number;
+	/** Explicit height in design units. Omit to size to content. */
+	height?: Height;
 	minHeight?: number;
 	fullHeight?: boolean;
 	dontBreakAfter?: boolean;
-	breakPageAfter?: boolean;
 	floatBottom?: boolean;
 	// biome-ignore lint/suspicious/noExplicitAny: Keep extensible node settings compatible with existing consumers.
 	[key: string]: any;
 }
 
-export interface EndOfDocumentBackground {
-	backgroundColor?: ColorInput | null;
-	border?: BorderSettings;
-}
+export type EndOfDocumentBackground = Pick<
+	NodeSettings,
+	'backgroundColor' | 'borderWidth' | 'borderColor'
+>;
 
 export interface ColumnSettings extends NodeSettings {
 	/** Allow page fragmentation (`auto`, the default) or keep the box intact (`avoid`). */
@@ -92,10 +94,12 @@ export interface PageSettings extends NodeSettings {
 }
 
 export interface RowSettings extends ColumnSettings {
-	justify?: 'space-between' | 'flex-start';
+	justifyContent?: 'space-between' | 'flex-start';
 	/** Minimum horizontal space between adjacent columns, in design units. */
 	columnGap?: number;
-	wrap?: boolean;
+	flexWrap?: 'wrap' | 'nowrap';
+	justify?: never;
+	wrap?: never;
 	fillHeight?: boolean;
 }
 
@@ -105,8 +109,10 @@ export interface TextSettings extends NodeSettings {
 	headingLevel?: HeadingLevel;
 	fontSize?: number;
 	fontWeight?: string;
-	font?: string;
-	fontColor?: ColorInput;
+	fontFamily?: string;
+	color?: ColorInput;
+	font?: never;
+	fontColor?: never;
 	textAlign?: 'left' | 'center' | 'right' | 'justify';
 	/** Across the reading direction. Defaults to top, or middle for bottom-to-top text. */
 	verticalAlign?: 'top' | 'middle' | 'bottom';
@@ -116,19 +122,23 @@ export interface TextSettings extends NodeSettings {
 
 export interface ParagraphSettings extends NodeSettings {
 	width?: number;
-	font?: string;
+	fontFamily?: string;
 	fontSize?: number;
-	fontColor?: ColorInput;
+	color?: ColorInput;
+	font?: never;
+	fontColor?: never;
 	linkColor?: ColorInput;
 	/** How to annotate bare HTTP(S) URLs. Inherits the renderer's default. */
 	autoLinkBehavior?: AutoLinkBehavior;
-	lineHeightMultiplier?: number;
+	/** Unitless multiplier of the font size. */
+	lineHeight?: number;
+	lineHeightMultiplier?: never;
 	textAlign?: 'left' | 'justify';
 }
 
 export interface ListStyle {
 	/** Horizontal inset before the markers, relative to the containing flow. */
-	indent?: number;
+	marginLeft?: number;
 	/** Extra vertical spacing between sibling items. */
 	gap?: number;
 }
@@ -147,23 +157,34 @@ export interface DeltaSettings extends ListSettings {
 	headings?: Headings;
 	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
 	headingLevelMax?: HeadingLevel;
-	imageMarginY?: number;
-	imageMarginTop?: number;
-	imageMarginBottom?: number;
-	imageType?: string;
-	imageMaxWidth?: number;
-	imageMaxHeight?: number;
+	image?: {
+		marginTop?: number;
+		marginBottom?: number;
+		marginLeft?: number;
+		marginRight?: number;
+		maxWidth?: number;
+		maxHeight?: number;
+		/** Raster format fallback in jsPDF. Typst detects the format. */
+		type?: string;
+	};
+	imageMarginY?: never;
+	imageMarginTop?: never;
+	imageMarginBottom?: never;
+	imageType?: never;
+	imageMaxWidth?: never;
+	imageMaxHeight?: never;
 	underlineThickness?: number;
 	underlineLinks?: boolean;
 	language?: string;
 }
 
-export interface ImageSettings extends NodeSettings<number | 'auto'> {
+export interface ImageSettings
+	extends NodeSettings<number | 'auto', number | 'auto'> {
 	type?: string;
-	height?: number | 'auto';
 	maxHeight?: number;
 	/** Alternative text for the image in a tagged Typst PDF. */
-	altText?: string;
+	alt?: string;
+	altText?: never;
 }
 
 /** SVG viewport sizing follows Image; artwork remains vector content. */

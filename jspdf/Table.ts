@@ -22,12 +22,12 @@ class TableFragment extends Node {
 		renderer: Renderer,
 		layout: TableLayout,
 		rows: MeasuredRow[] = [],
-		breakPageAfter = false,
+		endsPage = false,
 	) {
 		super(renderer, {
 			width: layout.width,
-			breakPageAfter,
 		});
+		this.endsPage = endsPage;
 		this.layout = layout;
 		this.rows = rows;
 	}

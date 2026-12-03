@@ -784,10 +784,10 @@ export class Renderer {
 			if (this.#endOfDocumentBackground && lastPageIsEmpty) {
 				const backgroundNode = new Node(this, {
 					width: this.contentWidth,
-					fixedHeight:
+					height: this.fromPDFUnit(
 						this.doc.internal.pageSize.height - this.totalPageMargins,
-					backgroundColor: this.#endOfDocumentBackground.backgroundColor,
-					border: this.#endOfDocumentBackground.border,
+					),
+					...this.#endOfDocumentBackground,
 				});
 				await backgroundNode.render(
 					this.toPDFUnit(this.#insetLeft),
@@ -938,7 +938,7 @@ export class Renderer {
 				continue;
 			}
 			if (this.omitEmptyBodyNode(node)) {
-				breakPageNext ||= node.breakPageAfter;
+				breakPageNext ||= node.endsPage;
 				continue;
 			}
 			if (breakPageNext) {
@@ -1000,7 +1000,7 @@ export class Renderer {
 			currentPagePos += height + node.gapAfter(currentPageContent.at(-1));
 			currentPageContent.push(node);
 			forceEmptyPage = false;
-			breakPageNext = node.breakPageAfter;
+			breakPageNext = node.endsPage;
 		}
 		if (this.#endOfDocumentNode) {
 			if (breakPageNext && currentPageContent.length) {

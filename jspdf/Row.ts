@@ -15,9 +15,9 @@ export class Row extends Node {
 
 	constructor(renderer: Renderer, settings: RowSettings = {}) {
 		super(renderer, settings);
-		this.settings.justify = settings.justify ?? 'space-between'; //options: space-between, flex-start
+		this.settings.justifyContent = settings.justifyContent ?? 'space-between';
 		this.settings.columnGap = settings.columnGap ?? 0;
-		this.settings.wrap = settings.wrap ?? false;
+		this.settings.flexWrap = settings.flexWrap ?? 'nowrap';
 		this.settings.fillHeight = settings.fillHeight ?? true;
 	}
 
@@ -40,11 +40,10 @@ export class Row extends Node {
 			return this.wraps.map((line, i) =>
 				new Row(this.renderer, {
 					...line.settings,
-					wrap: false,
+					flexWrap: 'nowrap',
 					marginTop: i === 0 ? this.settings.marginTop : 0,
 					marginBottom:
 						i === this.wraps.length - 1 ? this.settings.marginBottom : 0,
-					breakPageAfter: i === this.wraps.length - 1 && this.breakPageAfter,
 				}).addNodes(line.nodes),
 			);
 		}
@@ -70,13 +69,12 @@ export class Row extends Node {
 		});
 		const count = Math.max(0, ...columns.map((parts) => parts.length));
 		if (count <= 1) return [this];
-		return Array.from({ length: count }, (_, i) =>
-			new Row(this.renderer, {
+		return Array.from({ length: count }, (_, i) => {
+			const part = new Row(this.renderer, {
 				...this.settings,
-				wrap: false,
+				flexWrap: 'nowrap',
 				breakInside: 'avoid',
 				marginTop: i === 0 ? this.settings.marginTop : 0,
-				breakPageAfter: i < count - 1 || this.breakPageAfter,
 			}).addNodes(
 				columns.map((parts, column) => {
 					if (parts[i]) return parts[i];
@@ -85,11 +83,15 @@ export class Row extends Node {
 						width: source.width,
 						fullHeight: true,
 						backgroundColor: source.settings.backgroundColor,
-						border: source.settings.border,
+						borderWidth: source.settings.borderWidth,
+						borderColor: source.settings.borderColor,
+						borderSides: source.settings.borderSides,
 					});
 				}),
-			),
-		);
+			);
+			part.endsPage = i < count - 1;
+			return part;
+		});
 	}
 
 	/**
@@ -157,16 +159,17 @@ export class Row extends Node {
 	 * @returns {void}
 	 */
 	wrap(): void {
-		if (this.settings.wrap === false && this.wraps.length === 0) return;
-		const lines = this.settings.wrap
-			? layoutRow(
-					this.innerWidth,
-					this.settings.columnGap,
-					false,
-					true,
-					this.nodes.map((node) => node.width),
-				)
-			: [];
+		if (this.settings.flexWrap !== 'wrap' && this.wraps.length === 0) return;
+		const lines =
+			this.settings.flexWrap === 'wrap'
+				? layoutRow(
+						this.innerWidth,
+						this.settings.columnGap,
+						false,
+						true,
+						this.nodes.map((node) => node.width),
+					)
+				: [];
 		this.wraps = [];
 		if (!lines.at(-1)?.line) {
 			for (const node of this.nodes) {
@@ -211,7 +214,7 @@ export class Row extends Node {
 		const positions = layoutRow(
 			this.innerWidth,
 			this.settings.columnGap,
-			this.settings.justify === 'space-between',
+			this.settings.justifyContent === 'space-between',
 			false,
 			this.nodes.map((node) => node.width),
 		);

@@ -29,7 +29,7 @@ export class Column extends Node {
 			this.children.some(
 				(node) =>
 					node instanceof PageBreak ||
-					node.breakPageAfter ||
+					node.endsPage ||
 					(node instanceof Column && node.hasFlowBreak),
 			)
 		);
@@ -45,15 +45,14 @@ export class Column extends Node {
 		let nodes: Node[] = [];
 		const flush = (forced: boolean) => {
 			if (nodes.length) {
-				splits.push(
-					new Column(this.renderer, {
-						...this.settings,
-						breakInside: 'avoid',
-						marginTop: splits.length ? 0 : this.settings.marginTop,
-						marginBottom: forced ? 0 : this.settings.marginBottom,
-						breakPageAfter: forced || this.breakPageAfter,
-					}).addNodes(nodes),
-				);
+				const part = new Column(this.renderer, {
+					...this.settings,
+					breakInside: 'avoid',
+					marginTop: splits.length ? 0 : this.settings.marginTop,
+					marginBottom: forced ? 0 : this.settings.marginBottom,
+				}).addNodes(nodes);
+				part.endsPage = forced;
+				splits.push(part);
 			}
 			nodes = [];
 			currentY = freshY;
@@ -76,7 +75,7 @@ export class Column extends Node {
 				continue;
 			}
 			if (node.emptyFlowBox) {
-				if (node.breakPageAfter) {
+				if (node.endsPage) {
 					if (nodes.length) flush(true);
 					else if (!splits.length) {
 						splits.push(node);
@@ -121,7 +120,7 @@ export class Column extends Node {
 			}
 			currentY += node.flowHeight + node.gapAfter(nodes.at(-1));
 			nodes.push(node);
-			if (node.breakPageAfter) flush(true);
+			if (node.endsPage) flush(true);
 		}
 		flush(false);
 		return splits;

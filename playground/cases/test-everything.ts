@@ -6,14 +6,14 @@ const ink = '#102a43';
 const muted = '#486581';
 const accent = '#096b72';
 const pale = '#e5f5f3';
-const border = { width: 1, color: '#bcccdc' };
+const border = { borderWidth: 1, borderColor: '#bcccdc' };
 const logo = fileURLToPath(new URL('../../images/logo.png', import.meta.url));
 
 export const testEverythingCase: PdfTestCase = {
 	name: 'test-everything',
 	description:
 		'Two-page climate brief with typography, rotated wrapping, images, tables, links, lists, and page decorations.',
-	build({ Column, Delta, Image, Row, Text }, renderer) {
+	build({ Column, Delta, Image, PageBreak, Row, Text }, renderer) {
 		const text = (
 			content: string,
 			settings?: ConstructorParameters<typeof Text>[2],
@@ -21,7 +21,7 @@ export const testEverythingCase: PdfTestCase = {
 			new Text(renderer, content, {
 				width,
 				fontSize: 12,
-				fontColor: ink,
+				color: ink,
 				...settings,
 			});
 		const section = (title: string) =>
@@ -36,7 +36,7 @@ export const testEverythingCase: PdfTestCase = {
 			text('PDF-LIB PLAYGROUND  /  VISUAL CHECK', {
 				fontSize: 10,
 				fontWeight: 'bold',
-				fontColor: '#ffffff',
+				color: '#ffffff',
 				backgroundColor: ink,
 				paddingLeft: 12,
 				paddingRight: 12,
@@ -52,21 +52,21 @@ export const testEverythingCase: PdfTestCase = {
 						text('CLIMATE BRIEF  /  SAMPLE DATA', {
 							width: 340,
 							fontSize: 10,
-							fontColor: muted,
+							color: muted,
 						}),
 					)
 					.addNode(
 						text(`Page ${pageNumber} of ${totalPages}`, {
 							width: 145,
 							fontSize: 10,
-							fontColor: muted,
+							color: muted,
 							textAlign: 'right',
 						}),
 					),
 			{ marginTop: 10 },
 		);
 
-		const overview = new Column(renderer, { width, breakPageAfter: true });
+		const overview = new Column(renderer, { width });
 		overview.addNode(
 			text('Climate readiness brief', {
 				headingLevel: 1,
@@ -77,7 +77,7 @@ export const testEverythingCase: PdfTestCase = {
 		);
 		overview.addNode(
 			text('01  /  OVERVIEW     •     München, 2030 scenario', {
-				fontColor: accent,
+				color: accent,
 				fontWeight: 'bold',
 				marginBottom: 16,
 			}),
@@ -102,7 +102,8 @@ export const testEverythingCase: PdfTestCase = {
 				paddingTop: 10,
 				paddingBottom: 10,
 				backgroundColor: pale,
-				border: { width: 2, color: accent },
+				borderWidth: 2,
+				borderColor: accent,
 				borderSides: ['top'],
 			});
 			card.addNode(
@@ -117,7 +118,7 @@ export const testEverythingCase: PdfTestCase = {
 				text(label, {
 					width: 147,
 					fontSize: 11,
-					fontColor: muted,
+					color: muted,
 					textAlign: 'right',
 				}),
 			);
@@ -140,14 +141,14 @@ export const testEverythingCase: PdfTestCase = {
 		panel.addNode(
 			text('PHYSICAL CLIMATE RISKS', {
 				width: 62,
-				fixedHeight: renderer.toPDFUnit(109),
+				height: 109,
 				paddingLeft: 8,
 				paddingRight: 8,
 				paddingTop: 6,
 				paddingBottom: 13,
 				fontSize: 11,
 				fontWeight: 'bold',
-				fontColor: '#ffffff',
+				color: '#ffffff',
 				textAlign: 'center',
 				textOrientation: 'bottom-to-top',
 				backgroundColor: accent,
@@ -160,7 +161,7 @@ export const testEverythingCase: PdfTestCase = {
 				paddingRight: 12,
 				paddingTop: 10,
 				paddingBottom: 10,
-				border,
+				...border,
 			})
 				.addNode(
 					text('Heat and heavy rain', {
@@ -219,11 +220,12 @@ export const testEverythingCase: PdfTestCase = {
 					paddingRight: 12,
 					paddingTop: 8,
 					paddingBottom: 8,
-					border,
+					...border,
 				},
 			),
 		);
 		renderer.addNode(overview);
+		renderer.addNode(new PageBreak(renderer));
 
 		const detail = new Column(renderer, { breakInside: 'auto', width });
 		detail.addNode(
@@ -236,7 +238,7 @@ export const testEverythingCase: PdfTestCase = {
 		);
 		detail.addNode(
 			text('02  /  ACTION REGISTER', {
-				fontColor: accent,
+				color: accent,
 				fontWeight: 'bold',
 				marginBottom: 12,
 			}),
@@ -260,10 +262,10 @@ export const testEverythingCase: PdfTestCase = {
 						paddingBottom: 8,
 						textAlign: i === 2 ? 'right' : 'left',
 						verticalAlign: 'middle',
-						fontColor: heading ? '#ffffff' : ink,
+						color: heading ? '#ffffff' : ink,
 						fontWeight: heading ? 'bold' : 'normal',
 						backgroundColor,
-						border,
+						...border,
 						borderSides: ['bottom'],
 					}),
 				);
@@ -307,7 +309,7 @@ export const testEverythingCase: PdfTestCase = {
 					paddingRight: 10,
 					paddingTop: 8,
 					paddingBottom: 8,
-					border,
+					...border,
 				})
 					.addNode(
 						text(caption, { width: 235, fontWeight: 'bold', marginBottom: 6 }),
@@ -324,7 +326,7 @@ export const testEverythingCase: PdfTestCase = {
 				{
 					width,
 					fontSize: 12,
-					fontColor: ink,
+					color: ink,
 					paddingLeft: 12,
 					paddingRight: 12,
 					paddingTop: 8,

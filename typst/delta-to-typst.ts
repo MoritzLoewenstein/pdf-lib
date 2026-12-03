@@ -120,7 +120,7 @@ export function deltaSource(
 	// Native nested lists start at the parent body's edge, past its marker track.
 	const nestedRules = listStyles
 		.flatMap(([kind, settings]) =>
-			settings?.indent === undefined
+			settings?.marginLeft === undefined
 				? [`set ${kind}(indent: ${Math.max(0, 18 - fontSize)}pt);`]
 				: [],
 		)
@@ -128,7 +128,8 @@ export function deltaSource(
 	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, lang: ${quoted(language)}` : ''}${options.fontColor ? `, fill: ${typstColor(options.fontColor) ?? 'black'}` : ''})`;
 	const out = [
 		...listStyles.map(
-			([kind, settings]) => `#set ${kind}(indent: ${settings?.indent ?? 0}pt)`,
+			([kind, settings]) =>
+				`#set ${kind}(indent: ${settings?.marginLeft ?? 0}pt)`,
 		),
 		...(nestedRules
 			? listStyles.map(([kind]) => `#show ${kind}: it => { ${nestedRules} it }`)

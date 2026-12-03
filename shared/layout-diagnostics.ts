@@ -39,7 +39,7 @@ interface LayoutNode<N> {
 	readonly renderer: object;
 	readonly layoutChildren: readonly N[];
 	readonly settings: {
-		wrap?: boolean;
+		flexWrap?: 'wrap' | 'nowrap';
 		columnGap?: number;
 		width?: number | string;
 	};
@@ -49,7 +49,6 @@ interface LayoutNode<N> {
 	readonly fixedHeight: number;
 	readonly minHeight: number;
 	readonly totalPaddingY: number;
-	readonly breakPageAfter: boolean;
 }
 
 interface LayoutEntry<N> {
@@ -186,6 +185,7 @@ export function inspectLayout<N extends LayoutNode<N>>(
 					'paddingBottom',
 					'columnGap',
 					'fontSize',
+					'lineHeight',
 				].map((key) => [key, settings[key]]),
 			),
 			path,
@@ -196,13 +196,6 @@ export function inspectLayout<N extends LayoutNode<N>>(
 			path,
 			diagnostics.errors,
 		);
-		if (node.breakPageAfter && !canForceBreak) {
-			diagnostics.errors.push({
-				code: 'invalid-page-break',
-				path,
-				message: 'breakPageAfter has no page flow in this container.',
-			});
-		}
 		const breakable = canFragment && node.splittable && node.fixedHeight < 0;
 		entries.push({ node, path, parent: ancestors.at(-1), breakable });
 		ancestors.push(node);
@@ -257,7 +250,7 @@ export function checkWidths<N extends LayoutNode<N>>(
 			errors.push({
 				code: 'horizontal-overflow',
 				path,
-				message: `Row tracks need ${tracks.toFixed(2)} units; inner width is ${node.innerWidth.toFixed(2)}.${node.settings.wrap ? '' : ' Enable wrap or reduce the track widths.'}`,
+				message: `Row tracks need ${tracks.toFixed(2)} units; inner width is ${node.innerWidth.toFixed(2)}.${node.settings.flexWrap === 'wrap' ? '' : ' Set flexWrap to "wrap" or reduce the track widths.'}`,
 			});
 		}
 	}

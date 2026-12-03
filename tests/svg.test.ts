@@ -127,7 +127,7 @@ it('embeds Typst SVG vectors, node links and alt text without rasterizing', asyn
 			width: 240,
 			height: 'auto',
 			link: 'https://example.org/node',
-			altText: 'Vector artwork',
+			alt: 'Vector artwork',
 		}),
 	);
 	const task = getDocument({
