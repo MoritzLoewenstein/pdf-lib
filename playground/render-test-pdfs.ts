@@ -83,10 +83,10 @@ async function main(): Promise<void> {
 
 	for (const testCase of cases) {
 		const renderer = new engine.Renderer({
-			insetBottom: 24,
-			insetLeft: 24,
-			insetRight: 24,
-			insetTop: 24,
+			marginBottom: 24,
+			marginLeft: 24,
+			marginRight: 24,
+			marginTop: 24,
 			backgroundColor: [255, 255, 255],
 		});
 

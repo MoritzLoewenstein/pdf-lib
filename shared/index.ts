@@ -13,6 +13,7 @@ export type {
 	RenderDiagnostics,
 	RenderResult,
 } from './layout-diagnostics.ts';
+export type { Length } from './length.ts';
 export type { RichText, RichTextRun } from './rich-text.ts';
 export { ListItem } from './rich-text.ts';
 export type {

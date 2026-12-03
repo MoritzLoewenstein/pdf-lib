@@ -2,7 +2,6 @@ import { Encodings, Font, FontNames } from '@pdf-lib/standard-fonts';
 import {
 	autoLinkSegments,
 	type DeltaAttributes,
-	type DeltaHeadingStyle,
 	type DeltaOperation,
 	deltaBlocks,
 	deltaDimension,
@@ -16,6 +15,7 @@ import {
 } from '../shared/delta.ts';
 import { headingStyle as resolveHeadingStyle } from '../shared/headings.ts';
 import { fitImageSize } from '../shared/image-size.ts';
+import { pointSettings, points } from '../shared/length.ts';
 import {
 	type ListItem,
 	listBlocks,
@@ -183,13 +183,11 @@ class RichTextFlow extends Node {
 		blocks: ReturnType<typeof parseDeltaBlocks>,
 		settings: DeltaSettings = {},
 	) {
-		super(renderer, settings);
+		super(renderer, { ...settings, width: settings.width ?? 525 });
 		this.blocks = blocks;
-		this.settings.width =
-			typeof settings.width === 'number' ? settings.width : 525;
 		this.#fallbackOverride = settings.fallbackFont;
 		this.settings.fontFamily = settings.fontFamily || undefined;
-		this.settings.fontSize = settings.fontSize ?? 12;
+		this.settings.fontSize = this.settings.fontSize ?? renderer.fontSize;
 		this.settings.color = settings.color ?? '#000000';
 		this.settings.linkColor = settings.linkColor ?? '#1a0dab';
 		this.settings.lineHeight = settings.lineHeight ?? 1.2;
@@ -351,7 +349,8 @@ class RichTextFlow extends Node {
 						? parent
 							? parent.trackStart + this.renderer.toPDFUnit(18)
 							: 0
-						: (parent?.textOffset ?? 0) + this.renderer.toPDFUnit(indent);
+						: (parent?.textOffset ?? 0) +
+							this.renderer.toPDFUnit(points(indent));
 				const trackEnd = trackStart + group.markerWidth;
 				marker.xOffset = trackEnd - marker.width;
 				const textOffset = trackEnd + markerGap;
@@ -359,7 +358,7 @@ class RichTextFlow extends Node {
 				placement = {
 					marker,
 					textOffset,
-					gap: number > 1 ? (list?.gap ?? defaults?.gap ?? 0) : 0,
+					gap: number > 1 ? points(list?.gap ?? defaults?.gap ?? 0) : 0,
 				};
 			}
 			const lineUnits = this.#createLineUnits(block, headingStyle, placement);
@@ -530,7 +529,7 @@ class RichTextFlow extends Node {
 
 	#createLineUnits(
 		block: ParsedLineBlock,
-		headingStyle: Required<DeltaHeadingStyle> | undefined,
+		headingStyle: ReturnType<typeof resolveHeadingStyle> | undefined,
 		item:
 			| { marker: DeltaListMarker; textOffset: number; gap: number }
 			| undefined,
@@ -542,7 +541,7 @@ class RichTextFlow extends Node {
 		);
 		const baseFontSize = deltaFontSize(
 			block.attributes.size,
-			headingStyle?.size ?? this.settings.fontSize,
+			headingStyle?.fontSize ?? this.settings.fontSize,
 		);
 		const tokens = this.#segmentsToTokens(
 			autoLinkSegments(
@@ -1171,7 +1170,17 @@ class RichTextFlow extends Node {
 			return null;
 		}
 
-		const options: DeltaSettings['image'] = this.settings.image;
+		const options =
+			this.settings.image &&
+			pointSettings(
+				this.settings.image as NonNullable<DeltaSettings['image']>,
+				'marginLeft',
+				'marginRight',
+				'marginTop',
+				'marginBottom',
+				'maxWidth',
+				'maxHeight',
+			);
 		const left = options?.marginLeft ?? 0;
 		const { width, height } = await fitImageSize(
 			deltaDimension(block.attributes.width) ?? 'auto',

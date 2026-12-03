@@ -39,8 +39,8 @@ for (const [backend, engine] of [
 	it(`${backend} starts and ends each Page on its own sheet and uses its orientation for the width cap`, async () => {
 		const renderer = new engine.Renderer({
 			orientation: 'landscape',
-			insetLeft: 24,
-			insetRight: 48,
+			marginLeft: 24,
+			marginRight: 48,
 		});
 		const r = renderer as never;
 		renderer.addNode(new engine.Text(r, 'BEFORE') as never);
@@ -113,7 +113,7 @@ for (const [backend, engine] of [
 	});
 
 	it(`${backend} wraps both fixed and fit-content text at maxWidth in the resulting PDF`, async () => {
-		const renderer = new engine.Renderer({ insetLeft: 24 });
+		const renderer = new engine.Renderer({ marginLeft: 24 });
 		const r = renderer as never;
 		for (const width of [200, 'fit-content'] as const) {
 			renderer.addNode(
@@ -141,7 +141,7 @@ for (const [backend, engine] of [
 	});
 
 	it(`${backend} respects asymmetric padding on all four sides of a text box`, async () => {
-		const renderer = new engine.Renderer({ insetLeft: 24 });
+		const renderer = new engine.Renderer({ marginLeft: 24 });
 		const r = renderer as never;
 		const box = {
 			width: 130,
@@ -178,7 +178,7 @@ for (const [backend, engine] of [
 	});
 
 	it(`${backend} reports row widths including insets, padding and gaps, and never saves an invalid layout`, async () => {
-		const renderer = new engine.Renderer({ insetLeft: 51, insetRight: 29 });
+		const renderer = new engine.Renderer({ marginLeft: 51, marginRight: 29 });
 		const r = renderer as never;
 		const row = new engine.Row(r, {
 			width: 120,
@@ -222,7 +222,7 @@ for (const [backend, engine] of [
 				const inner = new Outer(r, { width: 100 }).addNode(
 					new engine.Text(r, 'Nested', {
 						width: 80,
-						minHeight: height,
+						minHeight: `${height}mm`,
 					}) as never,
 				);
 				const middle = new Middle(r, { width: 110 }).addNode(inner as never);
@@ -300,7 +300,7 @@ for (const [backend, engine] of [
 				'horizontal padding',
 			],
 			[
-				{ insetTop: 450, insetBottom: 450 },
+				{ marginTop: 450, marginBottom: 450 },
 				{},
 				'positive body width and height',
 			],
@@ -419,7 +419,7 @@ for (const [backend, engine] of [
 			const card = new engine.Column(r, {
 				width: 140,
 				breakInside: 'avoid',
-				minHeight: bodyHeight + extra,
+				minHeight: `${bodyHeight + extra}mm`,
 			});
 			card.addNode(new engine.Text(r, 'Card', { width: 100 }) as never);
 			renderer.addNode(card as never);
@@ -481,7 +481,7 @@ for (const [backend, engine] of [
 	});
 
 	it(`${backend} fragments an auto Row with a long auto Column and an intact neighboring cell`, async () => {
-		const renderer = new engine.Renderer({ insetTop: 0, insetBottom: 0 });
+		const renderer = new engine.Renderer({ marginTop: 0, marginBottom: 0 });
 		const r = renderer as never;
 		const chapter = new engine.Column(r, {
 			width: 100,
@@ -517,7 +517,7 @@ for (const [backend, engine] of [
 	});
 
 	it(`${backend} keeps horizontal wrap independent of page breaks`, async () => {
-		const renderer = new engine.Renderer({ insetTop: 0, insetBottom: 0 });
+		const renderer = new engine.Renderer({ marginTop: 0, marginBottom: 0 });
 		const r = renderer as never;
 		const row = new engine.Row(r, {
 			width: 110,

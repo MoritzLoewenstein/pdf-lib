@@ -18,15 +18,18 @@ export class Text extends Node {
 	#text: string;
 	#lines: string[] = [];
 	constructor(renderer: Renderer, text: string, settings: TextSettings = {}) {
-		settings = textHeadingSettings(settings, renderer.headings);
-		super(renderer, settings);
-		this.settings.fontSize = settings.fontSize ?? 12;
+		settings = textHeadingSettings(
+			settings,
+			renderer.fontSize,
+			renderer.headings,
+		);
+		super(renderer, { ...settings, width: settings.width ?? 'fit-content' });
+		this.settings.fontSize = this.settings.fontSize ?? renderer.fontSize;
 		this.settings.fontWeight = settings.fontWeight || 'normal';
 		this.settings.fontFamily = settings.fontFamily || undefined;
 		this.settings.color = settings.color || '#000000';
 		this.settings.textAlign = settings.textAlign || 'left';
 		this.settings.textOrientation = settings.textOrientation || 'horizontal';
-		this.settings.width = settings.width ?? 'fit-content';
 		this.#text = text;
 	}
 

@@ -61,7 +61,7 @@ for (const [backend, engine] of [
 	for (const depth of [0, 1, 2]) {
 		it(`${backend} PageBreak page counts and placement at nesting depth ${depth}`, async () => {
 			for (const scenario of cases) {
-				const renderer = new engine.Renderer({ insetTop: 0, insetBottom: 0 });
+				const renderer = new engine.Renderer({ marginTop: 0, marginBottom: 0 });
 				let parent: typeof renderer | InstanceType<typeof engine.Column> =
 					renderer;
 				if (depth) {

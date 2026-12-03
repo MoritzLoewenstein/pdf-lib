@@ -13,6 +13,13 @@ import {
 	textHeadingSettings,
 } from '../shared/headings.ts';
 import { fitImageSize } from '../shared/image-size.ts';
+import {
+	type Length,
+	nodeLengthKeys,
+	type PointSettings,
+	pointSettings,
+	points,
+} from '../shared/length.ts';
 import { validateMargins } from '../shared/margins.ts';
 import {
 	type ListItem,
@@ -50,16 +57,20 @@ export class Node {
 	parent: Node | null = null;
 	fixedHeight: number;
 	minHeight: number;
-	settings: NodeSettings<NodeSettings['width'] | 'auto', number | 'auto'>;
+	settings: PointSettings<
+		NodeSettings<Length | 'fit-content' | 'auto', Length | 'auto'>,
+		(typeof nodeLengthKeys)[number]
+	>;
 	renderedAtHeight: number | null = null;
 
-	constructor(renderer: Renderer, settings: NodeSettings = {}) {
+	constructor(renderer: Renderer, input: NodeSettings = {}) {
+		const settings = pointSettings(input, ...nodeLengthKeys);
 		validateMargins(settings.marginTop, settings.marginBottom);
 		this.renderer = renderer;
 		this.settings = { ...settings, width: settings.width ?? 100 };
 		this.fixedHeight =
 			settings.height === undefined ? -1 : renderer.toPDFUnit(settings.height);
-		this.minHeight = settings.minHeight ?? 0;
+		this.minHeight = renderer.toPDFUnit(settings.minHeight ?? 0);
 	}
 
 	setParent(parent: Node): this {
@@ -408,7 +419,7 @@ export class Page extends Column {
 	constructor(renderer: Renderer, settings: PageSettings = {}) {
 		super(renderer, settings);
 		this.orientation = settings.orientation ?? 'portrait';
-		this.settings.width = settings.width;
+		this.settings.width = pointSettings(settings, 'width').width;
 	}
 
 	get splittable(): boolean {
@@ -551,10 +562,15 @@ export class Text extends Node {
 	private readonly text: string;
 
 	constructor(renderer: Renderer, text: string, settings: TextSettings = {}) {
+		settings = textHeadingSettings(
+			settings,
+			renderer.fontSize,
+			renderer.headings,
+		);
 		super(renderer, {
-			fontSize: 12,
 			width: 'fit-content',
-			...textHeadingSettings(settings, renderer.headings),
+			...settings,
+			fontSize: settings.fontSize ?? renderer.fontSize,
 		});
 		this.text = text;
 	}
@@ -702,7 +718,10 @@ export class Image extends Node {
 	) {
 		const auto =
 			settings.maxWidth !== undefined || settings.maxHeight !== undefined;
-		const { height = auto ? 'auto' : 100, ...nodeSettings } = settings;
+		const { height = auto ? 'auto' : 100, ...nodeSettings } = pointSettings(
+			settings,
+			'height',
+		);
 		super(renderer, {
 			width: auto ? 'auto' : 100,
 			...nodeSettings,
@@ -776,11 +795,11 @@ class RichTextFlow extends Node {
 	) {
 		super(renderer, {
 			width: 525,
-			fontSize: 12,
 			linkColor: '#1a0dab',
 			lineHeight: 1.2,
 			underlineLinks: true,
 			...settings,
+			fontSize: settings.fontSize ?? renderer.fontSize,
 		});
 		this.blocks = blocks;
 		for (const block of blocks) {
@@ -807,9 +826,9 @@ class RichTextFlow extends Node {
 			this.layoutChildren.map((node) => {
 				node.settings.maxWidth = Math.min(
 					this.innerWidth -
-						(image?.marginLeft ?? 0) -
-						(image?.marginRight ?? 0),
-					image?.maxWidth ?? Infinity,
+						points(image?.marginLeft ?? 0) -
+						points(image?.marginRight ?? 0),
+					points(image?.maxWidth ?? Infinity),
 				);
 				return node.prepareForRender();
 			}),
@@ -876,13 +895,10 @@ class RichTextFlow extends Node {
 		const listStyle = (
 			defaults?: ListStyle,
 			overrides?: ListStyle,
-		): ListStyle => {
-			const indent = overrides?.marginLeft ?? defaults?.marginLeft;
-			return {
-				marginLeft: indent === undefined ? undefined : r.points(indent),
-				gap: r.points(overrides?.gap ?? defaults?.gap ?? 0),
-			};
-		};
+		): ListStyle => ({
+			marginLeft: overrides?.marginLeft ?? defaults?.marginLeft,
+			gap: overrides?.gap ?? defaults?.gap,
+		});
 		const assets = new Map(
 			await Promise.all(
 				Array.from(this.#images, async ([block, image]) => {
@@ -899,44 +915,26 @@ class RichTextFlow extends Node {
 		return deltaSource(
 			this.blocks,
 			{
-				font: r.fontFamily(s.fontFamily),
+				fontFamily: r.fontFamily(s.fontFamily),
 				fallbackFont: s.fallbackFont && r.fontFamily(s.fallbackFont),
-				fontSize: r.points(s.fontSize),
+				fontSize: s.fontSize,
 				language: s.language ?? r.language,
-				justify: s.textAlign === 'justify',
+				textAlign: s.textAlign,
 				headingLevelMax: s.headingLevelMax,
 				headings: Object.fromEntries(
-					levels.map((level) => {
-						const style = { ...r.headings?.[level], ...s.headings?.[level] };
-						return [
-							level,
-							{
-								weight: style.weight,
-								size:
-									style.size === undefined ? undefined : r.points(style.size),
-								marginTop:
-									style.marginTop === undefined
-										? undefined
-										: r.points(style.marginTop),
-								marginBottom:
-									style.marginBottom === undefined
-										? undefined
-										: r.points(style.marginBottom),
-							},
-						];
-					}),
+					levels.map((level) => [
+						level,
+						{ ...r.headings?.[level], ...s.headings?.[level] },
+					]),
 				),
-				fontColor: s.color,
+				color: s.color,
 				linkColor: s.linkColor,
 				autoLinkBehavior: s.autoLinkBehavior ?? r.autoLinkBehavior,
 				underlineLinks: s.underlineLinks,
-				lineHeightMultiplier: s.lineHeight,
+				lineHeight: s.lineHeight,
 				orderedList: listStyle(r.orderedList, s.orderedList),
 				unorderedList: listStyle(r.unorderedList, s.unorderedList),
-				underlineThickness:
-					s.underlineThickness === undefined
-						? undefined
-						: r.points(s.underlineThickness),
+				underlineThickness: s.underlineThickness,
 			},
 			(block) => assets.get(block),
 			true,

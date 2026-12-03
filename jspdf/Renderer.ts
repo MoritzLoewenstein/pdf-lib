@@ -17,18 +17,20 @@ import {
 	type RenderResult,
 	recordRenderFailure,
 } from '../shared/layout-diagnostics.ts';
+import { type Length, points } from '../shared/length.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
 	DEFAULT_DECORATION_MARGIN,
-	DEFAULT_PAGE_INSET,
+	DEFAULT_FONT_SIZE,
+	DEFAULT_PAGE_MARGIN,
 	type DocumentMetadata,
 	type EndOfDocumentBackground,
 	type FooterOptions,
 	type HeaderOptions,
 	type ListOptions,
-	type PageInsets,
+	type PageMargins,
 } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
 import { Column } from './Column.ts';
@@ -44,9 +46,11 @@ export interface PageOptions {
 
 export interface RendererOptions
 	extends PageOptions,
-		PageInsets,
+		PageMargins,
 		DocumentMetadata,
 		ListOptions {
+	/** Base font size for text and scaled headings. Defaults to 12 pt. */
+	fontSize?: Length;
 	headings?: Headings;
 	autoLinkBehavior?: AutoLinkBehavior;
 	fontPreset?: FontPreset;
@@ -91,10 +95,10 @@ export class Renderer {
 	#footerNode: Node | null = null;
 	#footerNodeFactory: HeaderFooterNodeFactory | null = null;
 
-	#insetTop: number;
-	#insetRight: number;
-	#insetBottom: number;
-	#insetLeft: number;
+	#marginTop: number;
+	#marginRight: number;
+	#marginBottom: number;
+	#marginLeft: number;
 	#endOfDocumentNode: Node | null = null;
 	#endOfDocumentBackground: EndOfDocumentBackground | undefined;
 	#backgroundColor: number[];
@@ -107,6 +111,7 @@ export class Renderer {
 	#fontPreset: FontPreset;
 	doc: jsPDF;
 	readonly defaultFont = bundledFontFamily;
+	readonly fontSize: number;
 	readonly headings?: Headings;
 	readonly autoLinkBehavior: AutoLinkBehavior;
 	readonly orderedList?: RendererOptions['orderedList'];
@@ -114,12 +119,13 @@ export class Renderer {
 
 	constructor({
 		orientation = 'portrait',
-		insetTop = DEFAULT_PAGE_INSET,
-		insetRight = DEFAULT_PAGE_INSET,
-		insetBottom = DEFAULT_PAGE_INSET,
-		insetLeft = DEFAULT_PAGE_INSET,
+		marginTop = DEFAULT_PAGE_MARGIN,
+		marginRight = DEFAULT_PAGE_MARGIN,
+		marginBottom = DEFAULT_PAGE_MARGIN,
+		marginLeft = DEFAULT_PAGE_MARGIN,
 		backgroundColor = [255, 255, 255],
 		backgroundImage = null,
+		fontSize = DEFAULT_FONT_SIZE,
 		headings,
 		autoLinkBehavior = 'linkUnstyled',
 		orderedList,
@@ -129,6 +135,7 @@ export class Renderer {
 		author,
 		language,
 	}: RendererOptions = {}) {
+		this.fontSize = points(fontSize);
 		this.headings = headings;
 		this.autoLinkBehavior = autoLinkBehavior;
 		this.orderedList = orderedList;
@@ -144,10 +151,10 @@ export class Renderer {
 		// jsPDF accepts only its built-in list of language codes and ignores others.
 		if (language)
 			this.doc.setLanguage(language as Parameters<jsPDF['setLanguage']>[0]);
-		this.#insetTop = insetTop;
-		this.#insetRight = insetRight;
-		this.#insetBottom = insetBottom;
-		this.#insetLeft = insetLeft;
+		this.#marginTop = points(marginTop);
+		this.#marginRight = points(marginRight);
+		this.#marginBottom = points(marginBottom);
+		this.#marginLeft = points(marginLeft);
 		this.#backgroundColor = convertColor(backgroundColor);
 		this.#backgroundImage = backgroundImage;
 	}
@@ -200,23 +207,23 @@ export class Renderer {
 
 	/**
 	 * @private
-	 * @description Convert a value from Design pixel units to PDF mm units.
-	 * @param {Number} value Design pixel value.
+	 * @description Convert a value from PDF point units to PDF mm units.
+	 * @param {Number} value PDF point value.
 	 * @returns {Number} Converted PDF mm value.
 	 */
 	toPDFUnit(value: number): number {
 		if (typeof value !== 'number') throw new Error('Value must be a number.');
-		return (value / 842) * 297;
+		return (value * 25.4) / 72;
 	}
 
 	/**
-	 * @description Convert a value from PDF mm units to Design pixel units.
+	 * @description Convert a value from PDF mm units to PDF point units.
 	 * @param {Number} value PDF mm value.
-	 * @returns {Number} Converted Design pixel value.
+	 * @returns {Number} Converted PDF point value.
 	 */
 	fromPDFUnit(value: number): number {
 		if (typeof value !== 'number') throw new Error('Value must be a number.');
-		return (value / 297) * 842;
+		return (value * 72) / 25.4;
 	}
 
 	/**
@@ -226,7 +233,7 @@ export class Renderer {
 	 * @returns {Number} Converted PT value.
 	 */
 	toPt(value: number): number {
-		return value * 2.83465;
+		return (value * 72) / 25.4;
 	}
 
 	/**
@@ -620,10 +627,10 @@ export class Renderer {
 		this.#owners.clear();
 		checkGeometry(
 			{
-				insetTop: this.#insetTop,
-				insetRight: this.#insetRight,
-				insetBottom: this.#insetBottom,
-				insetLeft: this.#insetLeft,
+				marginTop: this.#marginTop,
+				marginRight: this.#marginRight,
+				marginBottom: this.#marginBottom,
+				marginLeft: this.#marginLeft,
 				headerHeight: this.#headerHeight,
 				footerHeight: this.#footerHeight,
 				headerGap: this.#headerMargin,
@@ -750,7 +757,7 @@ export class Renderer {
 				const node = nodes[index];
 				const previous = nodes[index - 1];
 				await node.render(
-					this.toPDFUnit(this.#insetLeft),
+					this.toPDFUnit(this.#marginLeft),
 					currentY + node.flowOffset(previous),
 					index === nodes.length - 1 &&
 						i === pages.length - (lastPageIsEmpty ? 2 : 1),
@@ -790,12 +797,12 @@ export class Renderer {
 					...this.#endOfDocumentBackground,
 				});
 				await backgroundNode.render(
-					this.toPDFUnit(this.#insetLeft),
+					this.toPDFUnit(this.#marginLeft),
 					this.#bodyTop,
 				);
 			}
 			await this.#endOfDocumentNode.render(
-				this.toPDFUnit(this.#insetLeft),
+				this.toPDFUnit(this.#marginLeft),
 				this.doc.internal.pageSize.height -
 					this.#occupiedHeight(this.#endOfDocumentNode) -
 					this.bodyBottomSpace,
@@ -804,25 +811,25 @@ export class Renderer {
 		}
 	}
 
-	/** Available page width between the insets, in node design units. */
+	/** Available page width between the page margins, in points. */
 	get contentWidth(): number {
 		return (
 			this.fromPDFUnit(this.doc.internal.pageSize.width) -
-			this.#insetLeft -
-			this.#insetRight
+			this.#marginLeft -
+			this.#marginRight
 		);
 	}
 
 	get #bodyTop(): number {
 		return this.toPDFUnit(
-			this.#insetTop + this.#headerHeight + this.#headerMargin,
+			this.#marginTop + this.#headerHeight + this.#headerMargin,
 		);
 	}
 
 	/** @internal Space reserved below the body, in PDF units. */
 	get bodyBottomSpace(): number {
 		return this.toPDFUnit(
-			this.#insetBottom + this.#footerHeight + this.#footerMargin,
+			this.#marginBottom + this.#footerHeight + this.#footerMargin,
 		);
 	}
 
@@ -1035,8 +1042,8 @@ export class Renderer {
 	async #renderHeader(): Promise<void> {
 		if (!this.#headerNode) return;
 		await this.#headerNode.render(
-			this.toPDFUnit(this.#insetLeft),
-			this.toPDFUnit(this.#insetTop),
+			this.toPDFUnit(this.#marginLeft),
+			this.toPDFUnit(this.#marginTop),
 			false,
 		);
 	}
@@ -1049,8 +1056,8 @@ export class Renderer {
 		if (!footerNode) return;
 		const y =
 			this.doc.internal.pageSize.height -
-			this.toPDFUnit(this.#footerHeight + this.#insetBottom);
-		await footerNode.render(this.toPDFUnit(this.#insetLeft), y, false);
+			this.toPDFUnit(this.#footerHeight + this.#marginBottom);
+		await footerNode.render(this.toPDFUnit(this.#marginLeft), y, false);
 	}
 
 	#getFooter(context: PageRenderContext): Node | null {
@@ -1107,8 +1114,12 @@ export class Renderer {
 		this.#headerNode = node;
 		this.#headerHeightExplicit = options.height !== undefined;
 		this.#headerHeight =
-			options.height ?? this.fromPDFUnit(this.#occupiedHeight(node));
-		this.#headerMargin = options.marginBottom ?? DEFAULT_DECORATION_MARGIN;
+			options.height === undefined
+				? this.fromPDFUnit(this.#occupiedHeight(node))
+				: points(options.height);
+		this.#headerMargin = points(
+			options.marginBottom ?? DEFAULT_DECORATION_MARGIN,
+		);
 		return this;
 	}
 
@@ -1126,7 +1137,7 @@ export class Renderer {
 		this.#footerNodeFactory = isFactory ? nodeOrFactory : null;
 		this.#footerNode = isFactory ? null : nodeOrFactory;
 		if (options.height !== undefined) {
-			this.#footerHeight = options.height;
+			this.#footerHeight = points(options.height);
 		} else if (isFactory) {
 			const sampleNode = (nodeOrFactory as HeaderFooterNodeFactory)({
 				pageNumber: 1,
@@ -1138,7 +1149,7 @@ export class Renderer {
 				this.#occupiedHeight(nodeOrFactory as Node),
 			);
 		}
-		this.#footerMargin = options.marginTop ?? DEFAULT_DECORATION_MARGIN;
+		this.#footerMargin = points(options.marginTop ?? DEFAULT_DECORATION_MARGIN);
 		return this;
 	}
 

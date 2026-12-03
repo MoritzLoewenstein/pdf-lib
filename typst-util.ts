@@ -1,5 +1,6 @@
 export type { DeltaHeadingStyle, DeltaHeadings } from './shared/delta.ts';
 export type { FontPreset } from './shared/font-assets.ts';
+export type { Length } from './shared/length.ts';
 export type {
 	AutoLinkBehavior,
 	ListOptions,

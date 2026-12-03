@@ -21,22 +21,17 @@ function renderTable(
 	settings: TableSettings,
 	filler = 0,
 ) {
-	const options = { insetTop: 0, insetBottom: 0 };
+	const options = { marginTop: 0, marginBottom: 0 };
 	if (engine === 'jsPDF') {
 		const renderer = new JsPdfRenderer(options);
 		if (filler)
-			renderer.addNode(
-				new JsPdfNode(renderer, { minHeight: renderer.toPDFUnit(filler) }),
-			);
+			renderer.addNode(new JsPdfNode(renderer, { minHeight: filler }));
 		return renderer
 			.addNode(new JsPdfTable(renderer, rows, settings))
 			.toArrayBuffer();
 	}
 	const renderer = new TypstRenderer(options);
-	if (filler)
-		renderer.addNode(
-			new TypstNode(renderer, { minHeight: renderer.toPDFUnit(filler) }),
-		);
+	if (filler) renderer.addNode(new TypstNode(renderer, { minHeight: filler }));
 	return renderer
 		.addNode(new TypstTable(renderer, rows, settings))
 		.toArrayBuffer();

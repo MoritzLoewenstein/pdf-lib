@@ -1,5 +1,10 @@
 import type { GState } from 'jspdf';
 import { boxInsets, resolveBorders } from '../shared/borders.ts';
+import {
+	nodeLengthKeys,
+	type PointSettings,
+	pointSettings,
+} from '../shared/length.ts';
 import { validateMargins } from '../shared/margins.ts';
 import type { NodeSettings } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
@@ -16,10 +21,11 @@ export class Node {
 	#parent: Node | null = null;
 	#renderedAtHeight: number | null = null;
 	#minHeight: number;
-	settings: NodeSettings;
+	settings: PointSettings<NodeSettings, (typeof nodeLengthKeys)[number]>;
 	renderer: Renderer;
 
-	constructor(renderer: Renderer, settings: NodeSettings = {}) {
+	constructor(renderer: Renderer, input: NodeSettings = {}) {
+		const settings = pointSettings(input, ...nodeLengthKeys);
 		validateMargins(settings.marginTop, settings.marginBottom);
 		this.settings = settings;
 		this.settings.width = settings.width ?? 100;
@@ -33,7 +39,7 @@ export class Node {
 		this.settings.link = settings.link || null;
 		this.fixedHeight =
 			settings.height === undefined ? -1 : renderer.toPDFUnit(settings.height);
-		this.#minHeight = settings.minHeight ?? 0;
+		this.#minHeight = renderer.toPDFUnit(settings.minHeight ?? 0);
 		this.settings.fullHeight = settings.fullHeight || false;
 		this.settings.dontBreakAfter = settings.dontBreakAfter || false;
 		this.settings.floatBottom = settings.floatBottom || false;

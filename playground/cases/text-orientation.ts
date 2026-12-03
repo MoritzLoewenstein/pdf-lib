@@ -33,7 +33,7 @@ function createOrientationCard(
 	card.addNode(
 		new Text(renderer, 'BOTTOM TO TOP', {
 			width: CARD_WIDTH - 2 * (8 + 1),
-			minHeight: renderer.toPDFUnit(120),
+			minHeight: 120,
 			height: 120,
 			paddingLeft: 8,
 			paddingRight: 8,
@@ -120,7 +120,7 @@ export const textOrientationCase: PdfTestCase = {
 		content.addNode(
 			new Text(renderer, 'LINE A\nLINE B\nLINE C', {
 				width: INNER_WIDTH,
-				minHeight: renderer.toPDFUnit(120),
+				minHeight: 120,
 				height: 120,
 				paddingLeft: 10,
 				paddingRight: 10,
@@ -184,7 +184,7 @@ export const textOrientationCase: PdfTestCase = {
 					.addNode(
 						new Text(renderer, note, {
 							width: 194,
-							minHeight: renderer.toPDFUnit(height),
+							minHeight: height,
 							fontSize: 10,
 							paddingLeft: 8,
 							paddingRight: 8,

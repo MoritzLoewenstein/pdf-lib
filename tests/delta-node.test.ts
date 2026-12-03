@@ -40,6 +40,7 @@ function createRendererMock(pageHeight = 1000) {
 	};
 
 	const renderer = {
+		fontSize: 12,
 		doc,
 		toPDFUnit: (value: number) => value,
 		fromPDFUnit: (value: number) => value,

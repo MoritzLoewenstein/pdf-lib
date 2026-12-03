@@ -154,7 +154,7 @@ export const riskProfileCase: PdfTestCase = {
 			.addNode(
 				new Node(renderer, {
 					width: 330,
-					minHeight: 36,
+					minHeight: '36mm',
 				}),
 			)
 			.addNode(
@@ -362,7 +362,7 @@ export const riskProfileCase: PdfTestCase = {
 			paddingRight: 6,
 			paddingTop: 6,
 			paddingBottom: 6,
-			minHeight: renderer.toPDFUnit(92),
+			minHeight: 92,
 			border: '1pt solid #8f8f8f',
 			backgroundColor: '#e6eef5',
 		});
@@ -389,7 +389,7 @@ export const riskProfileCase: PdfTestCase = {
 			paddingRight: 6,
 			paddingTop: 6,
 			paddingBottom: 6,
-			minHeight: renderer.toPDFUnit(92),
+			minHeight: 92,
 			border: '1pt solid #8f8f8f',
 			backgroundColor: '#e6eef5',
 		});

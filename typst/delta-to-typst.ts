@@ -18,10 +18,12 @@ import {
 	type HeadingLevel,
 	headingStyle as resolveHeadingStyle,
 } from '../shared/headings.ts';
-import type {
-	AutoLinkBehavior,
-	ColorInput,
-	ListOptions,
+import { type Length, points } from '../shared/length.ts';
+import {
+	type AutoLinkBehavior,
+	type ColorInput,
+	DEFAULT_FONT_SIZE,
+	type ListOptions,
 } from '../shared/types.ts';
 import { parseLink } from '../shared/util.ts';
 
@@ -34,23 +36,23 @@ export type {
 
 /** List indents and gaps are in points here, like other converter lengths. */
 export interface DeltaToTypstOptions extends ListOptions {
-	font?: string;
-	fontSize?: number;
+	fontFamily?: string;
+	fontSize?: Length;
 	/** Override Quill heading styles by level. Sizes and margins are in points. */
 	headings?: DeltaHeadings;
 	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
 	headingLevelMax?: HeadingLevel;
 	/** Typst language code, e.g. 'de' for German hyphenation. */
 	language?: string;
-	justify?: boolean;
+	textAlign?: 'left' | 'justify';
 	fallbackFont?: string;
-	fontColor?: ColorInput;
+	color?: ColorInput;
 	linkColor?: ColorInput;
 	/** How to annotate bare HTTP(S) URLs (default 'linkUnstyled'). */
 	autoLinkBehavior?: AutoLinkBehavior;
 	underlineLinks?: boolean;
-	underlineThickness?: number;
-	lineHeightMultiplier?: number;
+	underlineThickness?: Length;
+	lineHeight?: number;
 	/** Map image insert URLs to local Typst asset paths. The converter does not fetch assets. */
 	imagePath?: (source: string) => string | undefined;
 }
@@ -105,12 +107,12 @@ export function deltaSource(
 	outerMargins = false,
 ): string {
 	const {
-		font = bundledFontFamily,
+		fontFamily: font = bundledFontFamily,
 		language,
-		justify = false,
 		fallbackFont = bundledFontFamily,
 	} = options;
-	const fontSize = deltaDimension(options.fontSize) ?? 11;
+	const justify = options.textAlign === 'justify';
+	const fontSize = deltaDimension(options.fontSize) ?? DEFAULT_FONT_SIZE;
 	const fonts = (...families: string[]) =>
 		`(${[...new Set([...families, fallbackFont, bundledFontFamily])].map(quoted).join(', ')},)`;
 	const listStyles = [
@@ -125,11 +127,11 @@ export function deltaSource(
 				: [],
 		)
 		.join(' ');
-	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, lang: ${quoted(language)}` : ''}${options.fontColor ? `, fill: ${typstColor(options.fontColor) ?? 'black'}` : ''})`;
+	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, lang: ${quoted(language)}` : ''}${options.color ? `, fill: ${typstColor(options.color) ?? 'black'}` : ''})`;
 	const out = [
 		...listStyles.map(
 			([kind, settings]) =>
-				`#set ${kind}(indent: ${settings?.marginLeft ?? 0}pt)`,
+				`#set ${kind}(indent: ${points(settings?.marginLeft ?? 0)}pt)`,
 		),
 		...(nestedRules
 			? listStyles.map(([kind]) => `#show ${kind}: it => { ${nestedRules} it }`)
@@ -169,7 +171,7 @@ export function deltaSource(
 			heading && !isList
 				? resolveHeadingStyle(heading, fontSize, options.headings?.[heading])
 				: undefined;
-		const baseSize = headingStyle?.size ?? fontSize;
+		const baseSize = headingStyle?.fontSize ?? fontSize;
 		const inheritedSize = deltaFontSize(attributes.size, baseSize);
 		const body = autoLinkSegments(block.segments, options.autoLinkBehavior)
 			.map(({ text, attributes: run, autoLink }) => {
@@ -203,10 +205,12 @@ export function deltaSource(
 					const args =
 						options.underlineThickness === undefined
 							? ''
-							: `(stroke: ${options.underlineThickness}pt)`;
+							: `(stroke: ${points(options.underlineThickness)}pt)`;
 					return withLink(`#underline${args}[${content}]`, link);
 				}
-				const stroke = options.underlineThickness ?? inheritedSize * 0.05;
+				const stroke = points(
+					options.underlineThickness ?? inheritedSize * 0.05,
+				);
 				const offset = inheritedSize * 0.05 + stroke / 2;
 				return withLink(
 					`#underline(stroke: ${stroke}pt, offset: ${offset}pt)[${content}]`,
@@ -239,7 +243,7 @@ export function deltaSource(
 			continue;
 		}
 		if (headingStyle) {
-			const { size, marginTop, marginBottom } = headingStyle;
+			const { fontSize: size, marginTop, marginBottom } = headingStyle;
 			// Adjacent weak gaps would collapse. Emit their sum before the next block.
 			gap(trailingMargin + (outerMargins && !seenContent ? 0 : marginTop));
 			trailingMargin = marginBottom;
@@ -262,11 +266,11 @@ export function deltaSource(
 	if (!outerMargins) gap(trailingMargin);
 	const spacingRules = listStyles.flatMap(([kind, settings]) =>
 		settings?.gap
-			? [`set ${kind}(spacing: par.leading + ${settings.gap}pt)`]
+			? [`set ${kind}(spacing: par.leading + ${points(settings.gap)}pt)`]
 			: [],
 	);
 	const body = spacingRules.length
 		? `#context {\n ${spacingRules.join('\n ')}\n [${out.join('\n')}]\n}`
 		: out.join('\n');
-	return `${style}\n${options.lineHeightMultiplier === undefined ? `#set par(justify: ${justify})\n${body}` : typstParagraphs(body, justify, options.lineHeightMultiplier)}`;
+	return `${style}\n${options.lineHeight === undefined ? `#set par(justify: ${justify})\n${body}` : typstParagraphs(body, justify, options.lineHeight)}`;
 }

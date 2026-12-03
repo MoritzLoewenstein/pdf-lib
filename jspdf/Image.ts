@@ -1,4 +1,5 @@
 import { fitImageSize } from '../shared/image-size.ts';
+import { pointSettings } from '../shared/length.ts';
 import type { ImageSettings, NodeSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
@@ -15,8 +16,11 @@ export class Image extends Node {
 	protected readonly source: string;
 	#size?: { width: number; height: number };
 	constructor(renderer: Renderer, image: string, settings: ImageSettings = {}) {
-		const explicitWidth = settings.width;
-		const { height: explicitHeight, ...nodeSettings } = settings;
+		const explicitWidth = pointSettings(settings, 'width').width;
+		const { height: explicitHeight, ...nodeSettings } = pointSettings(
+			settings,
+			'height',
+		);
 		const hasMaxBounds =
 			settings.maxWidth !== undefined || settings.maxHeight !== undefined;
 		super(renderer, nodeSettings as NodeSettings);

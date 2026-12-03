@@ -1,4 +1,5 @@
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
+import { pointSettings } from '../shared/length.ts';
 import {
 	type TableRow,
 	type TableSettings,
@@ -93,7 +94,7 @@ export class Table extends TableFragment {
 		super(renderer, tableLayout(rows, settings, renderer.contentWidth));
 		this.#sourceRows = rows;
 		this.#tableSettings = { ...settings };
-		this.settings.maxWidth = settings.maxWidth;
+		this.settings.maxWidth = pointSettings(settings, 'maxWidth').maxWidth;
 	}
 
 	get splittable(): boolean {

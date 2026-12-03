@@ -21,10 +21,10 @@ describe('PDF regression', () => {
 	for (const testCase of pdfTestCases) {
 		it(`${testCase.name} should match snapshot`, async () => {
 			const renderer = new Renderer({
-				insetBottom: 24,
-				insetLeft: 24,
-				insetRight: 24,
-				insetTop: 0,
+				marginBottom: 24,
+				marginLeft: 24,
+				marginRight: 24,
+				marginTop: 0,
 				backgroundColor: [255, 255, 255],
 			});
 
@@ -50,7 +50,7 @@ describe('Renderer regression', () => {
 		const width = 145;
 		const padding = 8;
 		async function lines(textAlign: 'left' | 'justify') {
-			const renderer = new Renderer({ insetLeft: marginLeft });
+			const renderer = new Renderer({ marginLeft: marginLeft });
 			renderer.addNode(
 				new Text(renderer, text, {
 					width,
@@ -120,7 +120,7 @@ describe('Renderer regression', () => {
 			renderer.addNode(
 				new Text(renderer, 'ROTATED', {
 					width: 36,
-					minHeight: renderer.toPDFUnit(110),
+					minHeight: 110,
 					paddingLeft: 4,
 					paddingRight: 4,
 					paddingTop: 6,
@@ -237,7 +237,7 @@ describe('Renderer regression', () => {
 	);
 
 	it('justifies wrapped rich text without stretching across a style change', async () => {
-		const renderer = new Renderer({ insetLeft: 24 });
+		const renderer = new Renderer({ marginLeft: 24 });
 		const width = 140;
 		renderer.addNode(
 			new Delta(
@@ -257,13 +257,17 @@ describe('Renderer regression', () => {
 		const {
 			pages: [{ items }],
 		} = await extractPdfSnapshot(await renderPdf(renderer));
-		const [bold, lastWord, finalLine, manualLine] = [
+		const [bold, lastWord, finalLine, manualStart] = [
 			'Spiel',
 			'guter',
 			'Text',
-			'Neue Zeile',
+			'Neue',
 		].map((text) => {
-			const item = items.find((item) => item.text.trim() === text);
+			const item = items.find(
+				(item) =>
+					item.text.trim() === text ||
+					(text === 'Neue' && item.text.startsWith('Neue ')),
+			);
 			assert(item, `Missing text: ${text}`);
 			return item;
 		});
@@ -271,11 +275,17 @@ describe('Renderer regression', () => {
 		expect(lastWord.x + lastWord.width).toBeCloseTo(24 + width, 1);
 		expect(finalLine.x).toBe(24);
 		expect(finalLine.width).toBeCloseTo(28.8, 1);
-		expect(manualLine.width).toBeCloseTo(72, 1);
+		const manualLine = items.filter(
+			(item) => item.y === manualStart.y && item.text,
+		);
+		expect(manualLine.map(({ text }) => text).join('')).toBe('Neue Zeile');
+		expect(
+			Math.max(...manualLine.map(({ x, width }) => x + width)) - manualStart.x,
+		).toBeCloseTo(72, 1);
 	});
 
 	it('keeps narrow lines readable and fits a long word inside the column', async () => {
-		const renderer = new Renderer({ insetLeft: 24 });
+		const renderer = new Renderer({ marginLeft: 24 });
 		renderer.addNode(
 			new Delta(renderer, [{ insert: 'A B dunkel\nKlimarisikoplanung\n' }], {
 				width: 60,
@@ -303,7 +313,7 @@ describe('Renderer regression', () => {
 	});
 
 	it('keeps wrapped link hitboxes aligned with justified text', async () => {
-		const renderer = new Renderer({ insetLeft: 24 });
+		const renderer = new Renderer({ marginLeft: 24 });
 		const url = 'https://example.com/report';
 		renderer.addNode(
 			new Delta(
@@ -347,9 +357,9 @@ describe('Renderer regression', () => {
 
 	it('keeps a paragraph justified across a page break without stretching its last line', async () => {
 		const renderer = new Renderer({
-			insetTop: 0,
-			insetBottom: 24,
-			insetLeft: 24,
+			marginTop: 0,
+			marginBottom: 24,
+			marginLeft: 24,
 		});
 		const expected = Array.from(
 			{ length: 65 },
@@ -426,7 +436,7 @@ describe('Renderer regression', () => {
 			stroke: expectedStroke,
 			offset,
 		}) => {
-			const renderer = new Renderer({ insetLeft: 24 });
+			const renderer = new Renderer({ marginLeft: 24 });
 			if (missingMetrics) {
 				await renderer.prepareDefaultFont();
 				renderer.doc.setFont('Source Sans 3', 'normal');
@@ -474,7 +484,7 @@ describe('Renderer regression', () => {
 	);
 
 	it('leaves a gap across adjacent descender characters without moving the text', async () => {
-		const renderer = new Renderer({ insetLeft: 24 });
+		const renderer = new Renderer({ marginLeft: 24 });
 		const text = 'aaa jpy aa';
 		renderer.addNode(
 			new Delta(renderer, [{ insert: text, attributes: { underline: true } }], {
@@ -687,8 +697,8 @@ describe('Renderer regression', () => {
 					'--eval',
 					`
 			import { Renderer, Node, Delta } from './index.ts';
-			const renderer = new Renderer({ insetTop: 0, insetBottom: 24 });
-			if (${kind !== 'multipage'}) renderer.addNode(new Node(renderer, { minHeight: 287 }));
+			const renderer = new Renderer({ marginTop: 0, marginBottom: 24 });
+			if (${kind !== 'multipage'}) renderer.addNode(new Node(renderer, { minHeight: "287mm" }));
 			renderer.addNode(new Delta(renderer, { ops: ${JSON.stringify(ops)} }, { width: 200, paddingTop: 8, paddingBottom: 8 }));
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			process.stdout.write(pdf ? new Uint8Array(pdf).toBase64() : JSON.stringify(diagnostics.errors));
@@ -724,7 +734,7 @@ describe('Renderer regression', () => {
 	it.each([false, true])(
 		'keeps wrapped Delta headings with the next content (nested=%s)',
 		async (nested) => {
-			const renderer = new Renderer({ insetTop: 0, insetBottom: 24 });
+			const renderer = new Renderer({ marginTop: 0, marginBottom: 24 });
 			const lead = Array.from({ length: 53 }, (_, i) => `Lead ${i + 1}`);
 			const tail = Array.from({ length: 55 }, (_, i) => `Body ${i + 1}`);
 			const node = new Delta(

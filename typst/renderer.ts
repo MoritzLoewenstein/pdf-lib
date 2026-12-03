@@ -11,18 +11,25 @@ import {
 	type RenderResult,
 	recordRenderFailure,
 } from '../shared/layout-diagnostics.ts';
+import {
+	type Length,
+	type PointSettings,
+	pointSettings,
+	points,
+} from '../shared/length.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
 	DEFAULT_DECORATION_MARGIN,
-	DEFAULT_PAGE_INSET,
+	DEFAULT_FONT_SIZE,
+	DEFAULT_PAGE_MARGIN,
 	type DocumentMetadata,
 	type EndOfDocumentBackground,
 	type FooterOptions,
 	type HeaderOptions,
 	type ListOptions,
-	type PageInsets,
+	type PageMargins,
 } from '../shared/types.ts';
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
@@ -37,9 +44,11 @@ export interface PageOptions {
 export interface RendererOptions
 	extends PageOptions,
 		TypstRendererOptions,
-		PageInsets,
+		PageMargins,
 		DocumentMetadata,
 		ListOptions {
+	/** Base font size for text and scaled headings. Defaults to 12 pt. */
+	fontSize?: Length;
 	headings?: Headings;
 	autoLinkBehavior?: AutoLinkBehavior;
 	backgroundColor?: ColorInput;
@@ -55,10 +64,16 @@ type PageContent = Node | (() => Node | Promise<Node>);
 
 export class Renderer {
 	private readonly options: RendererOptions;
-	readonly #insets: Required<PageInsets>;
+	readonly #margins: Required<PointSettings<PageMargins, keyof PageMargins>>;
 	#nodes: (Node | { content: PageContent; orientation: Orientation })[] = [];
-	#header?: { node: Node; options: HeaderOptions };
-	#footer?: { node: Footer; options: FooterOptions };
+	#header?: {
+		node: Node;
+		options: PointSettings<HeaderOptions, keyof HeaderOptions>;
+	};
+	#footer?: {
+		node: Footer;
+		options: PointSettings<FooterOptions, keyof FooterOptions>;
+	};
 	#end?: { node: Node; background?: EndOfDocumentBackground };
 	#assets = new Map<string, Promise<{ name: string; bytes: Uint8Array }>>();
 	#assetId = 0;
@@ -68,6 +83,7 @@ export class Renderer {
 	#pending?: Promise<RenderResult>;
 	#diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
 	#explicitPageMargins?: number;
+	readonly fontSize: number;
 	lineHeightFactor = 1.2;
 	/** Page geometry and line-height compatibility only; this is not a jsPDF instance. */
 	doc = {
@@ -79,11 +95,12 @@ export class Renderer {
 
 	constructor(options: RendererOptions = {}) {
 		this.options = options;
-		this.#insets = {
-			insetTop: options.insetTop ?? DEFAULT_PAGE_INSET,
-			insetRight: options.insetRight ?? DEFAULT_PAGE_INSET,
-			insetBottom: options.insetBottom ?? DEFAULT_PAGE_INSET,
-			insetLeft: options.insetLeft ?? DEFAULT_PAGE_INSET,
+		this.fontSize = points(options.fontSize ?? DEFAULT_FONT_SIZE);
+		this.#margins = {
+			marginTop: points(options.marginTop ?? DEFAULT_PAGE_MARGIN),
+			marginRight: points(options.marginRight ?? DEFAULT_PAGE_MARGIN),
+			marginBottom: points(options.marginBottom ?? DEFAULT_PAGE_MARGIN),
+			marginLeft: points(options.marginLeft ?? DEFAULT_PAGE_MARGIN),
 		};
 		this.#fonts = [...(options.fonts ?? [])];
 		this.#setOrientation(options.orientation ?? 'portrait');
@@ -104,12 +121,12 @@ export class Renderer {
 	get unorderedList() {
 		return this.options.unorderedList;
 	}
-	/** Available page width between the insets, in node design units. */
+	/** Available page width between the page margins, in points. */
 	get contentWidth(): number {
 		return (
 			this.fromPDFUnit(this.doc.internal.pageSize.width) -
-			this.#insets.insetLeft -
-			this.#insets.insetRight
+			this.#margins.marginLeft -
+			this.#margins.marginRight
 		);
 	}
 	get #headerGap() {
@@ -129,8 +146,8 @@ export class Renderer {
 		const header = this.#header;
 		const footer = this.#footer;
 		return this.toPDFUnit(
-			this.#insets.insetTop +
-				this.#insets.insetBottom +
+			this.#margins.marginTop +
+				this.#margins.marginBottom +
 				this.#headerGap +
 				this.#footerGap +
 				(header?.options.height ??
@@ -143,19 +160,19 @@ export class Renderer {
 	}
 
 	toPDFUnit(value: number) {
-		return (value / 842) * 297;
+		return (value * 25.4) / 72;
 	}
 	fromPDFUnit(value: number) {
-		return (value / 297) * 842;
+		return (value * 72) / 25.4;
 	}
 	toPt(value: number) {
 		return (value * 72) / 25.4;
 	}
-	points(value: number) {
-		return this.toPt(this.toPDFUnit(value));
+	points(value: Length) {
+		return points(value);
 	}
-	length(value: number) {
-		return `${this.toPDFUnit(value)}mm`;
+	length(value: Length) {
+		return `${points(value)}pt`;
 	}
 	getTextWidth(text: string, fontSize: number) {
 		return ([...text].length * fontSize * 0.53 * 25.4) / 72;
@@ -198,11 +215,17 @@ export class Renderer {
 		return this;
 	}
 	setHeader(node: Node, options: HeaderOptions = {}): this {
-		this.#header = { node, options };
+		this.#header = {
+			node,
+			options: pointSettings(options, 'height', 'marginBottom'),
+		};
 		return this;
 	}
 	setFooter(node: Footer, options: FooterOptions = {}): this {
-		this.#footer = { node, options };
+		this.#footer = {
+			node,
+			options: pointSettings(options, 'height', 'marginTop'),
+		};
 		return this;
 	}
 	setEndOfDocument(node: Node, background?: EndOfDocumentBackground): this {
@@ -518,7 +541,7 @@ export class Renderer {
 		this.#owners.clear();
 		checkGeometry(
 			{
-				...this.#insets,
+				...this.#margins,
 				headerHeight: this.#header?.options.height,
 				footerHeight: this.#footer?.options.height,
 				headerGap: this.#headerGap,
@@ -593,9 +616,9 @@ export class Renderer {
 			author === undefined ? '' : `author: ${quoted(author)}`,
 		].filter(Boolean);
 		const prefix = `${metadata.length ? `#set document(${metadata.join(', ')})\n` : ''}#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, lang: ${quoted(this.language)}` : ''})\n#set block(spacing: 0pt)\n`;
-		const { insetTop, insetRight, insetBottom, insetLeft } = this.#insets;
-		const left = this.length(insetLeft);
-		const right = this.length(insetRight);
+		const { marginTop, marginRight, marginBottom, marginLeft } = this.#margins;
+		const left = this.length(marginLeft);
+		const right = this.length(marginRight);
 		const footerFactory =
 			typeof this.#footer?.node === 'function' ? this.#footer.node : undefined;
 		const measureDecorations = async (sources: string[]) => {
@@ -649,8 +672,8 @@ export class Renderer {
 			decorations.set(orientation, {
 				head,
 				foot,
-				top: insetTop + (top ?? 0) + this.#headerGap,
-				bottom: insetBottom + (bottom ?? 0) + this.#footerGap,
+				top: marginTop + (top ?? 0) + this.#headerGap,
+				bottom: marginBottom + (bottom ?? 0) + this.#footerGap,
 			});
 		}
 
@@ -756,8 +779,8 @@ export class Renderer {
 				? `#context { if pdf-lib-footers.len() == 0 { [#metadata(${quoted(orientation)}) <pdf-lib-page>] } else { pdf-lib-footers.at(here().page() - 1) } }`
 				: foot;
 			if (explicit) body = `#block(breakable: false)[${body}]`;
-			const header = `#block(height: ${this.length(top)}, inset: (top: ${this.length(insetTop)}))[#align(top)[${head}]]`;
-			const footer = `#block(height: ${this.length(bottom)}, inset: (bottom: ${this.length(insetBottom)}))[#align(bottom)[${footerText}]]`;
+			const header = `#block(height: ${this.length(top)}, inset: (top: ${this.length(marginTop)}))[#align(top)[${head}]]`;
+			const footer = `#block(height: ${this.length(bottom)}, inset: (bottom: ${this.length(marginBottom)}))[#align(bottom)[${footerText}]]`;
 			templates.push(
 				`#page(paper: "a4", flipped: ${orientation === 'landscape'}, margin: (left: ${left}, right: ${right}, top: ${this.length(top)}, bottom: ${this.length(bottom)}), fill: ${typstColor(this.options.backgroundColor) ?? 'white'}, background: [${background}], header-ascent: 0pt, footer-descent: 0pt, header: [${header}], footer: [${footer}])[\n${body}\n]`,
 			);
@@ -790,7 +813,7 @@ export class Renderer {
 				);
 				const heights = await measureDecorations(pages.map((i) => footers[i]));
 				const reserved =
-					decorations.get(orientation).bottom - insetBottom - this.#footerGap;
+					decorations.get(orientation).bottom - marginBottom - this.#footerGap;
 				for (const [i, page] of pages.entries())
 					checkDecorationHeight(heights[i], reserved, `footer[${page + 1}]`);
 			}

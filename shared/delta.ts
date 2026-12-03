@@ -1,4 +1,5 @@
 import type { HeadingLevel } from './headings.ts';
+import { points } from './length.ts';
 import type {
 	AutoLinkBehavior,
 	ColorInput,
@@ -136,9 +137,9 @@ export function deltaHeadingLevel(
 
 export function deltaDimension(value: unknown): number | null {
 	if (typeof value === 'string') {
-		const normalized = value.trim().toLowerCase();
-		const px = normalized.match(/^(\d+(?:\.\d+)?)px$/);
-		value = Number(px ? px[1] : normalized);
+		const normalized = value.trim();
+		const numeric = Number(normalized);
+		value = Number.isNaN(numeric) ? points(normalized) : numeric;
 	}
 	return typeof value === 'number' && Number.isFinite(value) && value > 0
 		? value

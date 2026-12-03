@@ -1,4 +1,5 @@
 import { DOMParser } from '@xmldom/xmldom';
+import { points } from './length.ts';
 
 /** Inline XML and URL/file sources share the renderers' resource caches. */
 export function svgSource(source: string): string {
@@ -7,7 +8,7 @@ export function svgSource(source: string): string {
 		: source;
 }
 
-/** Intrinsic CSS-pixel dimensions, used as design units just like raster images. */
+/** Intrinsic dimensions in CSS pixels; auto sizing uses one point per intrinsic pixel. */
 export function svgDimensions(source: string): {
 	width: number;
 	height: number;
@@ -21,25 +22,12 @@ export function svgDimensions(source: string): {
 	if (root?.localName !== 'svg')
 		throw new Error('Expected an SVG root element.');
 	const length = (attribute: string) => {
-		const match = root
-			.getAttribute(attribute)
-			?.trim()
-			.match(
-				/^([+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(px|pt|pc|in|cm|mm|q)?$/i,
-			);
-		const units = {
-			px: 1,
-			pt: 96 / 72,
-			pc: 16,
-			in: 96,
-			cm: 96 / 2.54,
-			mm: 96 / 25.4,
-			q: 96 / 101.6,
-		};
-		return match
-			? Number(match[1]) *
-					units[(match[2]?.toLowerCase() ?? 'px') as keyof typeof units]
-			: undefined;
+		const value = root.getAttribute(attribute)?.trim();
+		if (!value) return;
+		const pixels = Number(value);
+		if (Number.isFinite(pixels)) return pixels;
+		const size = points(value) / points('1px');
+		return Number.isFinite(size) ? size : undefined;
 	};
 	const viewBox = root
 		.getAttribute('viewBox')

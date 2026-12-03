@@ -16,7 +16,7 @@ export class Row extends Node {
 	constructor(renderer: Renderer, settings: RowSettings = {}) {
 		super(renderer, settings);
 		this.settings.justifyContent = settings.justifyContent ?? 'space-between';
-		this.settings.columnGap = settings.columnGap ?? 0;
+		this.settings.columnGap = this.settings.columnGap ?? 0;
 		this.settings.flexWrap = settings.flexWrap ?? 'nowrap';
 		this.settings.fillHeight = settings.fillHeight ?? true;
 	}

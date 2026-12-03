@@ -1,4 +1,5 @@
 import type { HeadingLevel, Headings } from './headings.ts';
+import type { Length } from './length.ts';
 
 export type RGBColor = [number, number, number];
 export type RGBAColor = [number, number, number, number];
@@ -13,24 +14,25 @@ export interface DocumentMetadata {
 	language?: string;
 }
 
-export interface PageInsets {
-	insetTop?: number;
-	insetRight?: number;
-	insetBottom?: number;
-	insetLeft?: number;
+export interface PageMargins {
+	marginTop?: Length;
+	marginRight?: Length;
+	marginBottom?: Length;
+	marginLeft?: Length;
 }
 
-export const DEFAULT_PAGE_INSET = 36;
+export const DEFAULT_PAGE_MARGIN = 36;
 export const DEFAULT_DECORATION_MARGIN = 12;
+export const DEFAULT_FONT_SIZE = 12;
 
 export interface HeaderOptions {
-	height?: number;
-	marginBottom?: number;
+	height?: Length;
+	marginBottom?: Length;
 }
 
 export interface FooterOptions {
-	height?: number;
-	marginTop?: number;
+	height?: Length;
+	marginTop?: Length;
 }
 
 export interface PageBreakSettings {
@@ -38,13 +40,15 @@ export interface PageBreakSettings {
 	skipIfEmpty?: boolean;
 }
 
-/** The `pt` suffix uses the same design units as numeric borderWidth. */
-export type BorderShorthand = `${number}pt solid #${string}` | 'unset';
+/** A solid border with an explicit absolute length and a hex color. */
+export type BorderShorthand =
+	| `${Exclude<Length, number>} solid #${string}`
+	| 'unset';
 
 export interface BorderSettings {
 	border?: BorderShorthand;
-	/** Global width in design units. Defaults to 1. */
-	borderWidth?: number;
+	/** Global width in points. Defaults to 1. */
+	borderWidth?: Length;
 	/** Global color. Defaults to black. */
 	borderColor?: ColorInput;
 	/** Without a style or shorthand, no border is drawn. */
@@ -56,19 +60,19 @@ export interface BorderSettings {
 	borderSides?: never;
 }
 
-export interface NodeSettings<Width = number | 'fit-content', Height = number>
+export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
 	extends BorderSettings {
 	width?: Width;
-	/** Maximum box width in design units. Defaults to the active page's content width. */
-	maxWidth?: number;
+	/** Maximum box width in points. Defaults to the active page's content width. */
+	maxWidth?: Length;
 	/** Outside the box. Omitted at the start of a page. */
-	marginTop?: number;
+	marginTop?: Length;
 	/** Outside the box. Omitted at the end of a page. */
-	marginBottom?: number;
-	paddingLeft?: number;
-	paddingRight?: number;
-	paddingTop?: number;
-	paddingBottom?: number;
+	marginBottom?: Length;
+	paddingLeft?: Length;
+	paddingRight?: Length;
+	paddingTop?: Length;
+	paddingBottom?: Length;
 	// Reject the removed options even though custom settings are allowed below.
 	paddingX?: never;
 	paddingY?: never;
@@ -77,9 +81,9 @@ export interface NodeSettings<Width = number | 'fit-content', Height = number>
 	fillLastPage?: boolean;
 	backgroundColor?: ColorInput | null;
 	link?: string | null;
-	/** Explicit height in design units. Omit to size to content. */
+	/** Explicit height in points. Omit to size to content. */
 	height?: Height;
-	minHeight?: number;
+	minHeight?: Length;
 	fullHeight?: boolean;
 	dontBreakAfter?: boolean;
 	floatBottom?: boolean;
@@ -104,8 +108,8 @@ export interface PageSettings extends NodeSettings {
 
 export interface RowSettings extends ColumnSettings {
 	justifyContent?: 'space-between' | 'flex-start';
-	/** Minimum horizontal space between adjacent columns, in design units. */
-	columnGap?: number;
+	/** Minimum horizontal space between adjacent columns, in points. */
+	columnGap?: Length;
 	flexWrap?: 'wrap' | 'nowrap';
 	justify?: never;
 	wrap?: never;
@@ -116,7 +120,7 @@ export interface TextSettings extends NodeSettings {
 	/** Allow horizontal text to fragment (`auto`) or keep it intact (`avoid`, the default for headings). */
 	breakInside?: 'auto' | 'avoid';
 	headingLevel?: HeadingLevel;
-	fontSize?: number;
+	fontSize?: Length;
 	fontWeight?: string;
 	fontFamily?: string;
 	color?: ColorInput;
@@ -126,13 +130,13 @@ export interface TextSettings extends NodeSettings {
 	/** Across the reading direction. Defaults to top, or middle for bottom-to-top text. */
 	verticalAlign?: 'top' | 'middle' | 'bottom';
 	textOrientation?: 'horizontal' | 'bottom-to-top';
-	width?: number | 'fit-content';
+	width?: Length | 'fit-content';
 }
 
 export interface ParagraphSettings extends NodeSettings {
-	width?: number;
+	width?: Length;
 	fontFamily?: string;
-	fontSize?: number;
+	fontSize?: Length;
 	color?: ColorInput;
 	font?: never;
 	fontColor?: never;
@@ -147,9 +151,9 @@ export interface ParagraphSettings extends NodeSettings {
 
 export interface ListStyle {
 	/** Horizontal inset before the markers, relative to the containing flow. */
-	marginLeft?: number;
+	marginLeft?: Length;
 	/** Extra vertical spacing between sibling items. */
-	gap?: number;
+	gap?: Length;
 }
 
 export interface ListOptions {
@@ -162,17 +166,17 @@ export interface ListSettings extends ParagraphSettings, ListOptions {}
 export interface DeltaSettings extends ListSettings {
 	/** Override the bundled fallback font. jsPDF requires a registered Identity-H TrueType family. */
 	fallbackFont?: string;
-	/** Override Quill heading styles by level. Sizes and margins use design units. */
+	/** Override Quill heading styles by level. Sizes and margins use points. */
 	headings?: Headings;
 	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
 	headingLevelMax?: HeadingLevel;
 	image?: {
-		marginTop?: number;
-		marginBottom?: number;
-		marginLeft?: number;
-		marginRight?: number;
-		maxWidth?: number;
-		maxHeight?: number;
+		marginTop?: Length;
+		marginBottom?: Length;
+		marginLeft?: Length;
+		marginRight?: Length;
+		maxWidth?: Length;
+		maxHeight?: Length;
 		/** Raster format fallback in jsPDF. Typst detects the format. */
 		type?: string;
 	};
@@ -182,15 +186,15 @@ export interface DeltaSettings extends ListSettings {
 	imageType?: never;
 	imageMaxWidth?: never;
 	imageMaxHeight?: never;
-	underlineThickness?: number;
+	underlineThickness?: Length;
 	underlineLinks?: boolean;
 	language?: string;
 }
 
 export interface ImageSettings
-	extends NodeSettings<number | 'auto', number | 'auto'> {
+	extends NodeSettings<Length | 'auto', Length | 'auto'> {
 	type?: string;
-	maxHeight?: number;
+	maxHeight?: Length;
 	/** Alternative text for the image in a tagged Typst PDF. */
 	alt?: string;
 	altText?: never;

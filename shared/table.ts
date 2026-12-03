@@ -1,3 +1,4 @@
+import { type Length, points } from './length.ts';
 import type { RichText } from './rich-text.ts';
 
 /** A text or rich-text cell, independent of the PDF engine. */
@@ -17,19 +18,19 @@ export class TableRow {
 }
 
 export interface TableSettings {
-	/** Width in design units for even columns. Defaults to the renderer's content width. */
-	width?: number;
-	/** Maximum table width in design units. Defaults to the active page's content width. */
-	maxWidth?: number;
-	/** Column widths in design units, scaled proportionally when capped. Omit `width` when setting these. */
-	columnWidths?: readonly number[];
+	/** Width in points for even columns. Defaults to the renderer's content width. */
+	width?: Length;
+	/** Maximum table width in points. Defaults to the active page's content width. */
+	maxWidth?: Length;
+	/** Column widths in points, scaled proportionally when capped. Omit `width` when setting these. */
+	columnWidths?: readonly Length[];
 	/**
 	 * Number of leading rows to repeat as column headers. Defaults to zero.
 	 * Typst tags their cells as headers; jsPDF is untagged. Not for row headers.
 	 */
 	headerRows?: number;
-	/** Inset on all sides of each cell, in design units. Defaults to 4. */
-	cellPadding?: number;
+	/** Inset on all sides of each cell, in points. Defaults to 4. */
+	cellPadding?: Length;
 }
 
 export const tableStrokeWidth = 0.5;
@@ -43,7 +44,8 @@ export function tableLayout(
 	if (!columns || rows.some((row) => row.cells.length !== columns)) {
 		throw new RangeError('Table rows must have the same nonzero cell count.');
 	}
-	const { headerRows = 0, cellPadding = 4 } = settings;
+	const { headerRows = 0 } = settings;
+	const cellPadding = points(settings.cellPadding ?? 4);
 	if (
 		!Number.isInteger(headerRows) ||
 		headerRows < 0 ||
@@ -60,14 +62,16 @@ export function tableLayout(
 		throw new RangeError('Set either Table width or columnWidths, not both.');
 	}
 	const requestedWidths = settings.columnWidths
-		? [...settings.columnWidths]
-		: Array<number>(columns).fill((settings.width ?? defaultWidth) / columns);
+		? settings.columnWidths.map(points)
+		: Array<number>(columns).fill(
+				points(settings.width ?? defaultWidth) / columns,
+			);
 	const requestedWidth = requestedWidths.reduce((sum, width) => sum + width, 0);
 	if (!Number.isFinite(requestedWidth) || requestedWidth <= 0)
 		throw new RangeError('Table width must be finite and positive.');
 	const scale = Math.min(
 		1,
-		(settings.maxWidth ?? defaultWidth) / requestedWidth,
+		points(settings.maxWidth ?? defaultWidth) / requestedWidth,
 	);
 	const columnWidths = requestedWidths.map((width) => width * scale);
 	if (

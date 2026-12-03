@@ -40,7 +40,7 @@ export function addImageComparisons(
 		const frame = new Column(renderer, {
 			width: frameWidth + 6,
 			height: frameHeight + 6,
-			minHeight: renderer.toPDFUnit(frameHeight + 6),
+			minHeight: frameHeight + 6,
 			paddingLeft: 2,
 			paddingRight: 2,
 			paddingTop: 2,

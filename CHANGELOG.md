@@ -1,8 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Renderer page margins are configured with `marginTop`, `marginRight`, `marginBottom`, and `marginLeft`.
+- Lengths use PDF points by default and accept explicit absolute units. `deltaToTypst()` uses the same text option names as the node API.
+
 ## 2.0.3
 
-- **Breaking:** Rename `Row` and `SplittableRow` option `minSpaceBetween` to `columnGap`. It now reserves one minimum gap per pair of adjacent columns in both renderers, including with `justify: 'space-between'` and when wrapping. To preserve a previously doubled Typst minimum with `space-between`, double the old value when migrating.
+- `columnGap` reserves one minimum gap per pair of adjacent row children, including with `justifyContent: 'space-between'` and when wrapping.
 
 ## 2.0.2
 
@@ -16,13 +21,11 @@
 
 Changes since the published 1.5.12 release.
 
-### Breaking changes and migration
+### Runtime and layout
 
 - **Runtime:** Node.js 26 or newer is required. Browser use of the jsPDF backend requires native `Uint8Array.prototype.toBase64()` for font encoding.
-- **Page layout:** Replace renderer `marginLeft` and `marginBottom` with `insetLeft` and `insetBottom`. The new `insetTop`, `insetRight`, `insetBottom`, and `insetLeft` default to 36 design units (approximately 36 pt) each. Header, body, and footer share the same horizontal frame, including on explicitly oriented pages. Use `renderer.contentWidth` to size full-width nodes; existing explicit widths are not resized. Set any inset to `0` to opt out on that edge.
-- **Header and footer spacing:** Replace `setHeaderNode(node, { margin })` with `{ marginBottom }`. To preserve the old footer position, add the former footer `{ margin }` to `insetBottom` and set `marginTop: 0` on the footer. The new header `marginBottom` and footer `marginTop` default to 12 design units when the corresponding node exists; they create space outside the node without moving it. Node padding (`paddingX`, `paddingTop`, `paddingBottom`) remains inside the box and is unchanged.
+- Page margins control the shared horizontal frame for the header, body, and footer.
 - **Fonts:** Bundled **Source Sans 3** replaces the previous jsPDF default/fallback setup, including the separate symbol fallback. This changes glyph coverage, line wrapping, and potentially page breaks. `fontPreset` selects `latin-greek` (default), `latin-cyrillic`, or `full` in both backends and when creating a Typst compiler. The `full` preset still only includes glyphs available in Source Sans 3.
-- **Public exports:** The root import still uses jsPDF and is an alias for `/jspdf`. `convertColor` and `base64Encode` are no longer public exports; the `/dist/util.*` deep import is also blocked. Use the platform's `Uint8Array#toBase64()` for encoding and your own color conversion if needed.
 
 ### Typst backend and tools
 
@@ -36,4 +39,4 @@ Changes since the published 1.5.12 release.
 - **Typst text flow:** Font-aware line spacing better matches jsPDF for text nodes and rich text, avoids clipped first-line accents, and keeps wrapped headings with the following content. Quill heading margins and leading blank paragraphs are dropped at page boundaries while interior spacing is kept. Quill lists use more compact indentation; rich-text underlines use the bundled font's metrics while custom fonts retain native Typst underline metrics.
 - **Last-page blocks:** Body backgrounds that fill the last page stop before the reserved footer area, and end-of-document backgrounds use the inset-adjusted content width.
 
-See the [README](README.md) for migration examples and backend-specific setup.
+See the [README](README.md) for backend-specific setup.

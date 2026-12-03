@@ -32,8 +32,8 @@ import {
 
 const renderer = new Renderer({
 	language: 'de',
-	insetLeft: 32,
-	insetRight: 32,
+	marginLeft: 32,
+	marginRight: 32,
 });
 renderer.addNode(
 	new Column(renderer, {
@@ -71,7 +71,7 @@ Both node renderers return `{ pdf, diagnostics }` from `toArrayBuffer()` and `{ 
 
 `Row`, `Column`, and horizontal `Text` default to `breakInside: 'auto'`. `'auto'` allows fragmentation at supported boundaries; it does not make an indivisible child breakable. Set `'avoid'` to move the whole box intact to a fresh page if it does not fit the remaining space. Headings default to `'avoid'`; fixed-height boxes and rotated text remain intact. `Row`'s `flexWrap` is separate: it wraps cells horizontally, regardless of the page fragmentation policy. `Paragraph`, `Delta`, lists, and tables retain their own automatic pagination rules.
 
-`maxWidth` caps a node's box width in design units and defaults to `renderer.contentWidth` for the active page. Text wraps within the resulting width, images and SVGs scale proportionally, and table column widths scale together. An explicit cap replaces the default, but the layout still rejects boxes that overflow their parent's inner width or the page body. It does not distribute free space or shrink the children of a row to make them fit.
+`maxWidth` caps a node's box width in points and defaults to `renderer.contentWidth` for the active page. Text wraps within the resulting width, images and SVGs scale proportionally, and table column widths scale together. An explicit cap replaces the default, but the layout still rejects boxes that overflow their parent's inner width or the page body. It does not distribute free space or shrink the children of a row to make them fit.
 
 Rendering rejects these layouts:
 
@@ -129,7 +129,7 @@ for (const node of content) renderer.addNode(node);
 
 `Paragraph`, list items and table cells accept plain text or runs styled with `bold`, `italic`, `color`, `underline`, `strikethrough` and `link`. Font size and line height apply to the whole paragraph, not individual runs. `UnorderedList` works like `OrderedList`; pass nested lists as the second `ListItem` argument, for example `[{ type: 'unordered', items: [new ListItem('Detail')] }]`. Use `new Heading(renderer, 2, 'Title')` or `H1` through `H6` for plain-text headings.
 
-Set `orderedList: { marginLeft, gap }` and `unorderedList: { marginLeft, gap }` on the renderer, a list node, or `Delta`. `marginLeft` replaces the list-style `indent`: it is the inset before the list's markers, measured from the containing flow or the parent item's text edge for nested lists. Quill's `attributes.indent` still controls nesting depth. `gap` adds space between sibling items. Node options override renderer defaults field by field. Without an override, top-level lists have no extra inset and nested lists retain a small default inset. For `deltaToTypst`, the same list options take points rather than design units. Ordered markers grow to the left so their distance to the text stays constant and wrapped lines align with the item text.
+Set `orderedList: { marginLeft, gap }` and `unorderedList: { marginLeft, gap }` on the renderer, a list node, or `Delta`. `marginLeft` is the inset before the list's markers, measured from the containing flow or the parent item's text edge for nested lists. Quill's `attributes.indent` still controls nesting depth. `gap` adds space between sibling items. Node options override renderer defaults field by field. Without an override, top-level lists have no extra inset and nested lists retain a small default inset. Ordered markers grow to the left so their distance to the text stays constant and wrapped lines align with the item text.
 
 Tables repeat their leading `headerRows` on continuation pages. Typst emits native PDF table tags; jsPDF tables are untagged. Rows stay intact: both engines report an error if a row cannot fit on a page with its repeated header. Split very tall content into multiple rows.
 
@@ -147,7 +147,7 @@ renderer.addNode(new Text(renderer, 'Next page'));
 
 `new PageBreak(renderer, { skipIfEmpty: true })` is the default, equivalent to Typst's `pagebreak(weak: true)`: leading and trailing breaks do not add blank pages, and consecutive weak breaks collapse. Set `skipIfEmpty: false` to preserve empty pages, including a leading or trailing blank page. Two consecutive strong breaks leave one blank page between content. Weak breaks adjacent to a strong break collapse into that strong break. Breaks discard sibling margins at the page boundary and do not count as zero-height body nodes or emit skipped-node warnings. Headers and footers still appear on intentional blank body pages.
 
-In both engines, place `PageBreak` directly in document flow or inside a chain of variable-height Columns with `breakInside: 'auto'`. Each column is split around the break, retaining its styling and padding. A break is not valid inside a Row, an indivisible Column, a `Page` or other explicit `addPage` content, or a page decoration. Place it between those containers instead. Table cells accept text/runs, not layout nodes. To migrate `breakPageAfter: true`, insert a `PageBreak` after the node as its next sibling.
+In both engines, place `PageBreak` directly in document flow or inside a chain of variable-height Columns with `breakInside: 'auto'`. Each column is split around the break, retaining its styling and padding. A break is not valid inside a Row, an indivisible Column, a `Page` or other explicit `addPage` content, or a page decoration. Place it between those containers instead. Table cells accept text/runs, not layout nodes.
 
 ## Put content on exactly one page
 
@@ -163,17 +163,17 @@ renderer.addNode(
 
 `addPage(() => node, { orientation })` remains useful when you need to compute widths with `renderer.contentWidth` while the explicit page's orientation is active.
 
-## Page insets and decoration spacing
+## Length units
 
-Both renderers default to `insetTop`, `insetRight`, `insetBottom`, and `insetLeft` of 36 design units (approximately 36 pt) each. The header, body and footer start at the same left inset. `renderer.contentWidth` accounts for both horizontal insets and the active orientation. Use `0` on any edge for edge-to-edge placement there.
+Bare numbers are PDF points (1 pt = 1/72 inch) in both renderers and in `deltaToTypst()`. Length options accept `pt`, `px`, `mm`, `cm`, `in`, `pc`, and `q`, for example `{ width: '2in', minHeight: '24mm', paddingLeft: '16px' }`. An explicit CSS pixel equals 0.75 pt. Relative values such as `%`, `em`, and `calc()` are not supported. `lineHeight` is a unitless font-size multiplier.
 
-`setHeader(node, { marginBottom: 12 })` and `setFooter(node, { marginTop: 12 })` reserve space between the node and the body without moving the decoration itself. Each defaults to 12 design units when the decoration is present; use `0` to remove the gap. For space inside a node's background or border, set `paddingLeft`, `paddingRight`, `paddingTop`, and `paddingBottom` independently. Each defaults to `0`.
+## Page margins and decoration spacing
 
-Replace `paddingX` with `paddingLeft` and `paddingRight`, and `paddingY` with `paddingTop` and `paddingBottom`. To preserve the old spacing, copy the old value to both corresponding sides and keep any explicit side override.
+Both renderers default to `marginTop`, `marginRight`, `marginBottom`, and `marginLeft` of 36 pt each. The header, body and footer start at the same left margin. `renderer.contentWidth` accounts for both horizontal margins and the active orientation. Use `0` on any edge for edge-to-edge placement there.
 
-Omit `height` to have the renderer measure the header or footer content. A footer factory in automatically paginated flow uses a sample for that reservation; if the footer can grow on later pages, pass an explicit `height` in design units that accommodates the largest result. A decoration that exceeds its reserved height produces `vertical-overflow` rather than overlapping the body.
+`setHeader(node, { marginBottom: 12 })` and `setFooter(node, { marginTop: 12 })` reserve space between the node and the body without moving the decoration itself. Each defaults to 12 points when the decoration is present; use `0` to remove the gap. For space inside a node's background or border, set `paddingLeft`, `paddingRight`, `paddingTop`, and `paddingBottom` independently. Each defaults to `0`.
 
-To migrate, replace renderer `marginLeft` with `insetLeft`, and renderer `marginBottom` with `insetBottom`. Old header `{ margin }` becomes `{ marginBottom }`. To preserve the old footer position, add the old footer `{ margin }` to `insetBottom`; use `{ marginTop: 0 }` if no gap is desired. Set previously unused insets explicitly to `0` to avoid the new defaults. Unlike the previous left margin, `insetLeft` also aligns the header.
+Omit `height` to have the renderer measure the header or footer content. A footer factory in automatically paginated flow uses a sample for that reservation; if the footer can grow on later pages, pass an explicit `height` that accommodates the largest result. A decoration that exceeds its reserved height produces `vertical-overflow` rather than overlapping the body.
 
 ## Space columns in a row
 
@@ -181,19 +181,19 @@ Set `columnGap` (default `0`) for the minimum horizontal gap between adjacent ch
 
 ## Draw node borders
 
-Use `border`, `borderTop`, `borderRight`, `borderBottom`, or `borderLeft` with `'<width>pt solid <hex color>'` (for example, `'1.5pt solid #555'`) or `'unset'`. The `pt` suffix is part of the shorthand syntax: the number uses the same design units as numeric `borderWidth`. Shorthands accept three-, six-, or eight-digit hex colors.
+Use `border`, `borderTop`, `borderRight`, `borderBottom`, or `borderLeft` with `'<length> solid <hex color>'` (for example, `'1.5pt solid #555'`) or `'unset'`. The width can use any supported absolute unit. Shorthands accept three-, six-, or eight-digit hex colors.
 
 By default, a border is invisible: `borderWidth` defaults to `1`, `borderColor` to black, and `borderStyle` is unset. Set `borderStyle: 'solid'` to draw a black outline with the default width. A width of `0` draws nothing.
 
-The global `border` shorthand is applied first, then `borderWidth`, `borderColor`, and `borderStyle`, and finally each side shorthand, regardless of property order. For example, `{ border: '1pt solid #555', borderTop: 'unset', borderBottom: '2pt solid #000' }` removes the top edge and changes the bottom edge. Replace `borderSides` with side shorthands; `{ borderBottom: '1pt solid #555' }` draws only the bottom edge.
+The global `border` shorthand is applied first, then `borderWidth`, `borderColor`, and `borderStyle`, and finally each side shorthand, regardless of property order. For example, `{ border: '1pt solid #555', borderTop: 'unset', borderBottom: '2pt solid #000' }` removes the top edge and changes the bottom edge. `{ borderBottom: '1pt solid #555' }` draws only the bottom edge.
 
-The box order is content → padding → border → margin. Like CSS `box-sizing: border-box`, an explicit `width` or `height` includes both padding and border, but not margins. For example, a width of `100`, padding of `8` on both sides, and a `2pt` border on both sides leave `80` design units for content. Auto-sized boxes include the border in their measurements, including when deciding what fits on a page.
+The box order is content → padding → border → margin. Like CSS `box-sizing: border-box`, an explicit `width` or `height` includes both padding and border, but not margins. For example, a width of `100`, padding of `8` on both sides, and a `2pt` border on both sides leave `80` pt for content. Auto-sized boxes include the border in their measurements, including when deciding what fits on a page.
 
 ## Align text inside a box
 
-In both backends, `Text` accepts `verticalAlign` independently of `textAlign`. For example, `{ height: 46, textAlign: 'center', verticalAlign: 'middle' }` centers horizontal text on both axes. `height` uses design units, like `width`; omit it to size to content. When migrating a `fixedHeight` value expressed in PDF millimeters, use `renderer.fromPDFUnit(value)`. `Image` and `Svg` keep their existing intrinsic sizing behavior.
+In both backends, `Text` accepts `verticalAlign` independently of `textAlign`. For example, `{ height: 46, textAlign: 'center', verticalAlign: 'middle' }` centers horizontal text on both axes. Omit `height` to size to content.
 
-Node text styles use `fontFamily` and `color`. Rich-text nodes also accept a unitless `lineHeight` factor (e.g. `1.5`). These replace `font`, `fontColor`, and `lineHeightMultiplier` on nodes; the standalone `deltaToTypst` converter retains its own text-style options.
+Node text styles use `fontFamily` and `color`. Rich-text nodes also accept a unitless `lineHeight` factor (e.g. `1.5`). `deltaToTypst()` uses the same text-style option names.
 
 | `verticalAlign` | Horizontal text | `textOrientation: 'bottom-to-top'` |
 | --------------- | --------------- | ---------------------------------- |
@@ -207,12 +207,15 @@ Alignment uses the space inside the padding. Padding stays on the physical edges
 
 ```ts
 const renderer = new Renderer({
-	headings: { 2: { size: 18, weight: 'bold', marginTop: 10, marginBottom: 5 } },
+	fontSize: 14,
+	headings: {
+		2: { fontSize: 18, weight: 'bold', marginTop: 10, marginBottom: 5 },
+	},
 });
 renderer.addNode(new H2(renderer, 'Geländedaten', { width: 320 }));
 ```
 
-`Renderer({ headings })` sets per-level defaults for both typed headings and Quill headings in `Delta`. Sizes and margins use node design units. A `Heading` or `H1`–`H6` can override `fontSize`, `fontWeight`, `marginTop`, or `marginBottom` individually. `Delta` can override individual fields with its own `headings` map. `deltaToTypst` has no renderer and takes its own `headings` option.
+`Renderer({ fontSize })` sets the default size for text, paragraphs, lists, `Delta`, and table cells. It also sets the base for scaled headings. The default is 12 pt. `Renderer({ headings })` sets per-level defaults for both typed headings and Quill headings in `Delta`. A `Heading` or `H1`–`H6` can override `fontSize`, `fontWeight`, `marginTop`, or `marginBottom` individually. A `Delta` node can set its own base `fontSize` and override individual fields with its own `headings` map. `deltaToTypst()` has no renderer and takes its own `fontSize` and `headings` options.
 
 In the page body, sibling nodes in the same vertical flow use the larger of the previous node's `marginBottom` and the next node's `marginTop`. Margins must be finite and nonnegative. There is no margin between nodes separated by a page break: the first node has no top margin and the last has no bottom margin. The same sibling rule applies inside a column; child margins do not become the column's outside margins. This does not change horizontal row gaps, padding, or header/footer spacing.
 
@@ -252,7 +255,7 @@ renderer.addNode(
 );
 ```
 
-The source can be inline SVG XML, an HTTP(S), data or browser blob URL, or a local path / `file:` URL in Node. Browser URLs follow normal CORS rules. Sizing follows `Image`: default `100 × 100` viewport, numeric or `'auto'` dimensions, and `maxWidth` / `maxHeight` bounds that only shrink. Auto sizing uses SVG `width` / `height` (unitless/px, pt, pc, in, cm, mm, q) or `viewBox`; percentage-only SVGs without a viewBox need explicit numeric node dimensions. Intrinsic CSS-pixel sizes are treated as design units, like raster image dimensions. Typst fits the artwork inside the viewport without stretching; jsPDF follows the SVG's `preserveAspectRatio` (normally centered, proportional fitting).
+The source can be inline SVG XML, an HTTP(S), data or browser blob URL, or a local path / `file:` URL in Node. Browser URLs follow normal CORS rules. Sizing follows `Image`: default `100 × 100` viewport, numeric or `'auto'` dimensions, and `maxWidth` / `maxHeight` bounds that only shrink. Auto sizing uses SVG `width` / `height` (unitless/px, pt, pc, in, cm, mm, q) or `viewBox`; percentage-only SVGs without a viewBox need explicit numeric node dimensions. Intrinsic CSS-pixel sizes are treated as points, like raster image dimensions. Typst fits the artwork inside the viewport without stretching; jsPDF follows the SVG's `preserveAspectRatio` (normally centered, proportional fitting).
 
 For jsPDF SVG output, additionally install `svg2pdf.js@^2.9.0`. It is loaded only when drawing an SVG. **jsPDF SVG rendering requires a full browser DOM**; plain Node and JSDOM are not supported by svg2pdf.js. Node callers receive an explicit error and can use Typst instead. Typst SVG output works in both Node and browsers without svg2pdf.js.
 
@@ -301,6 +304,8 @@ Only the selected preset's faces are loaded. The preset does not override explic
 
 ## Convert Quill Delta to Typst
 
+`deltaToTypst()` defaults to a `fontSize` of 12 pt, like the `Delta` nodes in both renderers.
+
 ```ts
 import { deltaToTypst } from '@moritzloewenstein/pdf-lib/typst-util';
 
@@ -316,21 +321,21 @@ const source = deltaToTypst(
 	},
 	{
 		language: 'de',
-		justify: true,
+		textAlign: 'justify',
 		headings: {
-			2: { size: 14, weight: 'bold', marginTop: 8, marginBottom: 4 },
+			2: { fontSize: 14, weight: 'bold', marginTop: 8, marginBottom: 4 },
 		},
 	},
 );
 ```
 
-Quill heading levels 1–6 default to **bold**, with sizes of 1.6×, 1.4×, 1.25×, 1.15×, 1.05×, and 1× the body font size. The top margin is 0.6× the heading size and the bottom margin is 0.3×, so a heading sits closer to the text it introduces. Both `Delta` backends and `deltaToTypst` accept the same `headings` map: override any combination of `size`, `weight` (`'bold'` or `'normal'`), `marginTop`, and `marginBottom` per level. Use `0` to remove a margin. Sizes and margins are in points in `deltaToTypst` and in design units in node APIs. Quill `size` on the block's terminating newline sets the block font size. Inline `size` is ignored; inline weight and other styling still apply.
+Quill heading levels 1–6 default to **bold**, with sizes of 1.6×, 1.4×, 1.25×, 1.15×, 1.05×, and 1× the body font size. The top margin is 0.6× the heading size and the bottom margin is 0.3×, so a heading sits closer to the text it introduces. Both `Delta` backends and `deltaToTypst` accept the same `headings` map: override any combination of `fontSize`, `weight` (`'bold'` or `'normal'`), `marginTop`, and `marginBottom` per level. Use `0` to remove a margin. Quill `size` on the block's terminating newline sets the block font size. Inline `size` is ignored; inline weight and other styling still apply.
 
 Use `headingLevelMax` in either `Delta` backend or `deltaToTypst` to fit Quill headings below an existing document heading. With `headingLevelMax: 4`, H1 becomes H4, H2 becomes H5, and H3–H6 become H6. Styles are looked up using the resulting level. The default is `1`, which preserves the original levels.
 
 On a `Delta` node, use `image: { marginTop, marginBottom, marginLeft, marginRight, maxWidth, maxHeight, type }` to style embedded images. All fields are optional. Margins default to `4` above, `1` below, and `0` on the left and right. Horizontal margins reduce the width available to the image; the independent width and height caps apply to the image itself. The image scales down proportionally to fit. `type` is the jsPDF fallback format when neither the embed nor its source extension supplies one (default `PNG`); Typst detects the format from the image data.
 
-The converter handles paragraphs, headings, ordered and bullet lists, styled text, explicit links, and image inserts. When a Delta contains an image, use `imagePath` to map its source to a local Typst path, then provide the image bytes through `files` when compiling. Image dimensions in utility mode are interpreted as points. Both `deltaToTypst` and the Typst `Delta` preserve an image's Quill `attributes.alt` as PDF alternative text; they do not infer it from image metadata. Unsupported formats and non-image embeds are ignored. Prepend a page setup or include the generated source in a Typst template as needed. The utility and Typst `Delta` share the same Delta-to-source implementation; existing jsPDF layouts are not translated.
+The converter handles paragraphs, headings, ordered and bullet lists, styled text, explicit links, and image inserts. When a Delta contains an image, use `imagePath` to map its source to a local Typst path, then provide the image bytes through `files` when compiling. Image dimensions follow the same length rules as node settings. Both `deltaToTypst` and the Typst `Delta` preserve an image's Quill `attributes.alt` as PDF alternative text; they do not infer it from image metadata. Unsupported formats and non-image embeds are ignored. Prepend a page setup or include the generated source in a Typst template as needed. The utility and Typst `Delta` share the same Delta-to-source implementation; existing jsPDF layouts are not translated.
 
 Both node renderers and `deltaToTypst` accept explicit link targets that pass `URL.canParse` without a base URL. This is a syntax check, not a scheme allowlist; restrict schemes in your application if explicit targets are untrusted.
 
