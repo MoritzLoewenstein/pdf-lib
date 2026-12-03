@@ -57,7 +57,6 @@ export interface BorderSettings {
 	borderRight?: BorderShorthand;
 	borderBottom?: BorderShorthand;
 	borderLeft?: BorderShorthand;
-	borderSides?: never;
 }
 
 export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
