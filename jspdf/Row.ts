@@ -222,7 +222,7 @@ export class Row extends Node {
 			if (this.settings.fillHeight) node.fixedHeight = height;
 			try {
 				await node.render(
-					x + this.renderer.toPDFUnit(this.settings.paddingX + left),
+					x + this.renderer.toPDFUnit(this.settings.paddingLeft + left),
 					childY,
 				);
 			} finally {

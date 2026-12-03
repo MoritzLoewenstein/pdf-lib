@@ -21,10 +21,10 @@ export class Node {
 		this.settings = settings;
 		this.settings.width = settings.width ?? 100;
 		this.settings.marginBottom = settings.marginBottom || 0;
-		this.settings.paddingX = settings.paddingX ?? 0;
-		this.settings.paddingTop = settings.paddingTop ?? settings.paddingY ?? 0;
-		this.settings.paddingBottom =
-			settings.paddingBottom ?? settings.paddingY ?? 0;
+		this.settings.paddingLeft = settings.paddingLeft ?? 0;
+		this.settings.paddingRight = settings.paddingRight ?? 0;
+		this.settings.paddingTop = settings.paddingTop ?? 0;
+		this.settings.paddingBottom = settings.paddingBottom ?? 0;
 		this.settings.border = settings.border || {
 			width: 0,
 			color: [0, 0, 0],
@@ -73,6 +73,10 @@ export class Node {
 	/** @internal Direct children in the authored layout tree. */
 	get layoutChildren(): readonly Node[] {
 		return [];
+	}
+
+	protected get totalPaddingX(): number {
+		return this.settings.paddingLeft + this.settings.paddingRight;
 	}
 
 	get totalPaddingY(): number {
@@ -153,7 +157,7 @@ export class Node {
 	}
 
 	get innerWidth(): number {
-		return this.width - this.settings.paddingX * 2;
+		return this.width - this.totalPaddingX;
 	}
 
 	get maxWidth(): number {

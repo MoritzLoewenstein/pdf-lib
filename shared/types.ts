@@ -45,18 +45,21 @@ export interface BorderSettings {
 
 export type BorderSide = 'top' | 'right' | 'bottom' | 'left';
 
-export interface NodeSettings {
-	width?: number | 'fit-content';
+export interface NodeSettings<Width = number | 'fit-content'> {
+	width?: Width;
 	/** Maximum box width in design units. Defaults to the active page's content width. */
 	maxWidth?: number;
 	/** Outside the box. Omitted at the start of a page. */
 	marginTop?: number;
 	/** Outside the box. Omitted at the end of a page. */
 	marginBottom?: number;
-	paddingX?: number;
+	paddingLeft?: number;
+	paddingRight?: number;
 	paddingTop?: number;
 	paddingBottom?: number;
-	paddingY?: number;
+	// Reject the removed options even though custom settings are allowed below.
+	paddingX?: never;
+	paddingY?: never;
 	border?: BorderSettings;
 	borderSides?: BorderSide[];
 	fillLastPage?: boolean;
@@ -155,11 +158,9 @@ export interface DeltaSettings extends ListSettings {
 	language?: string;
 }
 
-export interface ImageSettings extends Omit<NodeSettings, 'width'> {
+export interface ImageSettings extends NodeSettings<number | 'auto'> {
 	type?: string;
 	height?: number | 'auto';
-	width?: number | 'auto';
-	maxWidth?: NodeSettings['maxWidth'];
 	maxHeight?: number;
 	/** Alternative text for the image in a tagged Typst PDF. */
 	altText?: string;

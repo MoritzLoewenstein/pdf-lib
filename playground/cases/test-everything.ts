@@ -38,8 +38,10 @@ export const testEverythingCase: PdfTestCase = {
 				fontWeight: 'bold',
 				fontColor: '#ffffff',
 				backgroundColor: ink,
-				paddingX: 12,
-				paddingY: 8,
+				paddingLeft: 12,
+				paddingRight: 12,
+				paddingTop: 8,
+				paddingBottom: 8,
 			}),
 			{ marginBottom: 16 },
 		);
@@ -95,8 +97,10 @@ export const testEverythingCase: PdfTestCase = {
 		]) {
 			const card = new Column(renderer, {
 				width: 167,
-				paddingX: 10,
-				paddingY: 10,
+				paddingLeft: 10,
+				paddingRight: 10,
+				paddingTop: 10,
+				paddingBottom: 10,
 				backgroundColor: pale,
 				border: { width: 2, color: accent },
 				borderSides: ['top'],
@@ -137,7 +141,8 @@ export const testEverythingCase: PdfTestCase = {
 			text('PHYSICAL CLIMATE RISKS', {
 				width: 62,
 				fixedHeight: renderer.toPDFUnit(109),
-				paddingX: 8,
+				paddingLeft: 8,
+				paddingRight: 8,
 				paddingTop: 6,
 				paddingBottom: 13,
 				fontSize: 11,
@@ -149,7 +154,14 @@ export const testEverythingCase: PdfTestCase = {
 			}),
 		);
 		panel.addNode(
-			new Column(renderer, { width: 451, paddingX: 12, paddingY: 10, border })
+			new Column(renderer, {
+				width: 451,
+				paddingLeft: 12,
+				paddingRight: 12,
+				paddingTop: 10,
+				paddingBottom: 10,
+				border,
+			})
 				.addNode(
 					text('Heat and heavy rain', {
 						width: 427,
@@ -200,7 +212,15 @@ export const testEverythingCase: PdfTestCase = {
 					},
 					{ insert: '.\n' },
 				],
-				{ width, fontSize: 12, paddingX: 12, paddingY: 8, border },
+				{
+					width,
+					fontSize: 12,
+					paddingLeft: 12,
+					paddingRight: 12,
+					paddingTop: 8,
+					paddingBottom: 8,
+					border,
+				},
 			),
 		);
 		renderer.addNode(overview);
@@ -234,8 +254,10 @@ export const testEverythingCase: PdfTestCase = {
 				result.addNode(
 					text(cell, {
 						width: widths[i],
-						paddingX: 10,
-						paddingY: 8,
+						paddingLeft: 10,
+						paddingRight: 10,
+						paddingTop: 8,
+						paddingBottom: 8,
 						textAlign: i === 2 ? 'right' : 'left',
 						verticalAlign: 'middle',
 						fontColor: heading ? '#ffffff' : ink,
@@ -279,7 +301,14 @@ export const testEverythingCase: PdfTestCase = {
 			['Justified', 'justify'],
 		] as const) {
 			comparison.addNode(
-				new Column(renderer, { width: 255, paddingX: 10, paddingY: 8, border })
+				new Column(renderer, {
+					width: 255,
+					paddingLeft: 10,
+					paddingRight: 10,
+					paddingTop: 8,
+					paddingBottom: 8,
+					border,
+				})
 					.addNode(
 						text(caption, { width: 235, fontWeight: 'bold', marginBottom: 6 }),
 					)
@@ -296,8 +325,10 @@ export const testEverythingCase: PdfTestCase = {
 					width,
 					fontSize: 12,
 					fontColor: ink,
-					paddingX: 12,
-					paddingY: 8,
+					paddingLeft: 12,
+					paddingRight: 12,
+					paddingTop: 8,
+					paddingBottom: 8,
 					backgroundColor: pale,
 				},
 			),

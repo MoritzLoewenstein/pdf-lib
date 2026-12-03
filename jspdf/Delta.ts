@@ -489,7 +489,7 @@ class RichTextFlow extends Node {
 			atPageStart,
 		);
 
-		const contentX = x + this.renderer.toPDFUnit(this.settings.paddingX);
+		const contentX = x + this.renderer.toPDFUnit(this.settings.paddingLeft);
 		let currentY = y + this.renderer.toPDFUnit(this.settings.paddingTop);
 		let pageStart = atPageStart;
 		for (const unit of this.#units) {

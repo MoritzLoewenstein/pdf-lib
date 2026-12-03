@@ -49,9 +49,7 @@ export class Node {
 	parent: Node | null = null;
 	fixedHeight: number;
 	minHeight: number;
-	settings: Omit<NodeSettings, 'width'> & {
-		width?: NodeSettings['width'] | 'auto';
-	};
+	settings: NodeSettings<NodeSettings['width'] | 'auto'>;
 	renderedAtHeight: number | null = null;
 
 	constructor(renderer: Renderer, settings: NodeSettings = {}) {
@@ -78,11 +76,11 @@ export class Node {
 	get breakPageAfter() {
 		return this.settings.breakPageAfter ?? false;
 	}
+	protected get totalPaddingX() {
+		return (this.settings.paddingLeft ?? 0) + (this.settings.paddingRight ?? 0);
+	}
 	get totalPaddingY() {
-		return (
-			(this.settings.paddingTop ?? this.settings.paddingY ?? 0) +
-			(this.settings.paddingBottom ?? this.settings.paddingY ?? 0)
-		);
+		return (this.settings.paddingTop ?? 0) + (this.settings.paddingBottom ?? 0);
 	}
 	get maxWidth(): number {
 		return this.settings.maxWidth ?? this.renderer.contentWidth;
@@ -93,7 +91,7 @@ export class Node {
 			: 0;
 	}
 	get innerWidth() {
-		return this.width - 2 * (this.settings.paddingX ?? 0);
+		return this.width - this.totalPaddingX;
 	}
 	get height() {
 		return Math.max(
@@ -191,7 +189,7 @@ export class Node {
 				: fit
 					? 'fitted-width'
 					: r.length(this.width);
-		const inset = `(x: ${r.length(s.paddingX ?? 0)}, top: ${r.length(s.paddingTop ?? s.paddingY ?? 0)}, bottom: ${r.length(s.paddingBottom ?? s.paddingY ?? 0)})`;
+		const inset = `(left: ${r.length(s.paddingLeft ?? 0)}, right: ${r.length(s.paddingRight ?? 0)}, top: ${r.length(s.paddingTop ?? 0)}, bottom: ${r.length(s.paddingBottom ?? 0)})`;
 		const frame = stretchCell ? '' : `, ${this.frame}`;
 		const content = body ?? (await this.content());
 		const inner = withLink(content, parseLink(s.link));
@@ -466,7 +464,8 @@ export class Row extends Node {
 					...this.settings,
 					width: this.innerWidth,
 					wrap: false,
-					paddingX: 0,
+					paddingLeft: 0,
+					paddingRight: 0,
 					paddingTop: 0,
 					paddingBottom: 0,
 				});
@@ -581,8 +580,7 @@ export class Text extends Node {
 						this.renderer.getTextWidth(line, this.settings.fontSize),
 					),
 				),
-			) +
-				2 * (this.settings.paddingX ?? 0),
+			) + this.totalPaddingX,
 		);
 	}
 	protected get minHeightAlign() {

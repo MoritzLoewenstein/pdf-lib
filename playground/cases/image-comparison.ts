@@ -40,8 +40,10 @@ export function addImageComparisons(
 			width: frameWidth + 4,
 			fixedHeight: renderer.toPDFUnit(frameHeight + 4),
 			minHeight: renderer.toPDFUnit(frameHeight + 4),
-			paddingX: 2,
-			paddingY: 2,
+			paddingLeft: 2,
+			paddingRight: 2,
+			paddingTop: 2,
+			paddingBottom: 2,
 			border: { width: 1, color: '#3d699e' },
 			backgroundColor: '#ddeafa',
 		}).addNode(

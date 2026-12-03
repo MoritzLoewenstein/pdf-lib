@@ -48,13 +48,14 @@ describe('Text textAlign', () => {
 		const parent = new Node(renderer, { width: 300 });
 		const node = new Text(renderer, 'Centered', {
 			width: 200,
-			paddingX: 10,
+			paddingLeft: 10,
+			paddingRight: 10,
 			textAlign: 'center',
 		});
 
 		node.setParent(parent);
 		// innerWidth = 200 - 2 * 10 = 180
-		// textX = x(50) + paddingX(10) + innerWidth(180) / 2 = 150
+		// textX = x(50) + paddingLeft(10) + innerWidth(180) / 2 = 150
 		await node.render(50, 20);
 
 		expect(renderer.doc.text).toHaveBeenCalledTimes(1);
@@ -71,13 +72,14 @@ describe('Text textAlign', () => {
 		const parent = new Node(renderer, { width: 300 });
 		const node = new Text(renderer, 'Right', {
 			width: 200,
-			paddingX: 10,
+			paddingLeft: 10,
+			paddingRight: 10,
 			textAlign: 'right',
 		});
 
 		node.setParent(parent);
 		// innerWidth = 200 - 2 * 10 = 180
-		// textX = x(50) + paddingX(10) + innerWidth(180) = 240
+		// textX = x(50) + paddingLeft(10) + innerWidth(180) = 240
 		await node.render(50, 20);
 
 		expect(renderer.doc.text).toHaveBeenCalledTimes(1);
@@ -93,12 +95,13 @@ describe('Text textAlign', () => {
 		const parent = new Node(renderer, { width: 300 });
 		const node = new Text(renderer, 'Left', {
 			width: 200,
-			paddingX: 10,
+			paddingLeft: 10,
+			paddingRight: 10,
 			textAlign: 'left',
 		});
 
 		node.setParent(parent);
-		// textX = x(50) + paddingX(10) = 60
+		// textX = x(50) + paddingLeft(10) = 60
 		await node.render(50, 20);
 
 		expect(renderer.doc.text).toHaveBeenCalledTimes(1);

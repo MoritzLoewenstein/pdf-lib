@@ -133,7 +133,8 @@ for (const [backend, engine] of [
 			new engine.Column(renderer as never, {
 				breakInside: 'auto',
 				width: 220,
-				paddingY: 7,
+				paddingTop: 7,
+				paddingBottom: 7,
 			}).addNodes([
 				new engine.Text(renderer as never, 'A', { marginBottom: 170 }),
 				new engine.PageBreak(renderer as never),

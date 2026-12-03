@@ -167,7 +167,9 @@ renderer.addNode(
 
 Both renderers default to `insetTop`, `insetRight`, `insetBottom`, and `insetLeft` of 36 design units (approximately 36 pt) each. The header, body and footer start at the same left inset. `renderer.contentWidth` accounts for both horizontal insets and the active orientation. Use `0` on any edge for edge-to-edge placement there.
 
-`setHeader(node, { marginBottom: 12 })` and `setFooter(node, { marginTop: 12 })` reserve space between the node and the body without moving the decoration itself. Each defaults to 12 design units when the decoration is present; use `0` to remove the gap. For space inside the decoration's background or border, set `paddingTop`, `paddingBottom`, or `paddingX` on the node instead.
+`setHeader(node, { marginBottom: 12 })` and `setFooter(node, { marginTop: 12 })` reserve space between the node and the body without moving the decoration itself. Each defaults to 12 design units when the decoration is present; use `0` to remove the gap. For space inside a node's background or border, set `paddingLeft`, `paddingRight`, `paddingTop`, and `paddingBottom` independently. Each defaults to `0`.
+
+Replace `paddingX` with `paddingLeft` and `paddingRight`, and `paddingY` with `paddingTop` and `paddingBottom`. To preserve the old spacing, copy the old value to both corresponding sides and keep any explicit side override.
 
 Omit `height` to have the renderer measure the header or footer content. A footer factory in automatically paginated flow uses a sample for that reservation; if the footer can grow on later pages, pass an explicit `height` in design units that accommodates the largest result. A decoration that exceeds its reserved height produces `vertical-overflow` rather than overlapping the body.
 

@@ -13,8 +13,10 @@ export const basicLayoutCase: PdfTestCase = {
 
 		const headerRow = new Row(renderer, {
 			width: 525,
-			paddingX: 8,
-			paddingY: 6,
+			paddingLeft: 8,
+			paddingRight: 8,
+			paddingTop: 6,
+			paddingBottom: 6,
 			justify: 'space-between',
 			border: { width: 1, color: '#d0d0d0' },
 			backgroundColor: '#fafafa',
@@ -39,8 +41,10 @@ export const basicLayoutCase: PdfTestCase = {
 		const card = new Column(renderer, {
 			breakInside: 'auto',
 			width: 525,
-			paddingX: 12,
-			paddingY: 12,
+			paddingLeft: 12,
+			paddingRight: 12,
+			paddingTop: 12,
+			paddingBottom: 12,
 			marginBottom: 12,
 			backgroundColor: '#f4f4f4',
 			border: { width: 1, color: '#1a1a1a' },
@@ -68,8 +72,10 @@ export const basicLayoutCase: PdfTestCase = {
 
 		const metadataRow = new Row(renderer, {
 			width: 501,
-			paddingX: 8,
-			paddingY: 6,
+			paddingLeft: 8,
+			paddingRight: 8,
+			paddingTop: 6,
+			paddingBottom: 6,
 			marginBottom: 10,
 			justify: 'space-between',
 			border: { width: 1, color: '#cccccc' },
@@ -81,8 +87,10 @@ export const basicLayoutCase: PdfTestCase = {
 				new Text(renderer, 'Same words, different line breaks.', {
 					width: 118,
 					fontSize: 11,
-					paddingX: 6,
-					paddingY: 4,
+					paddingLeft: 6,
+					paddingRight: 6,
+					paddingTop: 4,
+					paddingBottom: 4,
 					backgroundColor: '#ddeafa',
 				}),
 			)
@@ -90,8 +98,10 @@ export const basicLayoutCase: PdfTestCase = {
 				new Text(renderer, 'Same words, different line breaks.', {
 					width: 230,
 					fontSize: 11,
-					paddingX: 6,
-					paddingY: 4,
+					paddingLeft: 6,
+					paddingRight: 6,
+					paddingTop: 4,
+					paddingBottom: 4,
 					backgroundColor: '#ddeafa',
 					textAlign: 'right',
 				}),
@@ -113,8 +123,10 @@ export const basicLayoutCase: PdfTestCase = {
 			new Text(renderer, longParagraph, {
 				width: 501,
 				fontSize: 11,
-				paddingX: 6,
-				paddingY: 6,
+				paddingLeft: 6,
+				paddingRight: 6,
+				paddingTop: 6,
+				paddingBottom: 6,
 				border: { width: 1, color: '#9a9a9a' },
 			}),
 		);
@@ -125,8 +137,10 @@ export const basicLayoutCase: PdfTestCase = {
 			({ pageNumber, totalPages }) => {
 				const footerRow = new Row(renderer, {
 					width: 525,
-					paddingX: 8,
-					paddingY: 6,
+					paddingLeft: 8,
+					paddingRight: 8,
+					paddingTop: 6,
+					paddingBottom: 6,
 					justify: 'space-between',
 					border: { width: 1, color: '#cccccc' },
 					backgroundColor: '#f8f8f8',

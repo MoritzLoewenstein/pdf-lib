@@ -69,7 +69,7 @@ export class Text extends Node {
 			const width =
 				this.settings.width === 'fit-content'
 					? Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity) -
-						this.settings.paddingX * 2
+						this.totalPaddingX
 					: this.innerWidth;
 			splitLimit = this.renderer.toPDFUnit(width);
 		}
@@ -249,8 +249,7 @@ export class Text extends Node {
 			return Math.min(
 				this.maxWidth,
 				this.parent?.innerWidth ?? Infinity,
-				this.renderer.fromPDFUnit(visualWidth + 0.1) +
-					this.settings.paddingX * 2,
+				this.renderer.fromPDFUnit(visualWidth + 0.1) + this.totalPaddingX,
 			);
 		}
 		return super.width;
@@ -313,7 +312,7 @@ export class Text extends Node {
 		};
 		let textX =
 			x +
-			this.renderer.toPDFUnit(this.settings.paddingX) +
+			this.renderer.toPDFUnit(this.settings.paddingLeft) +
 			(this.settings.textAlign === 'right'
 				? this.renderer.toPDFUnit(this.innerWidth)
 				: this.settings.textAlign === 'center'
@@ -332,7 +331,7 @@ export class Text extends Node {
 		const crossAxisFactor =
 			verticalAlign === 'bottom' ? 1 : verticalAlign === 'middle' ? 0.5 : 0;
 		if (rotated) {
-			const innerLeft = x + this.renderer.toPDFUnit(this.settings.paddingX);
+			const innerLeft = x + this.renderer.toPDFUnit(this.settings.paddingLeft);
 			const innerWidth = this.renderer.toPDFUnit(this.innerWidth);
 			const { w: advance, h: rotatedTextWidth } = this.#textDimensions(
 				this.#lines,

@@ -13,8 +13,10 @@ function createSectionBar(
 ) {
 	return new Text(renderer, text, {
 		width: MAIN_WIDTH,
-		paddingX: 8,
-		paddingY: 5,
+		paddingLeft: 8,
+		paddingRight: 8,
+		paddingTop: 5,
+		paddingBottom: 5,
 		backgroundColor: LIGHT_BLUE,
 		fontColor: '#ffffff',
 		fontWeight: 'bold',
@@ -48,8 +50,10 @@ function createLabeledField(
 		new Text(renderer, value, {
 			width: MAIN_WIDTH,
 			fontSize: 9,
-			paddingX: 6,
-			paddingY: 4,
+			paddingLeft: 6,
+			paddingRight: 6,
+			paddingTop: 4,
+			paddingBottom: 4,
 			border: { width: 1, color: '#8c8c8c' },
 		}),
 	);
@@ -80,8 +84,10 @@ function createTableRow(
 				width: 120,
 				fontSize: 8,
 				fontWeight,
-				paddingX: 4,
-				paddingY: 4,
+				paddingLeft: 4,
+				paddingRight: 4,
+				paddingTop: 4,
+				paddingBottom: 4,
 				border: { width: 1, color: '#9b9b9b' },
 				backgroundColor: labelBg,
 			}),
@@ -91,8 +97,10 @@ function createTableRow(
 				width: 132,
 				fontSize: 8,
 				fontWeight,
-				paddingX: 4,
-				paddingY: 4,
+				paddingLeft: 4,
+				paddingRight: 4,
+				paddingTop: 4,
+				paddingBottom: 4,
 				border: { width: 1, color: '#9b9b9b' },
 				backgroundColor: valueBg,
 			}),
@@ -102,8 +110,10 @@ function createTableRow(
 				width: 120,
 				fontSize: 8,
 				fontWeight,
-				paddingX: 4,
-				paddingY: 4,
+				paddingLeft: 4,
+				paddingRight: 4,
+				paddingTop: 4,
+				paddingBottom: 4,
 				border: { width: 1, color: '#9b9b9b' },
 				backgroundColor: labelBg,
 			}),
@@ -113,8 +123,10 @@ function createTableRow(
 				width: 133,
 				fontSize: 8,
 				fontWeight,
-				paddingX: 4,
-				paddingY: 4,
+				paddingLeft: 4,
+				paddingRight: 4,
+				paddingTop: 4,
+				paddingBottom: 4,
 				border: { width: 1, color: '#9b9b9b' },
 				backgroundColor: valueBg,
 			}),
@@ -148,8 +160,10 @@ export const riskProfileCase: PdfTestCase = {
 			.addNode(
 				new Column(renderer, {
 					width: 175,
-					paddingX: 6,
-					paddingY: 6,
+					paddingLeft: 6,
+					paddingRight: 6,
+					paddingTop: 6,
+					paddingBottom: 6,
 					border: { width: 1, color: '#b0b0b0' },
 					backgroundColor: '#f5f5f5',
 				})
@@ -172,7 +186,8 @@ export const riskProfileCase: PdfTestCase = {
 
 		const firstPage = new Column(renderer, {
 			width: MAIN_WIDTH + 24,
-			paddingX: 12,
+			paddingLeft: 12,
+			paddingRight: 12,
 			paddingTop: 12,
 			paddingBottom: 0,
 			breakPageAfter: true,
@@ -200,8 +215,10 @@ export const riskProfileCase: PdfTestCase = {
 
 		const profilePanel = new Column(renderer, {
 			width: MAIN_WIDTH,
-			paddingX: 10,
-			paddingY: 8,
+			paddingLeft: 10,
+			paddingRight: 10,
+			paddingTop: 8,
+			paddingBottom: 8,
 			marginBottom: 16,
 			backgroundColor: BLUE,
 		});
@@ -286,15 +303,18 @@ export const riskProfileCase: PdfTestCase = {
 				width: MAIN_WIDTH,
 				fontSize: 9,
 				fontWeight: 'bold',
-				paddingY: 5,
-				paddingX: 7,
+				paddingTop: 5,
+				paddingBottom: 5,
+				paddingLeft: 7,
+				paddingRight: 7,
 				border: { width: 1, color: '#5f97bf' },
 			}),
 		);
 
 		const secondPage = new Column(renderer, {
 			width: MAIN_WIDTH + 24,
-			paddingX: 12,
+			paddingLeft: 12,
+			paddingRight: 12,
 			paddingTop: 8,
 			paddingBottom: 0,
 		});
@@ -339,8 +359,10 @@ export const riskProfileCase: PdfTestCase = {
 
 		const leftImage = new Column(renderer, {
 			width: 248,
-			paddingX: 6,
-			paddingY: 6,
+			paddingLeft: 6,
+			paddingRight: 6,
+			paddingTop: 6,
+			paddingBottom: 6,
 			minHeight: renderer.toPDFUnit(92),
 			border: { width: 1, color: '#8f8f8f' },
 			backgroundColor: '#e6eef5',
@@ -364,8 +386,10 @@ export const riskProfileCase: PdfTestCase = {
 
 		const rightImage = new Column(renderer, {
 			width: 248,
-			paddingX: 6,
-			paddingY: 6,
+			paddingLeft: 6,
+			paddingRight: 6,
+			paddingTop: 6,
+			paddingBottom: 6,
 			minHeight: renderer.toPDFUnit(92),
 			border: { width: 1, color: '#8f8f8f' },
 			backgroundColor: '#e6eef5',

@@ -212,7 +212,7 @@ export class Column extends Node {
 			}
 
 			await node.render(
-				x + this.renderer.toPDFUnit(this.settings.paddingX),
+				x + this.renderer.toPDFUnit(this.settings.paddingLeft),
 				nodeY,
 				false,
 				i === 0,

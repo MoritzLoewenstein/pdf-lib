@@ -119,7 +119,8 @@ for (const [backend, engine] of [
 				new engine.Text(r, 'ALPHA BRAVO CHARLIE DELTA', {
 					width,
 					maxWidth: 80,
-					paddingX: 5,
+					paddingLeft: 5,
+					paddingRight: 23,
 				}) as never,
 			);
 		}
@@ -131,17 +132,59 @@ for (const [backend, engine] of [
 		expect(lines.length).toBeGreaterThanOrEqual(4);
 		for (const { x, width } of lines) {
 			expect(x).toBeCloseTo(29, 0);
-			expect(x + width).toBeLessThanOrEqual(99.5);
+			expect(x + width).toBeLessThanOrEqual(81.5);
 		}
 		expect(lines.map(({ text }) => text.trim()).join(' ')).toBe(
 			'ALPHA BRAVO CHARLIE DELTA ALPHA BRAVO CHARLIE DELTA',
 		);
 	});
 
+	it(`${backend} respects asymmetric padding on all four sides of a text box`, async () => {
+		const renderer = new engine.Renderer({ insetLeft: 24 });
+		const r = renderer as never;
+		const box = {
+			width: 130,
+			fixedHeight: renderer.toPDFUnit(84),
+			paddingLeft: 7,
+			paddingRight: 23,
+		};
+		renderer.addNode(
+			new engine.Text(r, 'LEFT', { ...box, paddingTop: 9 }) as never,
+		);
+		renderer.addNode(
+			new engine.Text(r, 'RIGHT', {
+				...box,
+				paddingBottom: 27,
+				textAlign: 'right',
+				verticalAlign: 'bottom',
+			}) as never,
+		);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const {
+			pages: [{ height, items }],
+		} = await extractPdfSnapshot(pdf);
+		const left = items.find(({ text }) => text === 'LEFT');
+		const right = items.find(({ text }) => text === 'RIGHT');
+		assert(left && right);
+		expect(left.x).toBeCloseTo(31, 0);
+		expect(right.x + right.width).toBeCloseTo(131, 0);
+		// Allow for the ascent/descent between the content edge and baseline.
+		expect(height - left.y - (36 + 9)).toBeGreaterThan(0);
+		expect(height - left.y - (36 + 9)).toBeLessThan(18);
+		expect(36 + 2 * 84 - 27 - (height - right.y)).toBeGreaterThan(0);
+		expect(36 + 2 * 84 - 27 - (height - right.y)).toBeLessThan(18);
+	});
+
 	it(`${backend} reports row widths including insets, padding and gaps, and never saves an invalid layout`, async () => {
 		const renderer = new engine.Renderer({ insetLeft: 51, insetRight: 29 });
 		const r = renderer as never;
-		const row = new engine.Row(r, { width: 120, paddingX: 7, columnGap: 12 });
+		const row = new engine.Row(r, {
+			width: 120,
+			paddingLeft: 7,
+			paddingRight: 7,
+			columnGap: 12,
+		});
 		row.addNodes([
 			new engine.Node(r, { width: 38 }),
 			new engine.Node(r, { width: 57 }),
@@ -249,7 +292,12 @@ for (const [backend, engine] of [
 	it(`${backend} diagnoses invalid box and page geometry rather than producing a PDF`, async () => {
 		for (const [options, settings, message] of [
 			[{}, { maxWidth: NaN }, 'maxWidth'],
-			[{}, { width: 40, paddingX: 25 }, 'horizontal padding'],
+			[{}, { paddingRight: -2 }, 'paddingRight'],
+			[
+				{},
+				{ width: 40, paddingLeft: 15, paddingRight: 26 },
+				'horizontal padding',
+			],
 			[
 				{ insetTop: 450, insetBottom: 450 },
 				{},
@@ -398,7 +446,8 @@ for (const [backend, engine] of [
 		const r = renderer as never;
 		const card = new engine.Column(r, {
 			width: 130,
-			paddingX: 10,
+			paddingLeft: 10,
+			paddingRight: 10,
 			fixedHeight: 30,
 		});
 		card.addNodes([

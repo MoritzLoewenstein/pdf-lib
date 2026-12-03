@@ -151,7 +151,8 @@ function alignmentFixture(engine: string, lineHeightFactor?: number) {
 			const cells = settings.map((s) => ({
 				width: 90,
 				fontSize: 14,
-				paddingX: 8,
+				paddingLeft: 8,
+				paddingRight: 8,
 				paddingTop: 4,
 				paddingBottom: 12,
 				backgroundColor: '#c6e4ff',
@@ -800,7 +801,8 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 				],
 				{
 					width: 490,
-					paddingX: 12,
+					paddingLeft: 12,
+					paddingRight: 12,
 					textAlign: 'justify',
 					backgroundColor: '#e0eeee',
 				},
@@ -1376,8 +1378,9 @@ it.each(engines)(
 		row.addNode(
 			new engine.Text(renderer, text, {
 				width: 40,
-				paddingX: 4,
-				paddingY: 6,
+				paddingLeft: 4,
+				paddingRight: 4,
+				paddingTop: 6,
 				paddingBottom: 12,
 				fontSize: 9,
 				fontWeight: 'bold',

@@ -48,13 +48,14 @@ describe('Renderer regression', () => {
 			'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor.';
 		const marginLeft = 24;
 		const width = 145;
-		const paddingX = 8;
+		const padding = 8;
 		async function lines(textAlign: 'left' | 'justify') {
 			const renderer = new Renderer({ insetLeft: marginLeft });
 			renderer.addNode(
 				new Text(renderer, text, {
 					width,
-					paddingX,
+					paddingLeft: padding,
+					paddingRight: padding,
 					fontSize: 11,
 					textAlign,
 				}),
@@ -81,8 +82,8 @@ describe('Renderer regression', () => {
 		}
 		const left = await lines('left');
 		const justified = await lines('justify');
-		const innerLeft = marginLeft + paddingX;
-		const innerRight = marginLeft + width - paddingX;
+		const innerLeft = marginLeft + padding;
+		const innerRight = marginLeft + width - padding;
 		expect(left.map((line) => line.text).join(' ')).toBe(text);
 		expect(justified).toHaveLength(4);
 		for (const [i, line] of justified.entries()) {
@@ -108,7 +109,8 @@ describe('Renderer regression', () => {
 					width: 200,
 					fontSize: 9,
 					fontWeight: 'bold',
-					paddingY: 5,
+					paddingTop: 5,
+					paddingBottom: 5,
 					backgroundColor: '#406fa0',
 				}),
 			);
@@ -119,8 +121,10 @@ describe('Renderer regression', () => {
 				new Text(renderer, 'ROTATED', {
 					width: 36,
 					minHeight: renderer.toPDFUnit(110),
-					paddingX: 4,
-					paddingY: 6,
+					paddingLeft: 4,
+					paddingRight: 4,
+					paddingTop: 6,
+					paddingBottom: 6,
 					fontSize: 10,
 					textAlign: 'center',
 					textOrientation: 'bottom-to-top',
@@ -680,7 +684,7 @@ describe('Renderer regression', () => {
 			import { Renderer, Node, Delta } from './index.ts';
 			const renderer = new Renderer({ insetTop: 0, insetBottom: 24 });
 			if (${kind !== 'multipage'}) renderer.addNode(new Node(renderer, { minHeight: 287 }));
-			renderer.addNode(new Delta(renderer, { ops: ${JSON.stringify(ops)} }, { width: 200, paddingY: 8 }));
+			renderer.addNode(new Delta(renderer, { ops: ${JSON.stringify(ops)} }, { width: 200, paddingTop: 8, paddingBottom: 8 }));
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			process.stdout.write(pdf ? new Uint8Array(pdf).toBase64() : JSON.stringify(diagnostics.errors));
 		`,

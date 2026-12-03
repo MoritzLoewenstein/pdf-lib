@@ -50,7 +50,8 @@ describe('Text textOrientation', () => {
 		const parent = new Node(renderer, { width: 220 });
 		const node = new Text(renderer, 'Vertical', {
 			width: 120,
-			paddingX: 5,
+			paddingLeft: 5,
+			paddingRight: 5,
 			paddingTop: 7,
 			textAlign: 'right',
 			textOrientation: 'bottom-to-top',
@@ -75,7 +76,8 @@ describe('Text textOrientation', () => {
 		const parent = new Node(renderer, { width: 220 });
 		const node = new Text(renderer, 'Horizontal', {
 			width: 120,
-			paddingX: 4,
+			paddingLeft: 4,
+			paddingRight: 4,
 			paddingTop: 6,
 			textAlign: 'left',
 		});

@@ -13,8 +13,10 @@ export const deltaNodeCase: PdfTestCase = {
 	build({ Column, Delta, Text }, renderer) {
 		const content = new Column(renderer, {
 			width: CONTENT_WIDTH,
-			paddingX: 12,
-			paddingY: 12,
+			paddingLeft: 12,
+			paddingRight: 12,
+			paddingTop: 12,
+			paddingBottom: 12,
 			backgroundColor: '#fafafa',
 			border: { width: 1, color: '#d8d8d8' },
 		});
@@ -127,8 +129,10 @@ export const deltaNodeCase: PdfTestCase = {
 				},
 				{
 					width: 501,
-					paddingX: 8,
-					paddingY: 8,
+					paddingLeft: 8,
+					paddingRight: 8,
+					paddingTop: 8,
+					paddingBottom: 8,
 					border: { width: 1, color: '#a9a9a9' },
 					backgroundColor: '#ffffff',
 					marginBottom: 0,
