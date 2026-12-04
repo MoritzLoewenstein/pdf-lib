@@ -294,6 +294,8 @@ for (const [backend, engine] of [
 		for (const [options, settings, message] of [
 			[{}, { maxWidth: NaN }, 'maxWidth'],
 			[{}, { paddingRight: -2 }, 'paddingRight'],
+			[{}, { borderRadius: '-2pt' }, 'borderRadius'],
+			[{}, { borderBottomLeftRadius: '-2px' }, 'borderBottomLeftRadius'],
 			[
 				{},
 				{ width: 40, paddingLeft: 15, paddingRight: 26 },

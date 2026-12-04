@@ -1,4 +1,10 @@
-import { boxInsets, resolveBorders } from '../shared/borders.ts';
+import {
+	borderJoinAngles,
+	borderRadii,
+	boxInsets,
+	resolveBorders,
+	roundedSideArcs,
+} from '../shared/borders.ts';
 import type { DeltaOperation, QuillDelta } from '../shared/delta.ts';
 import {
 	deltaBlocks,
@@ -51,6 +57,77 @@ import {
 	withLink,
 } from './delta-to-typst.ts';
 import type { Renderer } from './renderer.ts';
+
+function typstRadius(radii: readonly number[]): string {
+	const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
+	return `(${corners.map((corner, i) => `${corner}: ${radii[i]}pt`).join(', ')})`;
+}
+
+// Here w/h are the actual Typst box dimensions, not layout estimates from JS.
+function roundedBorderPaint(
+	borders: ReturnType<typeof resolveBorders>,
+	radii: readonly number[],
+	fill: string | undefined | false,
+): string {
+	const edges = Object.values(borders);
+	const widths = edges.map((edge) => edge?.width ?? 0);
+	const joins = borderJoinAngles(widths);
+	const arcs = edges.map((_, i) => roundedSideArcs(i, joins));
+	const path = (
+		arcs: ReturnType<typeof roundedSideArcs>,
+		box: string,
+		move: boolean,
+	) =>
+		arcs
+			.map(({ corner, points }, i) => {
+				const [start, a, b, end] = points.map(
+					([x, y]) => `${box}(${corner}, ${x.toFixed(10)}, ${y.toFixed(10)})`,
+				);
+				return `curve.${i === 0 && move ? 'move' : 'line'}(${start}), curve.cubic(${a}, ${b}, ${end}),`;
+			})
+			.join('\n');
+	const shape = (color: string, path: string) =>
+		`place(top + left, curve(fill: ${color}, stroke: none, ${path} curve.close(mode: "straight")))`;
+	const shapes = fill ? [shape(fill, path(arcs.flat(), 'outer', true))] : [];
+	for (const [i, edge] of edges.entries()) {
+		const color = edge && typstColor([...edge.color, edge.opacity]);
+		if (!color) continue;
+		const inside = arcs[i]
+			.map(({ corner, points }) => ({ corner, points: [...points].reverse() }))
+			.reverse();
+		shapes.push(
+			shape(
+				color,
+				`${path(arcs[i], 'outer', true)} ${path(inside, 'inner', false)}`,
+			),
+		);
+	}
+	return `
+		let (t, r, b, l) = (${widths.map((width) => `${width}pt`).join(', ')})
+		let radii = (${radii.map((radius) => `${radius}pt`).join(', ')})
+		let fit(available, needed) = if needed > available { available / needed } else { 1 }
+		let horizontal(a) = calc.max(a.at(0) + a.at(1), a.at(2) + a.at(3))
+		let vertical(a) = calc.max(a.at(0) + a.at(3), a.at(1) + a.at(2))
+		let scale = calc.min(fit(w, horizontal(radii)), fit(h, vertical(radii)))
+		radii = radii.map(radius => radius * scale)
+		let iw = calc.max(0pt, w - l - r)
+		let ih = calc.max(0pt, h - t - b)
+		let rx = radii.enumerate().map(((i, a)) => calc.max(0pt, a - if i in (1, 2) { r } else { l }))
+		let ry = radii.enumerate().map(((i, a)) => calc.max(0pt, a - if i >= 2 { b } else { t }))
+		let sx = fit(iw, horizontal(rx))
+		let sy = fit(ih, vertical(ry))
+		let point(i, x, y, w, h, a, b) = (
+			(if i in (1, 2) { w - a } else { a }) + x * a,
+			(if i >= 2 { h - b } else { b }) + y * b,
+		)
+		let outer(i, x, y) = point(i, x, y, w, h, radii.at(i), radii.at(i))
+		let inner(i, x, y) = {
+			let (px, py) = point(i, x, y, iw, ih, rx.at(i) * sx, ry.at(i) * sy)
+			(px + l, py + t)
+		}
+		${shapes.join('\n')}
+	`;
+}
 
 export class Node {
 	readonly renderer: Renderer;
@@ -205,7 +282,9 @@ export class Node {
 			.map(([side, value]) => `${side}: ${r.length(value)}`)
 			.join(', ')})`;
 		const borders = resolveBorders(s);
-		const frame = stretchCell === 'frame' ? '' : this.borderFrame(borders);
+		const radii = borderRadii(s);
+		const frame =
+			stretchCell === 'frame' ? '' : this.borderFrame(borders, radii);
 		const content = body ?? (await this.content());
 		const inner = withLink(content, parseLink(s.link));
 		const minHeight = !height
@@ -215,15 +294,38 @@ export class Node {
 			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${inner}], [#block(width: 0pt, height: ${minHeight}mm)])`
 			: inner;
 		const gap = marginTop ? `#v(${r.length(marginTop)}, weak: true)\n` : '';
-		const fill = !stretchCell && typstColor(s.backgroundColor);
+		const rounded = radii.some((radius) => radius > 0);
+		const round = rounded ? `, radius: ${typstRadius(radii)}` : '';
+		const fill =
+			(!stretchCell || (stretchCell !== 'frame' && rounded)) &&
+			typstColor(s.backgroundColor);
 		// A negative outset also shrinks Typst's fill. Paint a full-size matte
-		// underneath translucent borders so their color is uniform across the edge.
+		// underneath rounded or translucent borders to cover the whole silhouette.
 		const separateFill =
-			fill && Object.values(borders).some((edge) => edge && edge.opacity < 1);
+			fill &&
+			Object.values(borders).some(
+				(edge) => edge && (rounded || edge.opacity < 1),
+			);
 		const flow = `breakable: ${!height && this.splittable}, sticky: ${this.dontBreakAfter}, above: 0pt, below: ${r.length(marginBottom)}`;
-		const block = separateFill
-			? `block(width: ${width}, ${height ? `height: ${height}, ` : ''}${flow}, fill: ${fill})[\n#block(width: ${width}, ${height ? 'height: 100%, ' : ''}inset: ${inset}, breakable: ${!height && this.splittable}, spacing: 0pt, ${frame})[\n${sized}\n]\n]`
-			: `block(width: ${width}, ${height ? `height: ${height}, ` : ''}inset: ${inset}, ${flow}, fill: ${fill || 'none'}${frame ? `, ${frame}` : ''})[\n${sized}\n]`;
+		const customPaint =
+			(frame || fill) &&
+			rounded &&
+			!stretchCell &&
+			height !== '1fr' &&
+			(height || !this.splittable);
+		const block = customPaint
+			? `context {
+				let w = ${width}
+				let content = block(width: w, inset: ${inset}, spacing: 0pt, breakable: false${height ? `, height: ${height}` : ''})[\n${sized}\n]
+				let h = ${height ?? 'measure(content).height'}
+				block(width: w, ${height ? `height: ${height}, ` : ''}${flow})[
+					#{ ${roundedBorderPaint(borders, radii, fill)} }
+					#content
+				]
+			}`
+			: separateFill
+				? `block(width: ${width}, ${height ? `height: ${height}, ` : ''}${flow}, fill: ${fill}${round})[\n#block(width: ${width}, ${height ? 'height: 100%, ' : ''}inset: ${inset}, breakable: ${!height && this.splittable}, spacing: 0pt${frame ? `, ${frame}` : ''})[\n${sized}\n]\n]`
+				: `block(width: ${width}, ${height ? `height: ${height}, ` : ''}inset: ${inset}, ${flow}, fill: ${fill || 'none'}${frame ? `, ${frame}` : fill ? round : ''})[\n${sized}\n]`;
 		if (!fit) return `${gap}#${block}`;
 		const cap = r.length(
 			Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
@@ -231,13 +333,18 @@ export class Node {
 		return `${gap}#context { let fitted-width = calc.min(${cap}, measure(block(inset: ${inset})[${inner}]).width); ${block} }`;
 	}
 
-	borderFrame(resolved = resolveBorders(this.settings)): string {
+	borderFrame(
+		resolved = resolveBorders(this.settings),
+		radii = borderRadii(this.settings),
+	): string {
 		const borders = Object.entries(resolved);
 		if (!borders.some(([, edge]) => edge)) return '';
+		const rounded = radii.some((radius) => radius > 0);
+		// A zero-width neighbor keeps the native corner join without painting an edge.
 		const stroke = borders
 			.map(
 				([side, edge]) =>
-					`${side}: ${edge ? `${this.renderer.length(edge.width)} + ${typstColor([...edge.color, edge.opacity])}` : 'none'}`,
+					`${side}: ${edge ? `${this.renderer.length(edge.width)} + ${typstColor([...edge.color, edge.opacity])}` : rounded ? '0pt + rgb("#00000000")' : 'none'}`,
 			)
 			.join(', ');
 		// Typst joins block strokes at their centerlines. Move each centerline
@@ -248,7 +355,20 @@ export class Node {
 					`${side}: ${this.renderer.length(-(edge?.width ?? 0) / 2)}`,
 			)
 			.join(', ');
-		return `stroke: (${stroke}), outset: (${outset})`;
+		// Typst accepts circular centerlines, so use the thinner neighbor's inset.
+		const corners = rounded
+			? `, radius: ${typstRadius(
+					radii.map((radius, i) => {
+						const inset =
+							Math.min(
+								borders[i][1]?.width ?? 0,
+								borders[(i + 3) % 4][1]?.width ?? 0,
+							) / 2;
+						return Math.max(0, radius - inset);
+					}),
+				)}`
+			: '';
+		return `stroke: (${stroke}), outset: (${outset})${corners}`;
 	}
 }
 
@@ -528,7 +648,9 @@ export class Row extends Node {
 				this.nodes.some(
 					(node) =>
 						(this.settings.fillHeight || node.settings.fullHeight) &&
-						node.borderFrame(),
+						(node.borderFrame() ||
+							(node.settings.backgroundColor &&
+								borderRadii(node.settings).some((radius) => radius > 0))),
 				));
 		for (const node of this.nodes) {
 			if (spread && tracks.length) {
@@ -542,12 +664,26 @@ export class Row extends Node {
 			);
 			const stretch = this.settings.fillHeight || node.settings.fullHeight;
 			const frame = stretch && stretchBorder ? node.borderFrame() : '';
+			const radii = borderRadii(node.settings);
+			const rounded = radii.some((radius) => radius > 0);
+			const fill = stretch
+				? typstColor(node.settings.backgroundColor)
+				: undefined;
 			// Only a nonfragmenting cell exposes its final height to layout().
-			const overlay = frame
-				? `#layout(size => place(top + left, rect(width: size.width, height: size.height, ${frame})))\n`
-				: '';
+			// Grid also calls the overlay while probing its unbounded natural size.
+			const overlay =
+				rounded && stretchBorder && (fill || frame)
+					? `#layout(size => {
+					let (width: w, height: h) = size
+					if w / 1pt < calc.inf and h / 1pt < calc.inf {
+						${roundedBorderPaint(resolveBorders(node.settings), radii, fill)}
+					}
+				})\n`
+					: frame
+						? `#layout(size => place(top + left, rect(width: size.width, height: size.height, ${frame})))\n`
+						: '';
 			cells.push(
-				`grid.cell(breakable: ${this.splittable && !stretchBorder}${stretch ? `, fill: ${typstColor(node.settings.backgroundColor) ?? 'none'}` : ''})[${overlay}${await node.toTypst(false, frame ? 'frame' : stretch)}]`,
+				`grid.cell(breakable: ${this.splittable && !stretchBorder}${stretch ? `, fill: ${rounded ? 'none' : (fill ?? 'none')}` : ''})[${overlay}${await node.toTypst(false, overlay ? 'frame' : stretch)}]`,
 			);
 		}
 		// A flexible spacer track has a gutter on each side.

@@ -1,5 +1,11 @@
-import type { GState } from 'jspdf';
-import { boxInsets, resolveBorders } from '../shared/borders.ts';
+import type { GState, jsPDF } from 'jspdf';
+import {
+	borderJoinAngles,
+	borderRadii,
+	boxInsets,
+	resolveBorders,
+	roundedSideArcs,
+} from '../shared/borders.ts';
 import {
 	nodeLengthKeys,
 	type PointSettings,
@@ -9,6 +15,49 @@ import { validateMargins } from '../shared/margins.ts';
 import type { NodeSettings } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
 import type { Renderer } from './Renderer.ts';
+
+// Trace the inner side backwards to fill the band between the two curves.
+function roundedSides(
+	doc: jsPDF,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	radii: readonly number[],
+	joins: readonly number[],
+	[t, r, b, l]: readonly number[],
+) {
+	const w = Math.max(0, width - l - r);
+	const h = Math.max(0, height - t - b);
+	const rx = radii.map((radius, i) =>
+		Math.max(0, radius - (i === 1 || i === 2 ? r : l)),
+	);
+	const ry = radii.map((radius, i) => Math.max(0, radius - (i >= 2 ? b : t)));
+	const maxX = Math.max(rx[0] + rx[1], rx[2] + rx[3]);
+	const maxY = Math.max(ry[0] + ry[3], ry[1] + ry[2]);
+	const sx = maxX > w ? w / maxX : 1;
+	const sy = maxY > h ? h / maxY : 1;
+	return (side: number, reverse = false, move = true) => {
+		const arcs = roundedSideArcs(side, joins);
+		if (reverse) arcs.reverse();
+		for (const { corner, points } of arcs) {
+			if (reverse) points.reverse();
+			const right = corner === 1 || corner === 2;
+			const bottom = corner >= 2;
+			const a = rx[corner] * sx;
+			const b = ry[corner] * sy;
+			const cx = x + l + (right ? w - a : a);
+			const cy = y + t + (bottom ? h - b : b);
+			const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = points.map(
+				([px, py]) => [cx + a * px, cy + b * py],
+			);
+			if (move && !reverse) doc.moveTo(x0, y0);
+			else doc.lineTo(x0, y0);
+			if (a || b) doc.curveTo(x1, y1, x2, y2, x3, y3);
+			move = false;
+		}
+	};
+}
 
 /**
  * @class Node
@@ -219,6 +268,35 @@ export class Node {
 				this.renderer.bodyBottomSpace;
 		}
 		this.#renderedAtHeight = renderingHeight;
+		const { doc } = this.renderer;
+		const width = this.renderer.toPDFUnit(this.width);
+		const requested = borderRadii(this.settings).map((radius) =>
+			this.renderer.toPDFUnit(radius),
+		);
+		const [tl, tr, br, bl] = requested;
+		const scale = Math.min(
+			1,
+			Math.max(0, width) / (Math.max(tl + tr, bl + br) || 1),
+			Math.max(0, renderingHeight) / (Math.max(tl + bl, tr + br) || 1),
+		);
+		const radii = requested.map((radius) => radius * scale);
+		const edges = Object.values(resolveBorders(this.settings));
+		const widths = edges.map((edge) =>
+			this.renderer.toPDFUnit(edge?.width ?? 0),
+		);
+		const joins = borderJoinAngles(widths);
+		const roundedOuter = radii.some((radius) => radius > 0)
+			? roundedSides(
+					doc,
+					x,
+					y,
+					width,
+					renderingHeight,
+					radii,
+					joins,
+					[0, 0, 0, 0],
+				)
+			: undefined;
 		if (this.settings.backgroundColor !== null) {
 			// The instance exposes a constructor, but jsPDF declares it as a method.
 			const GraphicsState = this.renderer.doc
@@ -231,16 +309,24 @@ export class Node {
 						opacity: Math.min(color[3], 1),
 					}),
 				);
-			this.renderer.doc.rect(
-				x,
-				y,
-				this.renderer.toPDFUnit(this.width),
-				renderingHeight,
-				'F',
-			);
+			if (roundedOuter) {
+				for (let side = 0; side < 4; side++)
+					roundedOuter(side, false, side === 0);
+				doc.close().fill();
+			} else doc.rect(x, y, width, renderingHeight, 'F');
 			this.renderer.doc.setGState(new GraphicsState({ opacity: 1 }));
 		}
-		this.#renderBorder(x, y, renderingHeight);
+		this.#renderBorder(
+			x,
+			y,
+			width,
+			renderingHeight,
+			radii,
+			edges,
+			widths,
+			joins,
+			roundedOuter,
+		);
 		const link = parseLink(this.settings.link);
 		if (link) {
 			this.renderer.doc.link(
@@ -255,14 +341,20 @@ export class Node {
 		}
 	}
 
-	#renderBorder(x: number, y: number, height: number) {
-		const edges = Object.values(resolveBorders(this.settings));
+	#renderBorder(
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+		radii: readonly number[],
+		edges: ReturnType<typeof resolveBorders>['top'][],
+		widths: readonly number[],
+		joins: readonly number[],
+		roundedOuter?: ReturnType<typeof roundedSides>,
+	) {
 		if (!edges.some(Boolean)) return;
 		const { doc } = this.renderer;
-		const width = this.renderer.toPDFUnit(this.width);
-		const [t, r, b, l] = edges.map((edge) =>
-			this.renderer.toPDFUnit(edge?.width ?? 0),
-		);
+		const [t, r, b, l] = widths;
 		const outer = [
 			[x, y],
 			[x + width, y],
@@ -275,6 +367,9 @@ export class Node {
 			[x + width - r, y + height - b],
 			[x + l, y + height - b],
 		];
+		const roundedInner = roundedOuter
+			? roundedSides(doc, x, y, width, height, radii, joins, widths)
+			: undefined;
 		const GraphicsState = doc.GState as unknown as typeof GState;
 		doc.saveGraphicsState();
 		for (const [i, edge] of edges.entries()) {
@@ -282,9 +377,14 @@ export class Node {
 			const next = (i + 1) % edges.length;
 			doc.setFillColor(...edge.color);
 			doc.setGState(new GraphicsState({ opacity: edge.opacity }));
-			doc.moveTo(outer[i][0], outer[i][1]);
-			for (const [px, py] of [outer[next], inner[next], inner[i]])
-				doc.lineTo(px, py);
+			if (roundedOuter && roundedInner) {
+				roundedOuter(i);
+				roundedInner(i, true);
+			} else {
+				doc.moveTo(outer[i][0], outer[i][1]);
+				for (const [px, py] of [outer[next], inner[next], inner[i]])
+					doc.lineTo(px, py);
+			}
 			doc.close().fill();
 		}
 		doc.restoreGraphicsState();

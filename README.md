@@ -185,6 +185,10 @@ Use `border`, `borderTop`, `borderRight`, `borderBottom`, or `borderLeft` with `
 
 By default, a border is invisible: `borderWidth` defaults to `1`, `borderColor` to black, and `borderStyle` is unset. Set `borderStyle: 'solid'` to draw a black outline with the default width. A width of `0` draws nothing.
 
+`borderRadius` sets the default radius for all four corners of the border and background (even without a visible border). It defaults to `0`. Set `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`, or `borderBottomLeftRadius` to override one corner; use `0` to keep it square. Each option takes one nonnegative absolute length, such as `8` or `'12px'`. Large radii are limited by the box size. The radius does not change layout or clip the node's content. If the node spans pages, each fragment is rounded separately.
+
+At rounded corners, a wider border takes more of the curve. If the neighboring border is missing, the visible border continues around the corner and tapers to zero. The Typst backend uses its built-in joins on page fragments and on boxes that expand with `fillLastPage`; there, a border may stop short of the missing side.
+
 The global `border` shorthand is applied first, then `borderWidth`, `borderColor`, and `borderStyle`, and finally each side shorthand, regardless of property order. For example, `{ border: '1pt solid #555', borderTop: 'unset', borderBottom: '2pt solid #000' }` removes the top edge and changes the bottom edge. `{ borderBottom: '1pt solid #555' }` draws only the bottom edge.
 
 The box order is content → padding → border → margin. Like CSS `box-sizing: border-box`, an explicit `width` or `height` includes both padding and border, but not margins. For example, a width of `100`, padding of `8` on both sides, and a `2pt` border on both sides leave `80` pt for content. Auto-sized boxes include the border in their measurements, including when deciding what fits on a page.

@@ -53,6 +53,12 @@ export interface BorderSettings {
 	borderColor?: ColorInput;
 	/** Without a style or shorthand, no border is drawn. */
 	borderStyle?: 'solid';
+	/** Default outer radius for all four corners. Defaults to 0. */
+	borderRadius?: Length;
+	borderTopLeftRadius?: Length;
+	borderTopRightRadius?: Length;
+	borderBottomRightRadius?: Length;
+	borderBottomLeftRadius?: Length;
 	borderTop?: BorderShorthand;
 	borderRight?: BorderShorthand;
 	borderBottom?: BorderShorthand;

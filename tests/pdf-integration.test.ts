@@ -1247,6 +1247,162 @@ it('uses node text option names, point units, and a 12 pt base in deltaToTypst',
 });
 
 it.each(engines)(
+	'$name rounds the fill and borders without shifting the box',
+	async ({ engine, name }) => {
+		const renderer = new engine.Renderer({ marginLeft: 30, marginTop: 20 });
+		const corners: jspdf.NodeSettings[] = [
+			{},
+			{ borderRadius: '24px' },
+			{
+				borderRadius: 4,
+				borderTopLeftRadius: '40px',
+				borderTopRightRadius: 0,
+				borderBottomRightRadius: 12,
+			},
+			{ borderBottomLeftRadius: 18 },
+			{
+				borderRadius: 15,
+				border: '3pt solid #00f',
+				borderTop: '9pt solid #f00',
+			},
+			{
+				height: undefined,
+				minHeight: 46,
+				borderRadius: 15,
+				border: '3pt solid #00f',
+				borderTop: '9pt solid #f00',
+				borderLeft: 'unset',
+			},
+		];
+		for (const settings of corners) {
+			renderer.addNode(
+				new engine.Node(renderer, {
+					width: 100,
+					height: 46,
+					backgroundColor: '#00ffff',
+					borderTop: '6pt solid #f00',
+					borderRight: '3pt solid #00f',
+					...settings,
+				}),
+			);
+		}
+		const row = new engine.Row(renderer, {
+			width: 200,
+			breakInside: 'avoid',
+			fillHeight: true,
+		});
+		row.addNode(
+			new engine.Node(renderer, {
+				...corners[5],
+				width: 100,
+				height: 30,
+				minHeight: undefined,
+				backgroundColor: '#00ffff',
+			}),
+		);
+		row.addNode(new engine.Node(renderer, { width: 90, height: 46 }));
+		renderer.addNode(row);
+		renderer.addNode(new engine.PageBreak(renderer));
+		const fragmentBorder: jspdf.NodeSettings = {
+			width: 100,
+			borderRadius: 15,
+			border: '3pt solid #00f',
+			borderTop: '9pt solid #f00',
+			borderRight: 'unset',
+			backgroundColor: '#00ffff',
+		};
+		const column = new engine.Column(renderer, {
+			...fragmentBorder,
+			breakInside: 'auto',
+		});
+		for (const label of ['FIRST', 'SECOND', 'THIRD'])
+			column.addNode(
+				new engine.Text(renderer, label, { width: 80, height: 300 }),
+			);
+		renderer.addNode(column);
+		renderer.addNode(new engine.PageBreak(renderer));
+		renderer.addNode(
+			new engine.Node(renderer, { ...fragmentBorder, fillLastPage: true }),
+		);
+		const task = getDocument({
+			data: new Uint8Array(await renderPdf(renderer)),
+		});
+		try {
+			const pdf = await task.promise;
+			const factory = pdf.canvasFactory as {
+				create(
+					width: number,
+					height: number,
+				): {
+					canvas: HTMLCanvasElement;
+					context: CanvasRenderingContext2D;
+				};
+			};
+			const renderPage = async (pageNumber: number) => {
+				const page = await pdf.getPage(pageNumber);
+				const viewport = page.getViewport({ scale: 1 });
+				const { canvas, context } = factory.create(
+					Math.ceil(viewport.width),
+					Math.ceil(viewport.height),
+				);
+				await page.render({ canvas, viewport }).promise;
+				return (x: number, y: number) => [
+					...context.getImageData(x, y, 1, 1).data.slice(0, 3),
+				];
+			};
+			const pixel = await renderPage(1);
+			expect(pixel(32, 22)).toEqual([255, 0, 0]); // Square default.
+			expect(pixel(32, 68)).toEqual([255, 255, 255]); // Rounded corner is empty.
+			expect(pixel(80, 68)).toEqual([255, 0, 0]); // Top edge retains position and color.
+			expect(pixel(128, 86)).toEqual([0, 0, 255]); // Right edge retains position and color.
+			expect(pixel(32, 86)).toEqual([0, 255, 255]); // Left edge remains unbordered.
+			expect(pixel(80, 87)).toEqual([0, 255, 255]); // Fill still covers the interior.
+			expect(pixel(34, 116)).toEqual([255, 255, 255]); // Oversize top left.
+			expect(pixel(42, 116)).toEqual([255, 255, 255]); // A lone corner may exceed half the height.
+			expect(pixel(127, 114)).toEqual([255, 0, 0]); // Explicit zero at top right.
+			expect(pixel(128, 156)).toEqual([255, 255, 255]); // Bottom right is rounded …
+			expect(pixel(125, 153)).not.toEqual([255, 255, 255]); // … but less than top left.
+			expect(pixel(30, 157)).toEqual([255, 255, 255]); // Inherited radius …
+			expect(pixel(33, 154)).toEqual([0, 255, 255]); // … only a small bottom-left curve.
+			expect(pixel(32, 201)).toEqual([255, 255, 255]); // Bottom left only, no global default.
+			expect(pixel(127, 201)).toEqual([0, 0, 255]); // No rounding on the opposite corner.
+			expect(pixel(34, 211)).toEqual([255, 0, 0]); // Thick top extends further around the corner.
+			expect(pixel(32, 214)).toEqual([0, 0, 255]); // Thin left still owns the rest of the join.
+			expect(pixel(32, 260)).toEqual([255, 0, 0]); // No left border: top continues to the tangent.
+			expect(pixel(32, 277)).toEqual([0, 255, 255]); // Left stays unbordered below the curve.
+			expect(pixel(32, 306)).toEqual([255, 0, 0]); // The stretched cell uses the same corner join.
+			expect(pixel(80, 340)).toEqual([0, 0, 255]); // Its bottom border follows the taller cell.
+			expect(pdf.numPages).toBe(4);
+			for (const [pageNumber, content] of [
+				[2, ['FIRST', 'SECOND']],
+				[3, ['THIRD']],
+				[4, []],
+			] as const) {
+				const page = await pdf.getPage(pageNumber);
+				const { items } = await page.getTextContent();
+				expect(
+					items.flatMap((item) =>
+						'str' in item && item.str.trim() ? [item.str.trim()] : [],
+					),
+				).toEqual(content);
+				const pixel = await renderPage(pageNumber);
+				expect(pixel(32, 22)).toEqual([255, 255, 255]); // Rounded corner is empty.
+				expect(pixel(80, 24)).toEqual([255, 0, 0]); // Top edge remains visible.
+				expect(pixel(31, 48)).toEqual([0, 0, 255]); // Left edge remains visible.
+				if (name === 'jsPDF') {
+					expect(pixel(34, 27)).toEqual([255, 0, 0]); // Thick top takes more of the corner.
+					expect(pixel(32, 30)).toEqual([0, 0, 255]);
+					expect(pixel(127, 30)).toEqual([255, 0, 0]); // Top tapers into the missing side.
+				}
+				expect(pixel(127, 48)).toEqual([0, 255, 255]); // No border below the curve.
+			}
+		} finally {
+			await task.destroy();
+		}
+	},
+);
+
+it.each(engines)(
 	'$name draws solid borders with independent sides and shared width units',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({ marginLeft: 32, marginTop: 24 });
