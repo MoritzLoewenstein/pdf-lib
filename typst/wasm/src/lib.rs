@@ -21,7 +21,8 @@ use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 use wasm_bindgen::prelude::*;
 
-static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(|| LazyHash::new(Library::default()));
+static LIBRARY: LazyLock<LazyHash<Library>> =
+    LazyLock::new(|| LazyHash::new(Library::builder([typst_pdf::FORMAT]).build()));
 static MAIN: LazyLock<FileId> = LazyLock::new(|| {
     RootedPath::new(VirtualRoot::Project, VirtualPath::new("/main.typ").unwrap()).intern()
 });
@@ -113,8 +114,12 @@ impl Job<'_> {
             .output
             .map_err(|errors| self.diagnostics(&errors, &compiled.warnings))?;
         let Some(selector) = selector else {
-            let pdf = typst_pdf::pdf(&document, &PdfOptions::default())
-                .map_err(|errors| self.diagnostics(&errors, &compiled.warnings))?;
+            let exported = typst_pdf::pdf(&document, &PdfOptions::default());
+            let pdf = exported.output.map_err(|errors| {
+                let mut warnings = compiled.warnings;
+                warnings.extend(exported.warnings);
+                self.diagnostics(&errors, &warnings)
+            })?;
             return Ok(Uint8Array::from(pdf.as_slice()).into());
         };
 
@@ -216,7 +221,7 @@ impl World for Job<'_> {
         file.source
             .get_or_init(|| {
                 let text = std::str::from_utf8(&file.bytes)?;
-                Ok(Source::new(id, text.trim_start_matches('\u{feff}').into()))
+                Ok(Source::new(id, text.trim_start_matches('\u{feff}')))
             })
             .clone()
     }

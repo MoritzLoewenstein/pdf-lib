@@ -187,7 +187,7 @@ By default, a border is invisible: `borderWidth` defaults to `1`, `borderColor` 
 
 `borderRadius` sets the default radius for all four corners of the border and background (even without a visible border). It defaults to `0`. Set `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`, or `borderBottomLeftRadius` to override one corner; use `0` to keep it square. Each option takes one nonnegative absolute length, such as `8` or `'12px'`. Large radii are limited by the box size. The radius does not change layout or clip the node's content. If the node spans pages, each fragment is rounded separately.
 
-At rounded corners, a wider border takes more of the curve. If the neighboring border is missing, the visible border continues around the corner and tapers to zero. The Typst backend uses its built-in joins on page fragments and on boxes that expand with `fillLastPage`; there, a border may stop short of the missing side.
+At rounded corners, a wider border takes more of the curve. If the neighboring border is missing, the visible border continues around the corner and tapers to zero. This also applies to page fragments and boxes that expand with `fillLastPage`.
 
 The global `border` shorthand is applied first, then `borderWidth`, `borderColor`, and `borderStyle`, and finally each side shorthand, regardless of property order. For example, `{ border: '1pt solid #555', borderTop: 'unset', borderBottom: '2pt solid #000' }` removes the top edge and changes the bottom edge. `{ borderBottom: '1pt solid #555' }` draws only the bottom edge.
 

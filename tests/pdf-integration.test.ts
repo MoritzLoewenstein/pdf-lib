@@ -552,7 +552,7 @@ it('compiles handwritten Typst and resolves virtual includes per export', async 
 	expect((await firstPage(first)).text).toEqual(['Erster Bericht']);
 	expect((await firstPage(second)).text).toEqual(['Zweiter Bericht']);
 	await expect(renderTypst('#unrecognized-function()')).rejects.toThrow(
-		/\/main\.typ:.*unknown variable: unrecognized-function/,
+		/\/main\.typ:.*unknown variable(?:: unrecognized-function| `unrecognized-function`)/,
 	);
 });
 
@@ -1392,8 +1392,8 @@ it.each(engines)(
 				if (name === 'jsPDF') {
 					expect(pixel(34, 27)).toEqual([255, 0, 0]); // Thick top takes more of the corner.
 					expect(pixel(32, 30)).toEqual([0, 0, 255]);
-					expect(pixel(127, 30)).toEqual([255, 0, 0]); // Top tapers into the missing side.
 				}
+				expect(pixel(127, 30)).toEqual([255, 0, 0]); // Top tapers into the missing side.
 				expect(pixel(127, 48)).toEqual([0, 255, 255]); // No border below the curve.
 			}
 		} finally {
