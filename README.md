@@ -1,6 +1,10 @@
 # pdf-lib
 
+[Documentation and playground](https://moritzloewenstein.github.io/pdf-lib/)
+
 Requires Node.js 26 or newer. In browsers, jsPDF custom font loading requires native `Uint8Array.prototype.toBase64()` support.
+
+To build the docs locally, [build the Typst compiler](#rebuild-the-bundled-engines), then run `npm run docs:build`. Deploy `docs/site/dist` with the GitHub Actions Pages source. For local previews, serve the output with CORS enabled (`Access-Control-Allow-Origin: *`), as GitHub Pages does, so the isolated playground can load its renderer bundles.
 
 The package has three entry points. The existing root import is an alias for `/jspdf`.
 
@@ -245,7 +249,7 @@ renderer.addNode(
 	new Image(renderer, logoUrl, {
 		width: 64,
 		height: 'auto',
-		alt: 'KlimaProfit logo',
+		alt: 'Paper Lab logo',
 	}),
 );
 ```

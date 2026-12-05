@@ -52,6 +52,14 @@ export interface PdfTestEngine {
 		[settings?: ConstructorParameters<typeof jspdf.Row>[1]],
 		Container
 	>;
+	Grid: NodeConstructor<
+		[cells: readonly jspdf.GridCell[], settings: jspdf.GridSettings]
+	>;
+	Table: NodeConstructor<
+		[cells: readonly jspdf.TableCell[], settings: jspdf.TableSettings]
+	>;
+	GridCell: typeof jspdf.GridCell;
+	TableCell: typeof jspdf.TableCell;
 	Text: NodeConstructor<[text: string, settings?: jspdf.TextSettings]>;
 	Image: NodeConstructor<
 		[source: string, settings?: ConstructorParameters<typeof jspdf.Image>[2]]

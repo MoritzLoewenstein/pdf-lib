@@ -47,6 +47,7 @@
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json && node typst/wasm/package.mjs",
 		"build:typst": "sh typst/wasm/build.sh",
+		"docs:build": "parcel build docs/site/index.md --config docs/site/.parcelrc --dist-dir docs/site/dist --public-url ./ --no-source-maps",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
 		"biome:check": "biome check",
 		"biome:write": "biome check --write",
@@ -76,13 +77,18 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.9",
+		"@parcel/plugin": "3.0.0-alpha.4",
 		"@pdf-lib/standard-fonts": "1.0.0",
 		"@types/node": "^26.6.6",
 		"@vitest/ui": "^5.1.1",
+		"buffer": "6.0.3",
 		"jspdf": "^4.2.1",
+		"parcel": "3.0.0-alpha.4",
 		"pdfjs-dist": "^6.5.438",
+		"process": "0.11.10",
 		"svg2pdf.js": "^2.9.0",
 		"typescript": "^7.0.2",
+		"typescript-docs": "npm:typescript@5.9.3",
 		"vitest": "^5.1.1"
 	},
 	"author": "",
