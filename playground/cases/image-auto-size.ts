@@ -15,9 +15,9 @@ export const imageAutoSizeCase: PdfTestCase = {
 					label: 'Logo / width 220, height auto',
 					file: 'logo.png',
 					settings: { width: 220, height: 'auto' },
-					frame: [220, (220 * 48) / 304],
+					frame: [220, (220 * 3) / 19],
 					expect:
-						'220 × 34.74 pt. The 304:48 source ratio determines the height.',
+						'220 × 34.74 pt. The 19:3 source ratio determines the height.',
 				},
 				{
 					label: 'Logo / width auto, height 36',
@@ -36,12 +36,12 @@ export const imageAutoSizeCase: PdfTestCase = {
 						'180 × 180 pt. All four edges of the square source remain visible.',
 				},
 				{
-					label: 'Logo / both dimensions auto',
+					label: 'Logo / auto size capped at 304',
 					file: 'logo.png',
-					settings: { width: 'auto', height: 'auto' },
+					settings: { width: 'auto', height: 'auto', maxWidth: 304 },
 					frame: [304, 48],
 					expect:
-						'304 × 48 pt. The two intrinsic dimensions are used unchanged.',
+						'304 × 48 pt. The 1216 × 192 px source fits the frame without changing proportions.',
 				},
 			],
 		);

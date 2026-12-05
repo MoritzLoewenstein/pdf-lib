@@ -1,19 +1,37 @@
 import { fileURLToPath } from 'node:url';
-import type { PdfTestCase } from './types.ts';
+import type { PdfTestCase, PdfTestEngine } from './types.ts';
 
-const width = 525;
-const ink = '#102a43';
-const muted = '#486581';
-const accent = '#096b72';
-const pale = '#e5f5f3';
-const border = '1pt solid #bcccdc';
+const midnight = '#181530';
+const slate = '#494563';
+const violet = '#5126a7';
+const lilac = '#eae1ff';
+const jade = '#006357';
+const mint = '#d4f8e6';
+const peach = '#ffe2d4';
+const yellow = '#ffdd74';
+const white = '#ffffff';
 const logo = fileURLToPath(new URL('../../images/logo.png', import.meta.url));
 
 export const testEverythingCase: PdfTestCase = {
 	name: 'test-everything',
 	description:
-		'Two-page climate brief with typography, rotated wrapping, images, tables, links, lists, and page decorations.',
-	build({ Column, Delta, Image, PageBreak, Row, Text }, renderer) {
+		'A three-page night-sky festival zine: CSS-style boxes, Grid and Table, and typography with rich text and media.',
+	build(engine, renderer) {
+		const {
+			Column,
+			Delta,
+			Grid,
+			GridCell,
+			Image,
+			PageBreak,
+			Row,
+			Table,
+			TableCell,
+			Text,
+		} = engine;
+		const width = Math.floor(renderer.contentWidth);
+		const gap = 14;
+		const half = (width - gap) / 2;
 		const text = (
 			content: string,
 			settings?: ConstructorParameters<typeof Text>[2],
@@ -21,317 +39,498 @@ export const testEverythingCase: PdfTestCase = {
 			new Text(renderer, content, {
 				width,
 				fontSize: 12,
-				color: ink,
+				color: midnight,
+				...settings,
+			});
+		const label = (
+			content: string,
+			settings?: ConstructorParameters<typeof Text>[2],
+		) =>
+			text(content, {
+				fontSize: 10,
+				fontWeight: 'bold',
+				color: violet,
 				...settings,
 			});
 		const section = (title: string) =>
 			text(title, {
 				headingLevel: 2,
-				fontSize: 18,
-				marginTop: 18,
-				marginBottom: 8,
+				fontSize: 22,
+				marginTop: 24,
+				marginBottom: 7,
 			});
+		const description = (content: string) =>
+			text(content, { color: slate, marginBottom: 12 });
+		const add = (node: InstanceType<PdfTestEngine['Node']>) =>
+			renderer.addNode(node);
 
 		renderer.setHeader(
-			text('PDF-LIB PLAYGROUND  /  VISUAL CHECK', {
-				fontSize: 10,
-				fontWeight: 'bold',
-				color: '#ffffff',
-				backgroundColor: ink,
-				paddingLeft: 12,
-				paddingRight: 12,
-				paddingTop: 8,
-				paddingBottom: 8,
-			}),
-			{ marginBottom: 16 },
+			new Row(renderer, { width, fillHeight: false })
+				.addNode(label('ORBIT AFTER DARK', { width: half, color: midnight }))
+				.addNode(
+					label('PDF-LIB  /  LAYOUT LAB', { width: half, textAlign: 'right' }),
+				),
+			{ marginBottom: 15 },
 		);
 		renderer.setFooter(
 			({ pageNumber, totalPages }) =>
-				new Row(renderer, { width, fillHeight: false })
+				new Row(renderer, {
+					width,
+					fillHeight: false,
+					paddingTop: 9,
+					borderTop: '1pt solid #d8d0e7',
+				})
 					.addNode(
-						text('CLIMATE BRIEF  /  SAMPLE DATA', {
-							width: 340,
-							fontSize: 10,
-							color: muted,
+						label('ORBIT FIELD GUIDE  /  MÜNCHEN, 2030', {
+							width: 330,
+							color: slate,
 						}),
 					)
 					.addNode(
-						text(`Page ${pageNumber} of ${totalPages}`, {
-							width: 145,
-							fontSize: 10,
-							color: muted,
+						label(`Page ${pageNumber} of ${totalPages}`, {
+							width: 100,
 							textAlign: 'right',
 						}),
 					),
-			{ marginTop: 10 },
+			{ marginTop: 12 },
 		);
 
-		const overview = new Column(renderer, { width });
-		overview.addNode(
-			text('Climate readiness brief', {
-				headingLevel: 1,
-				fontSize: 32,
-				marginTop: 0,
-				marginBottom: 6,
-			}),
-		);
-		overview.addNode(
-			text('01  /  OVERVIEW     •     München, 2030 scenario', {
-				color: accent,
-				fontWeight: 'bold',
-				marginBottom: 16,
-			}),
-		);
-		overview.addNode(
-			text(
-				'Use this page to compare nested boxes, numeric alignment, image fitting and bottom-to-top wrapping between engines.',
-				{ marginBottom: 8 },
-			),
-		);
-
-		const kpis = new Row(renderer, { width, columnGap: 12 });
-		for (const [value, label] of [
-			['+2.4 °C', 'Temperature rise'],
-			['180 m²', 'Shaded area'],
-			['€ 24,000', 'Pilot budget'],
-		]) {
-			const card = new Column(renderer, {
-				width: 167,
-				paddingLeft: 10,
-				paddingRight: 10,
-				paddingTop: 10,
-				paddingBottom: 10,
-				backgroundColor: pale,
-				borderTop: `2pt solid ${accent}`,
-			});
-			card.addNode(
-				text(value, {
-					width: 147,
-					fontSize: 22,
-					fontWeight: 'bold',
-					textAlign: 'right',
-				}),
-			);
-			card.addNode(
-				text(label, {
-					width: 147,
-					fontSize: 11,
-					color: muted,
-					textAlign: 'right',
-				}),
-			);
-			kpis.addNode(card);
-		}
-		overview.addNode(kpis);
-
-		overview.addNode(section('Risk panel'));
-		overview.addNode(
-			text(
-				'The teal label should read upward on two centered lines. The logo should retain its aspect ratio.',
-				{ marginBottom: 8 },
-			),
-		);
-		const panel = new Row(renderer, {
-			width,
-			columnGap: 12,
-			fillHeight: false,
-		});
-		panel.addNode(
-			text('PHYSICAL CLIMATE RISKS', {
-				width: 62,
-				height: 109,
-				paddingLeft: 8,
-				paddingRight: 8,
-				paddingTop: 6,
-				paddingBottom: 13,
-				fontSize: 11,
-				fontWeight: 'bold',
-				color: '#ffffff',
-				textAlign: 'center',
-				textOrientation: 'bottom-to-top',
-				backgroundColor: accent,
-			}),
-		);
-		panel.addNode(
-			new Column(renderer, {
-				width: 451,
-				paddingLeft: 12,
-				paddingRight: 12,
-				paddingTop: 10,
-				paddingBottom: 10,
-				border,
+		const hero = (
+			chapter: string,
+			title: string,
+			subtitle: string,
+			color: string,
+			badge: string,
+			badgeColor: string,
+		) =>
+			new Row(renderer, {
+				width,
+				minHeight: 180,
+				fillHeight: false,
+				padding: 22,
+				backgroundColor: color,
+				borderTopLeftRadius: 26,
+				borderBottomRightRadius: 38,
 			})
 				.addNode(
-					text('Heat and heavy rain', {
-						width: 425,
+					new Column(renderer, { width: width - 143 })
+						.addNode(
+							label(chapter, {
+								width: width - 143,
+								color: badgeColor,
+								marginBottom: 8,
+							}),
+						)
+						.addNode(
+							text(title, {
+								width: width - 143,
+								headingLevel: 1,
+								fontSize: 43,
+								color: white,
+								marginTop: 0,
+								marginBottom: 6,
+							}),
+						)
+						.addNode(
+							text(subtitle, {
+								width: width - 143,
+								color: white,
+								fontSize: 13,
+							}),
+						),
+				)
+				.addNode(
+					text(badge, {
+						width: 80,
+						height: 80,
+						fontSize: 34,
 						fontWeight: 'bold',
-						marginBottom: 4,
+						textAlign: 'center',
+						verticalAlign: 'middle',
+						backgroundColor: badgeColor,
+						borderRadius: 40,
 					}),
+				);
+
+		// 01 / Box model and wrapping rows.
+		add(
+			hero(
+				'01  /  THE BOX MODEL',
+				'Orbit after dark',
+				'A pocket festival guide for people who like their\nnight skies dark and their PDFs bright.',
+				violet,
+				'01',
+				yellow,
+			),
+		);
+		add(section('Dress the edges'));
+		add(
+			description(
+				'Each side gets its own width and color. The corner radii are independent, too.',
+			),
+		);
+
+		add(
+			new Row(renderer, { width, columnGap: gap, fillHeight: false })
+				.addNode(
+					new Column(renderer, {
+						width: half,
+						height: 160,
+						padding: '16px',
+						paddingLeft: 18,
+						backgroundColor: lilac,
+						borderTop: '4pt solid #5126a7',
+						borderRight: '1pt solid #006357',
+						borderBottom: '3pt solid #e65b4f',
+						borderLeft: '9pt solid #9366ef',
+						borderTopLeftRadius: 42,
+						borderTopRightRadius: 12,
+						borderBottomRightRadius: 32,
+						borderBottomLeftRadius: 0,
+					})
+						.addNode(label('A  /  FOUR SIDES', { width: 208, marginBottom: 8 }))
+						.addNode(
+							text('Prism pass', {
+								width: 208,
+								fontSize: 23,
+								fontWeight: 'bold',
+								marginBottom: 8,
+							}),
+						)
+						.addNode(
+							text(
+								'Top 4 pt   /   Right 1 pt\nBottom 3 pt   /   Left 9 pt\nWatch the colors meet around the curves.',
+								{ width: 208 },
+							),
+						),
 				)
 				.addNode(
-					text(
-						'Shade the south courtyard before summer. Protect ground-floor equipment and verify the path of runoff.',
-						{ width: 425, marginBottom: 8 },
-					),
-				)
-				.addNode(
-					new Image(renderer, logo, {
-						width: 'auto',
-						height: 'auto',
-						maxWidth: 160,
-						maxHeight: 23,
-					}),
+					new Column(renderer, {
+						width: half,
+						height: 160,
+						padding: 16,
+						paddingTop: 20,
+						backgroundColor: peach,
+						border: '1pt solid #9a3c37',
+						borderTop: 'unset',
+						borderBottom: '6pt solid #e65b4f',
+						borderRadius: 24,
+						borderTopRightRadius: 0,
+						borderBottomRightRadius: 44,
+					})
+						.addNode(
+							label('B  /  ONE MISSING EDGE', {
+								width: 208,
+								color: '#9a3c37',
+								marginBottom: 8,
+							}),
+						)
+						.addNode(
+							text('Sunset pass', {
+								width: 208,
+								fontSize: 23,
+								fontWeight: 'bold',
+								marginBottom: 8,
+							}),
+						)
+						.addNode(
+							text(
+								'Start with an outline. Unset the top, then make the bottom heavier. The fill keeps its shape.',
+								{ width: 208 },
+							),
+						),
 				),
 		);
-		overview.addNode(panel);
 
-		overview.addNode(section('Decision notes'));
-		overview.addNode(
+		add(section('Let the row wrap'));
+		add(
+			description(
+				'Three equal cards fit on the first line. The fourth wraps back to the left.',
+			),
+		);
+		const cardWidth = (width - 2 * gap) / 3;
+		const stops = new Row(renderer, {
+			width,
+			flexWrap: 'wrap',
+			justifyContent: 'flex-start',
+			columnGap: gap,
+			fillHeight: false,
+		});
+		for (const [stop, fill] of [
+			['01  Moon deck', lilac],
+			['02  Meteor bar', mint],
+			['03  Night market', yellow],
+			['04  Dawn walk', peach],
+		]) {
+			stops.addNode(
+				new Column(renderer, { width: cardWidth, paddingBottom: 7 }).addNode(
+					text(stop, {
+						width: cardWidth,
+						height: 54,
+						paddingLeft: 13,
+						verticalAlign: 'middle',
+						fontWeight: 'bold',
+						backgroundColor: fill,
+						borderRadius: 12,
+						borderBottomLeftRadius: 0,
+					}),
+				),
+			);
+		}
+		add(stops);
+		add(
+			label(
+				'BOX-SIZING: BORDER-BOX  /  PADDING AND BORDERS FIT INSIDE THE SET WIDTH',
+				{
+					marginTop: 19,
+					backgroundColor: midnight,
+					color: white,
+					padding: 12,
+					borderRadius: 8,
+				},
+			),
+		);
+
+		// 02 / Grid for layout, Table for data. Their APIs style the tracks and cells;
+		// the surrounding Column supplies the colored panel and rounded corners.
+		add(new PageBreak(renderer));
+		add(
+			hero(
+				'02  /  GRID + TABLE',
+				'Plot the night',
+				'Two ways to organize the same festival:\ntracks for layout, headers for data.',
+				jade,
+				'02',
+				mint,
+			),
+		);
+		add(section('Festival map'));
+		add(
+			description(
+				'The title spans all tracks. Spot the wide middle track and the open corner.',
+			),
+		);
+		add(
+			new Column(renderer, {
+				width,
+				padding: 12,
+				backgroundColor: mint,
+				borderRadius: 18,
+				breakInside: 'avoid',
+			}).addNode(
+				new Grid(
+					renderer,
+					[
+						new GridCell(
+							[{ text: 'NIGHT MARKET  /  SITE MAP', bold: true, color: jade }],
+							{ colSpan: 3, paddingLeft: 16 },
+						),
+						new GridCell([{ text: 'A  /  Entry', bold: true, color: jade }]),
+						new GridCell([
+							{ text: 'B  /  Telescope lawn', bold: true, color: violet },
+						]),
+						new GridCell('C  /  Lookout'),
+						new GridCell(
+							[{ text: 'D  /  Warm drinks and red-light gear', italic: true }],
+							{ colSpan: 2 },
+						),
+						new GridCell('  '),
+					],
+					{
+						gridTemplateColumns: [108, '2fr', '1fr'],
+						gridTemplateRows: [38, 64, 'auto'],
+						columnGap: 8,
+						rowGap: 8,
+						cellBorderWidth: 0.8,
+						cell: { padding: 8, paddingLeft: 10 },
+						alignItems: 'center',
+						emptyCells: 'hide',
+					},
+				),
+			),
+		);
+
+		add(section('Launch timetable'));
+		add(
+			description(
+				'A real header row labels the data. The middle event wraps without splitting its row.',
+			),
+		);
+		add(
+			new Column(renderer, {
+				width,
+				padding: 12,
+				backgroundColor: lilac,
+				borderRadius: 18,
+				breakInside: 'avoid',
+			}).addNode(
+				new Table(
+					renderer,
+					[
+						...['Time', 'Event', 'Meet at'].map(
+							(heading) =>
+								new TableCell([{ text: heading, bold: true, color: violet }]),
+						),
+						new TableCell('20:30'),
+						new TableCell('Blue-hour photo walk'),
+						new TableCell('Entry'),
+						new TableCell('22:15'),
+						new TableCell(
+							'Find Saturn through a telescope and sketch the rings before they drift out of view.',
+						),
+						new TableCell('Telescope lawn'),
+						new TableCell('05:10'),
+						new TableCell('First light and hot chocolate'),
+						new TableCell('Lookout'),
+					],
+					{
+						headerRows: 1,
+						gridTemplateColumns: [70, '2fr', '1fr'],
+						cellBorderWidth: 0.6,
+						cell: { padding: 10, paddingTop: 8, paddingBottom: 8 },
+						alignItems: 'center',
+					},
+				),
+			),
+		);
+
+		// 03 / Text alignment, intrinsic media sizing and rich-text flow.
+		add(new PageBreak(renderer));
+		add(
+			hero(
+				'03  /  TYPE + MEDIA',
+				'Tune the signal',
+				'Give the words room to breathe. Then turn\na few of them on their side.',
+				midnight,
+				'03',
+				peach,
+			),
+		);
+		add(section('Turn it sideways'));
+		const fieldWidth = width - 62 - gap;
+		add(
+			new Row(renderer, { width, columnGap: gap, fillHeight: false })
+				.addNode(
+					text('LATE NIGHT FIELD NOTES', {
+						width: 62,
+						height: 114,
+						padding: 8,
+						paddingBottom: 13,
+						textOrientation: 'bottom-to-top',
+						textAlign: 'center',
+						verticalAlign: 'middle',
+						fontSize: 11,
+						fontWeight: 'bold',
+						backgroundColor: violet,
+						color: white,
+						borderTopLeftRadius: 15,
+						borderBottomLeftRadius: 15,
+					}),
+				)
+				.addNode(
+					new Column(renderer, {
+						width: fieldWidth,
+						height: 114,
+						padding: 13,
+						backgroundColor: peach,
+						borderTopRightRadius: 15,
+						borderBottomRightRadius: 15,
+					})
+						.addNode(
+							label('FIELD KIT  /  INTRINSIC IMAGE SIZING', {
+								width: fieldWidth - 26,
+								marginBottom: 5,
+							}),
+						)
+						.addNode(
+							text(
+								'Two upward lines. One logo scaled to fit 140 × 19 pt without stretching.',
+								{ width: fieldWidth - 26, marginBottom: 7 },
+							),
+						)
+						.addNode(
+							new Image(renderer, logo, {
+								width: 'auto',
+								height: 'auto',
+								maxWidth: 140,
+								maxHeight: 19,
+								alt: 'Paper Lab logo',
+							}),
+						),
+				),
+		);
+
+		add(section('Mix runs and lists'));
+		add(
 			new Delta(
 				renderer,
 				[
-					{ insert: 'Approve a staged pilot. ', attributes: { bold: true } },
+					{ insert: 'Pack light. ', attributes: { bold: true } },
 					{
-						insert: 'Recheck after the first summer.\n',
+						insert: 'Leave room for the unexpected.\n',
 						attributes: { italic: true },
 					},
-					{ insert: 'Map shade at 14:00.\n', attributes: { list: 'ordered' } },
 					{
-						insert: 'Include the south entrance.\n',
+						insert: 'Bring a red flashlight.\n',
+						attributes: { list: 'ordered' },
+					},
+					{
+						insert: 'Cover bright LEDs with red film.\n',
 						attributes: { list: 'bullet', indent: 1 },
 					},
 					{
-						insert: 'Survey the loading bay.\n',
+						insert: 'Let your eyes adjust to the dark.\n',
 						attributes: { list: 'ordered' },
 					},
-					{ insert: 'Reference: ' },
+					{ insert: 'Read the ' },
 					{
-						insert: 'open the sample report',
-						attributes: { link: 'https://example.com/report', underline: true },
+						insert: 'PDF layout source',
+						attributes: {
+							link: 'https://github.com/MoritzLoewenstein/pdf-lib',
+							underline: true,
+						},
 					},
-					{ insert: '.\n' },
+					{ insert: ' for more.\n' },
 				],
 				{
 					width,
+					padding: 14,
+					backgroundColor: mint,
+					borderRadius: 14,
 					fontSize: 12,
-					paddingLeft: 12,
-					paddingRight: 12,
-					paddingTop: 8,
-					paddingBottom: 8,
-					border,
+					lineHeight: 1.35,
+					orderedList: { marginLeft: 15, gap: 3 },
+					unorderedList: { gap: 2 },
 				},
 			),
 		);
-		renderer.addNode(overview);
-		renderer.addNode(new PageBreak(renderer));
 
-		const detail = new Column(renderer, { breakInside: 'auto', width });
-		detail.addNode(
-			text('Measures and follow-up', {
-				headingLevel: 1,
-				fontSize: 29,
-				marginTop: 0,
-				marginBottom: 6,
-			}),
-		);
-		detail.addNode(
-			text('02  /  ACTION REGISTER', {
-				color: accent,
-				fontWeight: 'bold',
-				marginBottom: 12,
-			}),
-		);
-		detail.addNode(
-			text(
-				'The multiline action in the middle should stretch its entire row. Costs should line up at the right edge.',
-				{ marginBottom: 10 },
-			),
-		);
-		const row = (cells: string[], backgroundColor: string, heading = false) => {
-			const result = new Row(renderer, { width });
-			const widths = [245, 160, 120];
-			for (const [i, cell] of cells.entries()) {
-				result.addNode(
-					text(cell, {
-						width: widths[i],
-						paddingLeft: 10,
-						paddingRight: 10,
-						paddingTop: 8,
-						paddingBottom: 8,
-						textAlign: i === 2 ? 'right' : 'left',
-						verticalAlign: 'middle',
-						color: heading ? '#ffffff' : ink,
-						fontWeight: heading ? 'bold' : 'normal',
-						backgroundColor,
-						borderBottom: border,
-					}),
-				);
-			}
-			return result;
-		};
-		detail.addNode(row(['Action', 'Owner', 'Budget'], ink, true));
-		detail.addNode(
-			row(['Install removable sun shades', 'Facilities', '€ 12,500'], pale),
-		);
-		detail.addNode(
-			row(
-				[
-					'Survey drainage at the loading bay and record which paths are blocked during intense rainfall',
-					'Site operations',
-					'€ 3,000',
-				],
-				'#ffffff',
-			),
-		);
-		detail.addNode(
-			row(['Move backup power controls', 'Engineering', '€ 8,500'], pale),
-		);
-
-		detail.addNode(section('Reading-width check'));
+		add(section('Choose a reading rhythm'));
 		const comparison = new Row(renderer, {
 			width,
-			columnGap: 15,
+			columnGap: gap,
 			fillHeight: false,
 		});
-		const paragraph =
-			'The field team will measure afternoon temperatures in the courtyard and at the loading bay. Record both shaded and exposed points so the next inspection can compare results directly.';
 		for (const [caption, textAlign] of [
-			['Ragged right', 'left'],
-			['Justified', 'justify'],
+			['RAGGED RIGHT', 'left'],
+			['JUSTIFIED', 'justify'],
 		] as const) {
 			comparison.addNode(
 				new Column(renderer, {
-					width: 255,
-					paddingLeft: 10,
-					paddingRight: 10,
-					paddingTop: 8,
-					paddingBottom: 8,
-					border,
+					width: half,
+					padding: 13,
+					backgroundColor: lilac,
+					borderRadius: 14,
 				})
+					.addNode(label(caption, { width: half - 26, marginBottom: 6 }))
 					.addNode(
-						text(caption, { width: 233, fontWeight: 'bold', marginBottom: 6 }),
-					)
-					.addNode(text(paragraph, { width: 233, textAlign })),
+						text(
+							'At the edge of the lawn, the city lights fade. Give your eyes a minute and the faint stars will start to show up, one by one, over the trees.',
+							{ width: half - 26, textAlign },
+						),
+					),
 			);
 		}
-		detail.addNode(comparison);
-		detail.addNode(section('Acceptance criteria'));
-		detail.addNode(
-			new Text(
-				renderer,
-				'01  Verify the shaded area at the south entrance.\n02  Photograph the drainage route after the next storm.\n03  Confirm that the second page footer shows the correct total.',
-				{
-					width,
-					fontSize: 12,
-					color: ink,
-					paddingLeft: 12,
-					paddingRight: 12,
-					paddingTop: 8,
-					paddingBottom: 8,
-					backgroundColor: pale,
-				},
-			),
-		);
-		renderer.addNode(detail);
+		add(comparison);
 	},
 };

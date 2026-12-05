@@ -33,6 +33,15 @@ built-in type stripping; no separate TypeScript runtime is needed.
 Open the two versions of a case side by side and follow the checks printed in the
 PDF. Compare the stated behaviors, not pixel equality between the engines.
 
+## Layout showcase: Orbit After Dark
+
+The [`test-everything` case](cases/test-everything.ts) is a three-page festival zine: box styling and wrapped rows, Grid and Table, then typography and media. Render it with both engines to compare the same layout:
+
+```sh
+node playground/render-test-pdfs.ts --engine=jspdf test-everything
+node playground/render-test-pdfs.ts --engine=typst test-everything
+```
+
 ## Add your own case
 
 1. Create a new file in `playground/cases/`.

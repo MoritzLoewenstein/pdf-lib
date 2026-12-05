@@ -1,0 +1,161 @@
+# Reference
+
+Start with a `Renderer`, add nodes in reading order, and render. This page covers the document model and [constructor signatures](#api-constructors). For choosing an import, see [jsPDF or Typst?](./engines.md).
+
+## Install and build a document
+
+Use Node.js 26 or newer. The package has three entry points:
+
+| Import suffix                   | What it provides                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `/typst`                        | Document nodes and a Typst-backed `Renderer`.                                                          |
+| `/jspdf` (also the root import) | Document nodes and a jsPDF-backed `Renderer`.                                                          |
+| `/typst-util`                   | [Raw Typst compilation and Quill Delta conversion](#raw-typst-and-deltatotypst), without the node API. |
+
+### Install for Typst
+
+```sh
+npm install @moritzloewenstein/pdf-lib
+```
+
+### Install for jsPDF
+
+```sh
+npm install \
+  @moritzloewenstein/pdf-lib \
+  jspdf@^4.2.1 \
+  @pdf-lib/standard-fonts@1.0.0
+```
+
+If you need SVG support with jsPDF, install this additional dependency and render in a browser:
+
+```sh
+npm install svg2pdf.js@^2.9.0
+```
+
+### Build a document
+
+```ts
+import {
+	H1,
+	Paragraph,
+	Renderer,
+	Text,
+} from '@moritzloewenstein/pdf-lib/typst';
+
+const renderer = new Renderer({ title: 'Quarterly report', language: 'en' });
+renderer.addNode(new H1(renderer, 'Quarterly report'));
+renderer.addNode(
+	new Paragraph(renderer, [
+		{ text: 'Revenue increased ' },
+		{ text: '12%', bold: true },
+	]),
+);
+renderer.setFooter(
+	({ pageNumber, totalPages }) =>
+		new Text(renderer, `${pageNumber} / ${totalPages}`),
+);
+
+const { pdf, diagnostics } = await renderer.toArrayBuffer();
+if (pdf === null) console.error(diagnostics.errors);
+```
+
+For jsPDF, change the import to `@moritzloewenstein/pdf-lib/jspdf`. In browsers, provide the compiler's emitted WASM URL as `new Renderer({ wasmUrl })` when using Typst ([Vite example below](#raw-typst-and-deltatotypst)). Try the node API in the [Playground](./playground.html).
+
+## Pages, decorations, and output
+
+- **`Renderer`** starts with A4 portrait pages, 36 pt margins on all sides, and a 12 pt base font size. Set the four margins independently. `renderer.contentWidth` is the available width in points for the current orientation.
+- **`setHeader(node, { height, marginBottom })`** and **`setFooter(nodeOrFactory, { height, marginTop })`** reserve a 12 pt gap by default. Omit `height` to measure the decoration. A footer factory receives `{ pageNumber, totalPages }`; give it an explicit height if later results can be taller than the sample.
+- **`Page`** starts one dedicated page and must be top-level. Its own orientation defaults to portrait; a `Page` never fragments. Use `addPage(() => node, { orientation })` when you need to compute sizes with that page's orientation active. Ordinary flow after either starts on a new page in the renderer's default orientation.
+- **`PageBreak`** starts a new page in the running flow. The default `skipIfEmpty: true` collapses weak breaks and avoids leading and trailing blank pages. Pass `false` for a strong break that preserves the empty page boundary. Breaks are only valid in document flow or in a chain of variable-height, breakable `Column` nodes—not inside rows, explicit pages, or decorations.
+- **`setEndOfDocument(node, background?)`** sets a separate closing node. Its optional background takes `backgroundColor` and border settings.
+- **`toArrayBuffer()`** returns `{ pdf, diagnostics }`; **`save(name, debug?)`** returns `{ diagnostics }`. An error produces `pdf: null` and prevents writing or opening a PDF. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
+
+## Common box settings
+
+**Lengths.** A number is PDF points (1 pt = 1/72 inch). `Length` also accepts absolute units: `pt`, `px`, `mm`, `cm`, `in`, `pc`, and `q`; `1px` is 0.75 pt. No `%`, `em`, or `calc()`. `lineHeight` is a unitless multiplier.
+
+**Size and spacing.** `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
+
+**Paint and links.** Use `backgroundColor`, or set `border` and per-side shorthands such as `borderBottom: '2pt solid #555'`. The global shorthand applies first, then `borderWidth`, `borderColor`, and `borderStyle`, then per-side shorthands. No border renders without a style; for a solid border, the default width is 1 pt and the default color is black. Use `'unset'` to clear a side. `borderRadius` rounds the background and border but does not clip the content; corner-specific values take precedence. Colors can be strings or RGB/RGBA tuples. Explicit `link` targets are checked for URL syntax, not vetted by scheme; apply an allowlist if accepting untrusted targets.
+
+**Page flow.** `Row`, `Column`, and horizontal `Text` default to `breakInside: 'auto'`. Use `'avoid'` to keep a box and its descendants together. Fixed-height boxes and rotated text stay intact. `dontBreakAfter` asks to keep a node with the next one. These are not CSS fragmentation rules or widow/orphan control. If a box still cannot fit on a fresh page or overflows its parent, rendering reports an error rather than silently shrinking it.
+
+**Stretch and placement.** `fillLastPage` lets the final body node expand into the remaining page body. `Row` defaults to `fillHeight: true` to stretch shorter children to the row height; with it disabled, `fullHeight` can opt an individual row child into stretching. `floatBottom` positions the last child of a fixed-height `Column` at its bottom inset.
+
+## Choose a node
+
+### Layout: Row, Column, Grid, and Table
+
+Use `Column` for vertical flow and `Row` for side-by-side boxes. Both expose `addNode(node)` and `addNodes(nodes)`. In a `Row`, `columnGap` (default `0`) is the minimum between items; `justifyContent: 'space-between'` (default) distributes extra space, while `'flex-start'` uses just the gap. `flexWrap: 'wrap'` enables horizontal wrapping, independently of page fragmentation. Children do not shrink to fit; with the default `'nowrap'`, an overfull line fails.
+
+Use `Grid` for visual layout and `Table` for data. Supply a flat array of `GridCell` or `TableCell` values in left-to-right row order. `gridTemplateColumns` defines the tracks: give absolute lengths or positive `fr` weights totaling at least `1fr`. Optional `gridTemplateRows` specifies a fixed length or `'auto'` for each row. Use `colSpan` on a cell to occupy adjacent columns in one row; supply complete rows, with empty cells if necessary.
+
+Box padding on the `Grid` or `Table` surrounds the tracks. For padding **inside cells**, the per-cell option wins over the node's `cell` default, then the renderer's `gridCell` or `tableCell` default, then 4 pt. Within any one object a side-specific value wins over `padding`. `cellBorderWidth: 0` removes cell borders; `emptyCells: 'hide'` suppresses empty-cell borders without changing layout. Only `Table` accepts `headerRows` for repeated column headers. Rows stay intact; a row and any repeated headers must fit on a fresh page.
+
+### Text, headings, paragraphs, and lists
+
+- **`Text`** is plain text. Use `textAlign` along the reading direction and `verticalAlign` across it. For bottom-to-top text, `'top'`, `'middle'`, and `'bottom'` place it at the left, center, and right of the box, respectively. Horizontal text defaults to `'top'`, rotated text to `'middle'`.
+- **`Heading` and `H1`–`H6`** style and size plain-text headings by level. Defaults are bold and scaled from the renderer's base font size; headings default to `dontBreakAfter: true` and `breakInside: 'avoid'`. Set per-level defaults with `Renderer({ headings })`, then override individual options at the node.
+- **`Paragraph`, `OrderedList`, and `UnorderedList`** accept `RichText`: a string or an array of [styled runs](#richtextrun). Pass a list an array of `ListItem`s. A `ListItem` takes its text and, optionally, nested lists: `[{ type: 'unordered', items: [new ListItem('Detail')] }]`. Set `orderedList` or `unorderedList` with `marginLeft` (inset before the markers) and `gap` (spacing between siblings); node settings override renderer settings field by field.
+- **`Delta`** accepts insert-only Quill content as `{ ops: [...] }` or an array of operations. It supports paragraphs, headings, lists, links, and image embeds. Quill `size` on the terminating newline applies to the whole block; inline `size` is ignored. `headingLevelMax` sets the output level for Quill H1, shifts the remaining levels, and caps them at H6. `image` settings control embed margins and size caps.
+
+Set `fontFamily` and `color` on text nodes. The engines bundle Source Sans 3; the available `fontPreset` values are `'latin-greek'` (default), `'latin-cyrillic'`, and `'full'` (all glyphs in the upstream font, not all of Unicode). `Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`.
+
+### Images and vector SVG
+
+Use `Image` for raster assets and `Svg` for vector assets. By default the viewport is 100 × 100 pt; use `'auto'` for a dimension to preserve the intrinsic aspect ratio. With an explicit `maxWidth` or `maxHeight`, an omitted dimension defaults to `'auto'`. Bounds scale down, not up. For an SVG, inline XML is accepted; auto sizing needs usable intrinsic dimensions or a `viewBox`. Pass `alt` to describe the image in Typst's PDF structure without a visible caption. Check [engine differences](./engines.md) for source formats, SVG runtime requirements, and tagging.
+
+<!-- api-reference -->
+
+## Raw Typst and deltaToTypst
+
+Use `@moritzloewenstein/pdf-lib/typst-util` when you want to author pages, decorations, or other layout directly in Typst instead of using `Renderer` and nodes.
+
+### Compile a Typst document
+
+`renderTypst(source, { files? })` returns `Promise<Uint8Array>` with PDF bytes, or rejects on a compile error. `source` is the content of the virtual `/main.typ`. Supply includes and assets as strings or bytes in `files`; compilation does not resolve host files or remote packages. Compile trusted source only.
+
+```ts
+import { readFile, writeFile } from 'node:fs/promises';
+import { renderTypst } from '@moritzloewenstein/pdf-lib/typst-util';
+
+const source = await readFile('report.typ', 'utf8');
+const pdf = await renderTypst(source, {
+	files: { 'logo.png': await readFile('logo.png') },
+});
+await writeFile('report.pdf', pdf);
+```
+
+`createTypstRenderer({ wasmUrl?, fonts?, fontPreset? })` returns a promise for a reusable compile function with the same `(source, { files? })` signature. Use it for custom fonts (URL strings or font bytes) or to configure the compiler's WASM URL on first initialization. The compiler does not set the font in raw Typst source. To use the bundled family, write `#set text(font: "Source Sans 3")`.
+
+In a Vite browser app, pass the emitted URL. Serve it as `application/wasm` and consider compiling in a Web Worker to avoid blocking the UI.
+
+```ts
+import { createTypstRenderer } from '@moritzloewenstein/pdf-lib/typst-util';
+import wasmUrl from '@moritzloewenstein/pdf-lib/typst-compiler.wasm?url';
+
+const compile = await createTypstRenderer({ wasmUrl });
+const pdf = await compile('= Report\nHello from Typst.');
+```
+
+### Convert Quill Delta to source
+
+`deltaToTypst(delta, options?)` returns a Typst source string synchronously. It does not fetch assets, load WASM, or return a PDF. Use the string in a Typst template or pass it to the compiler. It shares the conversion logic of the Typst `Delta` node; it does not translate jsPDF layouts.
+
+```ts
+import { deltaToTypst } from '@moritzloewenstein/pdf-lib/typst-util';
+
+const source = deltaToTypst(
+	{
+		ops: [
+			{ insert: 'Klimarisiken' },
+			{ insert: '\n', attributes: { header: 2 } },
+			{ insert: 'Maßnahmen zur Klimaanpassung.\n' },
+		],
+	},
+	{ language: 'de', textAlign: 'justify' },
+);
+```
+
+It accepts `{ ops: [...] }` or an insert operation array. `DeltaToTypstOptions` supports `fontFamily`, `fontSize` (12 pt by default), `fallbackFont`, `color`, `lineHeight`, `language`, `textAlign`, `headings`, `headingLevelMax`, `orderedList`, `unorderedList`, `linkColor`, `autoLinkBehavior`, `underlineLinks`, `underlineThickness`, and `imagePath`. For an image insert, `imagePath(source)` must return a local Typst path; provide matching bytes in `files` when compiling. Quill image `attributes.alt` is preserved in the generated source. Unsupported formats and non-image embeds are ignored.
