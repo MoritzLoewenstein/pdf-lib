@@ -44,13 +44,13 @@ renderer.addNode(
 		width: renderer.contentWidth,
 		breakInside: 'auto',
 	}).addNodes([
-		new Text(renderer, 'Risikoprofil', {
+		new Text(renderer, 'Monatsbericht', {
 			fontSize: 22,
 			dontBreakAfter: true,
 		}),
 		new Delta(
 			renderer,
-			{ ops: [{ insert: 'Maßnahmen zur Klimawandelanpassung.\n' }] },
+			{ ops: [{ insert: 'Übersicht über die wichtigsten Änderungen.\n' }] },
 			{
 				textAlign: 'justify',
 			},
@@ -331,10 +331,10 @@ import { deltaToTypst } from '@moritzloewenstein/pdf-lib/typst-util';
 const source = deltaToTypst(
 	{
 		ops: [
-			{ insert: 'Klimarisiken' },
+			{ insert: 'Monatsübersicht' },
 			{ insert: '\n', attributes: { header: 2 } },
-			{ insert: 'Maßnahmen zur ' },
-			{ insert: 'Klimawandelanpassung', attributes: { bold: true } },
+			{ insert: 'Hinweise zur ' },
+			{ insert: 'Dokumentation', attributes: { bold: true } },
 			{ insert: '.\n' },
 		],
 	},

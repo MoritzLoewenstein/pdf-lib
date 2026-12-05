@@ -135,10 +135,10 @@ function createTableRow(
 	return row;
 }
 
-export const riskProfileCase: PdfTestCase = {
-	name: 'risk-profile',
+export const paginatedReportCase: PdfTestCase = {
+	name: 'paginated-report',
 	description:
-		'Two-page risk profile with a forced break, paired images, and a wrapping table row.',
+		'Two-page sample report with repeating headers and footers, a forced break, paired images, and a wrapping row.',
 	build(engine, renderer, context) {
 		const { Column, Image, Node, Row, Text } = engine;
 		const renderedAt = context?.nowIso ?? new Date().toISOString();
@@ -176,7 +176,7 @@ export const riskProfileCase: PdfTestCase = {
 						}),
 					)
 					.addNode(
-						new Text(renderer, 'KUMA PRO FIT', {
+						new Text(renderer, 'MUSTERBERICHT', {
 							width: 161,
 							fontSize: 8,
 							textAlign: 'center',
@@ -193,7 +193,7 @@ export const riskProfileCase: PdfTestCase = {
 		});
 
 		firstPage.addNode(
-			new Text(renderer, 'Risikoprofil: Standort Nord', {
+			new Text(renderer, 'Musterbericht: Medieninventar', {
 				width: MAIN_WIDTH,
 				fontSize: 20,
 				fontWeight: 'bold',
@@ -203,7 +203,7 @@ export const riskProfileCase: PdfTestCase = {
 		firstPage.addNode(
 			new Text(
 				renderer,
-				'Soll: Die blaue Karte steht auf Seite 1. Das Standortformular beginnt erst auf Seite 2. Kopfmarke und Seitennummer erscheinen auf beiden Seiten.',
+				'Soll: Die blaue Karte steht auf Seite 1. Die Inventarliste beginnt erst auf Seite 2. Kopfmarke und Seitennummer erscheinen auf beiden Seiten.',
 				{
 					width: MAIN_WIDTH,
 					fontSize: 10,
@@ -212,7 +212,7 @@ export const riskProfileCase: PdfTestCase = {
 			),
 		);
 
-		const profilePanel = new Column(renderer, {
+		const summaryPanel = new Column(renderer, {
 			width: MAIN_WIDTH,
 			paddingLeft: 10,
 			paddingRight: 10,
@@ -222,9 +222,9 @@ export const riskProfileCase: PdfTestCase = {
 			backgroundColor: BLUE,
 		});
 
-		profilePanel
+		summaryPanel
 			.addNode(
-				new Text(renderer, 'UNTERNEHMEN: Musterbetrieb GmbH', {
+				new Text(renderer, 'SAMMLUNG: Medienarchiv', {
 					width: 485,
 					fontSize: 8,
 					fontWeight: 'bold',
@@ -233,7 +233,7 @@ export const riskProfileCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'UNTERNEHMENSFUNKTION: Fertigung und Logistik', {
+				new Text(renderer, 'INHALT: Bilder, Grafiken und Dokumente', {
 					width: 485,
 					fontSize: 8,
 					color: '#ffffff',
@@ -241,7 +241,7 @@ export const riskProfileCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'UNTERNEHMENSBRANCHE: Maschinenbau', {
+				new Text(renderer, 'FORMAT: Digital und gedruckt', {
 					width: 485,
 					fontSize: 8,
 					color: '#ffffff',
@@ -249,7 +249,7 @@ export const riskProfileCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'UNTERNEHMENSGRÖSSE: 240 Beschäftigte', {
+				new Text(renderer, 'UMFANG: 240 Einträge', {
 					width: 485,
 					fontSize: 8,
 					color: '#ffffff',
@@ -257,7 +257,7 @@ export const riskProfileCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'KLIMA PRO FIT INITIATIVE: Vorname Nachname', {
+				new Text(renderer, 'BEARBEITUNG: Redaktion', {
 					width: 485,
 					fontSize: 8,
 					fontWeight: 'bold',
@@ -273,9 +273,9 @@ export const riskProfileCase: PdfTestCase = {
 				}),
 			);
 
-		firstPage.addNode(profilePanel);
+		firstPage.addNode(summaryPanel);
 		firstPage.addNode(
-			new Text(renderer, 'Prüfauftrag', {
+			new Text(renderer, 'Prüfliste', {
 				width: MAIN_WIDTH,
 				fontSize: 10,
 				fontWeight: 'bold',
@@ -286,9 +286,9 @@ export const riskProfileCase: PdfTestCase = {
 			new Text(
 				renderer,
 				[
-					'- Senke an der Nordrampe auf Starkregenrisiko prüfen.',
-					'- Hitzestau an der Südseite und Verschattung am Pausenbereich erfassen.',
-					'- Gebäudeflächen und vorhandene Schutzmaßnahmen im Formular abgleichen.',
+					'- Bildformate und Auflösung der Vorschauen prüfen.',
+					'- Fehlende Einträge und doppelte Dateinamen in der Sammlung erfassen.',
+					'- Die Anzahl der Dateien mit der Inventarliste abgleichen.',
 				].join('\n'),
 				{
 					width: MAIN_WIDTH,
@@ -319,12 +319,12 @@ export const riskProfileCase: PdfTestCase = {
 		});
 
 		secondPage.addNode(
-			createSectionBar(engine, renderer, 'SEITE 2 | STANDORTFORMULAR'),
+			createSectionBar(engine, renderer, 'SEITE 2 | INVENTARLISTE'),
 		);
 		secondPage.addNode(
 			new Text(
 				renderer,
-				'Soll: Die Bildrahmen sind gleich hoch, die Bildunterschriften bleiben darunter. In der Tabellenzeile „davon Gewässer“ wächst das Raster mit dem mehrzeiligen Feld.',
+				'Soll: Die Bildrahmen sind gleich hoch, die Bildunterschriften bleiben darunter. In der Tabellenzeile „Skizzen“ wächst das Raster mit dem mehrzeiligen Feld.',
 				{
 					width: MAIN_WIDTH,
 					fontSize: 10,
@@ -333,19 +333,14 @@ export const riskProfileCase: PdfTestCase = {
 			),
 		);
 		secondPage.addNode(
-			createLabeledField(
-				engine,
-				renderer,
-				'Unternehmen:',
-				'Musterbetrieb GmbH',
-			),
+			createLabeledField(engine, renderer, 'Sammlung:', 'Medienarchiv'),
 		);
 		secondPage.addNode(
 			createLabeledField(
 				engine,
 				renderer,
-				'Lagebeschreibung:',
-				'Gewerbegebiet am Fluss; Zufahrt über die Nordrampe.',
+				'Ablage:',
+				'Digitale Sammlung; sortiert nach Dateiformat.',
 			),
 		);
 
@@ -368,7 +363,7 @@ export const riskProfileCase: PdfTestCase = {
 		});
 		leftImage
 			.addNode(
-				new Text(renderer, 'Nordrampe', {
+				new Text(renderer, 'Quadratische Vorschau', {
 					width: 234,
 					fontSize: 12,
 					fontWeight: 'bold',
@@ -395,7 +390,7 @@ export const riskProfileCase: PdfTestCase = {
 		});
 		rightImage
 			.addNode(
-				new Text(renderer, 'Projektkennung', {
+				new Text(renderer, 'Breite Vorschau', {
 					width: 234,
 					fontSize: 12,
 					fontWeight: 'bold',
@@ -439,12 +434,12 @@ export const riskProfileCase: PdfTestCase = {
 			createLabeledField(
 				engine,
 				renderer,
-				'Allgemeine Standortbeschreibung:',
-				'Die Halle liegt südlich des Flusses. Das Gelände fällt zur Nordrampe ab; bei Starkregen sammelt sich dort Wasser. Die Südseite ist unverschattet.',
+				'Beschreibung der Sammlung:',
+				'Die Sammlung enthält Originale und verkleinerte Vorschauen. Die Vorschauen werden für den Katalog nach Dateiformat sortiert und mit Bildunterschriften ergänzt.',
 			),
 		);
 		secondPage.addNode(
-			new Text(renderer, 'Gebaeudedaten:', {
+			new Text(renderer, 'Sammlungsdaten:', {
 				width: MAIN_WIDTH,
 				fontSize: 9,
 				fontWeight: 'bold',
@@ -456,9 +451,9 @@ export const riskProfileCase: PdfTestCase = {
 			createTableRow(
 				engine,
 				renderer,
-				'Gesamte Flaeche',
-				'XX.XXX m2',
-				'Fassadenbegruenung',
+				'Dateien insgesamt',
+				'240',
+				'Katalog vorhanden',
 				'ja/nein',
 			),
 		);
@@ -466,19 +461,19 @@ export const riskProfileCase: PdfTestCase = {
 			createTableRow(
 				engine,
 				renderer,
-				'davon ueberbaut',
-				'XX.XXX m2',
-				'Begruente der Gebaeude',
-				'XX.XXX m2',
+				'Fotografien',
+				'120',
+				'Vorschauen erstellt',
+				'120',
 			),
 		);
 		secondPage.addNode(
 			createTableRow(
 				engine,
 				renderer,
-				'davon versiegelt',
-				'XX.XXX m2',
-				'Solarenergieauf',
+				'Illustrationen',
+				'45',
+				'Vektordateien',
 				'ja/nein',
 			),
 		);
@@ -486,9 +481,9 @@ export const riskProfileCase: PdfTestCase = {
 			createTableRow(
 				engine,
 				renderer,
-				'davon begruent',
-				'X.XXX m2',
-				'Schwarzdaecher',
+				'Dokumente',
+				'30',
+				'Text durchsuchbar',
 				'ja/nein',
 			),
 		);
@@ -496,19 +491,19 @@ export const riskProfileCase: PdfTestCase = {
 			createTableRow(
 				engine,
 				renderer,
-				'davon Gewässer',
-				'380 m²',
-				'Verschattung',
-				'Nur am Pausenbereich vorhanden; an der Südseite fehlt sie vollständig.',
+				'Skizzen',
+				'20',
+				'Notiz zur Ablage',
+				'Nur die fertigen Skizzen sind im Katalog sichtbar; Entwürfe bleiben in der Ablage.',
 			),
 		);
 		secondPage.addNode(
 			createTableRow(
 				engine,
 				renderer,
-				'Flaeche Flachdach',
-				'XX.XXX m2',
-				'Vertikale-/ anlage',
+				'Vorlagen',
+				'15',
+				'Bearbeitbare Dateien',
 				'ja/nein',
 			),
 		);
@@ -516,9 +511,9 @@ export const riskProfileCase: PdfTestCase = {
 			createTableRow(
 				engine,
 				renderer,
-				'davon nutzbar',
-				'XXX m2',
-				'PV-Anlage',
+				'Anhänge',
+				'10',
+				'Sicherung vorhanden',
 				'ja/nein',
 			),
 		);
@@ -526,7 +521,7 @@ export const riskProfileCase: PdfTestCase = {
 			createTableRow(
 				engine,
 				renderer,
-				'Dachbegruenung',
+				'Inventar geprüft',
 				'ja / nein',
 				'',
 				'',
@@ -548,7 +543,7 @@ export const riskProfileCase: PdfTestCase = {
 				});
 				footer
 					.addNode(
-						new Text(renderer, 'c. KUMA PRO FIT', {
+						new Text(renderer, 'MUSTERBERICHT', {
 							width: 210,
 							fontSize: 7,
 							color: '#7f7f7f',
@@ -558,7 +553,7 @@ export const riskProfileCase: PdfTestCase = {
 						new Text(
 							renderer,
 							showPageNumbers
-								? `Unternehmen 001 | Risikoprofil | Seite ${pageNumber} von ${totalPages}`
+								? `Medieninventar | Seite ${pageNumber} von ${totalPages}`
 								: '',
 							{
 								width: 295,

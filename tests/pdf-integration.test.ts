@@ -65,7 +65,7 @@ async function firstPage(data: Uint8Array) {
 it.each([jspdf, typst])(
 	'writes document metadata to the PDF (%#)',
 	async (engine) => {
-		const title = 'Forschungsbericht "Klima"';
+		const title = 'Monatsbericht "Übersicht"';
 		const author = 'Jörg Example';
 		const renderer = new engine.Renderer({ title, author, language: 'de' });
 		const task = getDocument({
@@ -653,7 +653,7 @@ it('compiles converted Delta with literal text, formatted runs, lists, links, an
 	const source = deltaToTypst(
 		{
 			ops: [
-				{ insert: 'Standortrisiken' },
+				{ insert: 'Monatsübersicht' },
 				{ insert: '\n', attributes: { header: 2 } },
 				{ insert: `${literal} ` },
 				{
@@ -688,7 +688,7 @@ it('compiles converted Delta with literal text, formatted runs, lists, links, an
 	});
 	const { text, links, operations } = await firstPage(data);
 	expect(text).toEqual([
-		'Standortrisiken',
+		'Monatsübersicht',
 		literal,
 		'Quelle',
 		'1.',
@@ -785,17 +785,17 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 			new Text(renderer, `Seite ${pageNumber} von ${totalPages}`),
 	);
 	const paragraphs = Array.from({ length: 54 }, (_, i) => ({
-		insert: `Absatz ${i + 1}: Die Klimawandelanpassungsmaßnahmen betreffen Standorte und Mitarbeitende.\n`,
+		insert: `Absatz ${i + 1}: Die Dokumentationsrichtlinien beschreiben alle Änderungen und Ergänzungen.\n`,
 	}));
 	renderer.addNode(
 		new Column(renderer, { breakInside: 'auto', width: 495 }).addNodes([
 			new Delta(
 				renderer,
 				[
-					{ insert: 'Standortrisiken' },
+					{ insert: 'Monatsübersicht' },
 					{ insert: '\n', attributes: { header: 2 } },
 					{
-						insert: 'Hitzeschutz',
+						insert: 'Änderungen',
 						attributes: {
 							bold: true,
 							italic: true,
@@ -803,7 +803,7 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 							link: 'https://example.org/',
 						},
 					},
-					{ insert: ' und Starkregenvorsorge.\n' },
+					{ insert: ' und Ergänzungen zur Dokumentation.\n' },
 					...paragraphs,
 				],
 				{
@@ -850,7 +850,7 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 			expect(text).toContain('Berichtskopf');
 			expect(text).toContain(`Seite ${i + 1} von ${pdf.numPages}`);
 		}
-		expect(strings[0]).toContain('Standortrisiken');
+		expect(strings[0]).toContain('Monatsübersicht');
 		expect(
 			(await pages[0].getAnnotations()).map((annotation) => annotation.url),
 		).toContain('https://example.org/');
@@ -868,7 +868,7 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 		expect(pages.at(-1).view[2]).toBeGreaterThan(pages.at(-1).view[3]);
 		const headerY = items[0].find((item) => item.str === 'Berichtskopf')
 			.transform[5];
-		const heading = items[0].find((item) => item.str === 'Standortrisiken');
+		const heading = items[0].find((item) => item.str === 'Monatsübersicht');
 		expect(headerY - heading.transform[5]).toBeGreaterThan(heading.height);
 		expect(
 			items.at(-1).find((item) => item.str === 'Berichtskopf').transform[4],
@@ -1846,7 +1846,7 @@ it.each(engines)(
 	'$name keeps a rotated label on one line when it sets the row height',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({ marginBottom: 24, marginLeft: 24 });
-		const text = 'UBERSICHT UBER DIE KLIMARISIKEN';
+		const text = 'UBERSICHT UBER DIE ABMESSUNGEN';
 		const row = new engine.Row(renderer, {
 			width: 501,
 			justifyContent: 'flex-start',
@@ -1906,12 +1906,12 @@ it.each(engines)(
 		expect(anchors[1].y).toBeLessThan(anchors[2].y);
 
 		const labels = page.items.filter(({ text }) =>
-			/^(UBERSICHT|KLIMARISIKEN)/.test(text),
+			/^(UBERSICHT|ABMESSUNGEN)/.test(text),
 		);
 		expect(labels.map(({ text }) => text.trim())).toEqual([
 			'UBERSICHT UBER DIE',
-			'KLIMARISIKEN',
-			'UBERSICHT UBER DIE KLIMARISIKEN',
+			'ABMESSUNGEN',
+			'UBERSICHT UBER DIE ABMESSUNGEN',
 		]);
 		// With 18 pt of vertical padding, the whole label cannot fit the 140 pt box.
 		expect(labels[2].width).toBeGreaterThan(140 - 18);
