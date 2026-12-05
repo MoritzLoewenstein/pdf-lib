@@ -166,7 +166,7 @@ export const textOrientationCase: PdfTestCase = {
 					fillHeight: false,
 				})
 					.addNode(
-						new Text(renderer, 'UBERSICHT UBER DIE KLIMARISIKEN', {
+						new Text(renderer, 'UBERSICHT UBER DIE ABMESSUNGEN', {
 							width: 40,
 							height: height,
 							paddingLeft: 4,

@@ -287,7 +287,7 @@ describe('Renderer regression', () => {
 	it('keeps narrow lines readable and fits a long word inside the column', async () => {
 		const renderer = new Renderer({ marginLeft: 24 });
 		renderer.addNode(
-			new Delta(renderer, [{ insert: 'A B dunkel\nKlimarisikoplanung\n' }], {
+			new Delta(renderer, [{ insert: 'A B dunkel\nDokumentgestaltung\n' }], {
 				width: 60,
 				fontFamily: 'courier',
 				fontSize: 12,
@@ -301,8 +301,8 @@ describe('Renderer regression', () => {
 		expect(text.map((item) => item.text.trim())).toEqual([
 			'A B',
 			'dunkel',
-			'Klimaris',
-			'ikoplanu',
+			'Dokument',
+			'gestaltu',
 			'ng',
 		]);
 		expect(text[0].width).toBeCloseTo(21.6, 1);

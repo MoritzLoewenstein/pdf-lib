@@ -149,9 +149,9 @@ import { deltaToTypst } from '@moritzloewenstein/pdf-lib/typst-util';
 const source = deltaToTypst(
 	{
 		ops: [
-			{ insert: 'Klimarisiken' },
+			{ insert: 'Monatsübersicht' },
 			{ insert: '\n', attributes: { header: 2 } },
-			{ insert: 'Maßnahmen zur Klimaanpassung.\n' },
+			{ insert: 'Übersicht über die wichtigsten Änderungen.\n' },
 		],
 	},
 	{ language: 'de', textAlign: 'justify' },
