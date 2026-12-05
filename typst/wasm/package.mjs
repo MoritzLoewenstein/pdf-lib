@@ -13,7 +13,7 @@ for (const file of [
 	} catch (error) {
 		if (error?.code === 'ENOENT') {
 			throw new Error(
-				'Run `npm run build:typst` before building the npm package.',
+				'Run `pnpm run build:typst` before building the npm package.',
 				{ cause: error },
 			);
 		}

@@ -6,7 +6,14 @@
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
 	"engines": {
-		"node": ">=26"
+		"node": "26.14.0"
+	},
+	"devEngines": {
+		"packageManager": {
+			"name": "pnpm",
+			"version": "12.26.0",
+			"onFail": "error"
+		}
 	},
 	"imports": {
 		"#jspdf": "./index.ts",
@@ -57,7 +64,7 @@
 		"test:pdf:update": "vitest run --dir tests -u jspdf-regression.test.ts",
 		"test": "vitest run --dir tests",
 		"test:ui": "vitest --dir tests --ui",
-		"release": "npm run build && git push --follow-tags && npm publish"
+		"release": "pnpm build && git push --follow-tags && pnpm publish"
 	},
 	"peerDependencies": {
 		"@pdf-lib/standard-fonts": "1.0.0",
@@ -76,28 +83,25 @@
 		}
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.9",
-		"@parcel/plugin": "3.0.0-alpha.4",
+		"@biomejs/biome": "2.6.10",
+		"@parcel/plugin": "3.0.0-alpha.5",
 		"@pdf-lib/standard-fonts": "1.0.0",
-		"@types/node": "^26.6.6",
-		"@vitest/ui": "^5.1.1",
+		"@types/node": "^26.6.11",
+		"@vitest/ui": "^5.1.2",
 		"buffer": "6.0.3",
 		"jspdf": "^4.2.1",
-		"parcel": "3.0.0-alpha.4",
+		"parcel": "3.0.0-alpha.5",
 		"pdfjs-dist": "^6.5.438",
 		"process": "0.11.10",
 		"svg2pdf.js": "^2.9.0",
 		"typescript": "^7.0.2",
-		"typescript-docs": "npm:typescript@5.9.3",
-		"vitest": "^5.1.1"
+		"typescript-docs": "npm:typescript@6.0.3",
+		"vitest": "^5.1.2"
 	},
 	"author": "",
 	"license": "ISC",
 	"publishConfig": {
 		"registry": "https://npm.pkg.github.com"
-	},
-	"volta": {
-		"node": "26.14.0"
 	},
 	"dependencies": {
 		"@xmldom/xmldom": "^0.9.12"
