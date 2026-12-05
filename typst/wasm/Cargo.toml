@@ -10,11 +10,12 @@ crate-type = ["cdylib"]
 [dependencies]
 js-sys = "=0.3.107"
 serde_json = "1"
-# Pin the native rounded-border fix on main-patched until it is available upstream.
-typst = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a" }
-typst-eval = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a" }
-typst-layout = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a" }
-typst-pdf = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a" }
+# Pin main-patched's Chromium-style rounded-border fixes.
+# https://github.com/typst/typst/issues/8583
+typst = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "945c7d0fc06a71bc576ff97f4eab291e1592b975" }
+typst-eval = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "945c7d0fc06a71bc576ff97f4eab291e1592b975" }
+typst-layout = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "945c7d0fc06a71bc576ff97f4eab291e1592b975" }
+typst-pdf = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "945c7d0fc06a71bc576ff97f4eab291e1592b975" }
 wasm-bindgen = "=0.2.130"
 
 [profile.release]

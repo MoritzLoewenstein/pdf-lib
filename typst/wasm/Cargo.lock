@@ -2324,7 +2324,7 @@ checksum = "6af6ae20167a9ece4bcb41af5b80f8a1f1df981f6391189ce00fd257af04126a"
 [[package]]
 name = "typst"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "arrayvec",
  "comemo",
@@ -2352,7 +2352,7 @@ dependencies = [
 [[package]]
 name = "typst-eval"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "comemo",
  "ecow",
@@ -2371,7 +2371,7 @@ dependencies = [
 [[package]]
 name = "typst-html"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "az",
  "bumpalo",
@@ -2393,7 +2393,7 @@ dependencies = [
 [[package]]
 name = "typst-layout"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "az",
  "bumpalo",
@@ -2428,7 +2428,7 @@ dependencies = [
 [[package]]
 name = "typst-library"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "arrayvec",
  "az",
@@ -2495,7 +2495,7 @@ dependencies = [
 [[package]]
 name = "typst-macros"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2506,7 +2506,7 @@ dependencies = [
 [[package]]
 name = "typst-pdf"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "az",
  "bytemuck",
@@ -2534,7 +2534,7 @@ dependencies = [
 [[package]]
 name = "typst-realize"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "arrayvec",
  "bumpalo",
@@ -2553,7 +2553,7 @@ dependencies = [
 [[package]]
 name = "typst-svg"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "base64 0.22.1",
  "comemo",
@@ -2580,7 +2580,7 @@ dependencies = [
 [[package]]
 name = "typst-syntax"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "ecow",
  "rustc-hash",
@@ -2598,7 +2598,7 @@ dependencies = [
 [[package]]
 name = "typst-timing"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "parking_lot",
  "serde",
@@ -2608,7 +2608,7 @@ dependencies = [
 [[package]]
 name = "typst-utils"
 version = "0.15.1"
-source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a#6eb4da4ce80d4770e33c7f4bde84e4e3b4c9714a"
+source = "git+https://github.com/MoritzLoewenstein/typst.git?rev=945c7d0fc06a71bc576ff97f4eab291e1592b975#945c7d0fc06a71bc576ff97f4eab291e1592b975"
 dependencies = [
  "libm",
  "once_cell",
