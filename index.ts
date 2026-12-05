@@ -9,9 +9,12 @@ export { Renderer } from './jspdf/Renderer.ts';
 export { Row } from './jspdf/Row.ts';
 export { Svg } from './jspdf/Svg.ts';
 export {
+	Grid,
+	GridCell,
+	type GridCellSettings,
+	type GridSettings,
 	Table,
 	TableCell,
-	TableRow,
 	type TableSettings,
 } from './jspdf/Table.ts';
 export { H1, H2, H3, H4, H5, H6, Heading, Text } from './jspdf/Text.ts';

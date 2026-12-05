@@ -1,6 +1,6 @@
 import { parseDeltaColor } from './delta.ts';
 import { points } from './length.ts';
-import type { BorderSettings, ColorInput, NodeSettings } from './types.ts';
+import type { BorderSettings, ColorInput, PaddingSettings } from './types.ts';
 
 /** Outer radii in points, clockwise from the top left. */
 export function borderRadii(settings: BorderSettings): number[] {
@@ -114,17 +114,16 @@ export function resolveBorders(settings: BorderSettings) {
 }
 
 export function boxInsets(
-	settings: Pick<
-		NodeSettings,
-		'paddingTop' | 'paddingRight' | 'paddingBottom' | 'paddingLeft'
-	> &
-		BorderSettings,
+	settings: PaddingSettings & BorderSettings,
 	borders = resolveBorders(settings),
 ) {
+	const { padding = 0 } = settings;
 	return {
-		top: points(settings.paddingTop ?? 0) + (borders.top?.width ?? 0),
-		right: points(settings.paddingRight ?? 0) + (borders.right?.width ?? 0),
-		bottom: points(settings.paddingBottom ?? 0) + (borders.bottom?.width ?? 0),
-		left: points(settings.paddingLeft ?? 0) + (borders.left?.width ?? 0),
+		top: points(settings.paddingTop ?? padding) + (borders.top?.width ?? 0),
+		right:
+			points(settings.paddingRight ?? padding) + (borders.right?.width ?? 0),
+		bottom:
+			points(settings.paddingBottom ?? padding) + (borders.bottom?.width ?? 0),
+		left: points(settings.paddingLeft ?? padding) + (borders.left?.width ?? 0),
 	};
 }

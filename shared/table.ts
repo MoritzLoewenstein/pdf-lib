@@ -1,93 +1,265 @@
+import { LayoutFitError } from './layout-diagnostics.ts';
 import { type Length, points } from './length.ts';
 import type { RichText } from './rich-text.ts';
+import type { PaddingSettings } from './types.ts';
 
-/** A text or rich-text cell, independent of the PDF engine. */
-export class TableCell {
+export function isEmptyCell(content: RichText): boolean {
+	const hasText = /[^ \t\n\r\f]/;
+	return typeof content === 'string'
+		? !hasText.test(content)
+		: !content.some(({ text }) => hasText.test(text));
+}
+
+export interface GridCellSettings extends PaddingSettings {
+	/** Number of adjacent columns occupied by this cell. Defaults to one. */
+	colSpan?: number;
+}
+
+export class GridCell {
 	readonly content: RichText;
-	constructor(content: RichText) {
+	readonly colSpan: number;
+	/** @internal */
+	readonly padding: PaddingSettings;
+	constructor(
+		content: RichText,
+		{ colSpan = 1, ...padding }: GridCellSettings = {},
+	) {
 		this.content = content;
+		this.colSpan = colSpan;
+		this.padding = padding;
 	}
 }
 
-/** A row with one cell per column, in left-to-right order. */
-export class TableRow {
-	readonly cells: readonly TableCell[];
-	constructor(cells: readonly TableCell[]) {
-		this.cells = cells;
-	}
-}
+export class TableCell extends GridCell {}
 
-export interface TableSettings {
-	/** Width in points for even columns. Defaults to the renderer's content width. */
+export interface GridSettings extends PaddingSettings {
+	gridTemplateColumns: readonly (Length | `${number}fr`)[];
+	gridTemplateRows?: readonly (Length | 'auto')[];
 	width?: Length;
-	/** Maximum table width in points. Defaults to the active page's content width. */
 	maxWidth?: Length;
-	/** Column widths in points, scaled proportionally when capped. Omit `width` when setting these. */
-	columnWidths?: readonly Length[];
-	/**
-	 * Number of leading rows to repeat as column headers. Defaults to zero.
-	 * Typst tags their cells as headers; jsPDF is untagged. Not for row headers.
-	 */
-	headerRows?: number;
-	/** Inset on all sides of each cell, in points. Defaults to 4. */
-	cellPadding?: Length;
+	/** Outside the node. Omitted at the start of a page. */
+	marginTop?: Length;
+	/** Outside the node. Omitted at the end of a page. */
+	marginBottom?: Length;
+	columnGap?: Length;
+	rowGap?: Length;
+	/** Vertical content alignment inside each cell. Defaults to 'start'. */
+	alignItems?: 'start' | 'center' | 'end';
+	/** Default padding for this node's cells, overriding renderer defaults. */
+	cell?: PaddingSettings;
+	cellBorderWidth?: Length;
+	/** Paint borders on empty cells ('show', the default), or omit them without changing layout. */
+	emptyCells?: 'show' | 'hide';
 }
 
-export const tableStrokeWidth = 0.5;
+export interface TableSettings extends GridSettings {
+	/** Repeat this many leading rows. Typst also tags them as column headers. */
+	headerRows?: number;
+}
 
-export function tableLayout(
-	rows: readonly TableRow[],
-	settings: TableSettings,
-	defaultWidth: number,
-) {
-	const columns = rows[0]?.cells.length;
-	if (!columns || rows.some((row) => row.cells.length !== columns)) {
-		throw new RangeError('Table rows must have the same nonzero cell count.');
+export interface CellDefaults {
+	gridCell?: PaddingSettings;
+	tableCell?: PaddingSettings;
+}
+
+function length(value: Length, name: string, positive = false) {
+	const n = points(value);
+	if (!Number.isFinite(n) || n < 0 || (positive && n === 0)) {
+		throw new RangeError(
+			`${name} must be a finite ${positive ? 'positive' : 'nonnegative'} length.`,
+		);
 	}
-	const { headerRows = 0 } = settings;
-	const cellPadding = points(settings.cellPadding ?? 4);
+	return n;
+}
+
+function resolvePadding(
+	settings: PaddingSettings,
+	local?: PaddingSettings,
+	renderer?: PaddingSettings,
+	fallback = 0,
+	border = 0,
+) {
+	const side = (key: Exclude<keyof PaddingSettings, 'padding'>) =>
+		length(
+			settings[key] ??
+				settings.padding ??
+				local?.[key] ??
+				local?.padding ??
+				renderer?.[key] ??
+				renderer?.padding ??
+				fallback,
+			key,
+		) + border;
+	return {
+		top: side('paddingTop'),
+		right: side('paddingRight'),
+		bottom: side('paddingBottom'),
+		left: side('paddingLeft'),
+	};
+}
+
+export function gridTracks(
+	cells: readonly GridCell[],
+	settings: TableSettings,
+	table: boolean,
+	defaults?: PaddingSettings,
+) {
+	const source = settings.gridTemplateColumns;
+	const incompleteRow =
+		'Provide gridTemplateColumns and a nonzero number of complete rows.';
+	if (!source?.length || !cells.length) throw new RangeError(incompleteRow);
+	const cellRows: GridCell[][] = [];
+	let occupied = 0;
+	let row: GridCell[] = [];
+	for (const cell of cells) {
+		const { colSpan } = cell;
+		if (!Number.isSafeInteger(colSpan) || colSpan < 1) {
+			throw new RangeError('Cell colSpan must be a positive integer.');
+		}
+		occupied += colSpan;
+		if (occupied > source.length) {
+			throw new RangeError(
+				'Cell colSpan crosses a row boundary. Provide complete rows.',
+			);
+		}
+		row.push(cell);
+		if (occupied === source.length) {
+			cellRows.push(row);
+			row = [];
+			occupied = 0;
+		}
+	}
+	if (occupied) throw new RangeError(incompleteRow);
+	const rowCount = cellRows.length;
+	const {
+		headerRows = 0,
+		alignItems = 'start',
+		emptyCells = 'show',
+	} = settings;
+	if (emptyCells !== 'show' && emptyCells !== 'hide')
+		throw new RangeError("emptyCells must be 'show' or 'hide'.");
+	if (
+		alignItems !== 'start' &&
+		alignItems !== 'center' &&
+		alignItems !== 'end'
+	) {
+		throw new RangeError("alignItems must be 'start', 'center', or 'end'.");
+	}
+	if (!table && 'headerRows' in settings)
+		throw new RangeError('Grid does not support headerRows.');
 	if (
 		!Number.isInteger(headerRows) ||
 		headerRows < 0 ||
-		headerRows > rows.length
+		headerRows > rowCount
 	) {
 		throw new RangeError(
 			'Table headerRows must count leading rows in the table.',
 		);
 	}
-	if (!Number.isFinite(cellPadding) || cellPadding < 0) {
-		throw new RangeError('Table cellPadding must be finite and nonnegative.');
-	}
-	if (settings.columnWidths && settings.width !== undefined) {
-		throw new RangeError('Set either Table width or columnWidths, not both.');
-	}
-	const requestedWidths = settings.columnWidths
-		? settings.columnWidths.map(points)
-		: Array<number>(columns).fill(
-				points(settings.width ?? defaultWidth) / columns,
-			);
-	const requestedWidth = requestedWidths.reduce((sum, width) => sum + width, 0);
-	if (!Number.isFinite(requestedWidth) || requestedWidth <= 0)
-		throw new RangeError('Table width must be finite and positive.');
-	const scale = Math.min(
-		1,
-		points(settings.maxWidth ?? defaultWidth) / requestedWidth,
-	);
-	const columnWidths = requestedWidths.map((width) => width * scale);
 	if (
-		columnWidths.length !== columns ||
-		columnWidths.some(
-			(width) => !Number.isFinite(width) || width <= 2 * cellPadding,
+		settings.gridTemplateRows &&
+		settings.gridTemplateRows.length !== rowCount
+	) {
+		throw new RangeError('gridTemplateRows must contain one track per row.');
+	}
+	let fractionSum = 0;
+	const columns = source.map((track) => {
+		if (typeof track !== 'string' || !track.endsWith('fr'))
+			return length(track as Length, 'Column track', true);
+		const fr = points(`${track.slice(0, -2)}pt`);
+		if (!Number.isFinite(fr) || fr <= 0)
+			throw new RangeError('Column fractions must be finite and positive.');
+		fractionSum += fr;
+		return { fr };
+	});
+	if (!Number.isFinite(fractionSum) || (fractionSum > 0 && fractionSum < 1)) {
+		throw new RangeError('Column fractions must add up to at least 1fr.');
+	}
+	const rows = (
+		settings.gridTemplateRows ?? Array<'auto'>(rowCount).fill('auto')
+	).map((track) =>
+		track === 'auto' ? track : length(track, 'Row track', true),
+	);
+	const cellBorderWidth = length(
+		settings.cellBorderWidth ?? 0.5,
+		'cellBorderWidth',
+	);
+	return {
+		columns,
+		rows,
+		cellRows: cellRows.map((row) =>
+			row.map(({ content, colSpan, padding }) => ({
+				content,
+				colSpan,
+				inset: resolvePadding(
+					padding,
+					settings.cell,
+					defaults,
+					4,
+					cellBorderWidth,
+				),
+			})),
+		),
+		headerRows,
+		alignItems,
+		emptyCells,
+		fractionSum,
+		width:
+			settings.width === undefined
+				? undefined
+				: length(settings.width, 'width', true),
+		maxWidth:
+			settings.maxWidth === undefined
+				? undefined
+				: length(settings.maxWidth, 'maxWidth', true),
+		columnGap: length(settings.columnGap ?? 0, 'columnGap'),
+		rowGap: length(settings.rowGap ?? 0, 'rowGap'),
+		padding: resolvePadding(settings),
+		cellBorderWidth,
+	};
+}
+
+export function gridGeometry(
+	tracks: ReturnType<typeof gridTracks>,
+	available: number,
+) {
+	const { columns, cellRows, columnGap, fractionSum, padding } = tracks;
+	const insetX = padding.left + padding.right;
+	const budget =
+		Math.min(
+			available,
+			tracks.width ?? available,
+			tracks.maxWidth ?? available,
+		) - insetX;
+	const fixed = columns.reduce<number>(
+		(sum, col) => sum + (typeof col === 'number' ? col : 0),
+		columnGap * (columns.length - 1),
+	);
+	const widths = columns.map((col) =>
+		typeof col === 'number' ? col : (budget - fixed) * (col.fr / fractionSum),
+	);
+	const cellWidths = cellRows.map((row) => {
+		let column = 0;
+		return row.map(({ colSpan, inset }) => {
+			let width = (colSpan - 1) * columnGap;
+			for (let i = 0; i < colSpan; i++) width += widths[column++];
+			return width - inset.left - inset.right;
+		});
+	});
+	if (
+		(fractionSum ? fixed >= budget : fixed > budget) ||
+		cellWidths.some((row, i) =>
+			row.some(
+				(width, j) =>
+					width < 0 || (width === 0 && !isEmptyCell(cellRows[i][j].content)),
+			),
 		)
 	) {
-		throw new RangeError(
-			'Give each table column a finite width greater than twice the cell padding.',
+		throw new LayoutFitError(
+			'Grid columns, cell padding, and borders do not fit in the available width.',
+			'horizontal-overflow',
 		);
 	}
-	return {
-		width: requestedWidth * scale,
-		columnWidths,
-		headerRows,
-		cellPadding,
-	};
+	const trackWidth = fractionSum ? budget : fixed;
+	return { width: trackWidth + insetX, trackWidth, cellWidths };
 }

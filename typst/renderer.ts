@@ -18,6 +18,7 @@ import {
 	points,
 } from '../shared/length.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
+import type { CellDefaults } from '../shared/table.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
@@ -35,7 +36,7 @@ import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import { quoted, typstColor, typstImageAlt } from './delta-to-typst.ts';
 import { Column, flowGap, Node, Page, PageBreak, Row, Text } from './nodes.ts';
-import { Table } from './table.ts';
+import { GridLayout } from './table.ts';
 
 type Orientation = 'portrait' | 'landscape';
 export interface PageOptions {
@@ -46,7 +47,8 @@ export interface RendererOptions
 		TypstRendererOptions,
 		PageMargins,
 		DocumentMetadata,
-		ListOptions {
+		ListOptions,
+		CellDefaults {
 	/** Base font size for text and scaled headings. Defaults to 12 pt. */
 	fontSize?: Length;
 	headings?: Headings;
@@ -120,6 +122,12 @@ export class Renderer {
 	}
 	get unorderedList() {
 		return this.options.unorderedList;
+	}
+	get gridCell() {
+		return this.options.gridCell;
+	}
+	get tableCell() {
+		return this.options.tableCell;
 	}
 	/** Available page width between the page margins, in points. */
 	get contentWidth(): number {
@@ -363,7 +371,7 @@ export class Renderer {
 		this.#place(await node.toTypst(last), x, y);
 	}
 
-	async #decoration(node: Node, path: string) {
+	async #decoration(node: Node, path: string, prefix: string) {
 		const entries = this.#inspect(node, path, false, false, true);
 		if (this.#diagnostics.errors.length) return '';
 		await node.prepareForRender();
@@ -374,6 +382,10 @@ export class Renderer {
 			this.#diagnostics.errors,
 			(node) => (node.settings.width === 'fit-content' ? 0 : node.width),
 		);
+		const grids = entries.filter(({ node }) => node instanceof GridLayout);
+		if (grids.length && !this.#diagnostics.errors.length)
+			await this.#checkLayout(grids, Infinity, prefix);
+		if (this.#diagnostics.errors.length) return '';
 		this.#placement = [];
 		try {
 			await node.render(0, 0);
@@ -453,12 +465,12 @@ export class Renderer {
 			},`;
 			}),
 		);
-		const tableProbes = await Promise.all(
+		const gridProbes = await Promise.all(
 			limits
-				.filter(({ node, breakable }) => breakable && node instanceof Table)
+				.filter(({ node }) => node instanceof GridLayout)
 				.map(async (entry) => ({
 					...entry,
-					fragments: await (entry.node as Table).fitFragments(),
+					checks: await (entry.node as GridLayout).fitProbes(entry.breakable),
 				})),
 		);
 		const lines = limits.flatMap((entry) => {
@@ -467,19 +479,19 @@ export class Renderer {
 			return source ? [{ ...entry, source }] : [];
 		});
 		const widths = new Map<Node, number>();
-		if (measurements.length || tableProbes.length || lines.length) {
+		if (measurements.length || gridProbes.length || lines.length) {
 			const compiler = await this.#loadCompiler();
-			const tableMeasurements = tableProbes.map(
-				({ node, fragments }) =>
-					`(${fragments.map((source) => `measure(block(width: ${this.length(node.width)})[${source}]).height / 1mm,`).join('\n')}),`,
+			const gridMeasurements = gridProbes.map(
+				({ checks }) =>
+					`(${checks.map(({ measure }) => `${measure},`).join('\n')}),`,
 			);
 			const lineMeasurements = lines.map(
 				({ source }) => `measure([${source}]).height / 1mm,`,
 			);
-			const [[sizes, tableHeights, lineHeights]] = await compiler<
+			const [[sizes, gridSizes, lineHeights]] = await compiler<
 				[[number, number][], number[][], number[]]
 			>(
-				`${prefix}#context [#metadata(((${measurements.join('\n')}), (${tableMeasurements.join('\n')}), (${lineMeasurements.join('\n')}))) <pdf-lib-body-sizes>]`,
+				`${prefix}#context [#metadata(((${measurements.join('\n')}), (${gridMeasurements.join('\n')}), (${lineMeasurements.join('\n')}))) <pdf-lib-body-sizes>]`,
 				{ files: await this.#files() },
 				'<pdf-lib-body-sizes>',
 			);
@@ -500,13 +512,15 @@ export class Renderer {
 				if (!entry.breakable)
 					checkHeight(entry, height, this.#diagnostics.errors);
 			}
-			for (const [i, { path, limit }] of tableProbes.entries()) {
-				if (tableHeights[i].some((height) => height > limit + 0.01)) {
+			for (const [i, { path, limit, checks }] of gridProbes.entries()) {
+				const exceeded = checks.find(
+					(check, j) => gridSizes[i][j] > (check.limit ?? limit) + 0.01,
+				);
+				if (exceeded) {
 					this.#diagnostics.errors.push({
-						code: 'vertical-overflow',
+						code: exceeded.code,
 						path,
-						message:
-							'A table row and its repeated header do not fit in a fresh page body.',
+						message: exceeded.message,
 					});
 				}
 			}
@@ -653,13 +667,13 @@ export class Renderer {
 			if (decorations.has(orientation)) continue;
 			this.#setOrientation(orientation);
 			const head = this.#header
-				? await this.#decoration(this.#header.node, 'header')
+				? await this.#decoration(this.#header.node, 'header', prefix)
 				: '';
 			const footNode =
 				footerFactory?.({ pageNumber: 1, totalPages: 1 }) ?? this.#footer?.node;
 			const foot =
 				footNode instanceof Node
-					? await this.#decoration(footNode, 'footer')
+					? await this.#decoration(footNode, 'footer', prefix)
 					: '';
 			if (this.#diagnostics.errors.length) return null;
 			const [headHeight, footHeight] =
@@ -803,8 +817,10 @@ export class Renderer {
 							totalPages: orientations.length,
 						}),
 						'footer',
+						prefix,
 					),
 				);
+				if (this.#diagnostics.errors.length) return null;
 			}
 			for (const orientation of new Set(orientations)) {
 				this.#setOrientation(orientation);

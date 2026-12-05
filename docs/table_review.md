@@ -6,7 +6,7 @@ Reviewed against the bundled Typst **0.15.1** dependency and its generated WASM,
 
 ## Column headers and PDF tags
 
-`Table`, `TableRow`, and `TableCell` are available from both `/typst` and `/jspdf` (the root entry point aliases `/jspdf`). `TableCell` accepts plain text or rich-text runs; `TableRow` contains cells in left-to-right order. All rows must have the same nonzero cell count.
+`Table` and `TableCell` are available from both `/typst` and `/jspdf` (the root entry point aliases `/jspdf`). `TableCell` accepts plain text or rich-text runs. Pass cells in a flat row-major list; `gridTemplateColumns` sets the number of cells per row. Use `Grid` for layout without repeated headers or table tags.
 
 Set `headerRows` to the number of contiguous leading rows that label the columns:
 
@@ -14,10 +14,12 @@ Set `headerRows` to the number of contiguous leading rows that label the columns
 new Table(
 	renderer,
 	[
-		new TableRow([new TableCell('Region'), new TableCell('Total')]),
-		new TableRow([new TableCell('North'), new TableCell('42')]),
+		new TableCell('Region'),
+		new TableCell('Total'),
+		new TableCell('North'),
+		new TableCell('42'),
 	],
-	{ headerRows: 1, columnWidths: [180, 80] },
+	{ headerRows: 1, gridTemplateColumns: [180, 80] },
 );
 ```
 
@@ -69,7 +71,7 @@ These are real PDF compilations and text/structure extractions, not assertions a
 
 - Rows are unbreakable. Both renderers now report `vertical-overflow` when a row cannot fit with its repeated header in a fresh page body. Split tall content into multiple rows. The no-orphan finding is not a promise to repair oversized rows or headers.
 - `headerRows` always repeats and applies to every cell in those leading rows. The node API has no semantic-but-nonrepeating header, repeated footer, mid-table/replacement header, per-cell header exception, or explicit row/column header association API. Native Typst supports more of these cases than the wrapper exposes.
-- Only rectangular, single-span cells are exposed: no `rowspan`, `colspan`, or arbitrary cell coordinates. Widths are even via `width` or fixed via `columnWidths`; these settings are mutually exclusive. Rich-text cell content is not raw Typst source.
+- Rows must fill all columns, counting the columns occupied by each cell's `colSpan`. Row spans and arbitrary cell coordinates are not supported. Column tracks may be fixed or fractional; rows may be fixed or `auto`. Rich-text cell content is not raw Typst source.
 - The review verifies PDF text, page assignment, and structure roles. It does not certify PDF/UA conformance, assistive-technology behavior, or all possible nested layouts, fonts, custom page sizes, and oversized inputs. The compiler uses default PDF export options rather than requesting PDF/UA validation.
 
 ## Verification

@@ -23,8 +23,11 @@ export {
 export type { PageOptions, RendererOptions } from './typst/renderer.ts';
 export { Renderer } from './typst/renderer.ts';
 export {
+	Grid,
+	GridCell,
+	type GridCellSettings,
+	type GridSettings,
 	Table,
 	TableCell,
-	TableRow,
 	type TableSettings,
 } from './typst/table.ts';

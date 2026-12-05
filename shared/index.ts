@@ -29,6 +29,7 @@ export type {
 	ListSettings,
 	ListStyle,
 	NodeSettings,
+	PaddingSettings,
 	PageBreakSettings,
 	PageSettings,
 	ParagraphSettings,

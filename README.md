@@ -97,7 +97,6 @@ import {
 	Renderer,
 	Table,
 	TableCell,
-	TableRow,
 } from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer({ orderedList: { gap: 4 } });
@@ -118,10 +117,12 @@ const content = [
 	new Table(
 		renderer,
 		[
-			new TableRow([new TableCell('Region'), new TableCell('Total')]),
-			new TableRow([new TableCell('North'), new TableCell('42')]),
+			new TableCell('Region'),
+			new TableCell('Total'),
+			new TableCell('North'),
+			new TableCell('42'),
 		],
-		{ headerRows: 1, columnWidths: [180, 80] },
+		{ headerRows: 1, gridTemplateColumns: [180, 80] },
 	),
 ];
 for (const node of content) renderer.addNode(node);
@@ -131,7 +132,17 @@ for (const node of content) renderer.addNode(node);
 
 Set `orderedList: { marginLeft, gap }` and `unorderedList: { marginLeft, gap }` on the renderer, a list node, or `Delta`. `marginLeft` is the inset before the list's markers, measured from the containing flow or the parent item's text edge for nested lists. Quill's `attributes.indent` still controls nesting depth. `gap` adds space between sibling items. Node options override renderer defaults field by field. Without an override, top-level lists have no extra inset and nested lists retain a small default inset. Ordered markers grow to the left so their distance to the text stays constant and wrapped lines align with the item text.
 
-Tables repeat their leading `headerRows` on continuation pages. Typst emits native PDF table tags; jsPDF tables are untagged. Rows stay intact: both engines report an error if a row cannot fit on a page with its repeated header. Split very tall content into multiple rows.
+`Table` and `Grid` take flat lists of `TableCell` and `GridCell`, respectively. `gridTemplateColumns` defines the column count and widths. Supply complete rows in left-to-right order; use an empty cell if needed. Columns accept fixed lengths or positive `fr` weights totaling at least `1fr`. Set `width` or `maxWidth` to cap the available width; fixed tracks do not shrink to fit. Optional `gridTemplateRows` takes one fixed length or `'auto'` per row and defaults to all auto. Use `columnGap`, `rowGap`, and `cellBorderWidth` (zero for no border) to style either node.
+
+Use `marginTop` and `marginBottom` to add space outside a `Table` or `Grid`. Adjacent vertical margins in the same flow take the larger value rather than adding together. Margins default to zero and are omitted at page breaks; they do not repeat on continuation pages.
+
+Set `alignItems` to `'start'` (default), `'center'`, or `'end'` to align content vertically within each cell. To merge adjacent columns, use `new TableCell('Regional totals', { colSpan: 2 })` or the same option on `GridCell`. A span includes the column gaps it crosses. Count a spanning cell once in the list, but count all its occupied columns when filling the row. A span cannot cross into the next row.
+
+Use `padding` or `paddingTop`, `paddingRight`, `paddingBottom`, and `paddingLeft` on `Grid` and `Table` for space around the tracks. This space counts against the width budget and applies to every page fragment. For padding **inside** cells, use the same properties under `Renderer({ gridCell: { … }, tableCell: { … } })`, under `Grid` or `Table`'s `cell: { … }`, or directly on a cell. Replace `cellPadding` with `cell: { padding: … }`. On each side, a cell option takes precedence over a Grid or Table default, then a renderer default, then 4 pt. Within any one options object, the side-specific value wins over `padding`; use `0` to override a default.
+
+Cells use border-box sizing: fixed tracks include padding and borders, and an auto row grows to fit its tallest cell including both. A full-span empty auto row is its top and bottom padding plus twice `cellBorderWidth`; `rowGap` is separate. Set `emptyCells: 'hide'` to omit borders on empty cells, including cells containing only ordinary whitespace. The default is `'show'`. Hiding a cell does not change its size, span, or position; a neighboring cell can still paint a shared edge.
+
+Use `Table` for data and `Grid` for layout. Only Table accepts `headerRows` and repeats those rows on continuation pages. Typst emits native PDF table tags for Table, not Grid; jsPDF is untagged for both. Cells wrap at the engine's normal line breaks. If the content, padding, and borders cannot fit within the available cell width or a fixed row height, both engines return an overflow diagnostic instead of a PDF, including in page headers and footers. Empty cells add no text height. Rows stay intact: if a row cannot fit on a fresh page together with any repeated header, split the content into multiple rows.
 
 `headerRows` also marks semantic column headers in Typst, even on a single page; no separate `TableHeader` class is needed. Accessible first-column (row) headers are not currently supported. See the [table API and accessibility review](docs/table_review.md) for Typst's experimental alternative, pagination verification, and unsupported cases.
 
@@ -171,7 +182,7 @@ Bare numbers are PDF points (1 pt = 1/72 inch) in both renderers and in `deltaTo
 
 Both renderers default to `marginTop`, `marginRight`, `marginBottom`, and `marginLeft` of 36 pt each. The header, body and footer start at the same left margin. `renderer.contentWidth` accounts for both horizontal margins and the active orientation. Use `0` on any edge for edge-to-edge placement there.
 
-`setHeader(node, { marginBottom: 12 })` and `setFooter(node, { marginTop: 12 })` reserve space between the node and the body without moving the decoration itself. Each defaults to 12 points when the decoration is present; use `0` to remove the gap. For space inside a node's background or border, set `paddingLeft`, `paddingRight`, `paddingTop`, and `paddingBottom` independently. Each defaults to `0`.
+`setHeader(node, { marginBottom: 12 })` and `setFooter(node, { marginTop: 12 })` reserve space between the node and the body without moving the decoration itself. Each defaults to 12 points when the decoration is present; use `0` to remove the gap. For space inside a node's background or border, use a single length in `padding` or set `paddingLeft`, `paddingRight`, `paddingTop`, and `paddingBottom` independently. A side-specific value overrides the shorthand. With neither set, a side defaults to `0`.
 
 Omit `height` to have the renderer measure the header or footer content. A footer factory in automatically paginated flow uses a sample for that reservation; if the footer can grow on later pages, pass an explicit `height` that accommodates the largest result. A decoration that exceeds its reserved height produces `vertical-overflow` rather than overlapping the body.
 

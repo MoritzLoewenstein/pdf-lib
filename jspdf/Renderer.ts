@@ -19,6 +19,7 @@ import {
 } from '../shared/layout-diagnostics.ts';
 import { type Length, points } from '../shared/length.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
+import type { CellDefaults } from '../shared/table.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
@@ -48,7 +49,8 @@ export interface RendererOptions
 	extends PageOptions,
 		PageMargins,
 		DocumentMetadata,
-		ListOptions {
+		ListOptions,
+		CellDefaults {
 	/** Base font size for text and scaled headings. Defaults to 12 pt. */
 	fontSize?: Length;
 	headings?: Headings;
@@ -116,6 +118,8 @@ export class Renderer {
 	readonly autoLinkBehavior: AutoLinkBehavior;
 	readonly orderedList?: RendererOptions['orderedList'];
 	readonly unorderedList?: RendererOptions['unorderedList'];
+	readonly gridCell?: RendererOptions['gridCell'];
+	readonly tableCell?: RendererOptions['tableCell'];
 
 	constructor({
 		orientation = 'portrait',
@@ -130,6 +134,8 @@ export class Renderer {
 		autoLinkBehavior = 'linkUnstyled',
 		orderedList,
 		unorderedList,
+		gridCell,
+		tableCell,
 		fontPreset = defaultFontPreset,
 		title,
 		author,
@@ -140,6 +146,8 @@ export class Renderer {
 		this.autoLinkBehavior = autoLinkBehavior;
 		this.orderedList = orderedList;
 		this.unorderedList = unorderedList;
+		this.gridCell = gridCell;
+		this.tableCell = tableCell;
 		this.#fontPreset = fontPreset;
 		this.#orientation = orientation;
 		this.doc = new jsPDF({

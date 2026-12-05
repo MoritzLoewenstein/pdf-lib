@@ -32,6 +32,7 @@ export const nodeLengthKeys = [
 	'maxHeight',
 	'marginTop',
 	'marginBottom',
+	'padding',
 	'paddingTop',
 	'paddingRight',
 	'paddingBottom',

@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstddef>
 
 #include <emscripten/emscripten.h>
@@ -22,6 +23,11 @@ struct Item {
   unsigned line;
 };
 static_assert(sizeof(Item) == 8 && offsetof(Item, line) == 4);
+
+YGSize measureGridCell(
+    YGNodeConstRef node, float, YGMeasureMode, float, YGMeasureMode) {
+  return {0, *static_cast<const float*>(YGNodeGetContext(node))};
+}
 }
 
 extern "C" {
@@ -63,5 +69,67 @@ EMSCRIPTEN_KEEPALIVE void layout_row(
     };
   }
   YGNodeFreeRecursive(row);
+}
+
+EMSCRIPTEN_KEEPALIVE float* grid_buffer(unsigned count) {
+  return new float[count];
+}
+
+EMSCRIPTEN_KEEPALIVE void free_grid_buffer(float* buffer) {
+  delete[] buffer;
+}
+
+// Positive columns are points, negative columns are fraction weights. NaN
+// rows are auto. Each cell starts with its intrinsic height and column span,
+// and returns its stretched layout rectangle in four floats.
+EMSCRIPTEN_KEEPALIVE void layout_grid(
+    float* buffer, unsigned columns, unsigned rows, unsigned count, float width,
+    float columnGap, float rowGap) {
+  const auto cfg = config();
+  const auto grid = YGNodeNewWithConfig(cfg);
+  YGNodeStyleSetDisplay(grid, YGDisplayGrid);
+  YGNodeStyleSetWidth(grid, width);
+  YGNodeStyleSetAlignContent(grid, YGAlignFlexStart);
+  YGNodeStyleSetJustifyContent(grid, YGJustifyFlexStart);
+  YGNodeStyleSetAlignItems(grid, YGAlignStretch);
+  YGNodeStyleSetJustifyItems(grid, YGJustifyStretch);
+  YGNodeStyleSetGap(grid, YGGutterColumn, columnGap);
+  YGNodeStyleSetGap(grid, YGGutterRow, rowGap);
+  YGNodeStyleSetGridTemplateColumnsCount(grid, columns);
+  for (unsigned i = 0; i < columns; ++i) {
+    const float track = buffer[i];
+    if (track < 0) {
+      YGNodeStyleSetGridTemplateColumnMinMax(
+          grid, i, YGGridTrackTypePoints, 0, YGGridTrackTypeFr, -track);
+    } else {
+      YGNodeStyleSetGridTemplateColumn(grid, i, YGGridTrackTypePoints, track);
+    }
+  }
+  YGNodeStyleSetGridTemplateRowsCount(grid, rows);
+  for (unsigned i = 0; i < rows; ++i) {
+    const float track = buffer[columns + i];
+    YGNodeStyleSetGridTemplateRow(
+        grid, i, std::isnan(track) ? YGGridTrackTypeAuto : YGGridTrackTypePoints,
+        std::isnan(track) ? 0 : track);
+  }
+  auto* cells = buffer + columns + rows;
+  for (unsigned i = 0; i < count; ++i) {
+    const auto child = YGNodeNewWithConfig(cfg);
+    auto* cell = cells + i * 4;
+    if (cell[1] > 1) YGNodeStyleSetGridColumnEndSpan(child, static_cast<int>(cell[1]));
+    YGNodeSetContext(child, cell);
+    YGNodeSetMeasureFunc(child, measureGridCell);
+    YGNodeInsertChild(grid, child, i);
+  }
+  YGNodeCalculateLayout(grid, YGUndefined, YGUndefined, YGDirectionLTR);
+  for (unsigned i = 0; i < count; ++i) {
+    auto* cell = cells + i * 4;
+    const auto child = YGNodeGetChild(grid, i);
+    cell[0] = YGNodeLayoutGetLeft(child);
+    cell[1] = YGNodeLayoutGetTop(child);
+    cell[2] = YGNodeLayoutGetWidth(child);
+    cell[3] = YGNodeLayoutGetHeight(child);
+  }
+  YGNodeFreeRecursive(grid);
 }
 }

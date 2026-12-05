@@ -15,6 +15,7 @@ import {
 } from '../shared/delta.ts';
 import { headingStyle as resolveHeadingStyle } from '../shared/headings.ts';
 import { fitImageSize } from '../shared/image-size.ts';
+import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { pointSettings, points } from '../shared/length.ts';
 import {
 	type ListItem,
@@ -227,7 +228,7 @@ class RichTextFlow extends Node {
 		return this.flowHeight;
 	}
 
-	async prepareForRender(): Promise<void> {
+	async prepareForRender(cellOverflow?: string): Promise<void> {
 		if (this.#preparedWidth === this.width) return;
 
 		if (!this.settings.fontFamily) {
@@ -361,7 +362,12 @@ class RichTextFlow extends Node {
 					gap: number > 1 ? points(list?.gap ?? defaults?.gap ?? 0) : 0,
 				};
 			}
-			const lineUnits = this.#createLineUnits(block, headingStyle, placement);
+			const lineUnits = this.#createLineUnits(
+				block,
+				headingStyle,
+				placement,
+				cellOverflow,
+			);
 			units.push(...lineUnits);
 		}
 
@@ -533,11 +539,12 @@ class RichTextFlow extends Node {
 		item:
 			| { marker: DeltaListMarker; textOffset: number; gap: number }
 			| undefined,
+		cellOverflow?: string,
 	): DeltaLineUnit[] {
 		const textOffset = item?.textOffset ?? 0;
 		const availableTextWidth = Math.max(
 			this.renderer.toPDFUnit(this.innerWidth) - textOffset,
-			1,
+			cellOverflow ? 0 : 1,
 		);
 		const baseFontSize = deltaFontSize(
 			block.attributes.size,
@@ -550,6 +557,7 @@ class RichTextFlow extends Node {
 			),
 			baseFontSize,
 			headingStyle?.weight === 'bold',
+			!!cellOverflow,
 		);
 		const heading = headingStyle !== undefined;
 		const justify = this.settings.textAlign === 'justify' && !item && !heading;
@@ -663,7 +671,27 @@ class RichTextFlow extends Node {
 			lineWidth += width;
 		};
 
-		for (const [index, token] of tokens.entries()) {
+		for (let index = 0; index < tokens.length; index++) {
+			const token = tokens[index];
+			if (cellOverflow && !token.whitespace) {
+				// Formatting and link boundaries are not word breaks in a cell.
+				let end = index;
+				let width = 0;
+				while (end < tokens.length && !tokens[end].whitespace) {
+					const part = tokens[end++];
+					width += this.#measureText(part.text, part.style);
+				}
+				const limit = availableTextWidth + this.renderer.toPDFUnit(0.01);
+				if (width > limit)
+					throw new LayoutFitError(cellOverflow, 'horizontal-overflow');
+				if (lineRuns.length && lineWidth + width > limit) pushLine(true);
+				for (; index < end; index++) {
+					const part = tokens[index];
+					addRun(part.text, part.style);
+				}
+				index--;
+				continue;
+			}
 			let remainder = token.text;
 			while (remainder.length > 0) {
 				if (token.whitespace && lineRuns.length === 0) {
@@ -745,6 +773,7 @@ class RichTextFlow extends Node {
 		segments: ReturnType<typeof autoLinkSegments>,
 		baseFontSize: number,
 		bold: boolean,
+		cell: boolean,
 	): DeltaToken[] {
 		const tokens: DeltaToken[] = [];
 		const text = segments
@@ -774,10 +803,14 @@ class RichTextFlow extends Node {
 			);
 			const pieces = clusters
 				? Array.from(graphemes(part), (item) => item.segment)
-				: (part.match(/\s+|\S+/g) ?? []);
+				: ((cell
+						? part.match(/[^\S\u00a0\u2007\u202f]+|[\S\u00a0\u2007\u202f]+/g)
+						: part.match(/\s+|\S+/g)) ?? []);
 			let token: DeltaToken | undefined;
 			for (const piece of pieces) {
-				const whitespace = /^\s+$/.test(piece);
+				const whitespace = (cell ? /^[^\S\u00a0\u2007\u202f]+$/ : /^\s+$/).test(
+					piece,
+				);
 				if (token?.whitespace === whitespace) {
 					token.text += piece;
 				} else {

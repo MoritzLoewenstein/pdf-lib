@@ -79,10 +79,11 @@ export class Node {
 		this.settings = settings;
 		this.settings.width = settings.width ?? 100;
 		this.settings.marginBottom = settings.marginBottom || 0;
-		this.settings.paddingLeft = settings.paddingLeft ?? 0;
-		this.settings.paddingRight = settings.paddingRight ?? 0;
-		this.settings.paddingTop = settings.paddingTop ?? 0;
-		this.settings.paddingBottom = settings.paddingBottom ?? 0;
+		this.settings.paddingLeft = settings.paddingLeft ?? settings.padding ?? 0;
+		this.settings.paddingRight = settings.paddingRight ?? settings.padding ?? 0;
+		this.settings.paddingTop = settings.paddingTop ?? settings.padding ?? 0;
+		this.settings.paddingBottom =
+			settings.paddingBottom ?? settings.padding ?? 0;
 		this.settings.fillLastPage = settings.fillLastPage || false;
 		this.settings.backgroundColor = settings.backgroundColor || null;
 		this.settings.link = settings.link || null;

@@ -13,6 +13,17 @@ interface YogaExports {
 		spaceBetween: number,
 		wrap: number,
 	): void;
+	grid_buffer(count: number): number;
+	free_grid_buffer(buffer: number): void;
+	layout_grid(
+		buffer: number,
+		columns: number,
+		rows: number,
+		count: number,
+		width: number,
+		columnGap: number,
+		rowGap: number,
+	): void;
 }
 
 let yoga: YogaExports | undefined;
@@ -85,5 +96,54 @@ export function layoutRow(
 		}));
 	} finally {
 		yoga.free_row_items(items);
+	}
+}
+
+/** Lay out a complete rectangular grid with already-normalized point lengths. */
+export function layoutGrid(
+	width: number,
+	columns: readonly (number | { fr: number })[],
+	rows: readonly (number | 'auto')[],
+	columnGap: number,
+	rowGap: number,
+	cells: readonly { height: number; colSpan: number }[],
+): { left: number; top: number; width: number; height: number }[] {
+	const cellStart = columns.length + rows.length;
+	const count = cellStart + cells.length * 4;
+	yoga ??= instantiateYoga();
+	const buffer = yoga.grid_buffer(count);
+	try {
+		const input = new Float32Array(yoga.memory.buffer, buffer, count);
+		for (const [index, track] of columns.entries()) {
+			input[index] = typeof track === 'number' ? track : -track.fr;
+		}
+		for (const [index, track] of rows.entries()) {
+			input[columns.length + index] = track === 'auto' ? Number.NaN : track;
+		}
+		for (const [index, { height, colSpan }] of cells.entries()) {
+			input[cellStart + index * 4] = height;
+			input[cellStart + index * 4 + 1] = colSpan;
+		}
+		yoga.layout_grid(
+			buffer,
+			columns.length,
+			rows.length,
+			cells.length,
+			width,
+			columnGap,
+			rowGap,
+		);
+		const output = new Float32Array(yoga.memory.buffer, buffer, count);
+		return cells.map((_, index) => {
+			const offset = cellStart + index * 4;
+			return {
+				left: output[offset],
+				top: output[offset + 1],
+				width: output[offset + 2],
+				height: output[offset + 3],
+			};
+		});
+	} finally {
+		yoga.free_grid_buffer(buffer);
 	}
 }

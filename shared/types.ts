@@ -65,8 +65,18 @@ export interface BorderSettings {
 	borderLeft?: BorderShorthand;
 }
 
+export interface PaddingSettings {
+	/** Default for all four sides; a side-specific value takes precedence. */
+	padding?: Length;
+	paddingLeft?: Length;
+	paddingRight?: Length;
+	paddingTop?: Length;
+	paddingBottom?: Length;
+}
+
 export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
-	extends BorderSettings {
+	extends BorderSettings,
+		PaddingSettings {
 	width?: Width;
 	/** Maximum box width in points. Defaults to the active page's content width. */
 	maxWidth?: Length;
@@ -74,10 +84,6 @@ export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
 	marginTop?: Length;
 	/** Outside the box. Omitted at the end of a page. */
 	marginBottom?: Length;
-	paddingLeft?: Length;
-	paddingRight?: Length;
-	paddingTop?: Length;
-	paddingBottom?: Length;
 	// Reject the removed options even though custom settings are allowed below.
 	paddingX?: never;
 	paddingY?: never;

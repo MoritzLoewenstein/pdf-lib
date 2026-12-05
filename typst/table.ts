@@ -1,86 +1,233 @@
 import {
-	type TableRow,
+	type GridCell,
+	type GridSettings,
+	gridGeometry,
+	gridTracks,
+	isEmptyCell,
+	type TableCell,
 	type TableSettings,
-	tableLayout,
-	tableStrokeWidth,
 } from '../shared/table.ts';
 import { Node, Paragraph } from './nodes.ts';
 import type { Renderer } from './renderer.ts';
 
-export { TableCell, TableRow, type TableSettings } from '../shared/table.ts';
+export {
+	GridCell,
+	type GridCellSettings,
+	type GridSettings,
+	TableCell,
+	type TableSettings,
+} from '../shared/table.ts';
 
-/**
- * A tagged native Typst table with an optional repeating column header.
- * Rows are unbreakable and must fit a fresh page with the repeated header.
- */
-export class Table extends Node {
-	#layout: ReturnType<typeof tableLayout>;
-	readonly #rows: readonly TableRow[];
-	readonly #tableSettings: TableSettings;
+class CellParagraph extends Paragraph {
+	content() {
+		return super.content();
+	}
+}
+
+type NativeCell = {
+	source: string;
+	colSpan: number;
+	inset: ReturnType<typeof gridTracks>['padding'];
+};
+
+/** @internal Shared native rendering and preflight for Grid and Table. */
+export class GridLayout extends Node {
+	readonly #tracks: ReturnType<typeof gridTracks>;
+	readonly #element: 'table' | 'grid';
+	#cellWidths: number[][];
 
 	constructor(
 		renderer: Renderer,
-		rows: readonly TableRow[],
-		settings: TableSettings = {},
+		cells: readonly GridCell[],
+		settings: TableSettings,
+		element: 'table' | 'grid',
 	) {
-		const layout = tableLayout(rows, settings, renderer.contentWidth);
-		super(renderer, { width: layout.width, maxWidth: settings.maxWidth });
-		this.#layout = layout;
-		this.#rows = rows;
-		this.#tableSettings = { ...settings };
+		const table = element === 'table';
+		const tracks = gridTracks(
+			cells,
+			settings,
+			table,
+			table ? renderer.tableCell : renderer.gridCell,
+		);
+		const { top, right, bottom, left } = tracks.padding;
+		super(renderer, {
+			marginTop: settings.marginTop,
+			marginBottom: settings.marginBottom,
+			paddingTop: top,
+			paddingRight: right,
+			paddingBottom: bottom,
+			paddingLeft: left,
+		});
+		this.#tracks = tracks;
+		this.#element = element;
 	}
 
 	async prepareForRender() {
-		this.#layout = tableLayout(
-			this.#rows,
-			this.#tableSettings,
-			this.renderer.contentWidth,
+		const { width, cellWidths } = gridGeometry(
+			this.#tracks,
+			this.parent?.innerWidth ?? this.renderer.contentWidth,
 		);
-		this.settings.width = this.#layout.width;
+		this.settings.width = width;
+		this.#cellWidths = cellWidths;
 	}
 
 	get splittable(): boolean {
 		return true;
 	}
 
+	async toTypst(...args: Parameters<Node['toTypst']>) {
+		return `#align(left)[${await super.toTypst(...args)}]`;
+	}
+
 	async #nativeRows() {
 		const { renderer } = this;
-		const { columnWidths, cellPadding } = this.#layout;
 		return Promise.all(
-			this.#rows.map((row) =>
+			this.#tracks.cellRows.map((row) =>
 				Promise.all(
-					row.cells.map(async (cell, column) => {
-						const text = new Paragraph(renderer, cell.content, {
-							width: columnWidths[column] - 2 * cellPadding,
-						});
-						return `table.cell(breakable: false)[${await text.toTypst(false, true)}]`;
-					}),
+					row.map(async ({ content, colSpan, inset }) => ({
+						colSpan,
+						inset,
+						source: isEmptyCell(content)
+							? ''
+							: `#set text(dir: auto)\n${await new CellParagraph(renderer, content).content()}`,
+					})),
 				),
 			),
 		);
 	}
 
-	#table(rows: string[][], headerRows: number) {
+	#native(
+		cells: NativeCell[][],
+		rows: (number | 'auto')[],
+		headerRows: number,
+	) {
 		const { renderer } = this;
-		const { columnWidths, cellPadding } = this.#layout;
-		const columns = `(${columnWidths.map((width) => renderer.length(width)).join(', ')},)`;
+		const {
+			columns,
+			columnGap,
+			rowGap,
+			alignItems,
+			cellBorderWidth,
+			emptyCells,
+		} = this.#tracks;
+		const align = { start: 'top', center: 'horizon', end: 'bottom' }[
+			alignItems
+		];
+		const columnSpec = columns.map((col) =>
+			typeof col === 'number' ? renderer.length(col) : `${col.fr}fr`,
+		);
+		const rowSpec = rows.map((row) =>
+			row === 'auto' ? row : renderer.length(row),
+		);
+		const stroke = cellBorderWidth ? renderer.length(cellBorderWidth) : 'none';
+		const perCellStroke = emptyCells === 'hide' && cellBorderWidth > 0;
+		const cellSpec = (rows: NativeCell[][]) =>
+			rows
+				.flat()
+				.map(({ source, colSpan, inset }) => {
+					const sides = Object.entries(inset)
+						.map(([side, value]) => `${side}: ${renderer.length(value)}`)
+						.join(', ');
+					return `${this.#element}.cell(breakable: false, colspan: ${colSpan}, inset: (${sides})${perCellStroke && source ? `, stroke: ${stroke}` : ''})[${source}]`;
+				})
+				.join(',\n');
 		const header = headerRows
-			? `table.header(repeat: true, ${rows.slice(0, headerRows).flat().join(',\n')}),\n`
+			? `table.header(repeat: true, ${cellSpec(cells.slice(0, headerRows))}),\n`
 			: '';
-		return `#table(columns: ${columns}, align: top + left, inset: ${renderer.length(cellPadding)}, stroke: ${renderer.length(tableStrokeWidth)},\n${header}${rows.slice(headerRows).flat().join(',\n')}\n)`;
+		return `#[#set text(dir: ltr)\n#${this.#element}(columns: (${columnSpec.join(', ')},), rows: (${rowSpec.join(', ')},), column-gutter: ${renderer.length(columnGap)}, row-gutter: ${renderer.length(rowGap)}, align: ${align} + left, stroke: ${perCellStroke ? 'none' : stroke},\n${header}${cellSpec(cells.slice(headerRows))}\n)]`;
 	}
 
 	protected async content(): Promise<string> {
-		return this.#table(await this.#nativeRows(), this.#layout.headerRows);
+		return this.#native(
+			await this.#nativeRows(),
+			this.#tracks.rows,
+			this.#tracks.headerRows,
+		);
 	}
 
-	/** @internal Measure the smallest native table fragment containing each body row. */
-	async fitFragments() {
-		const rows = await this.#nativeRows();
-		const count = this.#layout.headerRows;
-		const header = rows.slice(0, count);
-		return rows.length === count
-			? [this.#table(header, count)]
-			: rows.slice(count).map((row) => this.#table([...header, row], count));
+	/** Check cell widths, indivisible fragments, and the content height of fixed rows. */
+	async fitProbes(breakable: boolean) {
+		const cells = await this.#nativeRows();
+		const { rows, headerRows } = this.#tracks;
+		const name = this.#element === 'table' ? 'Table' : 'Grid';
+		const probes: {
+			measure: string;
+			limit?: number;
+			code: 'horizontal-overflow' | 'vertical-overflow';
+			message: string;
+		}[] = [];
+		const height = (
+			cells: NativeCell[][],
+			rows: (number | 'auto')[],
+			headers: number,
+		) =>
+			`measure(block(width: ${this.renderer.length(this.innerWidth)})[${this.#native(cells, rows, headers)}]).height / 1mm`;
+		const outerHeight = this.renderer.toPDFUnit(this.totalInsetY);
+		for (const [i, row] of cells.entries()) {
+			for (const [j, { source }] of row.entries()) {
+				if (!source) continue;
+				const width = this.#cellWidths[i][j];
+				// Typst clamps an overfull line's measured width to the region.
+				// A slightly wider probe reveals it without rejecting ordinary wraps.
+				probes.push({
+					measure: `measure([${source}], width: ${this.renderer.length(width + 0.05)}).width / 1mm`,
+					limit: this.renderer.toPDFUnit(width),
+					code: 'horizontal-overflow',
+					message: `${name} row ${i + 1}, cell ${j + 1} content exceeds its available width.`,
+				});
+			}
+		}
+		if (breakable) {
+			const header = cells.slice(0, headerRows);
+			const headerTracks = rows.slice(0, headerRows);
+			if (rows.length === headerRows) {
+				probes.push({
+					measure: `${height(header, headerTracks, headerRows)} + ${outerHeight}`,
+					code: 'vertical-overflow',
+					message: 'Table header does not fit in a fresh page body.',
+				});
+			}
+			for (let i = headerRows; i < rows.length; i++) {
+				probes.push({
+					measure: `${height(
+						[...header, cells[i]],
+						[...headerTracks, rows[i]],
+						headerRows,
+					)} + ${outerHeight}`,
+					code: 'vertical-overflow',
+					message: `${name} row ${i + 1}${headerRows ? ' and its repeated header' : ''} do not fit in a fresh page body.`,
+				});
+			}
+		}
+		for (const [i, row] of rows.entries()) {
+			if (row === 'auto') continue;
+			probes.push({
+				measure: height([cells[i]], ['auto'], 0),
+				limit: this.renderer.toPDFUnit(row),
+				code: 'vertical-overflow',
+				message: `${name} row ${i + 1} content exceeds its track height.`,
+			});
+		}
+		return probes;
+	}
+}
+
+export class Grid extends GridLayout {
+	constructor(
+		renderer: Renderer,
+		cells: readonly GridCell[],
+		settings: GridSettings,
+	) {
+		super(renderer, cells, settings, 'grid');
+	}
+}
+
+export class Table extends GridLayout {
+	constructor(
+		renderer: Renderer,
+		cells: readonly TableCell[],
+		settings: TableSettings,
+	) {
+		super(renderer, cells, settings, 'table');
 	}
 }

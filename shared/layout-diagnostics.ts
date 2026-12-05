@@ -22,15 +22,23 @@ export interface RenderResult {
 	diagnostics: RenderDiagnostics;
 }
 
-export class LayoutFitError extends Error {}
+export class LayoutFitError extends Error {
+	readonly code: 'horizontal-overflow' | 'vertical-overflow';
+	constructor(
+		message: string,
+		code: LayoutFitError['code'] = 'vertical-overflow',
+	) {
+		super(message);
+		this.code = code;
+	}
+}
 
 export function recordRenderFailure(
 	diagnostics: RenderDiagnostics,
 	error: unknown,
 ) {
 	diagnostics.errors.push({
-		code:
-			error instanceof LayoutFitError ? 'vertical-overflow' : 'render-failed',
+		code: error instanceof LayoutFitError ? error.code : 'render-failed',
 		message: error instanceof Error ? error.message : String(error),
 	});
 }

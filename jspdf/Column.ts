@@ -2,6 +2,15 @@ import type { ColumnSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
 import { PageBreak } from './PageBreak.ts';
 import type { Renderer } from './Renderer.ts';
+import { GridLayout } from './Table.ts';
+
+function hasBreakableGrid(node: Node): boolean {
+	return (
+		node.splittable &&
+		(node instanceof GridLayout ||
+			(node instanceof Column && node.layoutChildren.some(hasBreakableGrid)))
+	);
+}
 
 /**
  * @class Column
@@ -90,7 +99,7 @@ export class Column extends Node {
 				overflow &&
 				node.splittable &&
 				node.fixedHeight < 0 &&
-				node.flowHeight > pageHeight - freshY
+				(node.flowHeight > pageHeight - freshY || hasBreakableGrid(node))
 			) {
 				const parts = node.split(
 					currentY + node.flowOffset(nodes.at(-1)),
