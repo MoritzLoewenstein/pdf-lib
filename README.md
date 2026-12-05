@@ -2,9 +2,17 @@
 
 [Documentation and playground](https://moritzloewenstein.github.io/pdf-lib/)
 
-Requires Node.js 26 or newer. In browsers, jsPDF custom font loading requires native `Uint8Array.prototype.toBase64()` support.
+Use the Node and pnpm versions pinned in `package.json` (`engines.node` and
+`devEngines.packageManager`). CI and `.agents/setup` read those pins; run
+`.agents/setup` to install the pinned toolchain and locked dependencies in an orb.
+In browsers, jsPDF custom font loading requires native `Uint8Array.prototype.toBase64()` support.
 
-To build the docs locally, [build the Typst compiler](#rebuild-the-bundled-engines), then run `npm run docs:build`. Deploy `docs/site/dist` with the GitHub Actions Pages source. For local previews, serve the output with CORS enabled (`Access-Control-Allow-Origin: *`), as GitHub Pages does, so the isolated playground can load its renderer bundles.
+To build the docs locally, [build the Typst compiler](#rebuild-the-bundled-engines), then run `pnpm run docs:build`. Deploy `docs/site/dist` with the GitHub Actions Pages source. For local previews, serve the output with CORS enabled (`Access-Control-Allow-Origin: *`), as GitHub Pages does, so the isolated playground can load its renderer bundles.
+
+The docs intentionally use matching Parcel 3 prereleases for Markdown and JS
+transformers. The `typescript-docs` alias stays on TypeScript 6, the last release
+line with the JavaScript compiler API used by the API reference generator;
+the primary TypeScript dependency uses the current compiler independently.
 
 The package has three entry points. The existing root import is an alias for `/jspdf`.
 
@@ -363,4 +371,4 @@ Both node renderers and `deltaToTypst` accept explicit link targets that pass `U
 ## Rebuild the bundled engines
 
 - **Yoga:** Run `bash yoga/build.sh` on Linux x64 to regenerate the checked-in module and notices. The script pins and verifies upstream Yoga and Emscripten. jsPDF uses Yoga web defaults for row wrapping, horizontal alignment and gaps. Explicit widths do not flex-shrink; PDF columns, text measurement and pagination retain their document-flow rules.
-- **Typst:** With `rustup`, install the toolchain in `typst/wasm/rust-toolchain.toml` (including `wasm32-unknown-unknown` and `rust-docs`), then run `cargo +1.93.0 install --locked wasm-bindgen-cli --version 0.2.130`, `npm run build:typst`, and `npm run build`. `typst/wasm/Cargo.toml` and `Cargo.lock` pin the compiler. The JS glue and WASM are generated, not checked in; the npm build packages them with their notices.
+- **Typst:** With `rustup`, install the toolchain in `typst/wasm/rust-toolchain.toml` (including `wasm32-unknown-unknown` and `rust-docs`), then run `cargo +1.93.0 install --locked wasm-bindgen-cli --version 0.2.130`, `pnpm run build:typst`, and `pnpm run build`. `typst/wasm/Cargo.toml` and `Cargo.lock` pin the compiler. The JS glue and WASM are generated, not checked in; the package build includes them with their notices.
