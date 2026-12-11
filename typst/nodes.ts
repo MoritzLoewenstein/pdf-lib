@@ -449,6 +449,13 @@ export class Column extends Node {
 	removeLastNode() {
 		return this.children.pop();
 	}
+	#gapBefore(node: Node, previous?: Node) {
+		if (!previous || previous instanceof PageBreak || node instanceof PageBreak)
+			return 0;
+		return (
+			flowGap(node, previous) + (this.settings.rowGap ?? this.settings.gap ?? 0)
+		);
+	}
 	get height(): number {
 		const children = this.children.filter((node) => !node.emptyFlowBox);
 		return Math.max(
@@ -457,7 +464,7 @@ export class Column extends Node {
 				(sum, node, i) =>
 					sum +
 					(node.fixedHeight >= 0 ? node.fixedHeight : node.height) +
-					flowGap(node, children[i - 1]),
+					this.#gapBefore(node, children[i - 1]),
 				this.totalInsetY,
 			),
 		);
@@ -480,7 +487,7 @@ export class Column extends Node {
 				nodes.map(async (node, i) => {
 					const autoMargin =
 						node.settings.marginTop === 'auto' && this.fixedHeight >= 0;
-					const gap = flowGap(node, nodes[i - 1]);
+					const gap = this.#gapBefore(node, nodes[i - 1]);
 					return (
 						(autoMargin ? '#v(1fr)\n' : '') +
 						(await node.toTypst(false, false, undefined, 0, gap))
@@ -504,7 +511,7 @@ export class Column extends Node {
 		let previous: Node | undefined;
 		for (const node of this.children) {
 			if (node.emptyFlowBox && !node.hasFlowBreak) continue;
-			const top = flowGap(node, previous);
+			const top = this.#gapBefore(node, previous);
 			const chunks =
 				node instanceof PageBreak
 					? [node]
@@ -567,7 +574,7 @@ export class Page extends Column {
 }
 
 export class Row extends Node {
-	declare settings: Resolved<RowSettings, 'columnGap'>;
+	declare settings: Resolved<RowSettings, 'columnGap' | 'rowGap'>;
 	nodes: Node[] = [];
 	wraps: Row[] = [];
 	constructor(renderer: Renderer, settings: RowSettings = {}) {
@@ -624,7 +631,8 @@ export class Row extends Node {
 	}
 	get height(): number {
 		const height = this.wraps.length
-			? this.wraps.reduce((sum, row) => sum + row.height, 0)
+			? this.wraps.reduce((sum, row) => sum + row.height, 0) +
+				(this.wraps.length - 1) * this.settings.rowGap
 			: Math.max(0, ...this.nodes.map((node) => node.totalHeight));
 		return Math.max(this.minHeight, height + this.totalInsetY);
 	}
@@ -636,10 +644,14 @@ export class Row extends Node {
 		this.wrap();
 	}
 	protected async content(): Promise<string> {
-		if (this.wraps.length)
-			return (await Promise.all(this.wraps.map((wrap) => wrap.content()))).join(
-				'\n',
+		if (this.wraps.length) {
+			const lines = await Promise.all(this.wraps.map((wrap) => wrap.content()));
+			return lines.join(
+				this.settings.rowGap
+					? `\n#v(${this.renderer.length(this.settings.rowGap)}, weak: true)\n`
+					: '\n',
 			);
+		}
 		if (!this.nodes.length) return '';
 		const spread = this.settings.justifyContent === 'space-between';
 		const tracks: string[] = [];
@@ -717,7 +729,7 @@ export class Text extends Node {
 			(this.settings.breakInside ??
 				(this.settings.headingLevel ? 'avoid' : 'auto')) === 'auto' &&
 			this.fixedHeight < 0 &&
-			this.settings.textOrientation !== 'bottom-to-top'
+			this.settings.writingMode !== 'sideways-lr'
 		);
 	}
 	get lines() {
@@ -754,10 +766,10 @@ export class Text extends Node {
 		);
 	}
 	protected get minHeightAlign() {
-		if (this.settings.textOrientation === 'bottom-to-top') return 'top';
-		return this.settings.verticalAlign === 'middle'
-			? 'horizon'
-			: (this.settings.verticalAlign ?? 'top');
+		if (this.settings.writingMode === 'sideways-lr') return 'top';
+		return { start: 'top', center: 'horizon', end: 'bottom' }[
+			this.settings.alignContent ?? 'start'
+		];
 	}
 	protected async content(): Promise<string> {
 		if (!this.text) return '';
@@ -773,7 +785,6 @@ export class Text extends Node {
 	}
 	private textLayout(lines = this.lines) {
 		const s = this.settings;
-		const weight = s.fontWeight ?? 'normal';
 		const text = lines
 			.map((line) => `#text(${quoted(line)})`)
 			.join('#linebreak()');
@@ -784,10 +795,10 @@ export class Text extends Node {
 				: s.textAlign === 'center'
 					? 'center'
 					: 'left';
-		const style = `#set text(font: (${quoted(font)}, ${quoted(bundledFontFamily)}), size: ${this.renderer.length(s.fontSize)}, fill: ${typstColor(s.color) ?? 'black'}, weight: ${weight.includes('bold') ? '"bold"' : '"regular"'}, style: ${weight.includes('italic') ? '"italic"' : '"normal"'})`;
+		const style = `#set text(font: (${quoted(font)}, ${quoted(bundledFontFamily)}), size: ${this.renderer.length(s.fontSize)}, fill: ${typstColor(s.color) ?? 'black'}, weight: ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, style: ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'})`;
 		const paragraph = (body: string) =>
 			`${style}\n${typstParagraphs(body, s.textAlign === 'justify', this.renderer.lineHeightFactor)}`;
-		if (s.textOrientation !== 'bottom-to-top') {
+		if (s.writingMode !== 'sideways-lr') {
 			const cross = this.minHeightAlign;
 			return paragraph(
 				`#align(${align}${cross === 'top' ? '' : ` + ${cross}`})[${text}]`,
@@ -796,9 +807,9 @@ export class Text extends Node {
 		const vertical =
 			align === 'right' ? 'top' : align === 'center' ? 'horizon' : 'bottom';
 		const cross =
-			s.verticalAlign === 'top'
+			s.alignContent === 'start'
 				? 'left'
-				: s.verticalAlign === 'bottom'
+				: s.alignContent === 'end'
 					? 'right'
 					: 'center';
 		const height =
@@ -912,10 +923,7 @@ export class Svg extends Image {
 }
 
 class RichTextFlow extends Node {
-	declare settings: Resolved<
-		DeltaSettings,
-		'fontSize' | 'color' | 'linkColor' | 'lineHeight'
-	>;
+	declare settings: Resolved<ReturnType<typeof richTextSettings>>;
 	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
 	readonly #images = new Map<
 		Extract<ReturnType<typeof parseDeltaBlocks>[number], { type: 'image' }>,
@@ -1054,13 +1062,12 @@ class RichTextFlow extends Node {
 					]),
 				),
 				color: s.color,
-				linkColor: s.linkColor,
+				linkStyle: s.linkStyle,
 				autoLinkBehavior: s.autoLinkBehavior ?? r.autoLinkBehavior,
-				underlineLinks: s.underlineLinks,
 				lineHeight: s.lineHeight,
 				orderedList: listStyle(r.orderedList, s.orderedList),
 				unorderedList: listStyle(r.unorderedList, s.unorderedList),
-				underlineThickness: s.underlineThickness,
+				textDecorationThickness: s.textDecorationThickness,
 			},
 			(block) => {
 				const asset = assets.get(block);

@@ -163,21 +163,26 @@ function engineApi(program, entry) {
 	}
 	// These shared value types also appear inside constructor parameters or options.
 	const values = new Map(
-		['HeadingStyle', 'ListStyle', 'PaddingSettings', 'RichTextRun'].map(
-			(name) => {
-				const symbol = originalSymbol(
-					checker,
-					exports.find((symbol) => symbol.name === name),
-				);
-				return [
+		[
+			'FontFaceOptions',
+			'HeadingStyle',
+			'LinkStyle',
+			'ListStyle',
+			'PaddingSettings',
+			'RichTextRun',
+		].map((name) => {
+			const symbol = originalSymbol(
+				checker,
+				exports.find((symbol) => symbol.name === name),
+			);
+			return [
+				name,
+				interfaceText(
 					name,
-					interfaceText(
-						name,
-						optionFields(checker, checker.getDeclaredTypeOfSymbol(symbol)),
-					),
-				];
-			},
-		),
+					optionFields(checker, checker.getDeclaredTypeOfSymbol(symbol)),
+				),
+			];
+		}),
 	);
 	return { constructors, values };
 }

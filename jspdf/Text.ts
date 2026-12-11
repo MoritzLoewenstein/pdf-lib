@@ -13,6 +13,7 @@ import {
 } from '../shared/paragraph-layout.ts';
 import type { TextSettings } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
+import { fontFace } from './font-face.ts';
 import { Node } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -59,7 +60,7 @@ export class Text extends Node {
 		this.#hyphenate = await loadHyphenation(this.renderer.language);
 		if (
 			this.settings.textAlign === 'justify' &&
-			this.settings.textOrientation === 'horizontal' &&
+			this.settings.writingMode === 'horizontal-tb' &&
 			(this.#usesAvailableWidth || typeof this.settings.width === 'number') &&
 			this.innerWidth > 0
 		) {
@@ -105,7 +106,7 @@ export class Text extends Node {
 		this.#wordSpacing = undefined;
 		this.#setFont();
 		let splitLimit: number;
-		if (this.settings.textOrientation === 'bottom-to-top') {
+		if (this.settings.writingMode === 'sideways-lr') {
 			const lines = this.#text.split(/\r?\n/);
 			const padding = this.totalInsetY;
 			const height = this.#getVerticalAvailableHeight();
@@ -237,7 +238,7 @@ export class Text extends Node {
 			(this.settings.breakInside ??
 				(this.settings.headingLevel ? 'avoid' : 'auto')) === 'auto' &&
 			this.fixedHeight < 0 &&
-			this.settings.textOrientation !== 'bottom-to-top'
+			this.settings.writingMode !== 'sideways-lr'
 		);
 	}
 
@@ -305,7 +306,7 @@ export class Text extends Node {
 		this.#setFont();
 		const textDimensions = this.#textDimensions(this.#lines);
 		const textHeight =
-			this.settings.textOrientation === 'bottom-to-top'
+			this.settings.writingMode === 'sideways-lr'
 				? textDimensions.w
 				: textDimensions.h;
 		return Math.max(textHeight + this.totalInsetY, this.minHeight);
@@ -314,7 +315,7 @@ export class Text extends Node {
 	get width(): number {
 		if (
 			this.#usesAvailableWidth &&
-			this.settings.textOrientation === 'horizontal'
+			this.settings.writingMode === 'horizontal-tb'
 		) {
 			return Math.min(
 				this.maxWidth,
@@ -327,7 +328,7 @@ export class Text extends Node {
 				this.#lines.length > 0 ? this.#lines : this.#text,
 			);
 			const visualWidth =
-				this.settings.textOrientation === 'bottom-to-top'
+				this.settings.writingMode === 'sideways-lr'
 					? textDimensions.h
 					: textDimensions.w;
 			return Math.min(
@@ -351,7 +352,7 @@ export class Text extends Node {
 			(defaultFont && this.renderer.doc.getFontList?.()[defaultFont]
 				? defaultFont
 				: this.renderer.doc.getFont().fontName);
-		this.renderer.doc.setFont(font, this.settings.fontWeight);
+		this.renderer.doc.setFont(font, fontFace(this.settings));
 	}
 
 	/**
@@ -370,7 +371,7 @@ export class Text extends Node {
 		if (!atPageStart) y += this.flowMarginTop;
 		await super.render(x, y, lastElementOfDocument);
 		if (
-			this.settings.textOrientation === 'bottom-to-top' &&
+			this.settings.writingMode === 'sideways-lr' &&
 			(this.fixedHeight !== -1 ||
 				(this.settings.fillLastPage && lastElementOfDocument))
 		) {
@@ -401,14 +402,14 @@ export class Text extends Node {
 					: 0);
 		const renderedHeight = this.renderedAtHeight ?? this.height;
 		let textY =
-			this.settings.textOrientation === 'bottom-to-top'
+			this.settings.writingMode === 'sideways-lr'
 				? y + renderedHeight - this.insets.bottom
 				: y + this.insets.top;
-		const rotated = this.settings.textOrientation === 'bottom-to-top';
-		const verticalAlign =
-			this.settings.verticalAlign ?? (rotated ? 'middle' : 'top');
+		const rotated = this.settings.writingMode === 'sideways-lr';
+		const alignContent =
+			this.settings.alignContent ?? (rotated ? 'center' : 'start');
 		const crossAxisFactor =
-			verticalAlign === 'bottom' ? 1 : verticalAlign === 'middle' ? 0.5 : 0;
+			alignContent === 'end' ? 1 : alignContent === 'center' ? 0.5 : 0;
 		if (rotated) {
 			const innerLeft = x + this.insets.left;
 			const innerWidth = this.innerWidth;

@@ -41,7 +41,7 @@ function createRendererMock() {
 	return renderer as typeof renderer & Renderer;
 }
 
-describe('Text textOrientation', () => {
+describe('Text writingMode', () => {
 	it('renders bottom-to-top text rotated 90 degrees left', async () => {
 		const renderer = createRendererMock();
 		const parent = new Node(renderer, { width: 220 });
@@ -51,7 +51,7 @@ describe('Text textOrientation', () => {
 			paddingRight: 5,
 			paddingTop: 7,
 			textAlign: 'right',
-			textOrientation: 'bottom-to-top',
+			writingMode: 'sideways-lr',
 		});
 
 		node.setParent(parent);
@@ -94,7 +94,7 @@ describe('Text textOrientation', () => {
 		const parent = new Node(renderer, { width: 220 });
 		const node = new Text(renderer, 'Very long vertical text '.repeat(10), {
 			width: 40,
-			textOrientation: 'bottom-to-top',
+			writingMode: 'sideways-lr',
 		});
 
 		node.setParent(parent);

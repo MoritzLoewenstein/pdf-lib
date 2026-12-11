@@ -1,12 +1,11 @@
 import { deltaDimension, deltaHeadingLevel } from './delta.ts';
 import { type Length, pointSettings } from './length.ts';
 import { validateMargins } from './margins.ts';
-import type { TextSettings } from './types.ts';
+import type { FontFaceOptions, TextSettings } from './types.ts';
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
-export interface HeadingStyle {
+export interface HeadingStyle extends FontFaceOptions {
 	fontSize?: Length;
-	weight?: 'bold' | 'normal';
 	marginTop?: Length;
 	marginBottom?: Length;
 }
@@ -31,9 +30,8 @@ export function headingStyle(
 	const fontSize = deltaDimension(style?.fontSize) ?? bodySize * scales[level];
 	return {
 		fontSize,
-		weight: (style?.weight === 'normal' ? 'normal' : 'bold') as NonNullable<
-			HeadingStyle['weight']
-		>,
+		fontWeight: style?.fontWeight ?? ('bold' as const),
+		fontStyle: style?.fontStyle ?? ('normal' as const),
 		marginTop:
 			style?.marginTop === 0
 				? 0
@@ -57,7 +55,7 @@ export function textSettings(
 		fontWeight: settings.fontWeight ?? 'normal',
 		color: settings.color ?? '#000000',
 		textAlign: settings.textAlign ?? 'left',
-		textOrientation: settings.textOrientation ?? 'horizontal',
+		writingMode: settings.writingMode ?? 'horizontal-tb',
 	};
 	const level = deltaHeadingLevel(settings.headingLevel);
 	if (level === undefined) return { ...defaults, headingLevel: undefined };
@@ -69,7 +67,8 @@ export function textSettings(
 		...defaults,
 		headingLevel: level,
 		fontSize: style.fontSize,
-		fontWeight: settings.fontWeight ?? style.weight,
+		fontWeight: settings.fontWeight ?? style.fontWeight,
+		fontStyle: settings.fontStyle ?? style.fontStyle,
 		marginTop: settings.marginTop ?? style.marginTop,
 		marginBottom: settings.marginBottom ?? style.marginBottom,
 		breakAfter: settings.breakAfter ?? 'avoid',

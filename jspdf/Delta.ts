@@ -11,6 +11,7 @@ import {
 	type parseDeltaBlocks,
 	parseDeltaColor,
 	type QuillDelta,
+	runStyle,
 } from '../shared/delta.ts';
 import { headingStyle as resolveHeadingStyle } from '../shared/headings.ts';
 import { fitImageSize } from '../shared/image-size.ts';
@@ -30,10 +31,12 @@ import {
 } from '../shared/rich-text.ts';
 import type {
 	DeltaSettings,
+	FontFaceOptions,
 	ListSettings,
 	ParagraphSettings,
 } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
+import { fontFace } from './font-face.ts';
 import { Node } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -173,10 +176,7 @@ function canEncode(font: PdfFont, text: string): boolean {
 }
 
 class RichTextFlow extends Node {
-	declare settings: Resolved<
-		DeltaSettings,
-		'fontSize' | 'color' | 'linkColor' | 'lineHeight'
-	>;
+	declare settings: Resolved<ReturnType<typeof richTextSettings>>;
 	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
 	#units: DeltaRenderUnit[] = [];
 	#contentHeight = 0;
@@ -201,7 +201,7 @@ class RichTextFlow extends Node {
 		this.blocks = blocks;
 		this.#fallbackOverride = settings.fallbackFont;
 		this.#fontColor = convertColor(this.settings.color);
-		this.#linkColor = convertColor(this.settings.linkColor);
+		this.#linkColor = convertColor(this.settings.linkStyle.color);
 	}
 
 	get splittable(): boolean {
@@ -319,7 +319,6 @@ class RichTextFlow extends Node {
 						...this.settings.headings?.[level],
 					})
 				: undefined;
-			const bold = headingStyle?.weight === 'bold';
 			this.#fallbackFont = this.#fallbackOverride;
 			this.#linePrimaryFont = undefined;
 			if (!this.#fallbackFont) {
@@ -335,7 +334,7 @@ class RichTextFlow extends Node {
 						attributes,
 						false,
 						this.settings.fontSize,
-						bold,
+						headingStyle,
 					).fontStyle,
 				}));
 				const needsFallback = segments.some(
@@ -571,7 +570,7 @@ class RichTextFlow extends Node {
 				this.settings.autoLinkBehavior ?? this.renderer.autoLinkBehavior,
 			),
 			baseFontSize,
-			headingStyle?.weight === 'bold',
+			headingStyle,
 			!!cellOverflow,
 		);
 		const heading = headingStyle !== undefined;
@@ -903,7 +902,7 @@ class RichTextFlow extends Node {
 	#segmentsToTokens(
 		segments: ReturnType<typeof autoLinkSegments>,
 		baseFontSize: number,
-		bold: boolean,
+		heading: FontFaceOptions | undefined,
 		cell: boolean,
 	): DeltaToken[] {
 		const tokens: DeltaToken[] = [];
@@ -929,7 +928,7 @@ class RichTextFlow extends Node {
 				segment.attributes,
 				false,
 				baseFontSize,
-				bold,
+				heading,
 				segment.autoLink === 'linkUnstyled',
 			);
 			const pieces = clusters
@@ -1023,39 +1022,30 @@ class RichTextFlow extends Node {
 		attributes: DeltaAttributes,
 		forceNonInteractive = false,
 		baseFontSize = this.settings.fontSize,
-		defaultBold = false,
+		heading?: FontFaceOptions,
 		unstyledLink = false,
 	): DeltaTextStyle {
-		const bold = attributes.bold ?? defaultBold;
-		const italic = attributes.italic === true || attributes.cursive === true;
-		const fontStyle: DeltaTextStyle['fontStyle'] =
-			bold && italic
-				? 'bolditalic'
-				: bold
-					? 'bold'
-					: italic
-						? 'italic'
-						: 'normal';
 		const link = forceNonInteractive ? null : parseLink(attributes.link);
 		const styledLink = link !== null && !unstyledLink;
+		const style = runStyle(
+			attributes,
+			heading,
+			styledLink ? this.settings.linkStyle.textDecorationLine : undefined,
+		);
 		const color =
 			parseDeltaColor(attributes.color) ??
 			(styledLink ? this.#linkColor : this.#fontColor);
-		const underline =
-			!forceNonInteractive &&
-			(attributes.underline === true ||
-				(styledLink && this.settings.underlineLinks !== false));
 
 		return {
 			font:
 				this.settings.fontFamily ??
 				this.renderer.defaultFont ??
 				this.#linePrimaryFont,
-			fontStyle,
+			fontStyle: fontFace(style),
 			fontSize: baseFontSize,
 			color,
-			underline,
-			strike: !forceNonInteractive && attributes.strike === true,
+			underline: !forceNonInteractive && style.underline,
+			strike: !forceNonInteractive && style.strike,
 			link,
 		};
 	}
@@ -1282,7 +1272,7 @@ class RichTextFlow extends Node {
 				const fontHeight = doc.getFontSize();
 				const baselineY = y + fontHeight * (2 - doc.getLineHeightFactor());
 				const thickness =
-					this.settings.underlineThickness ??
+					this.settings.textDecorationThickness ??
 					fontHeight * (underline?.thickness ?? 0.05);
 				const underlineY =
 					baselineY + fontHeight * (underline?.offset ?? 0.1) + thickness / 2;
@@ -1309,7 +1299,7 @@ class RichTextFlow extends Node {
 					run.style.color[1],
 					run.style.color[2],
 				);
-				doc.setLineWidth(em * 0.05);
+				doc.setLineWidth(this.settings.textDecorationThickness ?? em * 0.05);
 				doc.line(currentX, strikeY, spanX, strikeY);
 			}
 

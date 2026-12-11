@@ -41,6 +41,8 @@ export interface GridSettings extends PaddingSettings {
 	marginTop?: Length | 'auto';
 	/** Outside the node. Omitted at the end of a page. */
 	marginBottom?: Length;
+	/** Default spacing between tracks, overridden per axis by columnGap or rowGap. */
+	gap?: Length;
 	columnGap?: Length;
 	rowGap?: Length;
 	/** Vertical content alignment inside each cell. Defaults to 'start'. */
@@ -212,8 +214,8 @@ export function gridTracks(
 			settings.maxWidth === undefined
 				? undefined
 				: length(settings.maxWidth, 'maxWidth', true),
-		columnGap: length(settings.columnGap ?? 0, 'columnGap'),
-		rowGap: length(settings.rowGap ?? 0, 'rowGap'),
+		columnGap: length(settings.columnGap ?? settings.gap ?? 0, 'columnGap'),
+		rowGap: length(settings.rowGap ?? settings.gap ?? 0, 'rowGap'),
 		padding: resolvePadding(settings),
 		cellBorderWidth,
 	};

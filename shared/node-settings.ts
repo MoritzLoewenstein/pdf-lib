@@ -43,7 +43,8 @@ export function nodeSettings(
 export function rowSettings(settings: RowSettings) {
 	return {
 		...settings,
-		columnGap: settings.columnGap ?? 0,
+		columnGap: settings.columnGap ?? settings.gap ?? 0,
+		rowGap: settings.rowGap ?? settings.gap ?? 0,
 		alignItems: settings.alignItems ?? 'stretch',
 		justifyContent: settings.justifyContent ?? 'space-between',
 		flexWrap: settings.flexWrap ?? 'nowrap',
@@ -81,9 +82,11 @@ export function richTextSettings(settings: DeltaSettings, fontSize: number) {
 		width: settings.width ?? 525,
 		fontSize: settings.fontSize ?? fontSize,
 		color: settings.color ?? '#000000',
-		linkColor: settings.linkColor ?? '#1a0dab',
+		linkStyle: {
+			color: settings.linkStyle?.color ?? '#1a0dab',
+			textDecorationLine: settings.linkStyle?.textDecorationLine ?? 'underline',
+		},
 		lineHeight: settings.lineHeight ?? 1.2,
 		textAlign: settings.textAlign ?? 'left',
-		underlineLinks: settings.underlineLinks ?? true,
-	};
+	} satisfies DeltaSettings;
 }

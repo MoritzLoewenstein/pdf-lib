@@ -1,13 +1,8 @@
 import type { ParsedLineBlock } from './delta.ts';
-import type { ColorInput } from './types.ts';
+import type { FontFaceOptions, LinkStyle } from './types.ts';
 
-export interface RichTextRun {
+export interface RichTextRun extends FontFaceOptions, LinkStyle {
 	text: string;
-	color?: ColorInput;
-	bold?: boolean;
-	italic?: boolean;
-	underline?: boolean;
-	strikethrough?: boolean;
 	link?: string;
 }
 
@@ -37,17 +32,19 @@ export function paragraphBlock(
 		attributes,
 		segments: runs
 			.filter((run) => run.text.length)
-			.map(({ text, color, bold, italic, underline, strikethrough, link }) => ({
-				text: text.replace(/\s*\r?\n\s*/g, ' '),
-				attributes: {
-					color,
-					bold,
-					italic,
-					underline,
-					strike: strikethrough,
-					link,
-				},
-			})),
+			.map(
+				({ text, color, fontWeight, fontStyle, textDecorationLine, link }) => ({
+					text: text.replace(/\s*\r?\n\s*/g, ' '),
+					attributes: {
+						color,
+						bold: fontWeight === 'bold',
+						italic: fontStyle === 'italic',
+						underline: textDecorationLine?.includes('underline'),
+						strike: textDecorationLine?.includes('line-through'),
+						link,
+					},
+				}),
+			),
 	};
 }
 

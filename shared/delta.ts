@@ -3,8 +3,10 @@ import { points } from './length.ts';
 import type {
 	AutoLinkBehavior,
 	ColorInput,
+	FontFaceOptions,
 	RGBAColor,
 	RGBColor,
+	TextDecorationLine,
 } from './types.ts';
 import { convertColor, parseLink } from './util.ts';
 
@@ -28,6 +30,22 @@ export interface DeltaAttributes {
 	alt?: string;
 	type?: string;
 	[key: string]: unknown;
+}
+
+export function runStyle(
+	run: DeltaAttributes,
+	heading?: FontFaceOptions,
+	decoration?: TextDecorationLine,
+) {
+	const bold = run.bold ?? heading?.fontWeight === 'bold';
+	const italic =
+		run.cursive === true || (run.italic ?? heading?.fontStyle === 'italic');
+	return {
+		fontWeight: bold ? 'bold' : 'normal',
+		fontStyle: italic ? 'italic' : 'normal',
+		underline: run.underline ?? decoration?.includes('underline') ?? false,
+		strike: run.strike ?? decoration?.includes('line-through') ?? false,
+	} as const;
 }
 
 export interface DeltaImageInsert {

@@ -43,8 +43,10 @@ export const nodeLengthKeys = [
 	'borderBottomRightRadius',
 	'borderBottomLeftRadius',
 	'columnGap',
+	'rowGap',
+	'gap',
 	'fontSize',
-	'underlineThickness',
+	'textDecorationThickness',
 ] as const;
 
 export type PointSettings<T, K> = {

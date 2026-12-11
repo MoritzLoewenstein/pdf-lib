@@ -3,8 +3,10 @@ export type { FontPreset } from './shared/font-assets.ts';
 export { type Length, points } from './shared/length.ts';
 export type {
 	AutoLinkBehavior,
+	LinkStyle,
 	ListOptions,
 	ListStyle,
+	TextDecorationLine,
 } from './shared/types.ts';
 export type {
 	TypstDocumentOptions,

@@ -7,7 +7,23 @@ export type RGBAColor = [number, number, number, number];
 export type ColorInput = string | RGBColor | RGBAColor;
 
 export type AutoLinkBehavior = 'link' | 'linkUnstyled' | 'none';
-export type FontStyle = 'normal' | 'bold' | 'italic' | 'bolditalic';
+export type FontStyle = 'normal' | 'italic';
+export type FontWeight = 'normal' | 'bold';
+export interface FontFaceOptions {
+	fontWeight?: FontWeight;
+	fontStyle?: FontStyle;
+}
+
+export type TextDecorationLine =
+	| 'none'
+	| 'underline'
+	| 'line-through'
+	| 'underline line-through'
+	| 'line-through underline';
+export interface LinkStyle {
+	color?: ColorInput;
+	textDecorationLine?: TextDecorationLine;
+}
 
 export interface DocumentMetadata {
 	title?: string;
@@ -17,6 +33,8 @@ export interface DocumentMetadata {
 }
 
 export interface PageMargins {
+	/** Default for all four page margins. Individual sides take precedence. */
+	margin?: Length;
 	marginTop?: Length;
 	marginRight?: Length;
 	marginBottom?: Length;
@@ -45,7 +63,7 @@ export interface PageBreakSettings {
 /** A solid border with an explicit absolute length and a hex color. */
 export type BorderShorthand =
 	| `${Exclude<Length, number>} solid #${string}`
-	| 'unset';
+	| 'none';
 
 export interface BorderSettings {
 	border?: BorderShorthand;
@@ -103,6 +121,10 @@ export interface EndOfDocumentBackground extends BorderSettings {
 }
 
 export interface ColumnSettings extends NodeSettings {
+	/** Space between children, in addition to adjoining margins. */
+	gap?: Length;
+	/** Overrides gap between children or wrapped row lines. */
+	rowGap?: Length;
 	/** Allow page fragmentation (`auto`, the default) or keep the box intact (`avoid`). */
 	breakInside?: 'auto' | 'avoid';
 }
@@ -121,18 +143,17 @@ export interface RowSettings extends ColumnSettings {
 	alignItems?: 'stretch' | 'flex-start';
 }
 
-export interface TextSettings extends NodeSettings {
+export interface TextSettings extends NodeSettings, FontFaceOptions {
 	/** Allow horizontal text to fragment (`auto`) or keep it intact (`avoid`, the default for headings). */
 	breakInside?: 'auto' | 'avoid';
 	headingLevel?: HeadingLevel;
 	fontSize?: Length;
-	fontWeight?: FontStyle;
 	fontFamily?: string;
 	color?: ColorInput;
 	textAlign?: 'left' | 'center' | 'right' | 'justify';
-	/** Across the reading direction. Defaults to top, or middle for bottom-to-top text. */
-	verticalAlign?: 'top' | 'middle' | 'bottom';
-	textOrientation?: 'horizontal' | 'bottom-to-top';
+	/** Across the reading direction. Defaults to start, or center for sideways-lr. */
+	alignContent?: 'start' | 'center' | 'end';
+	writingMode?: 'horizontal-tb' | 'sideways-lr';
 	width?: Length | 'fit-content';
 }
 
@@ -141,7 +162,8 @@ export interface ParagraphSettings extends NodeSettings {
 	fontFamily?: string;
 	fontSize?: Length;
 	color?: ColorInput;
-	linkColor?: ColorInput;
+	linkStyle?: LinkStyle;
+	textDecorationThickness?: Length;
 	/** How to annotate bare HTTP(S) URLs. Inherits the renderer's default. */
 	autoLinkBehavior?: AutoLinkBehavior;
 	/** Unitless multiplier of the font size. */
@@ -180,8 +202,6 @@ export interface DeltaSettings extends ListSettings {
 		/** Raster format fallback in jsPDF. Typst detects the format. */
 		type?: string;
 	};
-	underlineThickness?: Length;
-	underlineLinks?: boolean;
 	language?: string;
 }
 

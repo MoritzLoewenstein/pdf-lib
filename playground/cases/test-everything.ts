@@ -146,7 +146,7 @@ export const testEverythingCase: PdfTestCase = {
 						fontSize: 34,
 						fontWeight: 'bold',
 						textAlign: 'center',
-						verticalAlign: 'middle',
+						alignContent: 'center',
 						backgroundColor: badgeColor,
 						borderRadius: 40,
 					}),
@@ -212,7 +212,7 @@ export const testEverythingCase: PdfTestCase = {
 						paddingTop: 20,
 						backgroundColor: peach,
 						border: '1pt solid #9a3c37',
-						borderTop: 'unset',
+						borderTop: 'none',
 						borderBottom: '6pt solid #e65b4f',
 						borderRadius: 24,
 						borderTopRightRadius: 0,
@@ -268,7 +268,7 @@ export const testEverythingCase: PdfTestCase = {
 						width: cardWidth,
 						height: 54,
 						paddingLeft: 13,
-						verticalAlign: 'middle',
+						alignContent: 'center',
 						fontWeight: 'bold',
 						backgroundColor: fill,
 						borderRadius: 12,
@@ -322,16 +322,33 @@ export const testEverythingCase: PdfTestCase = {
 					renderer,
 					[
 						new GridCell(
-							[{ text: 'NIGHT MARKET  /  SITE MAP', bold: true, color: jade }],
+							[
+								{
+									text: 'NIGHT MARKET  /  SITE MAP',
+									fontWeight: 'bold',
+									color: jade,
+								},
+							],
 							{ colSpan: 3, paddingLeft: 16 },
 						),
-						new GridCell([{ text: 'A  /  Entry', bold: true, color: jade }]),
 						new GridCell([
-							{ text: 'B  /  Telescope lawn', bold: true, color: violet },
+							{ text: 'A  /  Entry', fontWeight: 'bold', color: jade },
+						]),
+						new GridCell([
+							{
+								text: 'B  /  Telescope lawn',
+								fontWeight: 'bold',
+								color: violet,
+							},
 						]),
 						new GridCell('C  /  Lookout'),
 						new GridCell(
-							[{ text: 'D  /  Warm drinks and red-light gear', italic: true }],
+							[
+								{
+									text: 'D  /  Warm drinks and red-light gear',
+									fontStyle: 'italic',
+								},
+							],
 							{ colSpan: 2 },
 						),
 						new GridCell('  '),
@@ -369,7 +386,9 @@ export const testEverythingCase: PdfTestCase = {
 					[
 						...['Time', 'Event', 'Meet at'].map(
 							(heading) =>
-								new TableCell([{ text: heading, bold: true, color: violet }]),
+								new TableCell([
+									{ text: heading, fontWeight: 'bold', color: violet },
+								]),
 						),
 						new TableCell('20:30'),
 						new TableCell('Blue-hour photo walk'),
@@ -416,9 +435,9 @@ export const testEverythingCase: PdfTestCase = {
 						height: 114,
 						padding: 8,
 						paddingBottom: 13,
-						textOrientation: 'bottom-to-top',
+						writingMode: 'sideways-lr',
 						textAlign: 'center',
-						verticalAlign: 'middle',
+						alignContent: 'center',
 						fontSize: 11,
 						fontWeight: 'bold',
 						backgroundColor: violet,

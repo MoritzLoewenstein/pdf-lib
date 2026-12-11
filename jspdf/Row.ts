@@ -15,7 +15,7 @@ export type { RowSettings } from '../shared/types.ts';
  * @description Row node for rendering multiple nodes in a row.
  */
 export class Row extends Node {
-	declare settings: Resolved<RowSettings, 'columnGap'>;
+	declare settings: Resolved<RowSettings, 'columnGap' | 'rowGap'>;
 	nodes: Node[] = [];
 	wraps: Row[] = [];
 
@@ -45,6 +45,7 @@ export class Row extends Node {
 			let remaining = pageHeight - startingY - insets;
 			let group: Row[] = [];
 			for (const line of this.wraps) {
+				if (group.length) remaining -= this.settings.rowGap;
 				if (line.height > remaining) {
 					if (group.length) groups.push(group);
 					group = [];
@@ -161,7 +162,11 @@ export class Row extends Node {
 	get height(): number {
 		if (this.wraps.length > 0) {
 			return Math.max(
-				this.wraps.reduce((prev, wrap) => prev + wrap.height, this.totalInsetY),
+				this.wraps.reduce(
+					(prev, wrap) => prev + wrap.height,
+					this.totalInsetY,
+				) +
+					(this.wraps.length - 1) * this.settings.rowGap,
 				this.minHeight,
 			);
 		}
@@ -230,7 +235,7 @@ export class Row extends Node {
 			for (let i = 0; i < this.wraps.length; i++) {
 				const wrap = this.wraps[i];
 				await wrap.render(childX, currentY, lastElementOfDocument);
-				currentY += wrap.height;
+				currentY += wrap.height + this.settings.rowGap;
 			}
 			return;
 		}

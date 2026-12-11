@@ -289,7 +289,7 @@ it.each(engines)(
 			row('Batch', 'Units'),
 			row('First', 'One'),
 			row(`Second ${'wrapped words '.repeat(5)}End`, [
-				{ text: 'Two', bold: true, link: url },
+				{ text: 'Two', fontWeight: 'bold', link: url },
 			]),
 			row('Third', 'Three'),
 		];
@@ -663,7 +663,10 @@ it.each(engines)(
 				new Cell(content, { colSpan: 2 }),
 				new Cell('Neighbor'),
 			];
-			const word = [{ text: 'Blockable' }, { text: 'Blackberry', bold: true }];
+			const word = [
+				{ text: 'Blockable' },
+				{ text: 'Blackberry', fontWeight: 'bold' as const },
+			];
 			const result = await renderCells(engine, cells(word), settings, 0, grid);
 			expect(result.pdf).toBeNull();
 			expect(result.diagnostics.errors).toMatchObject([

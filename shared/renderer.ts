@@ -38,10 +38,11 @@ export interface SaveOptions {
 }
 
 export function pageMargins(options: PageMargins) {
+	const margin = options.margin ?? DEFAULT_PAGE_MARGIN;
 	return {
-		marginTop: points(options.marginTop ?? DEFAULT_PAGE_MARGIN),
-		marginRight: points(options.marginRight ?? DEFAULT_PAGE_MARGIN),
-		marginBottom: points(options.marginBottom ?? DEFAULT_PAGE_MARGIN),
-		marginLeft: points(options.marginLeft ?? DEFAULT_PAGE_MARGIN),
+		marginTop: points(options.marginTop ?? margin),
+		marginRight: points(options.marginRight ?? margin),
+		marginBottom: points(options.marginBottom ?? margin),
+		marginLeft: points(options.marginLeft ?? margin),
 	};
 }

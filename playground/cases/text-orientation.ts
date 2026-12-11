@@ -43,7 +43,7 @@ function createOrientationCard<R extends Renderer>(
 			backgroundColor: '#ffffff',
 			fontSize: 10,
 			textAlign,
-			textOrientation: 'bottom-to-top',
+			writingMode: 'sideways-lr',
 		}),
 	);
 
@@ -130,7 +130,7 @@ export const textOrientationCase: PdfTestCase = {
 				backgroundColor: '#ffffff',
 				fontSize: 10,
 				textAlign: 'left',
-				textOrientation: 'bottom-to-top',
+				writingMode: 'sideways-lr',
 				marginBottom: 10,
 			}),
 		);
@@ -176,7 +176,7 @@ export const textOrientationCase: PdfTestCase = {
 							fontSize: 9,
 							fontWeight: 'bold',
 							textAlign: 'center',
-							textOrientation: 'bottom-to-top',
+							writingMode: 'sideways-lr',
 							border: '1pt solid #9a9a9a',
 							backgroundColor: '#fef3c7',
 						}),

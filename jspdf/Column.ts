@@ -46,6 +46,19 @@ export class Column extends Node {
 		);
 	}
 
+	#gapBefore(node: Node, previous?: Node): number {
+		if (
+			!previous ||
+			previous.endsPage ||
+			previous instanceof PageBreak ||
+			node instanceof PageBreak
+		)
+			return 0;
+		return (
+			node.gapAfter(previous) + (this.settings.rowGap ?? this.settings.gap ?? 0)
+		);
+	}
+
 	split(startingY: number, extraMargin = 0): Node[] {
 		if (!this.splittable) return [this];
 		const padding = this.totalInsetY;
@@ -76,11 +89,11 @@ export class Column extends Node {
 				splits.push(node);
 				continue;
 			}
+			const previousNode = nodes.at(-1);
+			const gap = this.#gapBefore(node, previousNode);
+			const nodeY = currentY + gap - (previousNode ? node.flowMarginTop : 0);
 			if (node instanceof Column && node.hasFlowBreak) {
-				const parts = node.split(
-					currentY + node.flowOffset(nodes.at(-1)),
-					extraMargin + padding,
-				);
+				const parts = node.split(nodeY, extraMargin + padding);
 				originalNodes.splice(i, 1, ...parts);
 				i--;
 				continue;
@@ -95,19 +108,14 @@ export class Column extends Node {
 				}
 				continue;
 			}
-			const overflow =
-				currentY + node.flowHeight + node.gapAfter(nodes.at(-1)) > pageHeight;
+			const overflow = currentY + node.flowHeight + gap > pageHeight;
 			if (
 				overflow &&
 				node.splittable &&
 				node.fixedHeight < 0 &&
 				(node.flowHeight > pageHeight - freshY || hasBreakableGrid(node))
 			) {
-				const parts = node.split(
-					currentY + node.flowOffset(nodes.at(-1)),
-					extraMargin + padding,
-					!nodes.length,
-				);
+				const parts = node.split(nodeY, extraMargin + padding, !nodes.length);
 				if (parts.length && !(parts.length === 1 && parts[0] === node)) {
 					originalNodes.splice(i + 1, 0, ...parts);
 					continue;
@@ -119,7 +127,7 @@ export class Column extends Node {
 				while (nodes.at(-1)?.breakAfter === 'avoid') {
 					const previous = nodes[nodes.length - 1];
 					const added =
-						previous.flowHeight + (moved[0] ?? node).gapAfter(previous);
+						previous.flowHeight + this.#gapBefore(moved[0] ?? node, previous);
 					if (freshY + movedHeight + added + node.flowHeight > pageHeight)
 						break;
 					nodes.pop();
@@ -128,9 +136,9 @@ export class Column extends Node {
 				}
 				flush(true);
 				nodes = moved;
-				currentY += movedHeight - node.gapAfter(moved.at(-1));
-			}
-			currentY += node.flowHeight + node.gapAfter(nodes.at(-1));
+				currentY += movedHeight;
+			} else currentY += gap;
+			currentY += node.flowHeight;
 			nodes.push(node);
 			if (node.endsPage) flush(true);
 		}
@@ -175,7 +183,7 @@ export class Column extends Node {
 	#contentHeight(nodes: Node[]): number {
 		return nodes.reduce(
 			(height, node, i) =>
-				height + node.flowHeight + node.gapAfter(nodes[i - 1]),
+				height + node.flowHeight + this.#gapBefore(node, nodes[i - 1]),
 			this.totalInsetY,
 		);
 	}
@@ -222,9 +230,10 @@ export class Column extends Node {
 		for (const [i, node] of nodes.entries()) {
 			const previous = nodes[i - 1];
 			if (node.settings.marginTop === 'auto') currentY += autoMargin;
-			const nodeY = currentY + node.flowOffset(previous);
+			currentY += this.#gapBefore(node, previous);
+			const nodeY = currentY - (previous ? node.flowMarginTop : 0);
 			await node.render(x + this.insets.left, nodeY, false, i === 0);
-			currentY += node.flowHeight + node.gapAfter(previous);
+			currentY += node.flowHeight;
 		}
 	}
 }

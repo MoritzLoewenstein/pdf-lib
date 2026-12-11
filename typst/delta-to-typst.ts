@@ -11,6 +11,7 @@ import {
 	deltaHeadingLevel,
 	type parseDeltaBlocks,
 	parseDeltaColor,
+	runStyle,
 } from '../shared/delta.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import {
@@ -22,6 +23,7 @@ import {
 	type AutoLinkBehavior,
 	type ColorInput,
 	DEFAULT_FONT_SIZE,
+	type LinkStyle,
 	type ListOptions,
 } from '../shared/types.ts';
 import { parseLink } from '../shared/util.ts';
@@ -46,11 +48,10 @@ export interface DeltaToTypstOptions extends ListOptions {
 	textAlign?: 'left' | 'justify';
 	fallbackFont?: string;
 	color?: ColorInput;
-	linkColor?: ColorInput;
+	linkStyle?: LinkStyle;
 	/** How to annotate bare HTTP(S) URLs (default 'linkUnstyled'). */
 	autoLinkBehavior?: AutoLinkBehavior;
-	underlineLinks?: boolean;
-	underlineThickness?: Length;
+	textDecorationThickness?: Length;
 	lineHeight?: number;
 	/** Map image insert URLs to local Typst asset paths. The converter does not fetch assets. */
 	imagePath?: (source: string) => string | undefined;
@@ -114,6 +115,11 @@ export function deltaSource(
 	const fontSize = deltaDimension(options.fontSize) ?? DEFAULT_FONT_SIZE;
 	const fonts = (...families: string[]) =>
 		`(${[...new Set([...families, fallbackFont, bundledFontFamily])].map(quoted).join(', ')},)`;
+	const thickness =
+		options.textDecorationThickness === undefined
+			? undefined
+			: points(options.textDecorationThickness);
+	const strokeArgs = thickness === undefined ? '' : `(stroke: ${thickness}pt)`;
 	const listStyles = [
 		['list', options.unorderedList],
 		['enum', options.orderedList],
@@ -174,34 +180,34 @@ export function deltaSource(
 		const body = autoLinkSegments(block.segments, options.autoLinkBehavior)
 			.map(({ text, attributes: run, autoLink }) => {
 				const style: string[] = [];
-				if (run.bold ?? headingStyle?.weight === 'bold')
-					style.push('weight: "bold"');
-				else if (headingStyle) style.push('weight: "regular"');
-				if (run.italic === true || run.cursive === true)
-					style.push('style: "italic"');
 				const link = parseLink(run.link);
 				const styledLink = link !== null && autoLink !== 'linkUnstyled';
+				const decoration =
+					options.linkStyle?.textDecorationLine ??
+					(autoLink === 'link' ? 'underline' : undefined);
+				const face = runStyle(
+					run,
+					headingStyle,
+					styledLink ? decoration : undefined,
+				);
+				if (face.fontWeight === 'bold') style.push('weight: "bold"');
+				else if (headingStyle) style.push('weight: "regular"');
+				if (face.fontStyle === 'italic') style.push('style: "italic"');
 				const linkColor =
-					options.linkColor ?? (autoLink === 'link' ? '#1a0dab' : undefined);
+					options.linkStyle?.color ??
+					(autoLink === 'link' ? '#1a0dab' : undefined);
 				const color = typstColor(
 					run.color ?? (styledLink ? linkColor : undefined),
 				);
 				if (color) style.push(`fill: ${color}`);
 				const plain = `#text(${[...style, quoted(text.replace(/\r/g, ''))].join(', ')})`;
-				const content = run.strike ? `#strike[${plain}]` : plain;
-				const underline =
-					run.underline === true ||
-					(styledLink && (options.underlineLinks ?? autoLink === 'link'));
-				if (!underline) return withLink(content, link);
+				const content = face.strike ? `#strike${strokeArgs}[${plain}]` : plain;
+				if (!face.underline) return withLink(content, link);
 				if (font.toLowerCase() !== bundledFontFamily.toLowerCase()) {
 					// Leave the offset automatic so Typst can use the custom font's metrics.
-					const args =
-						options.underlineThickness === undefined
-							? ''
-							: `(stroke: ${points(options.underlineThickness)}pt)`;
-					return withLink(`#underline${args}[${content}]`, link);
+					return withLink(`#underline${strokeArgs}[${content}]`, link);
 				}
-				const stroke = points(options.underlineThickness ?? baseSize * 0.05);
+				const stroke = thickness ?? baseSize * 0.05;
 				const offset = baseSize * 0.05 + stroke / 2;
 				return withLink(
 					`#underline(stroke: ${stroke}pt, offset: ${offset}pt)[${content}]`,

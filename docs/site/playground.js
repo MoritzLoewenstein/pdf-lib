@@ -12,7 +12,7 @@ const next = document.querySelector('#next-page');
 const pageNumber = document.querySelector('#page-number');
 
 code.value = `const { Renderer, Column, Text, Grid, GridCell } = pdf;
-const doc = new Renderer({ marginTop: 36 });
+const doc = new Renderer({ margin: 36 });
 
 doc.addNode(new Column(doc, {
   width: doc.contentWidth,
@@ -30,11 +30,11 @@ doc.addNode(new Column(doc, {
 ]));
 
 doc.addNode(new Grid(doc, [
-  new GridCell([{ text: '01  /  Flexible track', bold: true, color: '#24583c' }]),
-  new GridCell([{ text: '02  /  Fixed track', bold: true, color: '#92452b' }]),
+  new GridCell([{ text: '01  /  Flexible track', fontWeight: 'bold', color: '#24583c' }]),
+  new GridCell([{ text: '02  /  Fixed track', fontWeight: 'bold', color: '#92452b' }]),
 ], {
   gridTemplateColumns: ['1fr', 140],
-  columnGap: 12,
+  gap: 12,
   marginTop: 18,
   cellBorderWidth: '1px',
   cell: { padding: 14 },

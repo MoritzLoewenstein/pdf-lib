@@ -39,7 +39,7 @@ import {
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_FONT_SIZE,
 	type EndOfDocumentBackground,
-	type FontStyle,
+	type FontFaceOptions,
 	type FooterOptions,
 	type HeaderOptions,
 } from '../shared/types.ts';
@@ -168,8 +168,8 @@ export class Renderer {
 	/** Typst reads the family and style from the font's embedded metadata. */
 	async addFont(
 		_name: string,
-		_style: FontStyle,
 		source: string | Uint8Array,
+		_options?: FontFaceOptions,
 	): Promise<void> {
 		this.#fonts.push(await loadFont(source));
 		this.#compiler = undefined;

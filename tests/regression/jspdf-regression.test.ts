@@ -69,7 +69,7 @@ describe('Renderer regression', () => {
 			.mockResolvedValue(new Response(null, { status: 503 }));
 		try {
 			await expect(
-				renderer.addFont('Missing', 'normal', '/custom/missing.ttf'),
+				renderer.addFont('Missing', '/custom/missing.ttf'),
 			).rejects.toThrow('/custom/missing.ttf (503)');
 			expect(renderer.doc.getFontList()).not.toHaveProperty('Missing');
 		} finally {
@@ -203,7 +203,7 @@ describe('Renderer regression', () => {
 					paddingBottom: 6,
 					fontSize: 10,
 					textAlign: 'center',
-					textOrientation: 'bottom-to-top',
+					writingMode: 'sideways-lr',
 				}),
 			);
 			const {
@@ -250,7 +250,7 @@ describe('Renderer regression', () => {
 					},
 				],
 			},
-			{ color: '#663300', linkColor: '#3300CC' },
+			{ color: '#663300', linkStyle: { color: '#3300CC' } },
 		);
 		renderer.addNode(delta);
 
@@ -505,7 +505,7 @@ describe('Renderer regression', () => {
 			name: 'custom thickness',
 			fontFamily: 'helvetica',
 			fontSize: 11,
-			underlineThickness: 2,
+			textDecorationThickness: 2,
 			stroke: 2,
 			offset: 0.825,
 		},
@@ -521,7 +521,7 @@ describe('Renderer regression', () => {
 		async ({
 			fontFamily,
 			fontSize,
-			underlineThickness,
+			textDecorationThickness,
 			missingMetrics,
 			stroke: expectedStroke,
 			offset,
@@ -546,7 +546,7 @@ describe('Renderer regression', () => {
 						width: 240,
 						fontFamily,
 						fontSize,
-						underlineThickness,
+						textDecorationThickness,
 						lineHeight: 1.8,
 					},
 				),

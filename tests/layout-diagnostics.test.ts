@@ -178,7 +178,7 @@ for (const [backend, engine] of [
 				...box,
 				paddingBottom: 27,
 				textAlign: 'right',
-				verticalAlign: 'bottom',
+				alignContent: 'end',
 			}) as never,
 		);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();

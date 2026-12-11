@@ -581,7 +581,7 @@ function alignmentFixture(engine: string, lineHeightFactor?: number) {
 }
 
 const textAlignments = ['left', 'center', 'right'] as const;
-const verticalAlignments = ['top', 'middle', 'bottom'] as const;
+const contentAlignments = ['start', 'center', 'end'] as const;
 
 it.each(['jsPDF', 'Typst'])(
 	'%s aligns all nine combinations against the physical padding',
@@ -589,12 +589,12 @@ it.each(['jsPDF', 'Typst'])(
 		const pdf = alignmentFixture(engine);
 		// Measure the native single-line box and baseline independently of box alignment.
 		pdf.row([{}]);
-		for (const textOrientation of ['horizontal', 'bottom-to-top'] as const) {
-			for (const verticalAlign of verticalAlignments) {
+		for (const writingMode of ['horizontal-tb', 'sideways-lr'] as const) {
+			for (const alignContent of contentAlignments) {
 				pdf.row(
 					textAlignments.map((textAlign) => ({
-						textOrientation,
-						verticalAlign,
+						writingMode,
+						alignContent,
 						textAlign,
 						height: 90,
 					})),
@@ -635,48 +635,48 @@ it.each(['jsPDF', 'Typst'])(
 		const pdf = alignmentFixture(engine);
 		const height = 90;
 		pdf.row(
-			[undefined, 'top' as const].map((verticalAlign) => ({
+			[undefined, 'start' as const].map((alignContent) => ({
 				height,
-				verticalAlign,
+				alignContent,
 			})),
 		);
 		pdf.row(
-			[undefined, 'middle' as const].map((verticalAlign) => ({
+			[undefined, 'center' as const].map((alignContent) => ({
 				height,
-				textOrientation: 'bottom-to-top',
-				verticalAlign,
+				writingMode: 'sideways-lr',
+				alignContent,
 			})),
 		);
-		pdf.row(verticalAlignments.map((verticalAlign) => ({ verticalAlign })));
+		pdf.row(contentAlignments.map((alignContent) => ({ alignContent })));
 		pdf.row(
-			verticalAlignments.map((verticalAlign, i) => ({
+			contentAlignments.map((alignContent, i) => ({
 				width: 'fit-content',
-				textOrientation: 'bottom-to-top',
+				writingMode: 'sideways-lr',
 				textAlign: textAlignments[i],
-				verticalAlign,
+				alignContent,
 				height,
 			})),
 		);
 		pdf.row(
-			verticalAlignments.map((verticalAlign) => ({
+			contentAlignments.map((alignContent) => ({
 				minHeight: 62,
-				verticalAlign,
+				alignContent,
 			})),
 		);
 		pdf.row(
-			verticalAlignments.map((verticalAlign) => ({
+			contentAlignments.map((alignContent) => ({
 				minHeight: 25,
-				verticalAlign,
+				alignContent,
 			})),
 			'LONG\nSHORT',
 		);
-		for (const textOrientation of ['horizontal', 'bottom-to-top'] as const) {
+		for (const writingMode of ['horizontal-tb', 'sideways-lr'] as const) {
 			pdf.row(
-				verticalAlignments.map((verticalAlign) => ({
+				contentAlignments.map((alignContent) => ({
 					height,
 					textAlign: 'center',
-					textOrientation,
-					verticalAlign,
+					writingMode,
+					alignContent,
 				})),
 				'LONG\nSHORT',
 			);
@@ -758,8 +758,8 @@ it.each(['jsPDF', 'Typst'])(
 		pdf.row(
 			textAlignments.map((textAlign) => ({
 				textAlign,
-				textOrientation: 'bottom-to-top',
-				verticalAlign: 'middle',
+				writingMode: 'sideways-lr',
+				alignContent: 'center',
 				fontSize: 11,
 				height: 132,
 			})),
@@ -802,7 +802,7 @@ it.each(['jsPDF', 'Typst'])(
 			pdf.row(
 				[
 					{
-						textOrientation: 'bottom-to-top',
+						writingMode: 'sideways-lr',
 						textAlign: 'center',
 						fontSize: 10,
 						height: 58,
@@ -856,7 +856,7 @@ it('jsPDF justifies rotated wrapped lines to the padded height except the last',
 	pdf.row(
 		(['left', 'justify'] as const).map((textAlign) => ({
 			textAlign,
-			textOrientation: 'bottom-to-top',
+			writingMode: 'sideways-lr',
 			fontSize: 11,
 			height: 132,
 		})),
@@ -1278,7 +1278,7 @@ testEngines(
 			renderer.addNode(
 				new engine.Delta(renderer, [{ insert: `(${url}).` }], {
 					width: 125,
-					linkColor: '#ff00ff',
+					linkStyle: { color: '#ff00ff' },
 				}),
 			);
 			renderer.addNode(
@@ -1457,10 +1457,121 @@ testEngines(
 );
 
 testEngines(
+	'$name applies renderer margin before side overrides',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({
+			size: [300, 400],
+			margin: '1pc',
+			marginLeft: 0,
+			marginBottom: 21,
+		});
+		expect(renderer.contentWidth).toBe(288);
+		expect(renderer.totalPageMargins).toBe(33);
+		renderer.addNode(
+			new engine.Node(renderer, {
+				width: 90,
+				height: 25,
+				backgroundColor: '#ff0000',
+			}),
+		);
+		const { operations } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const box = pdfFills(operations).find(({ color }) => color === '#ff0000');
+		expect(box?.bounds.map(Math.round)).toEqual([0, 363, 90, 388]);
+	},
+);
+
+testEngines(
+	'$name uses the same four faces for text, headings and rich text',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({
+			headings: { 1: { fontStyle: 'italic' } },
+		});
+		for (const fontStyle of ['normal', 'italic'] as const) {
+			for (const fontWeight of ['normal', 'bold'] as const) {
+				const label = `${fontStyle}-${fontWeight}`;
+				renderer.addNode(
+					new engine.Text(renderer, label, { fontWeight, fontStyle }),
+				);
+				renderer.addNode(
+					new engine.Paragraph(renderer, [
+						{ text: `rich-${label}`, fontWeight, fontStyle },
+					]),
+				);
+			}
+		}
+		renderer.addNode(new engine.Text(renderer, 'Title', { headingLevel: 1 }));
+		renderer.addNode(
+			new engine.Delta(renderer, [
+				{ insert: 'Delta' },
+				{ insert: '\n', attributes: { header: 1 } },
+			]),
+		);
+		const { items } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const fonts = new Map(
+			items.map((item) => [item.str.trim(), item.fontName]),
+		);
+		const labels = [
+			'normal-normal',
+			'normal-bold',
+			'italic-normal',
+			'italic-bold',
+		];
+		expect(new Set(labels.map((label) => fonts.get(label))).size).toBe(4);
+		for (const label of labels) {
+			expect(fonts.has(label)).toBe(true);
+			expect(fonts.get(`rich-${label}`)).toBe(fonts.get(label));
+		}
+		for (const label of ['Title', 'Delta'])
+			expect(fonts.get(label)).toBe(fonts.get('italic-bold'));
+	},
+);
+
+testEngines(
+	'$name applies link decorations unless the run overrides them',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		const link = 'https://example.com/';
+		renderer.addNode(
+			new engine.Paragraph(
+				renderer,
+				[
+					{ text: 'aaaa', link },
+					{ text: 'bbbb', link, textDecorationLine: 'none' },
+					{
+						text: 'cccc',
+						color: '#ff0000',
+						textDecorationLine: 'underline line-through',
+					},
+				],
+				{
+					linkStyle: { color: '#0000ff', textDecorationLine: 'line-through' },
+					textDecorationThickness: '2px',
+				},
+			),
+		);
+		const { operations, links } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		expect(links).toContain(link);
+		const strokes = pdfStrokes(operations);
+		expect(strokes.map((s) => s.color).sort()).toEqual([
+			'#0000ff',
+			'#ff0000',
+			'#ff0000',
+		]);
+		for (const stroke of strokes) expect(stroke.thickness).toBeCloseTo(1.5, 2);
+	},
+);
+
+testEngines(
 	'$name grows thicker underlines away from the text',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer();
-		for (const underlineThickness of [undefined, 2]) {
+		for (const textDecorationThickness of [undefined, 2]) {
 			renderer.addNode(
 				new engine.Delta(
 					renderer,
@@ -1470,7 +1581,7 @@ testEngines(
 							attributes: { underline: true, color: '#ff0000' },
 						},
 					],
-					{ fontSize: 16, underlineThickness },
+					{ fontSize: 16, textDecorationThickness },
 				),
 			);
 		}
@@ -1556,8 +1667,10 @@ it('registers separate font faces from bytes and an explicit URL', async () => {
 	const renderer = new JsPdfRenderer();
 	const regular = (await import('../fonts/normal.ts')).default;
 	const bold = (await import('../fonts/bold.ts')).default;
-	await renderer.addFont('Report', 'normal', Uint8Array.fromBase64(regular));
-	await renderer.addFont('Report', 'bold', `data:font/ttf;base64,${bold}`);
+	await renderer.addFont('Report', Uint8Array.fromBase64(regular));
+	await renderer.addFont('Report', `data:font/ttf;base64,${bold}`, {
+		fontWeight: 'bold',
+	});
 	expect(renderer.doc.getFontList().Report).toEqual(['normal', 'bold']);
 	renderer.addNode(
 		new jspdf.Text(renderer, 'Custom face', {
@@ -1738,12 +1851,16 @@ it('uses node text option names, point units, and a 12 pt base in deltaToTypst',
 	const source = deltaToTypst(ops, {
 		...options,
 		fontSize: '16px',
-		underlineThickness: '0.125pc',
+		textDecorationThickness: '0.125pc',
 	});
 	expect(source).toBe(
-		deltaToTypst(ops, { ...options, fontSize: 12, underlineThickness: 1.5 }),
+		deltaToTypst(ops, {
+			...options,
+			fontSize: 12,
+			textDecorationThickness: 1.5,
+		}),
 	);
-	expect(deltaToTypst(ops, { ...options, underlineThickness: 1.5 })).toBe(
+	expect(deltaToTypst(ops, { ...options, textDecorationThickness: 1.5 })).toBe(
 		source,
 	);
 	expect(source).toContain('font: ("DejaVu Sans",');
@@ -1779,7 +1896,7 @@ testEngines(
 				borderRadius: 15,
 				border: '3pt solid #00f',
 				borderTop: '9pt solid #f00',
-				borderLeft: 'unset',
+				borderLeft: 'none',
 			},
 		];
 		for (const settings of corners) {
@@ -1835,7 +1952,7 @@ testEngines(
 			borderRadius: 15,
 			border: '3pt solid #00f',
 			borderTop: '9pt solid #f00',
-			borderRight: 'unset',
+			borderRight: 'none',
 			backgroundColor: '#00ffff',
 		};
 		const column = new engine.Column(renderer, {
@@ -1948,11 +2065,11 @@ testEngines(
 		const options: jspdf.BorderSettings[] = [
 			{ borderWidth: 7, borderColor: '#f00' },
 			{ borderStyle: 'solid' },
-			{ border: 'unset', borderBottom: '5.5pt solid #0f0' },
+			{ border: 'none', borderBottom: '5.5pt solid #0f0' },
 			{
 				borderRight: '6pt solid #00ffff80',
 				borderBottom: '5.5pt solid #0f0',
-				borderTop: 'unset',
+				borderTop: 'none',
 				border: '2pt solid #f00',
 				borderWidth: 5.5,
 				borderColor: '#00f',
@@ -2025,8 +2142,8 @@ testEngines(
 					paddingLeft: 5,
 					paddingTop: 4,
 					marginTop: 3,
-					borderLeft: border ? '11pt solid #00f' : 'unset',
-					borderBottom: border ? '14pt solid #0f0' : 'unset',
+					borderLeft: border ? '11pt solid #00f' : 'none',
+					borderBottom: border ? '14pt solid #0f0' : 'none',
 				}).addNode(
 					new engine.Text(renderer, 'MARKER', { width: 100, height: 45 }),
 				),
@@ -2098,7 +2215,7 @@ it('preserves native Typst underline metrics for a custom font', async () => {
 			await readFile(new URL('./fixtures/DejaVuSans.ttf', import.meta.url)),
 		],
 	});
-	for (const underlineThickness of [undefined, 2]) {
+	for (const textDecorationThickness of [undefined, 2]) {
 		const ops = [
 			{
 				insert: 'aaaa',
@@ -2106,9 +2223,9 @@ it('preserves native Typst underline metrics for a custom font', async () => {
 			},
 		];
 		const stroke =
-			underlineThickness === undefined
+			textDecorationThickness === undefined
 				? ''
-				: `(stroke: ${underlineThickness}pt)`;
+				: `(stroke: ${textDecorationThickness}pt)`;
 		const native = await firstPage(
 			await render(
 				`#set text(font: "${font}", size: ${fontSize}pt)\n#underline${stroke}[aaaa]`,
@@ -2116,7 +2233,11 @@ it('preserves native Typst underline metrics for a custom font', async () => {
 		);
 		const delta = await firstPage(
 			await render(
-				deltaToTypst(ops, { fontFamily: font, fontSize, underlineThickness }),
+				deltaToTypst(ops, {
+					fontFamily: font,
+					fontSize,
+					textDecorationThickness,
+				}),
 			),
 		);
 		expect(delta.items[0].width).toBeCloseTo(native.items[0].width, 3);
@@ -2398,7 +2519,7 @@ testEngines(
 				fontSize: 9,
 				fontWeight: 'bold',
 				textAlign: 'center',
-				textOrientation: 'bottom-to-top',
+				writingMode: 'sideways-lr',
 				alignSelf: 'stretch',
 			}),
 		);
@@ -2655,7 +2776,7 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 			const options = {
 				fontSize: 10,
 				headings: {
-					2: { fontSize: 19, weight: 'normal' as const, ...margins },
+					2: { fontSize: 19, fontWeight: 'normal' as const, ...margins },
 				},
 			};
 			const rendererOptions = {
@@ -2788,11 +2909,11 @@ it.each(['jspdf', 'typst'])(
 			const options = {
 				fontSize: '20px',
 				headings: {
-					2: { fontSize: 21, weight: 'normal', marginTop, marginBottom },
+					2: { fontSize: 21, fontWeight: 'normal', marginTop, marginBottom },
 				},
 			} as const;
 			const deltaSettings = {
-				headings: { 2: { weight: 'bold' as const } },
+				headings: { 2: { fontWeight: 'bold' as const } },
 				width: 320,
 			};
 			const renderer =

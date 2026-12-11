@@ -41,12 +41,13 @@ import {
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_FONT_SIZE,
 	type EndOfDocumentBackground,
-	type FontStyle,
+	type FontFaceOptions,
 	type FooterOptions,
 	type HeaderOptions,
 } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
 import { Column } from './Column.ts';
+import { fontFace } from './font-face.ts';
 import { Node } from './Node.ts';
 import { Page } from './Page.ts';
 import { PageBreak } from './PageBreak.ts';
@@ -172,10 +173,11 @@ export class Renderer {
 	/** Register one TrueType face from bytes or a URL. */
 	async addFont(
 		name: string,
-		style: FontStyle,
 		source: string | Uint8Array,
+		options: FontFaceOptions = {},
 	): Promise<void> {
 		const bytes = await loadFont(source);
+		const style = fontFace(options);
 		const fileName = `${name}-${style}.ttf`;
 		this.doc.addFileToVFS(fileName, bytes.toBase64());
 		this.doc.addFont(fileName, name, style);

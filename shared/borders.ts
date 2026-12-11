@@ -75,7 +75,7 @@ function stroke(width: number, color: ColorInput) {
 }
 
 function shorthand(value: string | undefined) {
-	if (value === undefined || value === 'unset') return;
+	if (value === undefined || value === 'none') return;
 	const match =
 		typeof value === 'string' &&
 		/^(\S+)\s+solid\s+(#[\da-f]{3}|#[\da-f]{6}|#[\da-f]{8})$/i.exec(
@@ -84,7 +84,7 @@ function shorthand(value: string | undefined) {
 	const width = match ? points(match[1]) : NaN;
 	if (!match || !Number.isFinite(width) || width < 0)
 		throw new Error(
-			'Invalid border shorthand. Use an absolute length, solid, and a hex color, or "unset".',
+			'Invalid border shorthand. Use an absolute length, solid, and a hex color, or "none".',
 		);
 	return { width, color: match[2] };
 }
