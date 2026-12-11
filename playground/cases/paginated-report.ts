@@ -6,9 +6,9 @@ const MAIN_WIDTH = 505;
 const BLUE = '#5f97bf';
 const LIGHT_BLUE = '#a9c7de';
 
-function createSectionBar(
-	{ Text }: PdfTestEngine,
-	renderer: Renderer,
+function createSectionBar<R extends Renderer>(
+	{ Text }: PdfTestEngine<R>,
+	renderer: R,
 	text: string,
 ) {
 	return new Text(renderer, text, {
@@ -25,9 +25,9 @@ function createSectionBar(
 	});
 }
 
-function createLabeledField(
-	{ Column, Text }: PdfTestEngine,
-	renderer: Renderer,
+function createLabeledField<R extends Renderer>(
+	{ Column, Text }: PdfTestEngine<R>,
+	renderer: R,
 	label: string,
 	value: string,
 	marginBottom = 9,
@@ -35,7 +35,6 @@ function createLabeledField(
 	const field = new Column(renderer, {
 		width: MAIN_WIDTH,
 		marginBottom,
-		fillHeight: false,
 	});
 
 	field.addNode(
@@ -60,9 +59,9 @@ function createLabeledField(
 	return field;
 }
 
-function createTableRow(
-	{ Row, Text }: PdfTestEngine,
-	renderer: Renderer,
+function createTableRow<R extends Renderer>(
+	{ Row, Text }: PdfTestEngine<R>,
+	renderer: R,
 	leftLabel: string,
 	leftValue: string,
 	rightLabel: string,

@@ -45,20 +45,28 @@ export function headingStyle(
 	};
 }
 
-export function textHeadingSettings(
+export function textSettings(
 	settings: TextSettings,
 	bodyFontSize: number,
 	headings?: Headings,
 ): TextSettings {
-	if (settings.headingLevel === undefined) return settings;
+	const defaults: TextSettings = {
+		...settings,
+		width: settings.width ?? 'fit-content',
+		fontSize: settings.fontSize ?? bodyFontSize,
+		fontWeight: settings.fontWeight ?? 'normal',
+		color: settings.color ?? '#000000',
+		textAlign: settings.textAlign ?? 'left',
+		textOrientation: settings.textOrientation ?? 'horizontal',
+	};
 	const level = deltaHeadingLevel(settings.headingLevel);
-	if (level === undefined) return { ...settings, headingLevel: undefined };
+	if (level === undefined) return { ...defaults, headingLevel: undefined };
 	const style = headingStyle(level, bodyFontSize, {
 		...headings?.[level],
 		fontSize: settings.fontSize ?? headings?.[level]?.fontSize,
 	});
 	return {
-		...settings,
+		...defaults,
 		headingLevel: level,
 		fontSize: style.fontSize,
 		fontWeight: settings.fontWeight ?? style.weight,

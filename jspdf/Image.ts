@@ -1,10 +1,8 @@
 import { fitImageSize } from '../shared/image-size.ts';
-import { pointSettings } from '../shared/length.ts';
-import type { ImageSettings, NodeSettings } from '../shared/types.ts';
+import { imageSettings, type Resolved } from '../shared/node-settings.ts';
+import type { ImageSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
-
-type ImageDimension = number | 'auto';
 
 export type { ImageSettings } from '../shared/types.ts';
 
@@ -13,34 +11,22 @@ export type { ImageSettings } from '../shared/types.ts';
  * @description Image node for rendering images.
  */
 export class Image extends Node {
+	declare settings: Resolved<ImageSettings, 'width' | 'height'>;
 	protected readonly source: string;
 	#size?: { width: number; height: number };
 	constructor(renderer: Renderer, image: string, settings: ImageSettings = {}) {
-		const explicitWidth = pointSettings(settings, 'width').width;
-		const { height: explicitHeight, ...nodeSettings } = pointSettings(
-			settings,
-			'height',
-		);
-		const hasMaxBounds =
-			settings.maxWidth !== undefined || settings.maxHeight !== undefined;
-		super(renderer, nodeSettings as NodeSettings);
+		const { width, height, ...box } = imageSettings(settings);
+		super(renderer, box);
 		this.source = image;
-		const imageSettings = this.settings as {
-			width?: ImageDimension;
-			height?: ImageDimension;
-			type?: string;
-		};
-		imageSettings.type = settings.type || 'PNG';
-		imageSettings.width =
-			explicitWidth ?? (hasMaxBounds ? 'auto' : imageSettings.width);
-		imageSettings.height = explicitHeight ?? (hasMaxBounds ? 'auto' : 100);
+		this.settings.width = width;
+		this.settings.height = height;
 	}
 
 	get height(): number {
 		const height =
 			this.#size?.height ??
 			(typeof this.settings.height === 'number' ? this.settings.height : 0);
-		return this.renderer.toPDFUnit(height);
+		return height;
 	}
 
 	get width(): number {
@@ -59,7 +45,7 @@ export class Image extends Node {
 	): Promise<void> {
 		await this.renderer.renderImage(
 			this.source,
-			this.settings.type,
+			this.settings.type ?? 'PNG',
 			x,
 			y,
 			width,
@@ -69,7 +55,7 @@ export class Image extends Node {
 
 	async prepareForRender(): Promise<void> {
 		this.#size = await fitImageSize(
-			this.settings.width as ImageDimension,
+			this.settings.width,
 			this.settings.height,
 			this.maxWidth,
 			this.settings.maxHeight ?? Infinity,
@@ -94,10 +80,10 @@ export class Image extends Node {
 		await super.render(x, y, lastElementOfDocument);
 		const { left, top } = this.insets;
 		await this.draw(
-			x + this.renderer.toPDFUnit(left),
-			y + this.renderer.toPDFUnit(top),
-			this.renderer.toPDFUnit(this.innerWidth),
-			this.height - this.renderer.toPDFUnit(this.totalInsetY),
+			x + left,
+			y + top,
+			this.innerWidth,
+			this.height - this.totalInsetY,
 		);
 	}
 }

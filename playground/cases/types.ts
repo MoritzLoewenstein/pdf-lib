@@ -9,9 +9,9 @@ export interface PdfTestContext {
 export interface PdfTestCase {
 	name: string;
 	description: string;
-	build(
-		engine: PdfTestEngine,
-		renderer: Renderer,
+	build<R extends Renderer>(
+		engine: PdfTestEngine<R>,
+		renderer: R,
 		context?: PdfTestContext,
 	): Promise<void> | void;
 }
@@ -21,10 +21,7 @@ type Node = Pick<jspdf.Node, 'width' | 'totalHeight'>;
 type Container = Node & { addNode(node: Node): Container };
 
 export interface Renderer
-	extends Pick<
-		jspdf.Renderer,
-		'toPDFUnit' | 'save' | 'contentWidth' | 'toArrayBuffer'
-	> {
+	extends Pick<jspdf.Renderer, 'save' | 'contentWidth' | 'toArrayBuffer'> {
 	addNode(node: Node): void;
 	setHeader(
 		node: Node,
@@ -38,33 +35,39 @@ export interface Renderer
 	): void;
 }
 
-type NodeConstructor<Args extends unknown[], Result extends Node = Node> = new (
-	renderer: Renderer,
-	...args: Args
-) => Result;
+type NodeConstructor<
+	R,
+	Args extends unknown[],
+	Result extends Node = Node,
+> = new (renderer: R, ...args: Args) => Result;
 
-export interface PdfTestEngine {
-	Renderer: new (options?: jspdf.RendererOptions) => Renderer;
-	Node: NodeConstructor<[settings?: jspdf.NodeSettings]>;
-	PageBreak: NodeConstructor<[settings?: jspdf.PageBreakSettings]>;
-	Column: NodeConstructor<[settings?: jspdf.ColumnSettings], Container>;
+export interface PdfTestEngine<R extends Renderer = Renderer> {
+	Renderer: new (options?: jspdf.RendererOptions) => R;
+	Node: NodeConstructor<R, [settings?: jspdf.NodeSettings]>;
+	PageBreak: NodeConstructor<R, [settings?: jspdf.PageBreakSettings]>;
+	Column: NodeConstructor<R, [settings?: jspdf.ColumnSettings], Container>;
 	Row: NodeConstructor<
+		R,
 		[settings?: ConstructorParameters<typeof jspdf.Row>[1]],
 		Container
 	>;
 	Grid: NodeConstructor<
+		R,
 		[cells: readonly jspdf.GridCell[], settings: jspdf.GridSettings]
 	>;
 	Table: NodeConstructor<
+		R,
 		[cells: readonly jspdf.TableCell[], settings: jspdf.TableSettings]
 	>;
 	GridCell: typeof jspdf.GridCell;
 	TableCell: typeof jspdf.TableCell;
-	Text: NodeConstructor<[text: string, settings?: jspdf.TextSettings]>;
+	Text: NodeConstructor<R, [text: string, settings?: jspdf.TextSettings]>;
 	Image: NodeConstructor<
+		R,
 		[source: string, settings?: ConstructorParameters<typeof jspdf.Image>[2]]
 	>;
 	Delta: NodeConstructor<
+		R,
 		[
 			delta: ConstructorParameters<typeof jspdf.Delta>[1],
 			settings?: jspdf.DeltaSettings,

@@ -114,8 +114,7 @@ for (const [backend, engine] of [
 			if (reason === 'vertical-overflow') {
 				page.addNodes(
 					['FIRST', 'SECOND'].map(
-						(text) =>
-							new engine.Text(r, text, { height: renderer.fromPDFUnit(100) }),
+						(text) => new engine.Text(r, text, { height: '100mm' }),
 					) as never,
 				);
 			} else if (reason === 'invalid-page-break') {
@@ -374,8 +373,11 @@ for (const [backend, engine] of [
 				const {
 					pages: [{ items }],
 				} = await extractPdfSnapshot(pdf);
-				const baseline = (label: string) =>
-					items.find(({ text }) => text === label)?.y;
+				const baseline = (label: string) => {
+					const item = items.find(({ text }) => text === label);
+					assert(item, label);
+					return item.y;
+				};
 				expect(baseline('HEADER2')).toBeGreaterThan(baseline('BODY'));
 				expect(baseline('BODY')).toBeGreaterThan(baseline('FOOTER1'));
 			}
@@ -386,7 +388,7 @@ for (const [backend, engine] of [
 		const renderer = new engine.Renderer();
 		const r = renderer as never;
 		renderer.setFooter(
-			({ pageNumber }) =>
+			({ pageNumber }: { pageNumber: number }) =>
 				new engine.Text(r, pageNumber === 1 ? 'Short' : 'Longer\nSecond line', {
 					width: 150,
 				}) as never,
@@ -408,13 +410,13 @@ for (const [backend, engine] of [
 			renderer.addNode(
 				new engine.Text(r, 'BODY', {
 					width: 100,
-					height: renderer.fromPDFUnit(height),
+					height: `${height}mm`,
 				}) as never,
 			);
 			renderer.setEndOfDocument(
 				new engine.Text(r, 'END', {
 					width: 100,
-					height: renderer.fromPDFUnit(30),
+					height: '30mm',
 				}) as never,
 			);
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
@@ -443,7 +445,7 @@ for (const [backend, engine] of [
 			const card = new engine.Column(r, {
 				width: 140,
 				breakInside: 'avoid',
-				minHeight: `${bodyHeight + extra}mm`,
+				minHeight: bodyHeight + (extra * 72) / 25.4,
 			});
 			card.addNode(new engine.Text(r, 'Card', { width: 100 }) as never);
 			renderer.addNode(card as never);
@@ -475,16 +477,16 @@ for (const [backend, engine] of [
 			width: 130,
 			paddingLeft: 10,
 			paddingRight: 10,
-			height: renderer.fromPDFUnit(30),
+			height: '30mm',
 		});
 		card.addNodes([
 			new engine.Text(r, 'The line is still inside the physical page.', {
 				width: 112,
-				height: renderer.fromPDFUnit(18),
+				height: '18mm',
 			}),
 			new engine.Text(r, 'The combined height does not fit.', {
 				width: 105,
-				height: renderer.fromPDFUnit(18),
+				height: '18mm',
 			}),
 		] as never);
 		renderer.addNode(card as never);
@@ -498,7 +500,7 @@ for (const [backend, engine] of [
 				}),
 				expect.objectContaining({
 					code: 'vertical-overflow',
-					message: expect.stringContaining('fixed height is 30.00 mm'),
+					message: expect.stringContaining('fixed height is 85.04 pt'),
 				}),
 			]),
 		);
@@ -512,11 +514,11 @@ for (const [backend, engine] of [
 		}).addNodes([
 			new engine.Text(r, 'First', {
 				width: 90,
-				height: renderer.fromPDFUnit(160),
+				height: '160mm',
 			}),
 			new engine.Text(r, 'Second', {
 				width: 90,
-				height: renderer.fromPDFUnit(150),
+				height: '150mm',
 			}),
 		] as never);
 		const row = new engine.Row(r, {
@@ -526,7 +528,7 @@ for (const [backend, engine] of [
 			chapter,
 			new engine.Text(r, 'Side', {
 				width: 70,
-				height: renderer.fromPDFUnit(100),
+				height: '100mm',
 			}),
 		] as never);
 		renderer.addNode(row as never);
@@ -552,7 +554,7 @@ for (const [backend, engine] of [
 			row.addNode(
 				new engine.Text(r, label, {
 					width: 60,
-					height: renderer.fromPDFUnit(100),
+					height: '100mm',
 				}) as never,
 			);
 		}

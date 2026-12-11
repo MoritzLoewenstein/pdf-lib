@@ -273,13 +273,12 @@ export function checkWidths<N extends LayoutNode<N>>(
 export function heightLimits<N extends LayoutNode<N>>(
 	entries: readonly LayoutEntry<N>[],
 	available: number,
-	toPDFUnit: (value: number) => number,
 ) {
 	const inner = new Map<N, number>();
 	return entries.map((entry) => {
 		const { node, parent } = entry;
-		const limit = inner.get(parent) ?? available;
-		const insetHeight = toPDFUnit(node.totalInsetY);
+		const limit = (parent && inner.get(parent)) ?? available;
+		const insetHeight = node.totalInsetY;
 		inner.set(
 			node,
 			Math.min(limit, node.fixedHeight < 0 ? limit : node.fixedHeight) -
@@ -316,13 +315,13 @@ export function checkHeight(
 		errors.push({
 			code: 'vertical-overflow',
 			path,
-			message: `Content needs ${height.toFixed(2)} mm; fixed height is ${fixed.toFixed(2)} mm.`,
+			message: `Content needs ${height.toFixed(2)} pt; fixed height is ${fixed.toFixed(2)} pt.`,
 		});
 	} else if (required > limit + 0.01) {
 		errors.push({
 			code: 'vertical-overflow',
 			path,
-			message: `${node.constructor.name} needs ${required.toFixed(2)} mm; available height is ${limit.toFixed(2)} mm.`,
+			message: `${node.constructor.name} needs ${required.toFixed(2)} pt; available height is ${limit.toFixed(2)} pt.`,
 		});
 	}
 }

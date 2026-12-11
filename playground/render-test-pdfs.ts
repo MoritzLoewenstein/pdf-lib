@@ -4,7 +4,12 @@ import { parseArgs } from 'node:util';
 import * as jspdf from '#jspdf';
 import * as typst from '#typst';
 import { pdfTestCases } from './cases/index.ts';
-import type { PdfTestContext, PdfTestEngine } from './cases/types.ts';
+import type {
+	PdfTestCase,
+	PdfTestContext,
+	PdfTestEngine,
+	Renderer,
+} from './cases/types.ts';
 
 function printCaseList(): void {
 	console.log('Available PDF test cases:');
@@ -51,7 +56,7 @@ function resolveArgs(args: string[]) {
 async function main(): Promise<void> {
 	const args = process.argv.slice(2);
 	const { cases, engineName, list, errMsg } = resolveArgs(args);
-	if (errMsg) {
+	if (errMsg !== undefined) {
 		console.error(errMsg);
 		printCaseList();
 		process.exitCode = 1;
@@ -59,19 +64,24 @@ async function main(): Promise<void> {
 	} else if (list) {
 		printCaseList();
 		return;
-	} else if (cases.length === 0) {
+	} else if (!cases?.length) {
 		console.error('No test cases selected.');
 		printCaseList();
 		process.exitCode = 1;
 		return;
 	}
 
-	const engine: PdfTestEngine = engineName === 'typst' ? typst : jspdf;
-	const outputDir = path.resolve(
-		'playground',
-		'output',
-		engineName === 'typst' ? 'typst' : '',
-	);
+	return engineName === 'typst'
+		? render(typst, cases, 'typst')
+		: render(jspdf, cases, '');
+}
+
+async function render<R extends Renderer>(
+	engine: PdfTestEngine<R>,
+	cases: PdfTestCase[],
+	subdir: string,
+) {
+	const outputDir = path.resolve('playground', 'output', subdir);
 	await mkdir(outputDir, { recursive: true });
 
 	const now = new Date();

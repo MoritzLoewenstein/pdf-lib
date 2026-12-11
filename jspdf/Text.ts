@@ -1,8 +1,10 @@
 import { Font, FontNames } from '@depup/pdf-lib__standard-fonts';
 import type { TextOptionsLight } from 'jspdf';
 import type { HeadingLevel } from '../shared/headings.ts';
-import { textHeadingSettings } from '../shared/headings.ts';
+import { textSettings } from '../shared/headings.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
+import { points } from '../shared/length.ts';
+import type { Resolved } from '../shared/node-settings.ts';
 import {
 	loadHyphenation,
 	loadParagraphLayout,
@@ -20,6 +22,7 @@ const standardFontNames = new Set<string>(Object.values(FontNames));
  * @description Text node for rendering text.
  */
 export class Text extends Node {
+	declare settings: Resolved<TextSettings, 'fontSize' | 'color'>;
 	#text: string;
 	#lines: string[] = [];
 	#wordSpacing?: number[];
@@ -27,20 +30,12 @@ export class Text extends Node {
 	#usesAvailableWidth: boolean;
 	#hyphenate?: Awaited<ReturnType<typeof loadHyphenation>>;
 	constructor(renderer: Renderer, text: string, settings: TextSettings = {}) {
-		settings = textHeadingSettings(
-			settings,
-			renderer.fontSize,
-			renderer.headings,
+		super(
+			renderer,
+			textSettings(settings, renderer.fontSize, renderer.headings),
 		);
-		super(renderer, { ...settings, width: settings.width ?? 'fit-content' });
 		this.#usesAvailableWidth =
 			settings.width === undefined && settings.textAlign === 'justify';
-		this.settings.fontSize = this.settings.fontSize ?? renderer.fontSize;
-		this.settings.fontWeight = settings.fontWeight || 'normal';
-		this.settings.fontFamily = settings.fontFamily || undefined;
-		this.settings.color = settings.color || '#000000';
-		this.settings.textAlign = settings.textAlign || 'left';
-		this.settings.textOrientation = settings.textOrientation || 'horizontal';
 		this.#text = text;
 	}
 
@@ -79,7 +74,7 @@ export class Text extends Node {
 		);
 		this.#setFont();
 		const { doc } = this.renderer;
-		const width = this.renderer.toPDFUnit(this.innerWidth);
+		const width = this.innerWidth;
 		const measure = (text: string) => doc.getTextWidth(text);
 		const lines: string[] = [];
 		const wordSpacing: number[] = [];
@@ -111,7 +106,7 @@ export class Text extends Node {
 		let splitLimit: number;
 		if (this.settings.textOrientation === 'bottom-to-top') {
 			const lines = this.#text.split(/\r?\n/);
-			const padding = this.renderer.toPDFUnit(this.totalInsetY);
+			const padding = this.totalInsetY;
 			const height = this.#getVerticalAvailableHeight();
 			// Use the same padded measurement as the natural height before asking jsPDF to wrap.
 			if (this.#textDimensions(lines).w + padding <= height) {
@@ -125,14 +120,15 @@ export class Text extends Node {
 					? Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity) -
 						this.totalInsetX
 					: this.innerWidth;
-			splitLimit = this.renderer.toPDFUnit(width);
+			splitLimit = width;
 		}
 		this.#lines = this.#wrapText(this.#text, splitLimit);
 	}
 
 	#wrapText(text: string, width: number): string[] {
 		const { doc } = this.renderer;
-		if (this.#hyphenate) {
+		const hyphenate = this.#hyphenate;
+		if (hyphenate) {
 			return text
 				.split(/\r?\n/)
 				.flatMap((paragraph) =>
@@ -143,7 +139,7 @@ export class Text extends Node {
 							doc.getTextWidth(
 								paragraph.slice(start, end) + (hyphenated ? '-' : ''),
 							),
-						this.#hyphenate,
+						hyphenate,
 					).map(
 						(line) =>
 							paragraph.slice(line.start, line.end) +
@@ -152,9 +148,7 @@ export class Text extends Node {
 				);
 		}
 		return doc.splitTextToSize(text, width, {
-			fontSize: this.renderer.toPt(
-				this.renderer.toPDFUnit(this.settings.fontSize),
-			),
+			fontSize: this.settings.fontSize,
 		});
 	}
 
@@ -208,7 +202,7 @@ export class Text extends Node {
 		const bounds = standardFontNames.has(font.postScriptName)
 			? Font.load(font.postScriptName as FontNames).FontBBox
 			: undefined;
-		const size = this.renderer.toPDFUnit(this.settings.fontSize);
+		const size = this.settings.fontSize;
 		const ascent =
 			((bounds?.[3] ?? font.metadata.ascender ?? 800) * size) / 1000;
 		const descent =
@@ -233,8 +227,7 @@ export class Text extends Node {
 		const line = this.lines.find((line) => line.trim());
 		return Math.max(
 			this.minHeight,
-			(line ? this.calculateTextHeight(line) : 0) +
-				this.renderer.toPDFUnit(this.totalInsetY),
+			(line ? this.calculateTextHeight(line) : 0) + this.totalInsetY,
 		);
 	}
 
@@ -251,7 +244,7 @@ export class Text extends Node {
 		if (!this.splittable || !this.lines.length) return [this];
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
 		const freshY = this.renderer.totalPageMargins + extraMargin;
-		const padding = this.renderer.toPDFUnit(this.totalInsetY);
+		const padding = this.totalInsetY;
 		const height = (lines: string[]) =>
 			Math.max(this.minHeight, this.calculateTextHeight(lines) + padding);
 		let y = startingY + (atPageStart ? 0 : this.flowMarginTop);
@@ -293,10 +286,10 @@ export class Text extends Node {
 	}
 
 	get flowMarginTop(): number {
-		return this.renderer.toPDFUnit(this.settings.marginTop ?? 0);
+		return this.settings.marginTop ?? 0;
 	}
 	get flowMarginBottom(): number {
-		return this.renderer.toPDFUnit(this.settings.marginBottom);
+		return this.settings.marginBottom;
 	}
 	get totalHeight(): number {
 		return (
@@ -314,10 +307,7 @@ export class Text extends Node {
 			this.settings.textOrientation === 'bottom-to-top'
 				? textDimensions.w
 				: textDimensions.h;
-		return Math.max(
-			textHeight + this.renderer.toPDFUnit(this.totalInsetY),
-			this.minHeight,
-		);
+		return Math.max(textHeight + this.totalInsetY, this.minHeight);
 	}
 
 	get width(): number {
@@ -342,7 +332,7 @@ export class Text extends Node {
 			return Math.min(
 				this.maxWidth,
 				this.parent?.innerWidth ?? Infinity,
-				this.renderer.fromPDFUnit(visualWidth + 0.1) + this.totalInsetX,
+				visualWidth + points('0.1mm') + this.totalInsetX,
 			);
 		}
 		return super.width;
@@ -353,15 +343,13 @@ export class Text extends Node {
 	 * @private
 	 */
 	#setFont(): void {
-		this.renderer.doc.setFontSize(
-			this.renderer.toPt(this.renderer.toPDFUnit(this.settings.fontSize)),
-		);
+		this.renderer.doc.setFontSize(this.settings.fontSize);
 		const defaultFont = this.renderer.defaultFont;
 		const font =
 			this.settings.fontFamily ??
 			(defaultFont && this.renderer.doc.getFontList?.()[defaultFont]
 				? defaultFont
-				: undefined);
+				: this.renderer.doc.getFont().fontName);
 		this.renderer.doc.setFont(font, this.settings.fontWeight);
 	}
 
@@ -400,30 +388,29 @@ export class Text extends Node {
 		const textOptions: TextOptionsLight = {
 			align: this.settings.textAlign,
 			baseline: 'alphabetic',
-			lineHeightFactor:
-				lineAdvance / this.renderer.toPDFUnit(this.settings.fontSize),
+			lineHeightFactor: lineAdvance / this.settings.fontSize,
 		};
 		let textX =
 			x +
-			this.renderer.toPDFUnit(this.insets.left) +
+			this.insets.left +
 			(this.settings.textAlign === 'right'
-				? this.renderer.toPDFUnit(this.innerWidth)
+				? this.innerWidth
 				: this.settings.textAlign === 'center'
-					? this.renderer.toPDFUnit(this.innerWidth) / 2
+					? this.innerWidth / 2
 					: 0);
 		const renderedHeight = this.renderedAtHeight ?? this.height;
 		let textY =
 			this.settings.textOrientation === 'bottom-to-top'
-				? y + renderedHeight - this.renderer.toPDFUnit(this.insets.bottom)
-				: y + this.renderer.toPDFUnit(this.insets.top);
+				? y + renderedHeight - this.insets.bottom
+				: y + this.insets.top;
 		const rotated = this.settings.textOrientation === 'bottom-to-top';
 		const verticalAlign =
 			this.settings.verticalAlign ?? (rotated ? 'middle' : 'top');
 		const crossAxisFactor =
 			verticalAlign === 'bottom' ? 1 : verticalAlign === 'middle' ? 0.5 : 0;
 		if (rotated) {
-			const innerLeft = x + this.renderer.toPDFUnit(this.insets.left);
-			const innerWidth = this.renderer.toPDFUnit(this.innerWidth);
+			const innerLeft = x + this.insets.left;
+			const innerWidth = this.innerWidth;
 			const { w: advance, h: rotatedTextWidth } = this.#textDimensions(
 				this.#lines,
 			);
@@ -431,20 +418,16 @@ export class Text extends Node {
 			textX = innerLeft + freeSpace * crossAxisFactor;
 			textOptions.align = 'left';
 			textOptions.angle = 90;
-			const spare = Math.max(
-				0,
-				textY - y - this.renderer.toPDFUnit(this.insets.top) - advance,
-			);
+			const spare = Math.max(0, textY - y - this.insets.top - advance);
 			if (this.settings.textAlign === 'center') textY -= spare / 2;
 			else if (this.settings.textAlign === 'right') textY -= spare;
 		} else {
 			if (this.settings.textAlign === 'justify') {
 				// Without maxWidth, jsPDF justifies to the full page width.
-				textOptions.maxWidth = this.renderer.toPDFUnit(this.innerWidth);
+				textOptions.maxWidth = this.innerWidth;
 			}
 			if (crossAxisFactor) {
-				const innerHeight =
-					renderedHeight - this.renderer.toPDFUnit(this.totalInsetY);
+				const innerHeight = renderedHeight - this.totalInsetY;
 				textY +=
 					Math.max(innerHeight - this.calculateTextHeight(this.#lines), 0) *
 					crossAxisFactor;
@@ -483,8 +466,7 @@ export class Text extends Node {
 						? 1
 						: 0;
 			const advance = this.#textDimensions(this.#lines).w;
-			const innerHeight =
-				renderedHeight - this.renderer.toPDFUnit(this.totalInsetY);
+			const innerHeight = renderedHeight - this.totalInsetY;
 			for (const [i, line] of this.#lines.entries()) {
 				const lineX = textX + i * lineAdvance;
 				const lineWidth = doc.getTextWidth(line);

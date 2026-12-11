@@ -4,9 +4,9 @@ const CONTENT_WIDTH = 525;
 const INNER_WIDTH = CONTENT_WIDTH - 2 * (12 + 1);
 const CARD_WIDTH = 160;
 
-function createOrientationCard(
-	{ Column, Text }: PdfTestEngine,
-	renderer: Renderer,
+function createOrientationCard<R extends Renderer>(
+	{ Column, Text }: PdfTestEngine<R>,
+	renderer: R,
 	title: string,
 	textAlign: 'left' | 'center' | 'right',
 ) {

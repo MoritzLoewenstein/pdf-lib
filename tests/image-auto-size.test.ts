@@ -43,7 +43,6 @@ function createRendererMock(fixtures: ImageFixture[]) {
 		fixtures.map((fixture) => [fixture.path, fixture]),
 	);
 	const renderer = {
-		toPDFUnit: (value: number) => value,
 		getImageDimensions: vi.fn(async (imagePath: string) => {
 			const fixture = fixtureMap.get(imagePath);
 			if (!fixture) {
@@ -109,8 +108,8 @@ describe('Image loading', () => {
 			class {
 				naturalWidth = 30;
 				naturalHeight = 10;
-				onerror: (error: Error) => void;
-				onload: () => void;
+				onerror!: (error: Error) => void;
+				onload!: () => void;
 				set src(_url: string) {
 					queueMicrotask(() =>
 						++attempts === 1

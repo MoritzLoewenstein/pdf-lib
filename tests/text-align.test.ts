@@ -32,9 +32,6 @@ function createRendererMock() {
 
 	const renderer = {
 		doc,
-		toPDFUnit: (value: number) => value,
-		fromPDFUnit: (value: number) => value,
-		toPt: (value: number) => value,
 		marginBottom: 0,
 		contentWidth: 1000,
 		totalPageMargins: 100,

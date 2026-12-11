@@ -47,17 +47,17 @@ export async function svgDimensions(source: string): Promise<{
 			: undefined;
 	let width = length('width');
 	let height = length('height');
-	if (ratio) {
+	if (viewBox && ratio) {
 		width ??= height === undefined ? viewBox[2] : height * ratio;
 		height ??= width / ratio;
 	}
 	if (
-		!(
-			width > 0 &&
-			height > 0 &&
-			Number.isFinite(width) &&
-			Number.isFinite(height)
-		)
+		width === undefined ||
+		height === undefined ||
+		width <= 0 ||
+		height <= 0 ||
+		!Number.isFinite(width) ||
+		!Number.isFinite(height)
 	) {
 		throw new Error(
 			'SVG auto sizing requires positive width/height or a viewBox. Use explicit node dimensions for percentage-only SVGs.',

@@ -10,9 +10,9 @@ type ImageSample = {
 };
 
 // The reference frame has independent dimensions, not the measured image size.
-export function addImageComparisons(
-	{ Column, Image, Row, Text }: PdfTestEngine,
-	renderer: Renderer,
+export function addImageComparisons<R extends Renderer>(
+	{ Column, Image, Row, Text }: PdfTestEngine<R>,
+	renderer: R,
 	title: string,
 	guide: string,
 	samples: ImageSample[],

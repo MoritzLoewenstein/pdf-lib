@@ -1,3 +1,4 @@
+import type { Resolved } from '../shared/node-settings.ts';
 import type { ColumnSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
 import { PageBreak } from './PageBreak.ts';
@@ -17,6 +18,7 @@ function hasBreakableGrid(node: Node): boolean {
  * @description Column node for rendering multiple nodes in a column.
  */
 export class Column extends Node {
+	declare settings: Resolved<ColumnSettings>;
 	protected children: Node[] = [];
 	constructor(renderer: Renderer, settings: ColumnSettings = {}) {
 		super(renderer, settings);
@@ -46,7 +48,7 @@ export class Column extends Node {
 
 	split(startingY: number, extraMargin = 0): Node[] {
 		if (!this.splittable) return [this];
-		const padding = this.renderer.toPDFUnit(this.totalInsetY);
+		const padding = this.totalInsetY;
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
 		const freshY = this.renderer.totalPageMargins + padding + extraMargin;
 		let currentY = startingY + padding;
@@ -115,12 +117,13 @@ export class Column extends Node {
 				const moved: Node[] = [];
 				let movedHeight = 0;
 				while (nodes.at(-1)?.breakAfter === 'avoid') {
-					const previous = nodes.at(-1);
+					const previous = nodes[nodes.length - 1];
 					const added =
 						previous.flowHeight + (moved[0] ?? node).gapAfter(previous);
 					if (freshY + movedHeight + added + node.flowHeight > pageHeight)
 						break;
-					moved.unshift(nodes.pop());
+					nodes.pop();
+					moved.unshift(previous);
 					movedHeight += added;
 				}
 				flush(true);
@@ -170,7 +173,7 @@ export class Column extends Node {
 			nodes.reduce(
 				(height, node, i) =>
 					height + node.flowHeight + node.gapAfter(nodes[i - 1]),
-				this.renderer.toPDFUnit(this.totalInsetY),
+				this.totalInsetY,
 			),
 			this.minHeight,
 		);
@@ -180,7 +183,7 @@ export class Column extends Node {
 		return this.children.length;
 	}
 
-	get lastNode(): Node {
+	get lastNode(): Node | undefined {
 		return this.children.at(-1);
 	}
 
@@ -206,7 +209,7 @@ export class Column extends Node {
 		atPageStart = false,
 	): Promise<void> {
 		await super.render(x, y, lastElementOfDocument, atPageStart);
-		let currentY = y + this.renderer.toPDFUnit(this.insets.top);
+		let currentY = y + this.insets.top;
 		const nodes = this.children.filter((node) => !node.emptyFlowBox);
 		for (const [i, node] of nodes.entries()) {
 			const previous = nodes[i - 1];
@@ -214,18 +217,13 @@ export class Column extends Node {
 			if (i === nodes.length - 1 && node.floatBottom) {
 				nodeY =
 					y +
-					this.renderedAtHeight -
-					this.renderer.toPDFUnit(this.insets.bottom) -
+					(this.renderedAtHeight ?? this.height) -
+					this.insets.bottom -
 					node.flowHeight -
 					(previous ? node.flowMarginTop : 0);
 			}
 
-			await node.render(
-				x + this.renderer.toPDFUnit(this.insets.left),
-				nodeY,
-				false,
-				i === 0,
-			);
+			await node.render(x + this.insets.left, nodeY, false, i === 0);
 			currentY += node.flowHeight + node.gapAfter(previous);
 		}
 	}

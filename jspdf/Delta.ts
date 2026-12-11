@@ -16,6 +16,7 @@ import { headingStyle as resolveHeadingStyle } from '../shared/headings.ts';
 import { fitImageSize } from '../shared/image-size.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { pointSettings, points } from '../shared/length.ts';
+import { type Resolved, richTextSettings } from '../shared/node-settings.ts';
 import {
 	loadHyphenation,
 	loadParagraphLayout,
@@ -53,7 +54,7 @@ interface ListGroup {
 }
 
 interface DeltaTextStyle {
-	font: string | undefined;
+	font: string;
 	fontStyle: 'normal' | 'bold' | 'italic' | 'bolditalic';
 	fontSize: number;
 	color: ResolvedColor;
@@ -76,7 +77,7 @@ interface DeltaTextRun {
 
 interface DeltaFontSpan {
 	text: string;
-	font: string | undefined;
+	font: string;
 	fontStyle: string;
 	width: number;
 }
@@ -172,6 +173,10 @@ function canEncode(font: PdfFont, text: string): boolean {
 }
 
 class RichTextFlow extends Node {
+	declare settings: Resolved<
+		DeltaSettings,
+		'fontSize' | 'color' | 'linkColor' | 'lineHeight'
+	>;
 	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
 	#units: DeltaRenderUnit[] = [];
 	#contentHeight = 0;
@@ -190,18 +195,13 @@ class RichTextFlow extends Node {
 		blocks: ReturnType<typeof parseDeltaBlocks>,
 		settings: DeltaSettings = {},
 	) {
-		super(renderer, { ...settings, width: settings.width ?? 525 });
+		super(renderer, richTextSettings(settings, renderer.fontSize));
 		this.#usesAvailableWidth =
 			settings.width === undefined && settings.textAlign === 'justify';
 		this.blocks = blocks;
 		this.#fallbackOverride = settings.fallbackFont;
-		this.settings.fontFamily = settings.fontFamily || undefined;
-		this.settings.fontSize = this.settings.fontSize ?? renderer.fontSize;
-		this.settings.color = settings.color ?? '#000000';
-		this.settings.linkColor = settings.linkColor ?? '#1a0dab';
-		this.settings.lineHeight = settings.lineHeight ?? 1.2;
-		this.settings.textAlign = settings.textAlign ?? 'left';
-		this.settings.underlineLinks = settings.underlineLinks ?? true;
+		this.#fontColor = convertColor(this.settings.color);
+		this.#linkColor = convertColor(this.settings.linkColor);
 	}
 
 	get splittable(): boolean {
@@ -218,10 +218,7 @@ class RichTextFlow extends Node {
 	}
 
 	get height(): number {
-		return Math.max(
-			this.#contentHeight + this.renderer.toPDFUnit(this.totalInsetY),
-			this.minHeight,
-		);
+		return Math.max(this.#contentHeight + this.totalInsetY, this.minHeight);
 	}
 
 	get flowMarginTop(): number {
@@ -255,8 +252,6 @@ class RichTextFlow extends Node {
 			}
 		}
 
-		this.#fontColor = convertColor(this.settings.color);
-		this.#linkColor = convertColor(this.settings.linkColor);
 		const blocks = this.blocks;
 		const units: DeltaRenderUnit[] = [];
 		this.#hyphenate = cellOverflow
@@ -276,9 +271,10 @@ class RichTextFlow extends Node {
 				return undefined;
 			}
 			const { indent } = block.attributes;
-			depth = Number.isSafeInteger(indent)
-				? Math.min(Math.max(0, indent), depth + 1)
-				: 0;
+			depth =
+				indent !== undefined && Number.isSafeInteger(indent)
+					? Math.min(Math.max(0, indent), depth + 1)
+					: 0;
 			for (const level of listGroups.keys())
 				if (level > depth) listGroups.delete(level);
 			let group = listGroups.get(depth);
@@ -303,7 +299,7 @@ class RichTextFlow extends Node {
 		);
 
 		const listOffsets: { trackStart: number; textOffset: number }[] = [];
-		const markerGap = this.renderer.toPDFUnit(4);
+		const markerGap = 4;
 		for (const [index, block] of blocks.entries()) {
 			if (block.type === 'image') {
 				const imageUnit = images[index];
@@ -372,10 +368,9 @@ class RichTextFlow extends Node {
 				const trackStart =
 					indent === undefined
 						? parent
-							? parent.trackStart + this.renderer.toPDFUnit(18)
+							? parent.trackStart + 18
 							: 0
-						: (parent?.textOffset ?? 0) +
-							this.renderer.toPDFUnit(points(indent));
+						: (parent?.textOffset ?? 0) + points(indent);
 				const trackEnd = trackStart + group.markerWidth;
 				marker.xOffset = trackEnd - marker.width;
 				const textOffset = trackEnd + markerGap;
@@ -403,12 +398,10 @@ class RichTextFlow extends Node {
 	split(startingY: number, extraMargin = 0, atPageStart = false): Node[] {
 		if (this.#preparedWidth === undefined) return [this];
 
-		const ownExtraMargin = this.renderer.toPDFUnit(this.totalInsetY);
+		const ownExtraMargin = this.totalInsetY;
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
 		const newPageStartY =
-			this.renderer.totalPageMargins +
-			this.renderer.toPDFUnit(this.totalInsetY) +
-			extraMargin;
+			this.renderer.totalPageMargins + this.totalInsetY + extraMargin;
 		let currentY = startingY + ownExtraMargin;
 		let pageStart = atPageStart;
 
@@ -473,7 +466,7 @@ class RichTextFlow extends Node {
 		return chunks.map((units, index) => {
 			const isLastChunk = index === chunks.length - 1;
 			const last = units.at(-1);
-			if (!isLastChunk && last.type === 'line' && last.marginBottom) {
+			if (!isLastChunk && last?.type === 'line' && last.marginBottom) {
 				units[units.length - 1] = {
 					...last,
 					height: last.height - last.marginBottom,
@@ -513,8 +506,8 @@ class RichTextFlow extends Node {
 			atPageStart,
 		);
 
-		const contentX = x + this.renderer.toPDFUnit(this.insets.left);
-		let currentY = y + this.renderer.toPDFUnit(this.insets.top);
+		const contentX = x + this.insets.left;
+		let currentY = y + this.insets.top;
 		let pageStart = atPageStart;
 		for (const unit of this.#units) {
 			if (unit.type === 'line') {
@@ -568,7 +561,7 @@ class RichTextFlow extends Node {
 	): DeltaLineUnit[] {
 		const textOffset = item?.textOffset ?? 0;
 		const availableTextWidth = Math.max(
-			this.renderer.toPDFUnit(this.innerWidth) - textOffset,
+			this.innerWidth - textOffset,
 			cellOverflow ? 0 : 1,
 		);
 		const baseFontSize = headingStyle?.fontSize ?? this.settings.fontSize;
@@ -622,9 +615,7 @@ class RichTextFlow extends Node {
 			}
 			const lineHeight = this.#lineHeightForFontSize(baseFontSize);
 			const marginTop =
-				units.length === 0
-					? this.renderer.toPDFUnit(headingStyle?.marginTop ?? item?.gap ?? 0)
-					: 0;
+				units.length === 0 ? (headingStyle?.marginTop ?? item?.gap ?? 0) : 0;
 			units.push({
 				type: 'line',
 				runs: lineRuns,
@@ -717,7 +708,7 @@ class RichTextFlow extends Node {
 				: paragraphLayout.layout<DeltaTextStyle>(
 						tokens,
 						availableTextWidth,
-						(text, style) => this.#measureText(text, style),
+						(text, style) => this.#measureText(text, style ?? tokens[0].style),
 					);
 			const starts = result?.paragraph.starts;
 			if (result && starts) {
@@ -805,7 +796,7 @@ class RichTextFlow extends Node {
 			}
 			if (headingStyle) {
 				const last = units[units.length - 1];
-				last.marginBottom = this.renderer.toPDFUnit(headingStyle.marginBottom);
+				last.marginBottom = headingStyle.marginBottom;
 				last.height += last.marginBottom;
 			}
 			return units;
@@ -821,7 +812,7 @@ class RichTextFlow extends Node {
 					const part = tokens[end++];
 					width += this.#measureText(part.text, part.style);
 				}
-				const limit = availableTextWidth + this.renderer.toPDFUnit(0.01);
+				const limit = availableTextWidth + 0.01;
 				if (width > limit)
 					throw new LayoutFitError(cellOverflow, 'horizontal-overflow');
 				if (lineRuns.length && lineWidth + width > limit) pushLine(true);
@@ -902,7 +893,7 @@ class RichTextFlow extends Node {
 		}
 		if (headingStyle) {
 			const last = units[units.length - 1];
-			last.marginBottom = this.renderer.toPDFUnit(headingStyle.marginBottom);
+			last.marginBottom = headingStyle.marginBottom;
 			last.height += last.marginBottom;
 		}
 
@@ -1018,10 +1009,7 @@ class RichTextFlow extends Node {
 				style,
 			};
 		}
-		const radius = Math.max(
-			this.renderer.toPDFUnit(style.fontSize * 0.16),
-			this.renderer.toPDFUnit(1.5),
-		);
+		const radius = Math.max(style.fontSize * 0.16, 1.5);
 		return {
 			type: 'bullet',
 			xOffset: 0,
@@ -1157,15 +1145,13 @@ class RichTextFlow extends Node {
 				if (typeof width !== 'number') return doc.getTextWidth(text);
 				units += width;
 			}
-			return (units * doc.getFontSize()) / (1000 * doc.internal.scaleFactor);
+			return (units * doc.getFontSize()) / 1000;
 		}
 		return doc.getTextWidth(text);
 	}
 
 	#applyFont(style: DeltaTextStyle): void {
-		this.renderer.doc.setFontSize(
-			this.renderer.toPt(this.renderer.toPDFUnit(style.fontSize)),
-		);
+		this.renderer.doc.setFontSize(style.fontSize);
 		this.renderer.doc.setFont(style.font, style.fontStyle);
 	}
 
@@ -1174,7 +1160,7 @@ class RichTextFlow extends Node {
 	}
 
 	#lineHeightForFontSize(fontSize: number): number {
-		return this.renderer.toPDFUnit(fontSize) * this.settings.lineHeight;
+		return fontSize * this.settings.lineHeight;
 	}
 
 	#stylesEqual(a: DeltaTextStyle, b: DeltaTextStyle): boolean {
@@ -1210,8 +1196,7 @@ class RichTextFlow extends Node {
 				const fontSize = unit.runs[0]?.style.fontSize ?? this.settings.fontSize;
 				// jsPDF's top baseline is (2 - lineHeightFactor) em below y.
 				const center =
-					this.renderer.toPDFUnit(fontSize) *
-					(1.7 - this.renderer.doc.getLineHeightFactor());
+					fontSize * (1.7 - this.renderer.doc.getLineHeightFactor());
 				this.renderer.doc.setFillColor(
 					unit.marker.color[0],
 					unit.marker.color[1],
@@ -1294,12 +1279,11 @@ class RichTextFlow extends Node {
 			}
 			if (run.style.underline) {
 				const doc = this.renderer.doc;
-				const fontHeight = doc.getFontSize() / doc.internal.scaleFactor;
+				const fontHeight = doc.getFontSize();
 				const baselineY = y + fontHeight * (2 - doc.getLineHeightFactor());
 				const thickness =
-					(this.settings.underlineThickness ??
-						doc.getFontSize() * (underline?.thickness ?? 0.05)) /
-					doc.internal.scaleFactor;
+					this.settings.underlineThickness ??
+					fontHeight * (underline?.thickness ?? 0.05);
 				const underlineY =
 					baselineY + fontHeight * (underline?.offset ?? 0.1) + thickness / 2;
 				doc.setDrawColor(
@@ -1318,7 +1302,7 @@ class RichTextFlow extends Node {
 			}
 			if (run.style.strike) {
 				const doc = this.renderer.doc;
-				const em = doc.getFontSize() / doc.internal.scaleFactor;
+				const em = doc.getFontSize();
 				const strikeY = y + em * (2 - doc.getLineHeightFactor() - 0.3);
 				doc.setDrawColor(
 					run.style.color[0],
@@ -1366,10 +1350,10 @@ class RichTextFlow extends Node {
 			async () => dimensions,
 		);
 
-		const marginTop = this.renderer.toPDFUnit(options?.marginTop ?? 4);
-		const marginBottom = this.renderer.toPDFUnit(options?.marginBottom ?? 1);
-		const imageHeight = this.renderer.toPDFUnit(height);
-		const imageWidth = this.renderer.toPDFUnit(width);
+		const marginTop = options?.marginTop ?? 4;
+		const marginBottom = options?.marginBottom ?? 1;
+		const imageHeight = height;
+		const imageWidth = width;
 		const format = this.#resolveImageFormat(
 			block.source,
 			block.attributes.type,
@@ -1381,7 +1365,7 @@ class RichTextFlow extends Node {
 			format,
 			width: imageWidth,
 			imageHeight,
-			marginLeft: this.renderer.toPDFUnit(left),
+			marginLeft: left,
 			marginTop,
 			marginBottom,
 			link: parseLink(block.attributes.link),

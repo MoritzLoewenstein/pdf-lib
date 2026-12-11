@@ -213,9 +213,11 @@ export function deltaSource(
 		if (isList) {
 			gap(trailingMargin);
 			trailingMargin = 0;
-			const indent = Number.isSafeInteger(attributes.indent)
-				? Math.max(0, attributes.indent)
-				: 0;
+			const indent =
+				attributes.indent !== undefined &&
+				Number.isSafeInteger(attributes.indent)
+					? Math.max(0, attributes.indent)
+					: 0;
 			listDepth = Math.min(indent, listDepth + 1);
 			out.push(
 				`${'  '.repeat(listDepth)}${attributes.list === 'ordered' ? '+' : '-'} ${body || '#text("")'}`,

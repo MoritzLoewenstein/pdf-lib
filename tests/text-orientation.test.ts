@@ -34,9 +34,6 @@ function createRendererMock() {
 
 	const renderer = {
 		doc,
-		toPDFUnit: (value: number) => value,
-		fromPDFUnit: (value: number) => value,
-		toPt: (value: number) => value,
 		marginBottom: 0,
 		contentWidth: 1000,
 		totalPageMargins: 100,
@@ -89,7 +86,7 @@ describe('Text textOrientation', () => {
 		expect(options).toMatchObject({
 			align: 'left',
 		});
-		expect(options.angle).toBeUndefined();
+		expect(options?.angle).toBeUndefined();
 	});
 
 	it('uses available height (not width) to split bottom-to-top text', async () => {

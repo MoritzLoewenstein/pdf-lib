@@ -11,9 +11,7 @@ function createRendererMock(pageHeight = 1000) {
 		}),
 		getFontSize: () => fontSize,
 		getLineHeightFactor: () => 1.15,
-		setFont: vi.fn(function () {
-			return this;
-		}),
+		setFont: vi.fn().mockReturnThis(),
 		getFont: () => ({
 			fontName: 'helvetica',
 			fontStyle: 'normal',
@@ -42,9 +40,6 @@ function createRendererMock(pageHeight = 1000) {
 	const renderer = {
 		fontSize: 12,
 		doc,
-		toPDFUnit: (value: number) => value,
-		fromPDFUnit: (value: number) => value,
-		toPt: (value: number) => value,
 		totalPageMargins: 50,
 		marginBottom: 0,
 		contentWidth: 1000,

@@ -85,12 +85,6 @@ export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
 	marginTop?: Length;
 	/** Outside the box. Omitted at the end of a page. */
 	marginBottom?: Length;
-	// Reject the removed options even though custom settings are allowed below.
-	paddingX?: never;
-	paddingY?: never;
-	fixedHeight?: never;
-	breakPageAfter?: never;
-	dontBreakAfter?: never;
 	fillLastPage?: boolean;
 	backgroundColor?: ColorInput | null;
 	link?: string | null;
@@ -101,8 +95,6 @@ export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
 	/** Avoid a page break after the box when possible. Defaults to `auto`, or `avoid` for headings. */
 	breakAfter?: 'auto' | 'avoid';
 	floatBottom?: boolean;
-	// biome-ignore lint/suspicious/noExplicitAny: Keep extensible node settings compatible with existing consumers.
-	[key: string]: any;
 }
 
 export interface EndOfDocumentBackground extends BorderSettings {
@@ -124,8 +116,6 @@ export interface RowSettings extends ColumnSettings {
 	/** Minimum horizontal space between adjacent columns, in points. */
 	columnGap?: Length;
 	flexWrap?: 'wrap' | 'nowrap';
-	justify?: never;
-	wrap?: never;
 	fillHeight?: boolean;
 }
 
@@ -137,8 +127,6 @@ export interface TextSettings extends NodeSettings {
 	fontWeight?: string;
 	fontFamily?: string;
 	color?: ColorInput;
-	font?: never;
-	fontColor?: never;
 	textAlign?: 'left' | 'center' | 'right' | 'justify';
 	/** Across the reading direction. Defaults to top, or middle for bottom-to-top text. */
 	verticalAlign?: 'top' | 'middle' | 'bottom';
@@ -151,14 +139,11 @@ export interface ParagraphSettings extends NodeSettings {
 	fontFamily?: string;
 	fontSize?: Length;
 	color?: ColorInput;
-	font?: never;
-	fontColor?: never;
 	linkColor?: ColorInput;
 	/** How to annotate bare HTTP(S) URLs. Inherits the renderer's default. */
 	autoLinkBehavior?: AutoLinkBehavior;
 	/** Unitless multiplier of the font size. */
 	lineHeight?: number;
-	lineHeightMultiplier?: never;
 	textAlign?: 'left' | 'justify';
 }
 
@@ -193,12 +178,6 @@ export interface DeltaSettings extends ListSettings {
 		/** Raster format fallback in jsPDF. Typst detects the format. */
 		type?: string;
 	};
-	imageMarginY?: never;
-	imageMarginTop?: never;
-	imageMarginBottom?: never;
-	imageType?: never;
-	imageMaxWidth?: never;
-	imageMaxHeight?: never;
 	underlineThickness?: Length;
 	underlineLinks?: boolean;
 	language?: string;
@@ -210,7 +189,6 @@ export interface ImageSettings
 	maxHeight?: Length;
 	/** Alternative text for the image in a tagged Typst PDF. */
 	alt?: string;
-	altText?: never;
 }
 
 /** SVG viewport sizing follows Image; artwork remains vector content. */

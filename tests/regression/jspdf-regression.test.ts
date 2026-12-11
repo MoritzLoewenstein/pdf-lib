@@ -235,21 +235,23 @@ describe('Renderer regression', () => {
 
 	it('renders Delta colors and falls back to the configured text or link color', async () => {
 		const renderer = new Renderer();
-		const delta = new Delta(renderer, {
-			ops: [
-				{ insert: 'Short hex\n', attributes: { color: ' #aB3 ' } },
-				{ insert: 'Full hex\n', attributes: { color: '#003399' } },
-				{ insert: 'RGB tuple\n', attributes: { color: [255, 0, 51] } },
-				{ insert: 'RGBA tuple\n', attributes: { color: [0, 255, 102, 0.5] } },
-				{ insert: 'Body fallback\n', attributes: { color: 'red' } },
-				{
-					insert: 'Link fallback\n',
-					attributes: { color: [255, NaN, 0], link: 'https://example.com' },
-				},
-			],
-		});
-		delta.settings.color = '#663300';
-		delta.settings.linkColor = '#3300CC';
+		const delta = new Delta(
+			renderer,
+			{
+				ops: [
+					{ insert: 'Short hex\n', attributes: { color: ' #aB3 ' } },
+					{ insert: 'Full hex\n', attributes: { color: '#003399' } },
+					{ insert: 'RGB tuple\n', attributes: { color: [255, 0, 51] } },
+					{ insert: 'RGBA tuple\n', attributes: { color: [0, 255, 102, 0.5] } },
+					{ insert: 'Body fallback\n', attributes: { color: 'red' } },
+					{
+						insert: 'Link fallback\n',
+						attributes: { color: [255, NaN, 0], link: 'https://example.com' },
+					},
+				],
+			},
+			{ color: '#663300', linkColor: '#3300CC' },
+		);
 		renderer.addNode(delta);
 
 		const task = getDocument({
@@ -266,7 +268,10 @@ describe('Renderer regression', () => {
 			let fill: string | undefined;
 			for (const [index, op] of fnArray.entries()) {
 				if (op === OPS.setFillRGBColor) fill = argsArray[index][0];
-				if (op === OPS.showText) colors.push(fill);
+				if (op === OPS.showText) {
+					assert(fill);
+					colors.push(fill);
+				}
 			}
 			expect(colors).toEqual([
 				'#aabb33',
@@ -627,17 +632,17 @@ describe('Renderer regression', () => {
 		'preserves text, links and wrapping with fallback override %s',
 		async (fallbackFont) => {
 			const renderer = new Renderer();
-			for (const [style, name] of fallbackFont
-				? [
-						['normal', 'DejaVuSans.ttf'],
-						['bolditalic', 'DejaVuSans-BoldOblique.ttf'],
-					]
-				: []) {
-				const file = readFileSync(
-					new URL(`../fixtures/${name}`, import.meta.url),
-				);
-				renderer.doc.addFileToVFS(name, file.toBase64());
-				renderer.doc.addFont(name, fallbackFont, style);
+			if (fallbackFont) {
+				for (const [style, name] of [
+					['normal', 'DejaVuSans.ttf'],
+					['bolditalic', 'DejaVuSans-BoldOblique.ttf'],
+				]) {
+					const file = readFileSync(
+						new URL(`../fixtures/${name}`, import.meta.url),
+					);
+					renderer.doc.addFileToVFS(name, file.toBase64());
+					renderer.doc.addFont(name, fallbackFont, style);
+				}
 			}
 			const url = 'https://example.com/report';
 			const control = 'München – °C m² m³ µ €';

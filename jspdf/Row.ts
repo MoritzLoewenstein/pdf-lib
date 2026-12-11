@@ -1,3 +1,4 @@
+import { type Resolved, rowSettings } from '../shared/node-settings.ts';
 import type { RowSettings } from '../shared/types.ts';
 import { layoutRow } from '../yoga/layout.ts';
 import { Node } from './Node.ts';
@@ -10,15 +11,12 @@ export type { RowSettings } from '../shared/types.ts';
  * @description Row node for rendering multiple nodes in a row.
  */
 export class Row extends Node {
+	declare settings: Resolved<RowSettings, 'columnGap'>;
 	nodes: Node[] = [];
 	wraps: Row[] = [];
 
 	constructor(renderer: Renderer, settings: RowSettings = {}) {
-		super(renderer, settings);
-		this.settings.justifyContent = settings.justifyContent ?? 'space-between';
-		this.settings.columnGap = this.settings.columnGap ?? 0;
-		this.settings.flexWrap = settings.flexWrap ?? 'nowrap';
-		this.settings.fillHeight = settings.fillHeight ?? true;
+		super(renderer, rowSettings(settings));
 	}
 
 	get layoutChildren(): readonly Node[] {
@@ -36,7 +34,7 @@ export class Row extends Node {
 		const freshY = this.renderer.totalPageMargins + extraMargin;
 		if (!this.splittable || this.flowHeight <= pageHeight - freshY)
 			return [this];
-		const insets = this.renderer.toPDFUnit(this.totalInsetY);
+		const insets = this.totalInsetY;
 		if (this.wraps.length) {
 			const fresh = pageHeight - freshY - insets;
 			const groups: Row[][] = [];
@@ -159,10 +157,7 @@ export class Row extends Node {
 	get height(): number {
 		if (this.wraps.length > 0) {
 			return Math.max(
-				this.wraps.reduce(
-					(prev, wrap) => prev + wrap.height,
-					this.renderer.toPDFUnit(this.totalInsetY),
-				),
+				this.wraps.reduce((prev, wrap) => prev + wrap.height, this.totalInsetY),
 				this.minHeight,
 			);
 		}
@@ -174,17 +169,14 @@ export class Row extends Node {
 						),
 					)
 				: 0;
-		return Math.max(
-			maxNodeHeight + this.renderer.toPDFUnit(this.totalInsetY),
-			this.minHeight,
-		);
+		return Math.max(maxNodeHeight + this.totalInsetY, this.minHeight);
 	}
 
 	get totalHeight(): number {
 		if (this.settings.fullHeight) {
 			return super.totalHeight;
 		}
-		return this.height + this.renderer.toPDFUnit(this.settings.marginBottom);
+		return this.height + this.settings.marginBottom;
 	}
 
 	/**
@@ -236,8 +228,8 @@ export class Row extends Node {
 	): Promise<void> {
 		await super.render(x, y, lastElementOfDocument);
 		if (this.wraps.length > 0) {
-			const childX = x + this.renderer.toPDFUnit(this.insets.left);
-			let currentY = y + this.renderer.toPDFUnit(this.insets.top);
+			const childX = x + this.insets.left;
+			let currentY = y + this.insets.top;
 			for (let i = 0; i < this.wraps.length; i++) {
 				const wrap = this.wraps[i];
 				await wrap.render(childX, currentY, lastElementOfDocument);
@@ -245,8 +237,7 @@ export class Row extends Node {
 			}
 			return;
 		}
-		const height =
-			this.renderedAtHeight - this.renderer.toPDFUnit(this.totalInsetY);
+		const height = (this.renderedAtHeight ?? this.height) - this.totalInsetY;
 		const positions = layoutRow(
 			this.innerWidth,
 			this.settings.columnGap,
@@ -254,16 +245,13 @@ export class Row extends Node {
 			false,
 			this.nodes.map((node) => node.width),
 		);
-		const childY = y + this.renderer.toPDFUnit(this.insets.top);
+		const childY = y + this.insets.top;
 		for (const [i, { left }] of positions.entries()) {
 			const node = this.nodes[i];
 			const fixedHeight = node.fixedHeight;
 			if (this.settings.fillHeight) node.fixedHeight = height;
 			try {
-				await node.render(
-					x + this.renderer.toPDFUnit(this.insets.left + left),
-					childY,
-				);
+				await node.render(x + (this.insets.left + left), childY);
 			} finally {
 				node.fixedHeight = fixedHeight;
 			}

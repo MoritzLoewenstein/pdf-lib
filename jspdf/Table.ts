@@ -65,9 +65,8 @@ class GridFragment extends Node {
 	get height(): number {
 		return (
 			this.rows.reduce((sum, row) => sum + row.height, 0) +
-			Math.max(0, this.rows.length - 1) *
-				this.renderer.toPDFUnit(this.tracks.rowGap) +
-			this.renderer.toPDFUnit(this.totalInsetY)
+			Math.max(0, this.rows.length - 1) * this.tracks.rowGap +
+			this.totalInsetY
 		);
 	}
 
@@ -75,12 +74,12 @@ class GridFragment extends Node {
 		await this.prepareForRender();
 		await super.render(x, y);
 		const { renderer, tracks } = this;
-		const gap = renderer.toPDFUnit(tracks.rowGap);
-		x += renderer.toPDFUnit(tracks.padding.left);
-		y += renderer.toPDFUnit(tracks.padding.top);
+		const gap = tracks.rowGap;
+		x += tracks.padding.left;
+		y += tracks.padding.top;
 		const doc = renderer.doc;
 		if (tracks.cellBorderWidth) {
-			const stroke = renderer.toPDFUnit(tracks.cellBorderWidth);
+			const stroke = tracks.cellBorderWidth;
 			const halfStroke = stroke / 2;
 			doc.saveGraphicsState();
 			doc.setDrawColor(0);
@@ -206,9 +205,7 @@ export class GridLayout extends GridFragment {
 		);
 		const heights = texts.map(
 			(text, i) =>
-				renderer.fromPDFUnit(text?.height ?? 0) +
-				cells[i].inset.top +
-				cells[i].inset.bottom,
+				(text?.height ?? 0) + cells[i].inset.top + cells[i].inset.bottom,
 		);
 		// Include the resolved vertical insets in the heights passed to Yoga.
 		const boxes = layoutGrid(
@@ -222,7 +219,7 @@ export class GridLayout extends GridFragment {
 		let next = 0;
 		const measured = cellRows.map((row, i) => {
 			return {
-				height: renderer.toPDFUnit(boxes[next].height),
+				height: boxes[next].height,
 				cells: row.map(({ inset }) => {
 					const index = next++;
 					const box = boxes[index];
@@ -233,12 +230,12 @@ export class GridLayout extends GridFragment {
 					}
 					return {
 						text: texts[index],
-						left: renderer.toPDFUnit(box.left),
-						width: renderer.toPDFUnit(box.width),
+						left: box.left,
+						width: box.width,
 						inset: {
-							top: renderer.toPDFUnit(inset.top),
-							bottom: renderer.toPDFUnit(inset.bottom),
-							left: renderer.toPDFUnit(inset.left),
+							top: inset.top,
+							bottom: inset.bottom,
+							left: inset.left,
 						},
 					};
 				}),
@@ -252,9 +249,9 @@ export class GridLayout extends GridFragment {
 		const { renderer, tracks } = this;
 		const pageHeight = renderer.doc.internal.pageSize.height;
 		if (startingY + this.height <= pageHeight) return [this];
-		const insetY = renderer.toPDFUnit(this.totalInsetY);
+		const insetY = this.totalInsetY;
 		const freshY = renderer.totalPageMargins + extraMargin + insetY;
-		const gap = renderer.toPDFUnit(tracks.rowGap);
+		const gap = tracks.rowGap;
 		const { headerRows } = tracks;
 		const header = this.rows.slice(0, headerRows);
 		const headerHeight =

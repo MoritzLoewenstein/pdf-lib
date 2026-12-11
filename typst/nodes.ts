@@ -16,17 +16,17 @@ import { bundledFontFamily } from '../shared/font-assets.ts';
 import {
 	type HeadingLevel,
 	headingStyle,
-	textHeadingSettings,
+	textSettings,
 } from '../shared/headings.ts';
 import { fitImageSize } from '../shared/image-size.ts';
+import { pointSettings, points } from '../shared/length.ts';
 import {
-	type Length,
-	nodeLengthKeys,
-	type PointSettings,
-	pointSettings,
-	points,
-} from '../shared/length.ts';
-import { validateMargins } from '../shared/margins.ts';
+	imageSettings,
+	nodeSettings,
+	type Resolved,
+	richTextSettings,
+	rowSettings,
+} from '../shared/node-settings.ts';
 import {
 	type ListItem,
 	listBlocks,
@@ -146,20 +146,15 @@ export class Node {
 	parent: Node | null = null;
 	fixedHeight: number;
 	minHeight: number;
-	settings: PointSettings<
-		NodeSettings<Length | 'fit-content' | 'auto', Length | 'auto'>,
-		(typeof nodeLengthKeys)[number]
-	>;
+	settings: Resolved;
 	renderedAtHeight: number | null = null;
 
 	constructor(renderer: Renderer, input: NodeSettings = {}) {
-		const settings = pointSettings(input, ...nodeLengthKeys);
-		validateMargins(settings.marginTop, settings.marginBottom);
 		this.renderer = renderer;
-		this.settings = { ...settings, width: settings.width ?? 100 };
+		this.settings = nodeSettings(input);
 		this.fixedHeight =
-			settings.height === undefined ? -1 : renderer.toPDFUnit(settings.height);
-		this.minHeight = renderer.toPDFUnit(settings.minHeight ?? 0);
+			typeof this.settings.height === 'number' ? this.settings.height : -1;
+		this.minHeight = this.settings.minHeight ?? 0;
 	}
 
 	setParent(parent: Node): this {
@@ -197,8 +192,8 @@ export class Node {
 	get innerWidth() {
 		return this.width - this.totalInsetX;
 	}
-	get height() {
-		return Math.max(this.minHeight, this.renderer.toPDFUnit(this.totalInsetY));
+	get height(): number {
+		return Math.max(this.minHeight, this.totalInsetY);
 	}
 	get flowMarginTop(): number {
 		return this.settings.marginTop ?? 0;
@@ -209,7 +204,7 @@ export class Node {
 	get totalHeight() {
 		return (
 			(this.fixedHeight < 0 ? this.height : this.fixedHeight) +
-			this.renderer.toPDFUnit(this.settings.marginBottom ?? 0)
+			(this.settings.marginBottom ?? 0)
 		);
 	}
 	get emptyFlowBox(): boolean {
@@ -281,7 +276,7 @@ export class Node {
 			last && s.fillLastPage
 				? '1fr'
 				: this.fixedHeight >= 0 && !measureNaturalHeight
-					? `${this.fixedHeight}mm`
+					? `${this.fixedHeight}pt`
 					: undefined;
 		const fit = s.width === 'fit-content' && !(this instanceof Page);
 		const width =
@@ -300,10 +295,10 @@ export class Node {
 		const content = body ?? (await this.content());
 		const inner = withLink(content, parseLink(s.link));
 		const minHeight = !height
-			? Math.max(0, this.minHeight - r.toPDFUnit(this.totalInsetY))
+			? Math.max(0, this.minHeight - this.totalInsetY)
 			: 0;
 		const sized = minHeight
-			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${inner}], [#block(width: 0pt, height: ${minHeight}mm)])`
+			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${inner}], [#block(width: 0pt, height: ${minHeight}pt)])`
 			: inner;
 		const gap = marginTop ? `#v(${r.length(marginTop)}, weak: true)\n` : '';
 		const rounded = radii.some((radius) => radius > 0);
@@ -423,6 +418,7 @@ export function flowGap(node: Node, previous?: Node) {
 }
 
 export class Column extends Node {
+	declare settings: Resolved<ColumnSettings>;
 	protected children: Node[] = [];
 	constructor(renderer: Renderer, settings: ColumnSettings = {}) {
 		super(renderer, settings);
@@ -456,7 +452,7 @@ export class Column extends Node {
 	removeLastNode() {
 		return this.children.pop();
 	}
-	get height() {
+	get height(): number {
 		const children = this.children.filter((node) => !node.emptyFlowBox);
 		return Math.max(
 			this.minHeight,
@@ -464,8 +460,8 @@ export class Column extends Node {
 				(sum, node, i) =>
 					sum +
 					(node.fixedHeight >= 0 ? node.fixedHeight : node.height) +
-					this.renderer.toPDFUnit(flowGap(node, children[i - 1])),
-				this.renderer.toPDFUnit(this.totalInsetY),
+					flowGap(node, children[i - 1]),
+				this.totalInsetY,
 			),
 		);
 	}
@@ -478,7 +474,7 @@ export class Column extends Node {
 	async prepareForRender() {
 		await Promise.all(this.children.map((node) => node.prepareForRender()));
 	}
-	protected async content() {
+	protected async content(): Promise<string> {
 		return this.group(this.children.filter((node) => !node.emptyFlowBox));
 	}
 	private async group(nodes: Node[]) {
@@ -574,16 +570,11 @@ export class Page extends Column {
 }
 
 export class Row extends Node {
+	declare settings: Resolved<RowSettings, 'columnGap'>;
 	nodes: Node[] = [];
 	wraps: Row[] = [];
 	constructor(renderer: Renderer, settings: RowSettings = {}) {
-		super(renderer, {
-			columnGap: 0,
-			fillHeight: true,
-			...settings,
-			justifyContent: settings.justifyContent ?? 'space-between',
-			flexWrap: settings.flexWrap ?? 'nowrap',
-		});
+		super(renderer, rowSettings(settings));
 	}
 	get layoutChildren(): readonly Node[] {
 		return this.nodes;
@@ -628,20 +619,17 @@ export class Row extends Node {
 				this.wraps.push(row);
 				used = 0;
 			}
-			const row = this.wraps.at(-1);
+			const row = this.wraps[this.wraps.length - 1];
 			used += node.width + (row.nodes.length ? this.settings.columnGap : 0);
 			row.nodes.push(node);
 		}
 		if (this.wraps.length === 1) this.wraps = [];
 	}
-	get height() {
+	get height(): number {
 		const height = this.wraps.length
 			? this.wraps.reduce((sum, row) => sum + row.height, 0)
 			: Math.max(0, ...this.nodes.map((node) => node.totalHeight));
-		return Math.max(
-			this.minHeight,
-			height + this.renderer.toPDFUnit(this.totalInsetY),
-		);
+		return Math.max(this.minHeight, height + this.totalInsetY);
 	}
 	protected get hasBodyContent() {
 		return this.nodes.some((node) => !node.emptyFlowBox);
@@ -650,7 +638,7 @@ export class Row extends Node {
 		await Promise.all(this.nodes.map((node) => node.prepareForRender()));
 		this.wrap();
 	}
-	protected async content() {
+	protected async content(): Promise<string> {
 		if (this.wraps.length)
 			return (await Promise.all(this.wraps.map((wrap) => wrap.content()))).join(
 				'\n',
@@ -714,19 +702,14 @@ export class Row extends Node {
 }
 
 export class Text extends Node {
+	declare settings: Resolved<TextSettings, 'fontSize'>;
 	private readonly text: string;
 
 	constructor(renderer: Renderer, text: string, settings: TextSettings = {}) {
-		settings = textHeadingSettings(
-			settings,
-			renderer.fontSize,
-			renderer.headings,
+		super(
+			renderer,
+			textSettings(settings, renderer.fontSize, renderer.headings),
 		);
-		super(renderer, {
-			width: 'fit-content',
-			...settings,
-			fontSize: settings.fontSize ?? renderer.fontSize,
-		});
 		this.text = text;
 	}
 	get splittable(): boolean {
@@ -744,7 +727,7 @@ export class Text extends Node {
 		return this.text.length > 0;
 	}
 	get totalHeight(): number {
-		return super.totalHeight + this.renderer.toPDFUnit(this.flowMarginTop);
+		return super.totalHeight + this.flowMarginTop;
 	}
 	calculateTextHeight(text: string | string[]) {
 		return (
@@ -752,11 +735,10 @@ export class Text extends Node {
 			this.renderer.getTextHeight(this.settings.fontSize)
 		);
 	}
-	get height() {
+	get height(): number {
 		return Math.max(
 			this.minHeight,
-			this.calculateTextHeight(this.lines) +
-				this.renderer.toPDFUnit(this.totalInsetY),
+			this.calculateTextHeight(this.lines) + this.totalInsetY,
 		);
 	}
 	get width() {
@@ -764,11 +746,9 @@ export class Text extends Node {
 		return Math.min(
 			this.maxWidth,
 			this.parent?.innerWidth ?? Infinity,
-			this.renderer.fromPDFUnit(
-				Math.max(
-					...this.lines.map((line) =>
-						this.renderer.getTextWidth(line, this.settings.fontSize),
-					),
+			Math.max(
+				...this.lines.map((line) =>
+					this.renderer.getTextWidth(line, this.settings.fontSize),
 				),
 			) + this.totalInsetX,
 		);
@@ -779,7 +759,7 @@ export class Text extends Node {
 			? 'horizon'
 			: (this.settings.verticalAlign ?? 'top');
 	}
-	protected async content() {
+	protected async content(): Promise<string> {
 		if (!this.text) return '';
 		const layout = this.textLayout();
 		const level = this.settings.headingLevel;
@@ -823,7 +803,7 @@ export class Text extends Node {
 					: 'center';
 		const height =
 			this.fixedHeight >= 0
-				? `${Math.max(0, this.fixedHeight - this.renderer.toPDFUnit(this.totalInsetY))}mm`
+				? `${Math.max(0, this.fixedHeight - this.totalInsetY)}pt`
 				: 'auto';
 		const width = s.width === 'fit-content' ? 'auto' : '100%';
 		// Align the lines in reading coordinates, independently of the rotated block.
@@ -862,6 +842,7 @@ export const [H1, H2, H3, H4, H5, H6] = ([1, 2, 3, 4, 5, 6] as const).map(
 );
 
 export class Image extends Node {
+	declare settings: Resolved<ImageSettings, 'width' | 'height'>;
 	protected readonly source: string;
 	protected imageHeight: number;
 	#imageWidth?: number;
@@ -871,25 +852,18 @@ export class Image extends Node {
 		source: string,
 		settings: ImageSettings = {},
 	) {
-		const auto =
-			settings.maxWidth !== undefined || settings.maxHeight !== undefined;
-		const { height = auto ? 'auto' : 100, ...nodeSettings } = pointSettings(
-			settings,
-			'height',
-		);
-		super(renderer, {
-			width: auto ? 'auto' : 100,
-			...nodeSettings,
-		} as NodeSettings);
+		const { width, height, ...box } = imageSettings(settings);
+		super(renderer, box);
 		this.source = source;
+		this.settings.width = width;
 		this.settings.height = height;
 		this.imageHeight = typeof height === 'number' ? height : 0;
 	}
 	get width() {
 		return this.#imageWidth ?? super.width;
 	}
-	get height() {
-		return Math.max(this.minHeight, this.renderer.toPDFUnit(this.imageHeight));
+	get height(): number {
+		return Math.max(this.minHeight, this.imageHeight);
 	}
 	protected async dimensions(): Promise<{ width: number; height: number }> {
 		return this.renderer.getImageDimensions(this.source);
@@ -907,7 +881,7 @@ export class Image extends Node {
 		this.#imageWidth = width;
 		this.imageHeight = height;
 	}
-	protected async content() {
+	protected async content(): Promise<string> {
 		return this.renderer.image(
 			this.source,
 			this.renderer.length(this.innerWidth),
@@ -926,7 +900,7 @@ export class Svg extends Image {
 	protected async dimensions() {
 		return this.renderer.getSvgDimensions(this.source);
 	}
-	protected async content() {
+	protected async content(): Promise<string> {
 		return this.renderer.image(
 			this.source,
 			this.renderer.length(this.innerWidth),
@@ -938,6 +912,10 @@ export class Svg extends Image {
 }
 
 class RichTextFlow extends Node {
+	declare settings: Resolved<
+		DeltaSettings,
+		'fontSize' | 'color' | 'linkColor' | 'lineHeight'
+	>;
 	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
 	readonly #images = new Map<
 		Extract<ReturnType<typeof parseDeltaBlocks>[number], { type: 'image' }>,
@@ -948,14 +926,7 @@ class RichTextFlow extends Node {
 		blocks: ReturnType<typeof parseDeltaBlocks>,
 		settings: DeltaSettings = {},
 	) {
-		super(renderer, {
-			width: 525,
-			linkColor: '#1a0dab',
-			lineHeight: 1.2,
-			underlineLinks: true,
-			...settings,
-			fontSize: settings.fontSize ?? renderer.fontSize,
-		});
+		super(renderer, richTextSettings(settings, renderer.fontSize));
 		this.blocks = blocks;
 		for (const block of blocks) {
 			if (block.type !== 'image') continue;
@@ -1044,7 +1015,7 @@ class RichTextFlow extends Node {
 		}
 		return super.flowMarginBottom;
 	}
-	protected async content() {
+	protected async content(): Promise<string> {
 		const s: DeltaSettings = this.settings as DeltaSettings;
 		const r = this.renderer;
 		const listStyle = (
@@ -1066,7 +1037,7 @@ class RichTextFlow extends Node {
 				}),
 			),
 		);
-		const levels = Object.keys({ ...r.headings, ...s.headings });
+		const levels = [1, 2, 3, 4, 5, 6] as const;
 		return deltaSource(
 			this.blocks,
 			{
@@ -1091,7 +1062,11 @@ class RichTextFlow extends Node {
 				unorderedList: listStyle(r.unorderedList, s.unorderedList),
 				underlineThickness: s.underlineThickness,
 			},
-			(block) => assets.get(block),
+			(block) => {
+				const asset = assets.get(block);
+				if (asset === undefined) throw new Error('Missing Delta image');
+				return asset;
+			},
 			true,
 		);
 	}

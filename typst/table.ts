@@ -34,7 +34,7 @@ type NativeCell = {
 export class GridLayout extends Node {
 	readonly #tracks: ReturnType<typeof gridTracks>;
 	readonly #element: 'table' | 'grid';
-	#cellWidths: number[][];
+	#cellWidths: number[][] = [];
 
 	constructor(
 		renderer: Renderer,
@@ -161,8 +161,8 @@ export class GridLayout extends Node {
 			rows: (number | 'auto')[],
 			headers: number,
 		) =>
-			`measure(block(width: ${this.renderer.length(this.innerWidth)})[${this.#native(cells, rows, headers)}]).height / 1mm`;
-		const outerHeight = this.renderer.toPDFUnit(this.totalInsetY);
+			`measure(block(width: ${this.renderer.length(this.innerWidth)})[${this.#native(cells, rows, headers)}]).height / 1pt`;
+		const outerHeight = this.totalInsetY;
 		for (const [i, row] of cells.entries()) {
 			for (const [j, { source }] of row.entries()) {
 				if (!source) continue;
@@ -170,8 +170,8 @@ export class GridLayout extends Node {
 				// Typst clamps an overfull line's measured width to the region.
 				// A slightly wider probe reveals it without rejecting ordinary wraps.
 				probes.push({
-					measure: `measure([${source}], width: ${this.renderer.length(width + 0.05)}).width / 1mm`,
-					limit: this.renderer.toPDFUnit(width),
+					measure: `measure([${source}], width: ${this.renderer.length(width + 0.05)}).width / 1pt`,
+					limit: width,
 					code: 'horizontal-overflow',
 					message: `${name} row ${i + 1}, cell ${j + 1} content exceeds its available width.`,
 				});
@@ -203,7 +203,7 @@ export class GridLayout extends Node {
 			if (row === 'auto') continue;
 			probes.push({
 				measure: height([cells[i]], ['auto'], 0),
-				limit: this.renderer.toPDFUnit(row),
+				limit: row,
 				code: 'vertical-overflow',
 				message: `${name} row ${i + 1} content exceeds its track height.`,
 			});

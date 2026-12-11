@@ -6,12 +6,7 @@ import {
 	resolveBorders,
 	roundedSideArcs,
 } from '../shared/borders.ts';
-import {
-	nodeLengthKeys,
-	type PointSettings,
-	pointSettings,
-} from '../shared/length.ts';
-import { validateMargins } from '../shared/margins.ts';
+import { nodeSettings, type Resolved } from '../shared/node-settings.ts';
 import type { NodeSettings } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
 import type { Renderer } from './Renderer.ts';
@@ -70,33 +65,18 @@ export class Node {
 	#parent: Node | null = null;
 	#renderedAtHeight: number | null = null;
 	#minHeight: number;
-	settings: PointSettings<NodeSettings, (typeof nodeLengthKeys)[number]>;
+	settings: Resolved;
 	renderer: Renderer;
 
 	constructor(renderer: Renderer, input: NodeSettings = {}) {
-		const settings = pointSettings(input, ...nodeLengthKeys);
-		validateMargins(settings.marginTop, settings.marginBottom);
-		this.settings = settings;
-		this.settings.width = settings.width ?? 100;
-		this.settings.marginBottom = settings.marginBottom || 0;
-		this.settings.paddingLeft = settings.paddingLeft ?? settings.padding ?? 0;
-		this.settings.paddingRight = settings.paddingRight ?? settings.padding ?? 0;
-		this.settings.paddingTop = settings.paddingTop ?? settings.padding ?? 0;
-		this.settings.paddingBottom =
-			settings.paddingBottom ?? settings.padding ?? 0;
-		this.settings.fillLastPage = settings.fillLastPage || false;
-		this.settings.backgroundColor = settings.backgroundColor || null;
-		this.settings.link = settings.link || null;
-		this.fixedHeight =
-			settings.height === undefined ? -1 : renderer.toPDFUnit(settings.height);
-		this.#minHeight = renderer.toPDFUnit(settings.minHeight ?? 0);
-		this.settings.fullHeight = settings.fullHeight || false;
-		this.settings.floatBottom = settings.floatBottom || false;
-
 		this.renderer = renderer;
+		this.settings = nodeSettings(input);
+		this.fixedHeight =
+			typeof this.settings.height === 'number' ? this.settings.height : -1;
+		this.#minHeight = this.settings.minHeight ?? 0;
 	}
 
-	set fullHeight(fullHeight) {
+	set fullHeight(fullHeight: boolean) {
 		this.settings.fullHeight = fullHeight;
 	}
 
@@ -149,7 +129,7 @@ export class Node {
 	}
 
 	get height(): number {
-		return Math.max(this.minHeight, this.renderer.toPDFUnit(this.totalInsetY));
+		return Math.max(this.minHeight, this.totalInsetY);
 	}
 
 	get renderedAtHeight(): number | null {
@@ -161,7 +141,7 @@ export class Node {
 		return 0;
 	}
 	get flowMarginBottom(): number {
-		return this.renderer.toPDFUnit(this.settings.marginBottom);
+		return this.settings.marginBottom;
 	}
 	/** Height of the box, without margins. */
 	get flowHeight(): number {
@@ -185,7 +165,7 @@ export class Node {
 			? Math.max(
 					previous.flowMarginBottom,
 					this.flowMarginTop,
-					this.renderer.toPDFUnit(this.settings.marginTop ?? 0),
+					this.settings.marginTop ?? 0,
 				)
 			: 0;
 	}
@@ -199,12 +179,9 @@ export class Node {
 
 	get totalHeight(): number {
 		if (this.settings.fullHeight) {
-			return (
-				(this.#parent?.renderedAtHeight ?? 0) +
-				this.renderer.toPDFUnit(this.settings.marginBottom)
-			);
+			return (this.#parent?.renderedAtHeight ?? 0) + this.settings.marginBottom;
 		}
-		return this.height + this.renderer.toPDFUnit(this.settings.marginBottom);
+		return this.height + this.settings.marginBottom;
 	}
 
 	get innerWidth(): number {
@@ -269,10 +246,8 @@ export class Node {
 		}
 		this.#renderedAtHeight = renderingHeight;
 		const { doc } = this.renderer;
-		const width = this.renderer.toPDFUnit(this.width);
-		const requested = borderRadii(this.settings).map((radius) =>
-			this.renderer.toPDFUnit(radius),
-		);
+		const width = this.width;
+		const requested = borderRadii(this.settings);
 		const [tl, tr, br, bl] = requested;
 		const scale = Math.min(
 			1,
@@ -281,9 +256,7 @@ export class Node {
 		);
 		const radii = requested.map((radius) => radius * scale);
 		const edges = Object.values(resolveBorders(this.settings));
-		const widths = edges.map((edge) =>
-			this.renderer.toPDFUnit(edge?.width ?? 0),
-		);
+		const widths = edges.map((edge) => edge?.width ?? 0);
 		const joins = borderJoinAngles(widths);
 		const roundedOuter = radii.some((radius) => radius > 0)
 			? roundedSides(
@@ -297,7 +270,7 @@ export class Node {
 					[0, 0, 0, 0],
 				)
 			: undefined;
-		if (this.settings.backgroundColor !== null) {
+		if (this.settings.backgroundColor != null) {
 			// The instance exposes a constructor, but jsPDF declares it as a method.
 			const GraphicsState = this.renderer.doc
 				.GState as unknown as typeof GState;
@@ -329,15 +302,9 @@ export class Node {
 		);
 		const link = parseLink(this.settings.link);
 		if (link) {
-			this.renderer.doc.link(
-				x,
-				y,
-				this.renderer.toPDFUnit(this.width),
-				renderingHeight,
-				{
-					url: link,
-				},
-			);
+			this.renderer.doc.link(x, y, this.width, renderingHeight, {
+				url: link,
+			});
 		}
 	}
 

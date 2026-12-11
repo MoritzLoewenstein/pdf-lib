@@ -27,7 +27,7 @@ describe.each([
 			const node = new api.Svg(renderer as never, source, { ...settings });
 			await node.prepareForRender();
 			expect(node.width).toBe(width);
-			expect(node.height).toBeCloseTo(renderer.toPDFUnit(height));
+			expect(node.height).toBeCloseTo(height);
 		},
 	);
 

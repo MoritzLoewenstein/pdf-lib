@@ -1,6 +1,11 @@
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import type { Headings } from '../shared/headings.ts';
 import {
+	cachedImage,
+	loadImageBytes,
+	rasterInfo,
+} from '../shared/image-source.ts';
+import {
 	checkGeometry,
 	checkHeight,
 	checkPageBody,
@@ -135,7 +140,7 @@ export class Renderer {
 	/** Available page width between the page margins, in points. */
 	get contentWidth(): number {
 		return (
-			this.fromPDFUnit(this.doc.internal.pageSize.width) -
+			this.doc.internal.pageSize.width -
 			this.#margins.marginLeft -
 			this.#margins.marginRight
 		);
@@ -150,46 +155,31 @@ export class Renderer {
 			? (this.#footer.options.marginTop ?? DEFAULT_DECORATION_MARGIN)
 			: 0;
 	}
-	/** Vertical page margins in millimeters, measured inside an addPage callback. */
+	/** Vertical page margins in points, measured inside an addPage callback. */
 	get totalPageMargins() {
 		if (this.#explicitPageMargins !== undefined)
 			return this.#explicitPageMargins;
 		const header = this.#header;
 		const footer = this.#footer;
-		return this.toPDFUnit(
+		return (
 			this.#margins.marginTop +
-				this.#margins.marginBottom +
-				this.#headerGap +
-				this.#footerGap +
-				(header?.options.height ??
-					this.fromPDFUnit(header?.node.totalHeight ?? 0)) +
-				(footer?.options.height ??
-					this.fromPDFUnit(
-						footer?.node instanceof Node ? footer.node.totalHeight : 0,
-					)),
+			this.#margins.marginBottom +
+			this.#headerGap +
+			this.#footerGap +
+			(header?.options.height ?? header?.node.totalHeight ?? 0) +
+			(footer?.options.height ??
+				(footer?.node instanceof Node ? footer.node.totalHeight : 0))
 		);
 	}
 
-	toPDFUnit(value: number) {
-		return (value * 25.4) / 72;
-	}
-	fromPDFUnit(value: number) {
-		return (value * 72) / 25.4;
-	}
-	toPt(value: number) {
-		return (value * 72) / 25.4;
-	}
-	points(value: Length) {
-		return points(value);
-	}
 	length(value: Length) {
 		return `${points(value)}pt`;
 	}
 	getTextWidth(text: string, fontSize: number) {
-		return ([...text].length * fontSize * 0.53 * 25.4) / 72;
+		return [...text].length * fontSize * 0.53;
 	}
 	getTextHeight(fontSize: number) {
-		return this.toPDFUnit(fontSize) * this.lineHeightFactor;
+		return fontSize * this.lineHeightFactor;
 	}
 	fontFamily(name?: string) {
 		return name || bundledFontFamily;
@@ -246,40 +236,15 @@ export class Renderer {
 
 	#setPageSize([width, height]: PageDimensions) {
 		const { pageSize } = this.doc.internal;
-		// Invert the millimeter-to-point factor so metric paper sizes round-trip.
-		pageSize.width = width / (72 / 25.4);
-		pageSize.height = height / (72 / 25.4);
+		pageSize.width = width;
+		pageSize.height = height;
 	}
 
 	#asset(source: string) {
-		const existing = this.#assets.get(source);
-		if (existing) return existing;
-		const name = `assets/image-${this.#assetId++}`;
-		const asset = (async () => {
-			if (
-				typeof window === 'undefined' &&
-				typeof process !== 'undefined' &&
-				process.versions?.node &&
-				!/^(https?:|data:|blob:)/i.test(source)
-			) {
-				const { readFile } = await import('node:fs/promises');
-				return {
-					name,
-					bytes: await readFile(
-						source.startsWith('file:') ? new URL(source) : source,
-					),
-				};
-			}
-			const response = await fetch(source);
-			if (!response.ok)
-				throw new Error(
-					`Failed to load PDF image (${response.status}): ${source}`,
-				);
-			return { name, bytes: new Uint8Array(await response.arrayBuffer()) };
-		})();
-		this.#assets.set(source, asset);
-		asset.catch(() => this.#assets.delete(source));
-		return asset;
+		return cachedImage(this.#assets, source, async () => ({
+			name: `assets/image-${this.#assetId++}`,
+			bytes: await loadImageBytes(source),
+		}));
 	}
 
 	async getSvgDimensions(
@@ -293,36 +258,11 @@ export class Renderer {
 		source: string,
 	): Promise<{ width: number; height: number }> {
 		const { bytes } = await this.#asset(source);
-		const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-		if (
-			bytes.length >= 24 &&
-			view.getUint32(0) === 0x89504e47 &&
-			view.getUint32(4) === 0x0d0a1a0a
-		) {
-			return { width: view.getUint32(16), height: view.getUint32(20) };
-		}
-		if (bytes[0] === 0xff && bytes[1] === 0xd8) {
-			let i = 2;
-			while (i + 8 < bytes.length && bytes[i++] === 0xff) {
-				while (bytes[i] === 0xff) i++;
-				const marker = bytes[i++];
-				if (marker === 0xda || marker === 0xd9 || i + 6 >= bytes.length) break;
-				if (
-					marker >= 0xc0 &&
-					marker <= 0xcf &&
-					![0xc4, 0xc8, 0xcc].includes(marker)
-				) {
-					return {
-						width: view.getUint16(i + 5),
-						height: view.getUint16(i + 3),
-					};
-				}
-				const size = view.getUint16(i);
-				if (size < 2) break;
-				i += size;
-			}
-		}
-		if (typeof createImageBitmap === 'function') {
+		try {
+			const { width, height } = rasterInfo(bytes);
+			return { width, height };
+		} catch (error) {
+			if (typeof createImageBitmap !== 'function') throw error;
 			const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
 			try {
 				return { width: bitmap.width, height: bitmap.height };
@@ -330,7 +270,6 @@ export class Renderer {
 				bitmap.close();
 			}
 		}
-		throw new Error('Cannot determine image dimensions: expected PNG or JPEG.');
 	}
 
 	/** @internal */
@@ -353,7 +292,7 @@ export class Renderer {
 		width: number,
 		height: number,
 	): Promise<this> {
-		const image = await this.image(source, `${width}mm`, `${height}mm`);
+		const image = await this.image(source, `${width}pt`, `${height}pt`);
 		this.#place(image, x, y);
 		return this;
 	}
@@ -364,7 +303,7 @@ export class Renderer {
 				'Absolute rendering is only available inside a Typst page decoration.',
 			);
 		this.#placement.push(
-			x || y ? `#move(dx: ${x}mm, dy: ${y}mm)[${source}]` : source,
+			x || y ? `#move(dx: ${x}pt, dy: ${y}pt)[${source}]` : source,
 		);
 	}
 
@@ -449,7 +388,7 @@ export class Renderer {
 		height: number,
 		prefix: string,
 	) {
-		const limits = heightLimits(entries, height, (n) => this.toPDFUnit(n));
+		const limits = heightLimits(entries, height);
 		for (const entry of limits) {
 			if (entry.breakable) checkHeight(entry, 0, this.#diagnostics.errors);
 		}
@@ -464,8 +403,8 @@ export class Renderer {
 				const source = await node.toTypst(false, false, undefined, 0, 0, true);
 				return `{
 				let size = measure(block(width: ${this.length(Math.max(0, parent?.innerWidth ?? this.contentWidth))})[${source}])
-				let natural-width = ${node.settings.width === 'fit-content' ? `measure([${source}]).width / 1mm` : '0'}
-				(size.height / 1mm, natural-width)
+				let natural-width = ${node.settings.width === 'fit-content' ? `measure([${source}]).width / 1pt` : '0'}
+				(size.height / 1pt, natural-width)
 			},`;
 			}),
 		);
@@ -490,7 +429,7 @@ export class Renderer {
 					`(${checks.map(({ measure }) => `${measure},`).join('\n')}),`,
 			);
 			const lineMeasurements = lines.map(
-				({ source }) => `measure([${source}]).height / 1mm,`,
+				({ source }) => `measure([${source}]).height / 1pt,`,
 			);
 			const [[sizes, gridSizes, lineHeights]] = await compiler<
 				[[number, number][], number[][], number[]]
@@ -502,7 +441,7 @@ export class Renderer {
 			for (const [i, entry] of lines.entries()) {
 				checkHeight(
 					{ ...entry, breakable: false },
-					lineHeights[i] + this.toPDFUnit(entry.node.totalInsetY),
+					lineHeights[i] + entry.node.totalInsetY,
 					this.#diagnostics.errors,
 				);
 			}
@@ -512,7 +451,7 @@ export class Renderer {
 				if (node.layoutContent === undefined && height === 0)
 					this.#nativeEmptyNodes.add(node);
 				if (node.settings.width === 'fit-content')
-					widths.set(node, this.fromPDFUnit(width) - 0.01);
+					widths.set(node, width - 0.01);
 				if (!entry.breakable)
 					checkHeight(entry, height, this.#diagnostics.errors);
 			}
@@ -618,7 +557,7 @@ export class Renderer {
 		if (
 			flow.length ||
 			!sections.length ||
-			(this.#end && sections.at(-1).explicit)
+			(this.#end && sections.at(-1)?.explicit)
 		) {
 			sections.push({
 				size: this.#pageSize,
@@ -641,7 +580,7 @@ export class Renderer {
 		const measureDecorations = async (sources: string[]) => {
 			const measures = sources.map(
 				(source) =>
-					`measure(block(width: ${this.length(this.contentWidth)})[${source}]).height / 1mm,`,
+					`measure(block(width: ${this.length(this.contentWidth)})[${source}]).height / 1pt,`,
 			);
 			const [sizes] = await compiler<number[]>(
 				`${prefix}#context [#metadata((${measures.join('')})) <pdf-lib-decoration>]`,
@@ -655,11 +594,11 @@ export class Renderer {
 			reserved: number,
 			path: string,
 		) => {
-			if (height > this.toPDFUnit(reserved) + 0.01)
+			if (height > reserved + 0.01)
 				this.#diagnostics.errors.push({
 					code: 'vertical-overflow',
 					path,
-					message: `${path} needs ${height.toFixed(2)} mm; reserved height is ${this.toPDFUnit(reserved).toFixed(2)} mm.${path.startsWith('footer[') ? ' Set an explicit footer height that fits all pages.' : ''}`,
+					message: `${path} needs ${height.toFixed(2)} pt; reserved height is ${(reserved).toFixed(2)} pt.${path.startsWith('footer[') ? ' Set an explicit footer height that fits all pages.' : ''}`,
 				});
 		};
 		const decorations = new Map<
@@ -688,9 +627,8 @@ export class Renderer {
 			if (this.#diagnostics.errors.length) return null;
 			const [headHeight, footHeight] =
 				head || foot ? await measureDecorations([head, foot]) : [0, 0];
-			const top = this.#header?.options.height ?? this.fromPDFUnit(headHeight);
-			const bottom =
-				this.#footer?.options.height ?? this.fromPDFUnit(footHeight);
+			const top = this.#header?.options.height ?? headHeight;
+			const bottom = this.#footer?.options.height ?? footHeight;
 			checkDecorationHeight(headHeight, top, 'header');
 			if (!footerFactory) checkDecorationHeight(footHeight, bottom, 'footer');
 			decorations.set(key, {
@@ -702,12 +640,17 @@ export class Renderer {
 			});
 		}
 
-		const templates = [];
+		const decorationFor = (key: string) => {
+			const value = decorations.get(key);
+			if (!value) throw new Error(`Unknown page size: ${key}`);
+			return value;
+		};
+		const templates: string[] = [];
 		for (const [index, { size, content, explicit }] of sections.entries()) {
 			const key = size.join(',');
 			this.#setPageSize(size);
-			const { head, foot, top, bottom } = decorations.get(key);
-			const pageMargins = this.toPDFUnit(top + bottom);
+			const { head, foot, top, bottom } = decorationFor(key);
+			const pageMargins = top + bottom;
 			const bodyHeight = this.doc.internal.pageSize.height - pageMargins;
 			checkPageBody(
 				this.contentWidth,
@@ -818,7 +761,7 @@ export class Renderer {
 				'<pdf-lib-page>',
 			);
 			for (const [i, key] of pageKeys.entries()) {
-				this.#setPageSize(decorations.get(key).size);
+				this.#setPageSize(decorationFor(key).size);
 				footers.push(
 					await this.#decoration(
 						footerFactory({
@@ -832,7 +775,7 @@ export class Renderer {
 				if (this.#diagnostics.errors.length) return null;
 			}
 			for (const key of new Set(pageKeys)) {
-				const { size, bottom } = decorations.get(key);
+				const { size, bottom } = decorationFor(key);
 				this.#setPageSize(size);
 				const pages = pageKeys.flatMap((value, i) =>
 					value === key ? [i] : [],

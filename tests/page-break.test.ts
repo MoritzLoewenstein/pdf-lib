@@ -83,9 +83,7 @@ for (const [backend, engine] of [
 									width: 180,
 									height:
 										token === 'Full'
-											? renderer.fromPDFUnit(
-													renderer.doc.internal.pageSize.height,
-												)
+											? renderer.doc.internal.pageSize.height
 											: undefined,
 								});
 					parent.addNode(
@@ -125,7 +123,13 @@ for (const [backend, engine] of [
 		const renderer = new engine.Renderer();
 		renderer.setHeader(new engine.Text(renderer as never, 'Header') as never);
 		renderer.setFooter(
-			({ pageNumber, totalPages }) =>
+			({
+				pageNumber,
+				totalPages,
+			}: {
+				pageNumber: number;
+				totalPages: number;
+			}) =>
 				new engine.Text(
 					renderer as never,
 					`Footer ${pageNumber}/${totalPages}`,
