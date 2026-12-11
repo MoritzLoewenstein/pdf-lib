@@ -15,7 +15,10 @@
 - Replace `floatBottom: true` with `marginTop: 'auto'` on the last child of a fixed-height `Column`. Multiple auto margins share the free space equally.
 - Rename `headingLevelMax` to `headingStartLevel` in `Delta` and `deltaToTypst()`. This is the output level for Quill H1.
 - Replace `save(name, true)` with `save(name, { debug: true })` to preview a PDF in the browser.
-- Replace `registerFont(name, style, weights)` with `await renderer.addFont(name, source, { fontWeight, fontStyle })` for each face. Pass a URL string or `Uint8Array` and omit the options for regular text. The renderer no longer assumes a `/pdf/` directory.
+- Replace `registerFont(name, style, weights)` with `await renderer.addFont(source)` per file. Pass a URL string or `Uint8Array`. Both engines detect the family, weight and style. To assign an alias, use `addFont(source, { fontFamily: 'Brand' })`. Typst accepts variable fonts; jsPDF requires static TrueType files.
+- Without `fontFamily`, each text run uses the only family registered for its weight and style. If none or several match, it uses Source Sans 3. Multiple matches also produce an `ambiguous-font-family` warning.
+- Supplied Source Sans 3 faces take priority over matching bundled faces. Both renderers report `fallback-font-overridden` once per render because a subset can reduce glyph coverage.
+- An unknown `fontFamily` or `fallbackFont` now produces a `missing-font-family` error. `toArrayBuffer()` returns `pdf: null` and `save()` writes nothing.
 
 ### Spacing
 

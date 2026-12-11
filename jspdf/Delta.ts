@@ -13,6 +13,8 @@ import {
 	type QuillDelta,
 	runStyle,
 } from '../shared/delta.ts';
+import { bundledFontFamily } from '../shared/font-assets.ts';
+import { fontFace } from '../shared/font-face.ts';
 import { headingStyle as resolveHeadingStyle } from '../shared/headings.ts';
 import { fitImageSize } from '../shared/image-size.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
@@ -36,7 +38,6 @@ import type {
 	ParagraphSettings,
 } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
-import { fontFace } from './font-face.ts';
 import { Node } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -185,7 +186,6 @@ class RichTextFlow extends Node {
 	#hyphenate?: Awaited<ReturnType<typeof loadHyphenation>>;
 	#fallbackOverride?: string;
 	#fallbackFont?: string;
-	#linePrimaryFont?: string;
 	#fontColor: ResolvedColor;
 	#linkColor: ResolvedColor;
 	#textLayoutCache = new Map<string, Omit<DeltaTextRun, 'style'>>();
@@ -245,11 +245,13 @@ class RichTextFlow extends Node {
 	async prepareForRender(cellOverflow?: string): Promise<void> {
 		if (this.#preparedWidth === this.width) return;
 
-		if (!this.settings.fontFamily) {
+		if (
+			!this.settings.fontFamily ||
+			this.settings.fontFamily === bundledFontFamily
+		) {
 			await this.renderer.prepareDefaultFont?.();
-			if (this.renderer.defaultFont) {
-				this.renderer.doc.setFont(this.renderer.defaultFont, 'normal');
-			}
+			const family = this.settings.fontFamily ?? this.renderer.defaultFont;
+			if (family) this.renderer.doc.setFont(family, 'normal');
 		}
 
 		const blocks = this.blocks;
@@ -320,14 +322,9 @@ class RichTextFlow extends Node {
 					})
 				: undefined;
 			this.#fallbackFont = this.#fallbackOverride;
-			this.#linePrimaryFont = undefined;
 			if (!this.#fallbackFont) {
 				const { doc } = this.renderer;
 				const previous = doc.getFont();
-				const family =
-					this.settings.fontFamily ??
-					this.renderer.defaultFont ??
-					previous.fontName;
 				const segments = block.segments.map(({ text, attributes }) => ({
 					text: text.replace(/\r/g, ''),
 					style: this.#styleFromAttributes(
@@ -335,20 +332,22 @@ class RichTextFlow extends Node {
 						false,
 						this.settings.fontSize,
 						headingStyle,
-					).fontStyle,
+					),
 				}));
 				const needsFallback = segments.some(
 					({ text, style }) =>
 						text.length > 0 &&
-						!canEncode(doc.setFont(family, style).getFont(), text),
+						!canEncode(
+							doc.setFont(style.font, style.fontStyle).getFont(),
+							text,
+						),
 				);
 				doc.setFont(previous.fontName, previous.fontStyle);
 				if (needsFallback) {
 					// A grapheme can start in one styled segment and end in another.
 					this.#fallbackFont = await this.renderer.prepareDeltaFallback(
-						new Set(segments.map(({ style }) => style)),
+						new Set(segments.map(({ style }) => style.fontStyle)),
 					);
-					this.#linePrimaryFont = family;
 				}
 			}
 			const item = listItems[index];
@@ -1037,10 +1036,7 @@ class RichTextFlow extends Node {
 			(styledLink ? this.#linkColor : this.#fontColor);
 
 		return {
-			font:
-				this.settings.fontFamily ??
-				this.renderer.defaultFont ??
-				this.#linePrimaryFont,
+			font: this.renderer.fontFamily(this.settings.fontFamily, style),
 			fontStyle: fontFace(style),
 			fontSize: baseFontSize,
 			color,

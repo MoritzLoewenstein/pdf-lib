@@ -1234,6 +1234,7 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 type SharedNode = Parameters<SharedRenderer['addNode']>[0];
 
 interface IntegrationRenderer extends SharedRenderer {
+	addFont: JsPdfRenderer['addFont'];
 	doc: { internal: { pageSize: { width: number; height: number } } };
 	readonly totalPageMargins: number;
 	addPage(
@@ -1663,13 +1664,128 @@ it('converts absolute lengths without creating a renderer', () => {
 	expect(typst.points('96px')).toBe(72);
 });
 
+it('rejects variable fonts in jsPDF before registering any face', async () => {
+	const renderer = new JsPdfRenderer();
+	const variable = (await import('../fonts/variable.ts')).default;
+	const bytes = Uint8Array.fromBase64(variable);
+	const padded = new Uint8Array(bytes.length + 7);
+	padded.set(bytes, 7);
+	await expect(renderer.addFont(padded.subarray(7))).rejects.toThrow(
+		/jsPDF.*variable fonts.*static/i,
+	);
+	await expect(
+		renderer.addFont(`data:font/ttf;base64,${variable}`, {
+			fontFamily: 'Report',
+		}),
+	).rejects.toThrow(/variable fonts/i);
+	expect(renderer.doc.getFontList()).not.toHaveProperty('Report');
+});
+
+it('accepts variable fonts in Typst only without face overrides', async () => {
+	const renderer = new typst.Renderer();
+	const name = 'Source Sans 3';
+	const bytes = Uint8Array.fromBase64(
+		(await import('../fonts/variable-italic.ts')).default,
+	);
+	for (const options of [
+		{ fontWeight: 'normal' },
+		{ fontStyle: 'italic' },
+	] as const) {
+		// @ts-expect-error JavaScript callers get a runtime error too.
+		await expect(renderer.addFont(bytes, options)).rejects.toThrow(
+			/fontWeight and fontStyle on the text/i,
+		);
+	}
+	await renderer.addFont(bytes, { fontFamily: 'Report' });
+	expect(
+		renderer.fontFamily('Report', { fontStyle: 'italic', fontWeight: 'bold' }),
+	).toBe(name);
+	renderer.addNode(
+		new typst.Text(renderer, 'Variable', {
+			fontFamily: 'Report',
+			fontStyle: 'italic',
+		}),
+	);
+	expect(
+		(await firstPage(new Uint8Array(await renderPdf(renderer)))).text,
+	).toEqual(['Variable']);
+});
+
+it.each(['addFont', 'constructor'])(
+	'Typst prioritizes a supplied Source Sans 3 face via %s',
+	async (source) => {
+		// Only the supplied regular font covers Ж. The bundled variable font also covers M.
+		const bytes = Uint8Array.fromBase64(
+			(await import('../fonts/normal-latin-cyrillic.ts')).default,
+		);
+		const renderer = new typst.Renderer({
+			fonts: source === 'constructor' ? [bytes] : [],
+		});
+		if (source === 'addFont') await renderer.addFont(bytes);
+		const options = { fontFamily: 'Source Sans 3' };
+		renderer.addNode(new typst.Text(renderer, 'MЖ', options));
+		renderer.addNode(
+			new typst.Paragraph(
+				renderer,
+				[{ text: 'MЖ' }, { text: 'M', fontWeight: 'bold' }],
+				options,
+			),
+		);
+		for (let i = 0; i < 2; i++) {
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			assert(pdf);
+			expect(diagnostics.warnings).toEqual([
+				{
+					code: 'fallback-font-overridden',
+					message: expect.stringMatching(/Source Sans 3.*normal/),
+				},
+			]);
+			const { items } = await firstPage(new Uint8Array(pdf));
+			const glyphs = items.flatMap((item) =>
+				Array.from(item.str, (char) => ({ char, font: item.fontName })),
+			);
+			expect(glyphs.map((g) => g.char).join('')).toBe('MЖMЖM');
+			for (const glyph of glyphs.slice(0, 4))
+				expect(glyph.font).toBe(glyphs[1].font);
+			expect(glyphs[4].font).not.toBe(glyphs[1].font);
+		}
+	},
+);
+
+testEngines(
+	'$name gives an explicit Source Sans 3 alias priority only for the registered face',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ fontSize: 20 });
+		const options = { fontFamily: 'Source Sans 3' };
+		await renderer.addFont(
+			new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href,
+			options,
+		);
+		renderer.addNode(new engine.Text(renderer, 'M', options));
+		renderer.addNode(
+			new engine.Text(renderer, 'M', { ...options, fontWeight: 'bold' }),
+		);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf);
+		expect(diagnostics.warnings.map((w) => w.code)).toEqual([
+			'fallback-font-overridden',
+		]);
+		const { items } = await firstPage(new Uint8Array(pdf));
+		const words = items.filter((item) => item.str === 'M');
+		expect(words[0].width).toBeCloseTo(17.26, 1);
+		expect(words[1].width).toBeCloseTo(15.24, 1);
+	},
+);
+
 it('registers separate font faces from bytes and an explicit URL', async () => {
 	const renderer = new JsPdfRenderer();
 	const regular = (await import('../fonts/normal.ts')).default;
 	const bold = (await import('../fonts/bold.ts')).default;
-	await renderer.addFont('Report', Uint8Array.fromBase64(regular));
-	await renderer.addFont('Report', `data:font/ttf;base64,${bold}`, {
-		fontWeight: 'bold',
+	await renderer.addFont(Uint8Array.fromBase64(regular), {
+		fontFamily: 'Report',
+	});
+	await renderer.addFont(`data:font/ttf;base64,${bold}`, {
+		fontFamily: 'Report',
 	});
 	expect(renderer.doc.getFontList().Report).toEqual(['normal', 'bold']);
 	renderer.addNode(
@@ -1680,6 +1796,190 @@ it('registers separate font faces from bytes and an explicit URL', async () => {
 	);
 	const snapshot = await extractPdfSnapshot(await renderPdf(renderer));
 	expect(snapshot.pages[0].items[0].text).toBe('Custom face');
+});
+
+testEngines(
+	'$name selects four different families in one RichText without fontFamily',
+	async ({ engine, name }) => {
+		const faces = [
+			['CaveatBrush-Regular', 'Caveat Brush'],
+			['DejaVuSansMono-Oblique', 'DejaVu Sans Mono'],
+			['DejaVuSerif-Bold', 'DejaVu Serif'],
+			['DejaVuSans-BoldOblique', 'DejaVu Sans'],
+		] as const;
+		const runs = [
+			{ text: 'Normal ' },
+			{ text: 'Italic ', fontStyle: 'italic' },
+			{ text: 'Bold ', fontWeight: 'bold' },
+			{ text: 'Bold Italic', fontWeight: 'bold', fontStyle: 'italic' },
+		] satisfies jspdf.RichText;
+		const files = faces.map(
+			([file]) => new URL(`./fixtures/${file}.ttf`, import.meta.url).href,
+		);
+		const renderer = new engine.Renderer({ fontSize: 24 });
+		// Register out of order so insertion order cannot stand in for face matching.
+		for (const index of [2, 0, 3, 1]) await renderer.addFont(files[index]);
+		renderer.addNode(new engine.Paragraph(renderer, runs));
+		const task = getDocument({
+			data: new Uint8Array(await renderPdf(renderer)),
+			fontExtraProperties: true,
+		});
+		try {
+			const page = await (await task.promise).getPage(1);
+			await page.getOperatorList();
+			const { items } = await page.getTextContent();
+			const words = items
+				.filter((item) => 'str' in item)
+				.filter((item) => item.str.trim());
+			expect(words.map((item) => item.str.trim())).toEqual(
+				runs.map((run) => run.text.trim()),
+			);
+			for (const [i, word] of words.entries()) {
+				const font = page.commonObjs.get(word.fontName).name;
+				// Typst embeds a subset prefix and PostScript name; jsPDF uses the family.
+				expect(font.replace(/^[A-Z]{6}\+/, '')).toBe(
+					faces[i][name === 'Typst' ? 0 : 1],
+				);
+				const single = new engine.Renderer({ fontSize: 24 });
+				await single.addFont(files[i]);
+				single.addNode(new engine.Text(single, runs[i].text.trim(), runs[i]));
+				const reference = await firstPage(
+					new Uint8Array(await renderPdf(single)),
+				);
+				expect(word.width).toBeCloseTo(reference.items[0].width, 3);
+			}
+		} finally {
+			await task.destroy();
+		}
+	},
+);
+
+testEngines(
+	'$name warns once per ambiguous face and still renders the bundled default',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ fontSize: 20 });
+		await renderer.addFont(
+			new URL('./fixtures/CaveatBrush-Regular.ttf', import.meta.url).href,
+		);
+		await renderer.addFont(
+			await readFile(new URL('./fixtures/DejaVuSans.ttf', import.meta.url)),
+			{ fontFamily: 'Brand' },
+		);
+		renderer.addNode(new engine.Text(renderer, 'M'));
+		renderer.addNode(new engine.Paragraph(renderer, 'M'));
+		renderer.addNode(new engine.Text(renderer, 'M', { fontFamily: 'Brand' }));
+		renderer.addNode(
+			new engine.Delta(renderer, [{ insert: 'M' }], { fontFamily: 'Brand' }),
+		);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		expect(diagnostics.errors).toEqual([]);
+		expect(diagnostics.warnings).toEqual([
+			{
+				code: 'ambiguous-font-family',
+				message: expect.stringMatching(
+					/normal.*normal.*Caveat Brush.*Brand.*Source Sans 3.*fontFamily/,
+				),
+			},
+		]);
+		assert(pdf);
+		const { items } = await firstPage(new Uint8Array(pdf));
+		const glyphs = items.filter((item) => item.str.trim());
+		expect(glyphs[0].width).toBeLessThan(16);
+		expect(glyphs[1].fontName).toBe(glyphs[0].fontName);
+		expect(glyphs[2].width).toBeCloseTo(17.26, 1);
+		expect(glyphs[3].fontName).toBe(glyphs[2].fontName);
+	},
+);
+
+testEngines(
+	'$name selects Source Sans 3 explicitly without warning about unused ambiguous faces',
+	async ({ engine }) => {
+		const reference = new engine.Renderer();
+		reference.addNode(new engine.Text(reference, 'Measure'));
+		const expected = await firstPage(
+			new Uint8Array(await renderPdf(reference)),
+		);
+		const renderer = new engine.Renderer();
+		for (const file of ['DejaVuSans', 'CaveatBrush-Regular']) {
+			await renderer.addFont(
+				new URL(`./fixtures/${file}.ttf`, import.meta.url).href,
+			);
+		}
+		const options = { fontFamily: 'Source Sans 3' };
+		renderer.addNode(new engine.Text(renderer, 'Measure', options));
+		renderer.addNode(new engine.Paragraph(renderer, 'Measure', options));
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		expect(diagnostics).toEqual({ errors: [], warnings: [] });
+		assert(pdf);
+		const { items } = await firstPage(new Uint8Array(pdf));
+		const words = items.filter((item) => item.str === 'Measure');
+		expect(words).toHaveLength(2);
+		for (const word of words)
+			expect(word.width).toBeCloseTo(expected.items[0].width, 3);
+	},
+);
+
+testEngines(
+	'$name rejects missing explicit families before rendering and identifies the affected nodes',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		await renderer.addFont(
+			new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href,
+		);
+		renderer.addNode(
+			new engine.Text(renderer, 'Measure', { fontFamily: 'Absent' }),
+		);
+		renderer.addNode(
+			new engine.Paragraph(renderer, 'Measure', { fontFamily: 'Typo' }),
+		);
+		renderer.addNode(
+			new engine.Delta(renderer, [{ insert: 'Measure' }], {
+				fallbackFont: 'Missing fallback',
+			}),
+		);
+		renderer.addNode(
+			new engine.Text(renderer, 'Measure', { fontFamily: 'Source Sans 3' }),
+		);
+		renderer.addNode(
+			new engine.Text(renderer, 'Measure', { fontFamily: 'DejaVu Sans' }),
+		);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		expect(pdf).toBeNull();
+		expect(diagnostics.warnings).toEqual([]);
+		expect(diagnostics.errors).toEqual(
+			['Absent', 'Typo', 'Missing fallback'].map((family, i) => ({
+				code: 'missing-font-family',
+				path: `body[${i}]`,
+				message: expect.stringContaining(family),
+			})),
+		);
+	},
+);
+
+it('recognizes Typst constructor fonts without making them automatic matches', async () => {
+	const renderer = new typst.Renderer({
+		fonts: [new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href],
+	});
+	renderer.addNode(
+		new typst.Text(renderer, 'Measure', { fontFamily: 'dejavu sans' }),
+	);
+	renderer.addNode(new typst.Text(renderer, 'Measure'));
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	assert(pdf);
+	expect(diagnostics.warnings).toEqual([]);
+	const { items } = await firstPage(new Uint8Array(pdf));
+	const words = items.filter((item) => item.str === 'Measure');
+	expect(words[0].fontName).not.toBe(words[1].fontName);
+});
+
+it('accepts built-in jsPDF fonts without a missing family error', async () => {
+	const renderer = new JsPdfRenderer();
+	renderer.addNode(
+		new jspdf.Text(renderer, 'Hello', { fontFamily: 'Helvetica' }),
+	);
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	assert(pdf);
+	expect(diagnostics.warnings).toEqual([]);
 });
 
 it('configures jsPDF to draw directly in PDF points', () => {

@@ -32,6 +32,7 @@ function createRendererMock() {
 
 	const renderer = {
 		doc,
+		fontFamily: () => 'helvetica',
 		marginBottom: 0,
 		contentWidth: 1000,
 		totalPageMargins: 100,

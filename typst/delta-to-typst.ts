@@ -23,6 +23,7 @@ import {
 	type AutoLinkBehavior,
 	type ColorInput,
 	DEFAULT_FONT_SIZE,
+	type FontFaceOptions,
 	type LinkStyle,
 	type ListOptions,
 } from '../shared/types.ts';
@@ -105,6 +106,7 @@ export function deltaSource(
 	options: DeltaToTypstOptions,
 	image: (block: ParsedImageBlock) => string,
 	outerMargins = false,
+	resolveFont?: (face: FontFaceOptions) => string,
 ): string {
 	const {
 		fontFamily: font = bundledFontFamily,
@@ -190,6 +192,8 @@ export function deltaSource(
 					headingStyle,
 					styledLink ? decoration : undefined,
 				);
+				const family = resolveFont?.(face) ?? font;
+				if (family !== font) style.push(`font: ${fonts(family)}`);
 				if (face.fontWeight === 'bold') style.push('weight: "bold"');
 				else if (headingStyle) style.push('weight: "regular"');
 				if (face.fontStyle === 'italic') style.push('style: "italic"');
@@ -203,7 +207,7 @@ export function deltaSource(
 				const plain = `#text(${[...style, quoted(text.replace(/\r/g, ''))].join(', ')})`;
 				const content = face.strike ? `#strike${strokeArgs}[${plain}]` : plain;
 				if (!face.underline) return withLink(content, link);
-				if (font.toLowerCase() !== bundledFontFamily.toLowerCase()) {
+				if (family.toLowerCase() !== bundledFontFamily.toLowerCase()) {
 					// Leave the offset automatic so Typst can use the custom font's metrics.
 					return withLink(`#underline${strokeArgs}[${content}]`, link);
 				}

@@ -18,7 +18,28 @@ jsPDF loads hyphenation dictionaries on demand for `ca`, `da`, `de`, `en`, `en-G
 
 Both bundle Source Sans 3. Typst uses variable faces; jsPDF uses static regular, bold, italic and bold italic faces. A jsPDF `Delta` fallback must be a registered Identity-H TrueType family.
 
-Add a regular face with `await renderer.addFont('Report', bytes)` or a bold italic face with `await renderer.addFont('Report', bytes, { fontWeight: 'bold', fontStyle: 'italic' })`. Pass a `Uint8Array` or a URL string. jsPDF uses the supplied family and face options and requires `Uint8Array.prototype.toBase64()`. Typst uses the font's embedded family and style. It also accepts bytes or URLs in `new Renderer({ fonts })`.
+Pass a `Uint8Array` or a URL string to `addFont()` for each file. Both engines read the family, weight and style from the font. Set `fontWeight` and `fontStyle` on the text, not on `addFont()`.
+
+```ts
+await renderer.addFont(regularBytes);
+await renderer.addFont(boldBytes);
+renderer.addNode(
+	new Paragraph(renderer, [
+		{ text: 'Total: ' },
+		{ text: '42', fontWeight: 'bold' },
+	]),
+);
+```
+
+Without `fontFamily`, each run uses the only family added for its weight and style, even if adjacent runs use different families. If none match, it uses Source Sans 3. If several match, the renderer uses Source Sans 3 and adds an `ambiguous-font-family` warning to `diagnostics.warnings` once per affected weight and style.
+
+Set `fontFamily: 'Source Sans 3'` to select the default family explicitly. For custom fonts, use the embedded family name or register an alias with `await renderer.addFont(bytes, { fontFamily: 'Brand' })` and set `fontFamily: 'Brand'` on the node.
+
+If you supply a Source Sans 3 face, it takes priority for its weight and style. For example, replacing regular leaves the bundled bold and italic faces available. Both renderers report `fallback-font-overridden` once per render. A subset may lack glyphs that the original face covered. Typst recognizes the embedded Source Sans 3 family even if you assign a different alias.
+
+An unknown `fontFamily` or `fallbackFont` stops rendering. Check `diagnostics.errors` for `missing-font-family` and the affected node’s `path`. Register the font or correct the name before rendering again.
+
+jsPDF requires static TrueType files and `Uint8Array.prototype.toBase64()`. Typst also accepts variable fonts. Add each file once, including a separate italic file if needed. Typst's `new Renderer({ fonts })` makes fonts available by embedded name only; use `addFont()` for automatic selection and aliases.
 
 ## Tables and accessibility
 

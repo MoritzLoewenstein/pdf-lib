@@ -3,9 +3,9 @@ import type { FontPreset } from '../shared/font-assets.ts';
 import {
 	bundledFontFamily,
 	defaultFontPreset,
-	jspdfFontFaces,
+	staticFontFaces,
 } from '../shared/font-assets.ts';
-import { loadFont } from '../shared/font-source.ts';
+import { FontFamilies, fontFace, loadFontFace } from '../shared/font-face.ts';
 import type { Headings } from '../shared/headings.ts';
 import {
 	cachedImage,
@@ -47,7 +47,6 @@ import {
 } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
 import { Column } from './Column.ts';
-import { fontFace } from './font-face.ts';
 import { Node } from './Node.ts';
 import { Page } from './Page.ts';
 import { PageBreak } from './PageBreak.ts';
@@ -93,7 +92,22 @@ export class Renderer {
 	#svgPromises = new Map<string, Promise<string>>();
 	#fontPreset: FontPreset;
 	doc: jsPDF;
-	readonly defaultFont = bundledFontFamily;
+	#families = new FontFamilies();
+	get defaultFont() {
+		return this.#families.defaultName({});
+	}
+	/** @internal */
+	hasFontFamily(name: string) {
+		if (name === bundledFontFamily) return true;
+		const fonts = this.doc.getFontList();
+		return (
+			Object.hasOwn(fonts, name) || Object.hasOwn(fonts, name.toLowerCase())
+		);
+	}
+	/** @internal */
+	fontFamily(name: string | undefined, face: FontFaceOptions) {
+		return name ?? this.#families.defaultName(face, this.#diagnostics.warnings);
+	}
 	readonly fontSize: number;
 	readonly language?: string;
 	readonly headings?: Headings;
@@ -153,9 +167,9 @@ export class Renderer {
 
 	/** @internal Register only the bundled Delta fallback faces needed by a line. */
 	async prepareDeltaFallback(
-		styles: Iterable<keyof (typeof jspdfFontFaces)[FontPreset]>,
+		styles: Iterable<keyof (typeof staticFontFaces)[FontPreset]>,
 	): Promise<string> {
-		const faces = jspdfFontFaces[this.#fontPreset];
+		const faces = staticFontFaces[this.#fontPreset];
 		await Promise.all(
 			Array.from(styles, async (style) => {
 				if (this.doc.getFontList()[bundledFontFamily]?.includes(style)) return;
@@ -170,17 +184,23 @@ export class Renderer {
 		return bundledFontFamily;
 	}
 
-	/** Register one TrueType face from bytes or a URL. */
+	/** Register a static TrueType face using its metadata and an optional family alias. */
 	async addFont(
-		name: string,
 		source: string | Uint8Array,
-		options: FontFaceOptions = {},
+		options: { fontFamily?: string } = {},
 	): Promise<void> {
-		const bytes = await loadFont(source);
-		const style = fontFace(options);
+		const face = await loadFontFace(source, options);
+		if (face.variable) {
+			throw new Error(
+				'jsPDF does not support variable fonts. Use a static TrueType file for each weight and style, or use Typst.',
+			);
+		}
+		const { name, bytes } = face;
+		const style = fontFace(face);
 		const fileName = `${name}-${style}.ttf`;
 		this.doc.addFileToVFS(fileName, bytes.toBase64());
 		this.doc.addFont(fileName, name, style);
+		this.#families.add(face);
 	}
 
 	/**
@@ -890,6 +910,7 @@ export class Renderer {
 	async #renderResult(): Promise<RenderResult> {
 		const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
 		this.#diagnostics = diagnostics;
+		this.#families.warnFallbackOverride(diagnostics.warnings);
 		let pdf: ArrayBuffer | null = null;
 		try {
 			await this.#render();

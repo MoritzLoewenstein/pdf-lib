@@ -1,5 +1,8 @@
 export interface Diagnostic {
 	code:
+		| 'ambiguous-font-family'
+		| 'fallback-font-overridden'
+		| 'missing-font-family'
 		| 'horizontal-overflow'
 		| 'vertical-overflow'
 		| 'invalid-geometry'
@@ -123,7 +126,7 @@ export function inspectLayout<N extends LayoutNode<N>>(
 		) => N
 	>,
 	diagnostics: RenderDiagnostics,
-	renderer: object,
+	renderer: { hasFontFamily(name: string): boolean },
 	singlePage = false,
 	owners?: Map<N, string>,
 ) {
@@ -180,6 +183,16 @@ export function inspectLayout<N extends LayoutNode<N>>(
 			return;
 		}
 		const settings = node.settings as Record<string, unknown>;
+		for (const key of ['fontFamily', 'fallbackFont']) {
+			const family = settings[key];
+			if (typeof family === 'string' && !renderer.hasFontFamily(family)) {
+				diagnostics.errors.push({
+					code: 'missing-font-family',
+					path,
+					message: `Unknown ${key} "${family}". Register it with addFont() or choose an available family.`,
+				});
+			}
+		}
 		checkGeometry(
 			Object.fromEntries(
 				[

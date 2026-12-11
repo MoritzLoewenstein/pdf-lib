@@ -2,8 +2,10 @@ import type { FontPreset } from '../shared/font-assets.ts';
 import {
 	bundledFontFamily,
 	defaultFontPreset,
+	staticFontFaces,
 	typstFontFaces,
 } from '../shared/font-assets.ts';
+import { typstFontInfo } from '../shared/font-face.ts';
 import { loadFont, readLocalFile } from '../shared/font-source.ts';
 
 export { bundledFontFamily };
@@ -11,7 +13,7 @@ export { bundledFontFamily };
 export interface TypstRendererOptions {
 	/** Override the compiler WASM URL on first initialization. Node can resolve it locally. */
 	wasmUrl?: string | URL;
-	/** Additional font bytes or URLs. The bundled fonts are always available. */
+	/** Additional font bytes or URLs. Supplied Source Sans 3 faces replace matching bundled faces. */
 	fonts?: readonly (string | Uint8Array)[];
 	fontPreset?: FontPreset;
 }
@@ -40,6 +42,49 @@ function loadWasm(wasmUrl?: string | URL) {
 	return wasm;
 }
 
+async function compilerFonts(
+	fonts: readonly (string | Uint8Array)[],
+	preset: FontPreset,
+) {
+	const supplied = await Promise.all(fonts.map(loadFont));
+	const faces = supplied.flatMap(typstFontInfo);
+	const overrides = new Set(
+		faces
+			.filter(
+				(face) =>
+					face.typstFamily.toLowerCase() === bundledFontFamily.toLowerCase(),
+			)
+			.flatMap((face) => face.variants),
+	);
+	const bundled = [];
+	// Typst prefers a variable font over an equally close static face, regardless of load order.
+	for (const [regular, bold] of [
+		['normal', 'bold'],
+		['italic', 'bolditalic'],
+	] as const) {
+		if (!overrides.has(regular) && !overrides.has(bold)) {
+			bundled.push(typstFontFaces[preset][regular]);
+		} else {
+			for (const variant of [regular, bold]) {
+				if (!overrides.has(variant))
+					bundled.push(staticFontFaces[preset][variant]);
+			}
+		}
+	}
+	const fallback = await Promise.all(
+		bundled.map(async (load) =>
+			Uint8Array.from(atob((await load()).default), (char) =>
+				char.charCodeAt(0),
+			),
+		),
+	);
+	return {
+		bytes: [...supplied, ...fallback],
+		overrides,
+		families: faces.map((face) => face.typstFamily),
+	};
+}
+
 export async function createCompiler({
 	wasmUrl,
 	fonts = [],
@@ -47,16 +92,9 @@ export async function createCompiler({
 }: TypstRendererOptions = {}) {
 	const [{ Compiler }, fontData] = await Promise.all([
 		loadWasm(wasmUrl),
-		Promise.all([
-			...fonts.map(loadFont),
-			...Object.values(typstFontFaces[fontPreset]).map(async (load) =>
-				Uint8Array.from(atob((await load()).default), (char) =>
-					char.charCodeAt(0),
-				),
-			),
-		]),
+		compilerFonts(fonts, fontPreset),
 	]);
-	const compiler = new Compiler(fontData);
+	const compiler = new Compiler(fontData.bytes);
 	const encoder = new TextEncoder();
 
 	function compile(
@@ -93,12 +131,16 @@ export async function createCompiler({
 			? compiler.compile(source, virtualFiles)
 			: compiler.compile(source, virtualFiles, selector);
 	}
-	return compile;
+	return {
+		compile,
+		families: fontData.families,
+		overrides: fontData.overrides,
+	};
 }
 
 /** Create a reusable WASM renderer for trusted Typst source. */
 export async function createTypstRenderer(options?: TypstRendererOptions) {
-	const compile = await createCompiler(options);
+	const { compile } = await createCompiler(options);
 	return (
 		source: string,
 		document?: TypstDocumentOptions,
@@ -127,5 +169,5 @@ export async function renderTypst(
 	source: string,
 	options?: TypstDocumentOptions,
 ): Promise<Uint8Array> {
-	return (await getDefaultCompiler())(source, options);
+	return (await getDefaultCompiler()).compile(source, options);
 }

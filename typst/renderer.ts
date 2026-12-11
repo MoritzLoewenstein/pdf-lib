@@ -1,5 +1,5 @@
 import { bundledFontFamily } from '../shared/font-assets.ts';
-import { loadFont } from '../shared/font-source.ts';
+import { FontFamilies, loadFontFace } from '../shared/font-face.ts';
 import {
 	cachedImage,
 	loadImageBytes,
@@ -72,6 +72,8 @@ export class Renderer {
 	#assets = new Map<string, Promise<{ name: string; bytes: Uint8Array }>>();
 	#assetId = 0;
 	#fonts: (string | Uint8Array)[];
+	#availableFamilies = new Set([bundledFontFamily.toLowerCase()]);
+	#families = new FontFamilies();
 	#compiler?: ReturnType<typeof createCompiler>;
 	#placement?: string[];
 	#pending?: Promise<RenderResult>;
@@ -89,9 +91,9 @@ export class Renderer {
 
 	constructor(options: RendererOptions = {}) {
 		this.options = options;
+		this.#fonts = [...(options.fonts ?? [])];
 		this.fontSize = points(options.fontSize ?? DEFAULT_FONT_SIZE);
 		this.#margins = pageMargins(options);
-		this.#fonts = [...(options.fonts ?? [])];
 		this.#pageSize = pageDimensions(options.size);
 		this.#setPageSize(this.#pageSize);
 	}
@@ -161,17 +163,32 @@ export class Renderer {
 	getTextHeight(fontSize: number) {
 		return fontSize * this.lineHeightFactor;
 	}
-	fontFamily(name?: string) {
-		return name || bundledFontFamily;
+	/** @internal */
+	hasFontFamily(name: string) {
+		return this.#availableFamilies.has(
+			this.#families.embeddedName({}, name).toLowerCase(),
+		);
+	}
+	fontFamily(name?: string, face?: FontFaceOptions) {
+		// The paragraph base is also resolved for runs that never use the regular face.
+		const family =
+			name ??
+			this.#families.defaultName(
+				face ?? {},
+				face && this.#diagnostics.warnings,
+			);
+		return this.#families.embeddedName(face ?? {}, family);
 	}
 
-	/** Typst reads the family and style from the font's embedded metadata. */
+	/** Register a static or variable font using its metadata and an optional family alias. */
 	async addFont(
-		_name: string,
 		source: string | Uint8Array,
-		_options?: FontFaceOptions,
+		options: { fontFamily?: string } = {},
 	): Promise<void> {
-		this.#fonts.push(await loadFont(source));
+		const face = await loadFontFace(source, options);
+		this.#families.add(face);
+		this.#availableFamilies.add(face.typstFamily.toLowerCase());
+		this.#fonts.push(face.bytes);
 		this.#compiler = undefined;
 	}
 
@@ -395,7 +412,7 @@ export class Renderer {
 		});
 		const widths = new Map<Node, number>();
 		if (measurements.length || gridProbes.length || lines.length) {
-			const compiler = await this.#loadCompiler();
+			const { compile: compiler } = await this.#loadCompiler();
 			const gridMeasurements = gridProbes.map(
 				({ checks }) =>
 					`(${checks.map(({ measure }) => `${measure},`).join('\n')}),`,
@@ -465,6 +482,14 @@ export class Renderer {
 	}
 
 	async #render(): Promise<ArrayBuffer | null> {
+		const {
+			compile: compiler,
+			families,
+			overrides,
+		} = await this.#loadCompiler();
+		for (const name of families)
+			this.#availableFamilies.add(name.toLowerCase());
+		this.#families.warnFallbackOverride(this.#diagnostics.warnings, overrides);
 		this.#ignoredBodyNodes = new WeakSet();
 		this.#nativeEmptyNodes = new WeakSet();
 		this.#owners.clear();
@@ -498,7 +523,6 @@ export class Renderer {
 		if (this.#end)
 			this.#inspect(this.#end.node, 'endOfDocument', false, false, true);
 		if (this.#diagnostics.errors.length) return null;
-		const compiler = await this.#loadCompiler();
 		const background = this.options.backgroundImage
 			? await this.image(this.options.backgroundImage, '100%', '100%')
 			: '';

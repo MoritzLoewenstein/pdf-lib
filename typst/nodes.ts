@@ -788,7 +788,7 @@ export class Text extends Node {
 		const text = lines
 			.map((line) => `#text(${quoted(line)})`)
 			.join('#linebreak()');
-		const font = this.renderer.fontFamily(s.fontFamily);
+		const font = this.renderer.fontFamily(s.fontFamily, s);
 		const align =
 			s.textAlign === 'right'
 				? 'right'
@@ -1075,6 +1075,7 @@ class RichTextFlow extends Node {
 				return asset;
 			},
 			true,
+			(face) => r.fontFamily(s.fontFamily, face),
 		);
 	}
 }

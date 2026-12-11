@@ -1,5 +1,7 @@
 import { Font, FontNames } from '@depup/pdf-lib__standard-fonts';
 import type { TextOptionsLight } from 'jspdf';
+import { bundledFontFamily } from '../shared/font-assets.ts';
+import { fontFace } from '../shared/font-face.ts';
 import type { HeadingLevel } from '../shared/headings.ts';
 import { textSettings } from '../shared/headings.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
@@ -13,7 +15,6 @@ import {
 } from '../shared/paragraph-layout.ts';
 import type { TextSettings } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
-import { fontFace } from './font-face.ts';
 import { Node } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -54,7 +55,10 @@ export class Text extends Node {
 
 	async prepareForRender(): Promise<void> {
 		if (this.#isPageFragment) return;
-		if (!this.settings.fontFamily) {
+		if (
+			!this.settings.fontFamily ||
+			this.settings.fontFamily === bundledFontFamily
+		) {
 			await this.renderer.prepareDefaultFont?.();
 		}
 		this.#hyphenate = await loadHyphenation(this.renderer.language);
@@ -346,13 +350,21 @@ export class Text extends Node {
 	 */
 	#setFont(): void {
 		this.renderer.doc.setFontSize(this.settings.fontSize);
-		const defaultFont = this.renderer.defaultFont;
-		const font =
-			this.settings.fontFamily ??
-			(defaultFont && this.renderer.doc.getFontList?.()[defaultFont]
-				? defaultFont
-				: this.renderer.doc.getFont().fontName);
-		this.renderer.doc.setFont(font, fontFace(this.settings));
+		const family = this.renderer.fontFamily(
+			this.settings.fontFamily,
+			this.settings,
+		);
+		const style = fontFace(this.settings);
+		// A parent can measure text before registration and render-time validation.
+		if (this.settings.fontFamily && !this.renderer.hasFontFamily(family))
+			return;
+		const pending =
+			family === bundledFontFamily &&
+			!this.renderer.doc.getFontList()[family]?.includes(style);
+		this.renderer.doc.setFont(
+			pending ? this.renderer.doc.getFont().fontName : family,
+			style,
+		);
 	}
 
 	/**

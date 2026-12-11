@@ -39,6 +39,7 @@ function createRendererMock(pageHeight = 1000) {
 
 	const renderer = {
 		fontSize: 12,
+		fontFamily: (name?: string) => name ?? 'helvetica',
 		doc,
 		totalPageMargins: 50,
 		marginBottom: 0,
@@ -88,8 +89,8 @@ describe('Delta', () => {
 		await node.prepareForRender();
 		await node.render(10, 20);
 
-		expect(renderer.doc.setFont).toHaveBeenCalledWith(undefined, 'bold');
-		expect(renderer.doc.setFont).toHaveBeenCalledWith(undefined, 'italic');
+		expect(renderer.doc.setFont).toHaveBeenCalledWith('helvetica', 'bold');
+		expect(renderer.doc.setFont).toHaveBeenCalledWith('helvetica', 'italic');
 		expect(renderer.doc.line).toHaveBeenCalled();
 		expect(renderer.doc.link).toHaveBeenCalledWith(
 			expect.any(Number),

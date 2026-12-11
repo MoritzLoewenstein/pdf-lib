@@ -18,8 +18,8 @@ export const typstFontFaces = {
 	},
 };
 
-/** Static instanced TTF faces for jsPDF: one file per weight × style combination. */
-export const jspdfFontFaces = {
+/** Static faces for jsPDF and for filling gaps when a custom face replaces a Typst variable font. */
+export const staticFontFaces = {
 	'latin-greek': {
 		normal: () => import('../fonts/normal.ts'),
 		bold: () => import('../fonts/bold.ts'),
