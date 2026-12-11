@@ -2,7 +2,7 @@
 
 Use this folder for manual PDF rendering tests without touching production build output.
 
-Use the Node.js version pinned in [package.json](../package.json). The scripts run TypeScript directly. [Build the compiler](../README.md#rebuild-the-bundled-engines) before running Typst cases or the benchmark. jsPDF cases run without it.
+Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version). The scripts run TypeScript directly. [Build the compiler](../README.md#rebuild-the-bundled-engines) before running Typst cases or the benchmark. jsPDF cases run without it.
 
 ## Commands
 
@@ -27,7 +27,14 @@ Use the Node.js version pinned in [package.json](../package.json). The scripts r
   Updates PDF regression snapshots when expected output changes.
 
 - `pnpm run benchmark`
-  Generates a 50-page PDF with each engine: four image-and-text rows per page, six remote Unsplash images reused across the document, and bottom-to-top labels. It checks the page count and reports total render wall time, time with an image request active, and peak request concurrency. The network-idle remainder is not pure CPU time; layout can overlap network requests. This command needs internet access and is not a CI performance gate.
+  Runs five offline workloads with both engines: plain text, rich text, tables,
+  nested rows and columns, and repeated copies of `images/logo.png`. Typst runs
+  the text workload twice to compare first-use WASM initialization with reuse of
+  the default compiler. All other Typst workloads use that warm compiler.
+  Each run builds a fresh document and reports build time, render time, PDF size,
+  and changes in process RSS and used JS heap. Memory changes are not peaks and
+  can be negative after garbage collection. PDF.js checks each in-memory PDF for
+  exactly 10 pages outside the timed section. This is not a CI performance gate.
 
 Open the two versions of a case side by side and follow the checks printed in the
 PDF. Compare the stated behaviors, not pixel equality between the engines.
@@ -46,4 +53,5 @@ node playground/render-test-pdfs.ts --engine=typst test-everything
 1. Create a new file in `playground/cases/`.
 2. Export a `PdfTestCase` object. Use the constructors from the `engine` passed to
    `build`, not imports from a specific renderer, so the case works with both engines.
+   Specify dimensions in PDF points (72 points per inch).
 3. Register it in `playground/cases/index.ts`.

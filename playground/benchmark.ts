@@ -1,124 +1,128 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as jspdf from '#jspdf';
 import * as typst from '#typst';
-import type { PdfTestEngine } from './cases/types.ts';
+import type { PdfTestEngine, Renderer } from './cases/types.ts';
 
-const photos = [
-	'1472396961693-142e6e269027',
-	'1464822759023-fed622ff2c3b',
-	'1501785888041-af3ef285b470',
-	'1470252649378-9c29740c9fa8',
-	'1441974231531-c6227db76b6e',
-	'1433086966358-54859d0ed716',
-].map(
-	(id) =>
-		`https://images.unsplash.com/photo-${id}?w=480&h=300&fit=crop&fm=jpg&q=70`,
-);
+const pages = 10;
+const workloads = [
+	'text',
+	'rich text',
+	'tables',
+	'nested layout',
+	'images',
+] as const;
+const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
+const observation =
+	'The field team recorded slope, drainage, vegetation, and access from the north. Repeat visits show how seasonal water and changing light affect the route.';
 
-async function benchmark(name: string, engine: PdfTestEngine) {
-	const { Renderer, Column, Row, Text, Image, PageBreak } = engine;
+async function benchmark<R extends Renderer>(
+	name: string,
+	{
+		Renderer,
+		Column,
+		Row,
+		Text,
+		Delta,
+		Table,
+		TableCell,
+		Image,
+		PageBreak,
+	}: PdfTestEngine<R>,
+	workload: (typeof workloads)[number],
+) {
+	const before = process.memoryUsage();
+	const start = performance.now();
 	const renderer = new Renderer();
-	for (let page = 1; page <= 50; page++) {
-		const sheet = new Column(renderer, {
-			width: 510,
-		});
+	for (let page = 1; page <= pages; page++) {
+		if (page > 1) renderer.addNode(new PageBreak(renderer));
+		const sheet = new Column(renderer, { width: renderer.contentWidth });
 		sheet.addNode(
-			new Text(renderer, `Landscape survey ${page}`, {
-				fontSize: 24,
-				fontWeight: 'bold',
-				marginBottom: 12,
-			}),
+			new Text(renderer, `Landscape survey ${page}`, { fontSize: 20 }),
 		);
-		for (let section = 0; section < 4; section++) {
-			const row = new Row(renderer, {
-				width: 510,
-				columnGap: 10,
-				fillHeight: false,
-				marginBottom: 16,
-			});
-			row.addNode(
-				new Text(renderer, `SECTOR ${section + 1}`, {
-					width: 30,
-					height: 125,
-					textOrientation: 'bottom-to-top',
-					backgroundColor: '#eeeeee',
-				}),
-			);
-			row.addNode(
-				new Image(
-					renderer,
-					photos[((page - 1) * 4 + section) % photos.length],
-					{
-						width: 200,
-						height: 'auto',
-						type: 'JPEG',
-					},
-				),
-			);
-			row.addNode(
-				new Text(
-					renderer,
-					'The field team recorded slope, drainage, vegetation, and access from the north. Repeat visits show how seasonal water and changing light affect the route. Review each observation before selecting the final survey locations.',
-					{ width: 260, fontSize: 12 },
-				),
-			);
-			sheet.addNode(row);
+		switch (workload) {
+			case 'text':
+				sheet.addNode(
+					new Text(renderer, `${observation} `.repeat(16), { fontSize: 11 }),
+				);
+				break;
+			case 'rich text':
+				sheet.addNode(
+					new Delta(
+						renderer,
+						Array.from({ length: 10 }, (_, i) => [
+							{ insert: `Sector ${i + 1}: `, attributes: { bold: true } },
+							{ insert: observation },
+							{ insert: ' Reviewed.\n', attributes: { italic: true } },
+						]).flat(),
+						{ fontSize: 11 },
+					),
+				);
+				break;
+			case 'tables': {
+				const cells = Array.from({ length: 20 }, (_, i) => [
+					new TableCell(`Sector ${i + 1}`),
+					new TableCell('North access'),
+					new TableCell(`${page * 20 + i} m`),
+				]).flat();
+				sheet.addNode(
+					new Table(renderer, cells, {
+						gridTemplateColumns: ['1fr', '2fr', '1fr'],
+						cell: { padding: 4 },
+					}),
+				);
+				break;
+			}
+			case 'nested layout':
+				for (let i = 0; i < 6; i++) {
+					const row = new Row(renderer, {
+						width: 510,
+						columnGap: 10,
+						fillHeight: false,
+					});
+					for (const side of ['North', 'South']) {
+						const card = new Column(renderer, { width: 250, padding: 6 });
+						card.addNode(
+							new Text(renderer, `${side} ${i + 1}`, { fontWeight: 'bold' }),
+						);
+						card.addNode(new Text(renderer, observation, { fontSize: 10 }));
+						row.addNode(card);
+					}
+					sheet.addNode(row);
+				}
+				break;
+			case 'images':
+				for (let i = 0; i < 12; i++) {
+					sheet.addNode(
+						new Image(renderer, logo, {
+							width: 304,
+							height: 'auto',
+							type: 'PNG',
+						}),
+					);
+				}
 		}
 		renderer.addNode(sheet);
-		if (page !== 50) renderer.addNode(new PageBreak(renderer));
 	}
-
-	// Time real image requests (including response bodies) without an artificial prefetch.
-	const fetch = globalThis.fetch;
-	let active = 0;
-	let peak = 0;
-	let requests = 0;
-	let startOfBatch = 0;
-	let networkMs = 0;
-	globalThis.fetch = async (input, init) => {
-		if (!String(input).startsWith('https://images.unsplash.com/'))
-			return fetch(input, init);
-		requests++;
-		if (active++ === 0) startOfBatch = performance.now();
-		peak = Math.max(peak, active);
-		try {
-			const response = await fetch(input, {
-				signal: AbortSignal.timeout(30_000),
-				...init,
-			});
-			const bytes = await response.arrayBuffer();
-			assert(response.ok, `Unsplash returned ${response.status} for ${input}`);
-			return new Response(bytes, { headers: response.headers });
-		} finally {
-			if (--active === 0) networkMs += performance.now() - startOfBatch;
-		}
-	};
-	const start = performance.now();
-	let buffer: ArrayBuffer;
+	const built = performance.now();
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	const end = performance.now();
+	const after = process.memoryUsage();
+	assert(pdf, JSON.stringify(diagnostics.errors));
+	const bytes = pdf.byteLength;
+	const task = getDocument({ data: new Uint8Array(pdf) });
 	try {
-		const { pdf, diagnostics } = await renderer.toArrayBuffer();
-		assert(pdf, JSON.stringify(diagnostics.errors));
-		buffer = pdf;
-	} finally {
-		globalThis.fetch = fetch;
-	}
-	const totalMs = performance.now() - start;
-	const pdf = new Uint8Array(buffer);
-	const task = getDocument({ data: pdf.slice() });
-	try {
-		assert.equal((await task.promise).numPages, 50);
+		assert.equal((await task.promise).numPages, pages, `${name} ${workload}`);
 	} finally {
 		await task.destroy();
 	}
-	const path = `playground/output/benchmark-${name}.pdf`;
-	await writeFile(path, pdf);
 	console.log(
-		`${name}: 50 pages, ${pdf.length} bytes, ${requests} requests (peak concurrency ${peak}), ${Math.round(networkMs)} ms network active, ${Math.round(totalMs - networkMs)} ms network idle, ${Math.round(totalMs)} ms total; ${path}`,
+		`${name} / ${workload}: ${pages} pages, ${bytes} bytes, ${(built - start).toFixed(1)} ms build, ${(end - built).toFixed(1)} ms render, RSS change ${((after.rss - before.rss) / 2 ** 20).toFixed(1)} MiB, heap change ${((after.heapUsed - before.heapUsed) / 2 ** 20).toFixed(1)} MiB`,
 	);
 }
 
-await mkdir('playground/output', { recursive: true });
-await benchmark('jspdf', jspdf);
-await benchmark('typst', typst);
+for (const workload of workloads) await benchmark('jsPDF', jspdf, workload);
+await benchmark('Typst cold', typst, 'text');
+for (const workload of workloads)
+	await benchmark('Typst warm', typst, workload);
