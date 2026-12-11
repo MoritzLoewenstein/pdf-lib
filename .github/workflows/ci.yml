@@ -18,7 +18,63 @@ jobs:
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: check
-    uses: ./.github/workflows/publish.yml
+    runs-on: ubuntu-26.04
+    environment: npm
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Check whether the npm version exists
+        id: registry
+        shell: bash
+        run: |
+          version_url=$(node -p 'const { name, version } = require("./package.json"); `${encodeURIComponent(name)}/${encodeURIComponent(version)}`')
+          status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "https://registry.npmjs.org/$version_url")
+          case "$status" in
+            200) echo 'This version is already on npm; skipping publish.' ;;
+            404) echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::npm version lookup returned HTTP $status."; exit 1 ;;
+          esac
+      - name: Install pinned pnpm
+        if: steps.registry.outputs.publish == 'true'
+        run: npm install --global "pnpm@$(node -p 'require("./package.json").devEngines.packageManager.version')"
+      - if: steps.registry.outputs.publish == 'true'
+        run: pnpm install --frozen-lockfile
+      - uses: $/.github/actions/build-typst
+        if: steps.registry.outputs.publish == 'true'
+      - if: steps.registry.outputs.publish == 'true'
+        run: pnpm build
+      - name: Pack release
+        if: steps.registry.outputs.publish == 'true'
+        id: pack
+        shell: bash
+        run: |
+          pnpm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          echo "file=$(node -p 'require(process.argv[1]).filename' "$RUNNER_TEMP/pack.json")" >> "$GITHUB_OUTPUT"
+      - name: Upload release tarball
+        if: steps.registry.outputs.publish == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: npm-package
+          path: ${{ steps.pack.outputs.file }}
+          if-no-files-found: error
+      - name: Install OIDC-capable npm
+        if: steps.registry.outputs.publish == 'true'
+        working-directory: ${{ runner.temp }}
+        run: npm install --global npm@12.2.3
+      - name: Publish with npm provenance
+        if: steps.registry.outputs.publish == 'true'
+        working-directory: ${{ runner.temp }}
+        env:
+          PACKAGE_FILE: ${{ steps.pack.outputs.file }}
+        run: npm publish "$PACKAGE_FILE" --access public --provenance --loglevel=verbose
