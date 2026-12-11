@@ -169,13 +169,14 @@ export class Column extends Node {
 
 	get height(): number {
 		const nodes = this.children.filter((node) => !node.emptyFlowBox);
-		return Math.max(
-			nodes.reduce(
-				(height, node, i) =>
-					height + node.flowHeight + node.gapAfter(nodes[i - 1]),
-				this.totalInsetY,
-			),
-			this.minHeight,
+		return Math.max(this.#contentHeight(nodes), this.minHeight);
+	}
+
+	#contentHeight(nodes: Node[]): number {
+		return nodes.reduce(
+			(height, node, i) =>
+				height + node.flowHeight + node.gapAfter(nodes[i - 1]),
+			this.totalInsetY,
 		);
 	}
 
@@ -211,18 +212,17 @@ export class Column extends Node {
 		await super.render(x, y, lastElementOfDocument, atPageStart);
 		let currentY = y + this.insets.top;
 		const nodes = this.children.filter((node) => !node.emptyFlowBox);
+		const autoCount =
+			this.fixedHeight >= 0
+				? nodes.filter((node) => node.settings.marginTop === 'auto').length
+				: 0;
+		const autoMargin = autoCount
+			? Math.max(0, this.fixedHeight - this.#contentHeight(nodes)) / autoCount
+			: 0;
 		for (const [i, node] of nodes.entries()) {
 			const previous = nodes[i - 1];
-			let nodeY = currentY + node.flowOffset(previous);
-			if (i === nodes.length - 1 && node.pinToBottom) {
-				nodeY =
-					y +
-					(this.renderedAtHeight ?? this.height) -
-					this.insets.bottom -
-					node.flowHeight -
-					(previous ? node.flowMarginTop : 0);
-			}
-
+			if (node.settings.marginTop === 'auto') currentY += autoMargin;
+			const nodeY = currentY + node.flowOffset(previous);
 			await node.render(x + this.insets.left, nodeY, false, i === 0);
 			currentY += node.flowHeight + node.gapAfter(previous);
 		}

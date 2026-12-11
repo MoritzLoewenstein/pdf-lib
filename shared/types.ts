@@ -82,8 +82,8 @@ export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
 	width?: Width;
 	/** Maximum box width in points. Defaults to the active page's content width. */
 	maxWidth?: Length;
-	/** Outside the box. Omitted at the start of a page. */
-	marginTop?: Length;
+	/** Omitted at page start. In a fixed-height Column, auto margins share free space. */
+	marginTop?: Length | 'auto';
 	/** Outside the box. Omitted at the end of a page. */
 	marginBottom?: Length;
 	fillLastPage?: boolean;
@@ -92,10 +92,10 @@ export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
 	/** Explicit height in points. Omit to size to content. */
 	height?: Height;
 	minHeight?: Length;
-	stretchSelf?: boolean;
+	/** Override the parent Row's alignItems. Defaults to auto (inherit). */
+	alignSelf?: 'auto' | 'stretch' | 'flex-start';
 	/** Avoid a page break after the box when possible. Defaults to `auto`, or `avoid` for headings. */
 	breakAfter?: 'auto' | 'avoid';
-	pinToBottom?: boolean;
 }
 
 export interface EndOfDocumentBackground extends BorderSettings {
@@ -117,7 +117,8 @@ export interface RowSettings extends ColumnSettings {
 	/** Minimum horizontal space between adjacent columns, in points. */
 	columnGap?: Length;
 	flexWrap?: 'wrap' | 'nowrap';
-	stretchChildren?: boolean;
+	/** Stretch children to the row height (default) or keep their own heights. */
+	alignItems?: 'stretch' | 'flex-start';
 }
 
 export interface TextSettings extends NodeSettings {

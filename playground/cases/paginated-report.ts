@@ -74,7 +74,7 @@ function createTableRow<R extends Renderer>(
 	const row = new Row(renderer, {
 		width: MAIN_WIDTH,
 		justifyContent: 'flex-start',
-		stretchChildren: true,
+		alignItems: 'stretch',
 	});
 
 	row
@@ -146,7 +146,7 @@ export const paginatedReportCase: PdfTestCase = {
 		const headerRow = new Row(renderer, {
 			width: CONTENT_WIDTH,
 			justifyContent: 'space-between',
-			stretchChildren: false,
+			alignItems: 'flex-start',
 		});
 
 		headerRow
@@ -346,7 +346,7 @@ export const paginatedReportCase: PdfTestCase = {
 		const imageRow = new Row(renderer, {
 			width: MAIN_WIDTH,
 			justifyContent: 'space-between',
-			stretchChildren: true,
+			alignItems: 'stretch',
 			marginBottom: 4,
 		});
 
@@ -410,7 +410,7 @@ export const paginatedReportCase: PdfTestCase = {
 		const imageCaptionRow = new Row(renderer, {
 			width: MAIN_WIDTH,
 			justifyContent: 'space-between',
-			stretchChildren: false,
+			alignItems: 'flex-start',
 			marginBottom: 10,
 		});
 		imageCaptionRow
@@ -538,7 +538,7 @@ export const paginatedReportCase: PdfTestCase = {
 				const footer = new Row(renderer, {
 					width: CONTENT_WIDTH,
 					justifyContent: 'space-between',
-					stretchChildren: false,
+					alignItems: 'flex-start',
 				});
 				footer
 					.addNode(

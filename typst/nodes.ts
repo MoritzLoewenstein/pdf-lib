@@ -20,12 +20,14 @@ import {
 } from '../shared/headings.ts';
 import { fitImageSize } from '../shared/image-size.ts';
 import { pointSettings, points } from '../shared/length.ts';
+import { fixedMargin } from '../shared/margins.ts';
 import {
 	imageSettings,
 	nodeSettings,
 	type Resolved,
 	richTextSettings,
 	rowSettings,
+	stretches,
 } from '../shared/node-settings.ts';
 import {
 	type ListItem,
@@ -161,12 +163,6 @@ export class Node {
 		this.parent = parent;
 		return this;
 	}
-	set stretchSelf(value: boolean) {
-		this.settings.stretchSelf = value;
-	}
-	get pinToBottom() {
-		return this.settings.pinToBottom ?? false;
-	}
 	get breakAfter() {
 		return this.settings.breakAfter ?? 'auto';
 	}
@@ -196,7 +192,7 @@ export class Node {
 		return Math.max(this.minHeight, this.totalInsetY);
 	}
 	get flowMarginTop(): number {
-		return this.settings.marginTop ?? 0;
+		return fixedMargin(this.settings.marginTop);
 	}
 	get flowMarginBottom(): number {
 		return this.settings.marginBottom ?? 0;
@@ -212,7 +208,8 @@ export class Node {
 	}
 	/** @internal Undefined when the native content must be measured. */
 	get layoutContent(): boolean | undefined {
-		if (this.settings.stretchSelf || this.settings.fillLastPage) return true;
+		if (this.settings.alignSelf === 'stretch' || this.settings.fillLastPage)
+			return true;
 		if (this.fixedHeight >= 0) return this.fixedHeight > 0;
 		if (this.minHeight > 0 || this.totalInsetY > 0) return true;
 		return this.hasBodyContent;
@@ -481,11 +478,11 @@ export class Column extends Node {
 		return (
 			await Promise.all(
 				nodes.map(async (node, i) => {
-					const bottom =
-						i === nodes.length - 1 && node.pinToBottom && this.fixedHeight >= 0;
+					const autoMargin =
+						node.settings.marginTop === 'auto' && this.fixedHeight >= 0;
 					const gap = flowGap(node, nodes[i - 1]);
 					return (
-						(bottom ? '#v(1fr)\n' : '') +
+						(autoMargin ? '#v(1fr)\n' : '') +
 						(await node.toTypst(false, false, undefined, 0, gap))
 					);
 				}),
@@ -652,7 +649,7 @@ export class Row extends Node {
 			(this.nodes.every((node) => !node.splittable) &&
 				this.nodes.some(
 					(node) =>
-						(this.settings.stretchChildren || node.settings.stretchSelf) &&
+						stretches(this.settings.alignItems, node.settings.alignSelf) &&
 						(node.borderFrame() ||
 							(node.settings.backgroundColor &&
 								borderRadii(node.settings).some((radius) => radius > 0))),
@@ -667,8 +664,10 @@ export class Row extends Node {
 					? 'auto'
 					: this.renderer.length(node.width),
 			);
-			const stretch =
-				this.settings.stretchChildren || node.settings.stretchSelf;
+			const stretch = stretches(
+				this.settings.alignItems,
+				node.settings.alignSelf,
+			);
 			const borders = resolveBorders(node.settings);
 			const radii = borderRadii(node.settings);
 			const frame =

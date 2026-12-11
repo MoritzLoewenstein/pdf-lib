@@ -170,7 +170,7 @@ export class Renderer {
 	}
 
 	/** Register one TrueType face from bytes or a URL. */
-	async registerFont(
+	async addFont(
 		name: string,
 		style: FontStyle,
 		source: string | Uint8Array,

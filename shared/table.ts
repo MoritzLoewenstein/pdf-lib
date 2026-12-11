@@ -38,7 +38,7 @@ export interface GridSettings extends PaddingSettings {
 	width?: Length;
 	maxWidth?: Length;
 	/** Outside the node. Omitted at the start of a page. */
-	marginTop?: Length;
+	marginTop?: Length | 'auto';
 	/** Outside the node. Omitted at the end of a page. */
 	marginBottom?: Length;
 	columnGap?: Length;

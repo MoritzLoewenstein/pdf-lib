@@ -6,6 +6,7 @@ import {
 	resolveBorders,
 	roundedSideArcs,
 } from '../shared/borders.ts';
+import { fixedMargin } from '../shared/margins.ts';
 import { nodeSettings, type Resolved } from '../shared/node-settings.ts';
 import type { NodeSettings } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
@@ -64,7 +65,7 @@ export class Node {
 	endsPage = false;
 	#parent: Node | null = null;
 	#renderedAtHeight: number | null = null;
-	#minHeight: number;
+	minHeight: number;
 	settings: Resolved;
 	renderer: Renderer;
 
@@ -73,15 +74,7 @@ export class Node {
 		this.settings = nodeSettings(input);
 		this.fixedHeight =
 			typeof this.settings.height === 'number' ? this.settings.height : -1;
-		this.#minHeight = this.settings.minHeight ?? 0;
-	}
-
-	set stretchSelf(stretchSelf: boolean) {
-		this.settings.stretchSelf = stretchSelf;
-	}
-
-	get pinToBottom() {
-		return this.settings.pinToBottom ?? false;
+		this.minHeight = this.settings.minHeight ?? 0;
 	}
 
 	/**
@@ -117,17 +110,6 @@ export class Node {
 		return top + bottom;
 	}
 
-	get minHeight(): number {
-		if (this.settings.stretchSelf) {
-			return Math.max(this.#minHeight, this.#parent?.renderedAtHeight ?? 0);
-		}
-		return this.#minHeight;
-	}
-
-	set minHeight(value: number) {
-		this.#minHeight = value;
-	}
-
 	get height(): number {
 		return Math.max(this.minHeight, this.totalInsetY);
 	}
@@ -155,7 +137,7 @@ export class Node {
 	get emptyFlowBox(): boolean {
 		return (
 			!this.settings.fillLastPage &&
-			!this.settings.stretchSelf &&
+			this.settings.alignSelf !== 'stretch' &&
 			this.flowHeight === 0
 		);
 	}
@@ -165,7 +147,7 @@ export class Node {
 			? Math.max(
 					previous.flowMarginBottom,
 					this.flowMarginTop,
-					this.settings.marginTop ?? 0,
+					fixedMargin(this.settings.marginTop),
 				)
 			: 0;
 	}
@@ -178,9 +160,6 @@ export class Node {
 	}
 
 	get totalHeight(): number {
-		if (this.settings.stretchSelf) {
-			return (this.#parent?.renderedAtHeight ?? 0) + this.settings.marginBottom;
-		}
 		return this.height + this.settings.marginBottom;
 	}
 

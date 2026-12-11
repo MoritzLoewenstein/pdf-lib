@@ -4,6 +4,7 @@ import type { HeadingLevel } from '../shared/headings.ts';
 import { textSettings } from '../shared/headings.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { points } from '../shared/length.ts';
+import { fixedMargin } from '../shared/margins.ts';
 import type { Resolved } from '../shared/node-settings.ts';
 import {
 	loadHyphenation,
@@ -286,7 +287,7 @@ export class Text extends Node {
 	}
 
 	get flowMarginTop(): number {
-		return this.settings.marginTop ?? 0;
+		return fixedMargin(this.settings.marginTop);
 	}
 	get flowMarginBottom(): number {
 		return this.settings.marginBottom;

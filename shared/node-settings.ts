@@ -4,7 +4,7 @@ import {
 	type PointSettings,
 	pointSettings,
 } from './length.ts';
-import { validateMargins } from './margins.ts';
+import { fixedMargin, validateMargins } from './margins.ts';
 import type {
 	DeltaSettings,
 	ImageSettings,
@@ -28,7 +28,7 @@ export function nodeSettings(
 		>,
 ) {
 	const s = pointSettings(input, ...nodeLengthKeys);
-	validateMargins(s.marginTop, s.marginBottom);
+	validateMargins(fixedMargin(s.marginTop), s.marginBottom);
 	return {
 		...s,
 		width: s.width ?? 100,
@@ -44,10 +44,19 @@ export function rowSettings(settings: RowSettings) {
 	return {
 		...settings,
 		columnGap: settings.columnGap ?? 0,
-		stretchChildren: settings.stretchChildren ?? true,
+		alignItems: settings.alignItems ?? 'stretch',
 		justifyContent: settings.justifyContent ?? 'space-between',
 		flexWrap: settings.flexWrap ?? 'nowrap',
 	};
+}
+
+export function stretches(
+	alignItems: RowSettings['alignItems'],
+	alignSelf: NodeSettings['alignSelf'],
+) {
+	return !alignSelf || alignSelf === 'auto'
+		? alignItems === 'stretch'
+		: alignSelf === 'stretch';
 }
 
 export function imageSettings(settings: ImageSettings) {

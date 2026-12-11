@@ -61,6 +61,7 @@ export function pointSettings<T extends object, K extends keyof T>(
 		const value = settings[key];
 		if (
 			typeof value === 'string' &&
+			!(key === 'marginTop' && value === 'auto') &&
 			!(
 				(key === 'width' || key === 'height') &&
 				(value === 'auto' || value === 'fit-content')

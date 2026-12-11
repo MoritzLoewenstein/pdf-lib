@@ -166,7 +166,7 @@ export class Renderer {
 	}
 
 	/** Typst reads the family and style from the font's embedded metadata. */
-	async registerFont(
+	async addFont(
 		_name: string,
 		_style: FontStyle,
 		source: string | Uint8Array,

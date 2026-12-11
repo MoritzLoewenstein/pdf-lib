@@ -69,7 +69,7 @@ describe('Renderer regression', () => {
 			.mockResolvedValue(new Response(null, { status: 503 }));
 		try {
 			await expect(
-				renderer.registerFont('Missing', 'normal', '/custom/missing.ttf'),
+				renderer.addFont('Missing', 'normal', '/custom/missing.ttf'),
 			).rejects.toThrow('/custom/missing.ttf (503)');
 			expect(renderer.doc.getFontList()).not.toHaveProperty('Missing');
 		} finally {

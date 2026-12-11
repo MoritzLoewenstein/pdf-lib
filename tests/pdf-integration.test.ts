@@ -511,9 +511,9 @@ function alignmentFixture(engine: string, lineHeightFactor?: number) {
 				backgroundColor: '#c6e4ff',
 				...s,
 			}));
-			const row = {
+			const row: jspdf.RowSettings = {
 				width: 300,
-				stretchChildren: false,
+				alignItems: 'flex-start',
 				marginBottom: 8,
 			};
 			if (renderer instanceof jspdf.Renderer) {
@@ -1542,8 +1542,8 @@ it('restricts node settings to declared keys in both engines', () => {
 	expectTypeOf<jspdf.Renderer['save']>().toEqualTypeOf<
 		typst.Renderer['save']
 	>();
-	expectTypeOf<jspdf.Renderer['registerFont']>().toEqualTypeOf<
-		typst.Renderer['registerFont']
+	expectTypeOf<jspdf.Renderer['addFont']>().toEqualTypeOf<
+		typst.Renderer['addFont']
 	>();
 });
 
@@ -1556,12 +1556,8 @@ it('registers separate font faces from bytes and an explicit URL', async () => {
 	const renderer = new JsPdfRenderer();
 	const regular = (await import('../fonts/normal.ts')).default;
 	const bold = (await import('../fonts/bold.ts')).default;
-	await renderer.registerFont(
-		'Report',
-		'normal',
-		Uint8Array.fromBase64(regular),
-	);
-	await renderer.registerFont('Report', 'bold', `data:font/ttf;base64,${bold}`);
+	await renderer.addFont('Report', 'normal', Uint8Array.fromBase64(regular));
+	await renderer.addFont('Report', 'bold', `data:font/ttf;base64,${bold}`);
 	expect(renderer.doc.getFontList().Report).toEqual(['normal', 'bold']);
 	renderer.addNode(
 		new jspdf.Text(renderer, 'Custom face', {
@@ -1618,6 +1614,72 @@ testEngines(
 			{ text: 'Points', x: 48, height: 12 },
 		]);
 		expect(labels[0].y - labels[1].y).toBeCloseTo(72, 1);
+	},
+);
+
+testEngines(
+	'$name lets children override row stretching in either direction',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		for (const alignItems of [undefined, 'flex-start'] as const) {
+			const row = new engine.Row(renderer, { width: 160, alignItems });
+			for (const alignSelf of ['auto', 'flex-start', 'stretch'] as const) {
+				row.addNode(
+					new engine.Node(renderer, {
+						width: 40,
+						height: 14,
+						alignSelf,
+						backgroundColor: '#ff0000',
+					}),
+				);
+			}
+			row.addNode(new engine.Node(renderer, { width: 40, height: 50 }));
+			renderer.addNode(row);
+		}
+		const { operations } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const boxes = pdfFills(operations)
+			.filter(({ color }) => color === '#ff0000')
+			.sort((a, b) => b.bounds[3] - a.bounds[3] || a.bounds[0] - b.bounds[0]);
+		expect(
+			boxes.map(({ bounds }) => Math.round(bounds[3] - bounds[1])),
+		).toEqual([50, 14, 50, 14, 14, 50]);
+	},
+);
+
+testEngines(
+	'$name shares free column space between auto margins inside padding',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		for (const height of [140, undefined]) {
+			const column = new engine.Column(renderer, {
+				width: 100,
+				height,
+				paddingTop: 8,
+				paddingBottom: 12,
+			});
+			for (const marginTop of [0, 'auto', 'auto'] as const) {
+				column.addNode(
+					new engine.Node(renderer, {
+						width: 40,
+						height: 20,
+						marginTop,
+						backgroundColor: '#ff0000',
+					}),
+				);
+			}
+			renderer.addNode(column);
+		}
+		const { operations } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const tops = pdfFills(operations)
+			.filter(({ color }) => color === '#ff0000')
+			.map(({ bounds }) =>
+				Math.round(renderer.doc.internal.pageSize.height - bounds[3]),
+			);
+		expect(tops).toEqual([44, 94, 144, 184, 204, 224]);
 	},
 );
 
@@ -1735,7 +1797,7 @@ testEngines(
 		const row = new engine.Row(renderer, {
 			width: 200,
 			breakInside: 'avoid',
-			stretchChildren: true,
+			alignItems: 'stretch',
 		});
 		row.addNode(
 			new engine.Node(renderer, {
@@ -1760,7 +1822,7 @@ testEngines(
 		const uniformRow = new engine.Row(renderer, {
 			width: 200,
 			breakInside: 'avoid',
-			stretchChildren: true,
+			alignItems: 'stretch',
 		});
 		uniformRow.addNode(
 			new engine.Node(renderer, { ...uniformBorder, height: 20 }),
@@ -2324,7 +2386,7 @@ testEngines(
 			width: 501,
 			justifyContent: 'flex-start',
 			columnGap: 8,
-			stretchChildren: true,
+			alignItems: 'stretch',
 		});
 		row.addNode(
 			new engine.Text(renderer, text, {
@@ -2337,7 +2399,7 @@ testEngines(
 				fontWeight: 'bold',
 				textAlign: 'center',
 				textOrientation: 'bottom-to-top',
-				stretchSelf: true,
+				alignSelf: 'stretch',
 			}),
 		);
 		row.addNode(

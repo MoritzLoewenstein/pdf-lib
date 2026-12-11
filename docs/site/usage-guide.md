@@ -84,7 +84,9 @@ Use one renderer per document and create a separate node for each position in th
 
 **Page flow.** `Row`, `Column`, and horizontal `Text` default to `breakInside: 'auto'`. Use `'avoid'` to keep a box and its descendants together. Fixed-height boxes and rotated text stay intact. Use `breakAfter: 'avoid'` to keep a node with the next one when possible, or `'auto'` to allow a break. These settings do not implement full CSS fragmentation or widow/orphan control. If a box still cannot fit on a fresh page or overflows its parent, rendering reports an error rather than silently shrinking it.
 
-**Stretch and placement.** `fillLastPage` lets the final body node expand into the remaining page body. `Row` defaults to `stretchChildren: true` to stretch shorter children to the row height; with it disabled, `stretchSelf` can opt an individual row child into stretching. `pinToBottom` positions the last child of a fixed-height `Column` at its bottom inset.
+**Row alignment.** `alignItems: 'stretch'` (default) stretches shorter children to the row height. Use `'flex-start'` to keep their own heights. A child's `alignSelf` overrides the row with either value; `'auto'` inherits the row setting.
+
+**Vertical space.** Set `marginTop: 'auto'` on the last child of a fixed-height `Column` to push it to the bottom inset. Multiple auto margins share the remaining space equally. Outside a fixed-height column they count as zero. `fillLastPage` lets the final body node expand into the remaining page body.
 
 ## Choose a node
 

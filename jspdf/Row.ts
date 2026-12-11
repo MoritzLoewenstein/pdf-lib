@@ -1,4 +1,8 @@
-import { type Resolved, rowSettings } from '../shared/node-settings.ts';
+import {
+	type Resolved,
+	rowSettings,
+	stretches,
+} from '../shared/node-settings.ts';
 import type { RowSettings } from '../shared/types.ts';
 import { layoutRow } from '../yoga/layout.ts';
 import { Node } from './Node.ts';
@@ -99,7 +103,7 @@ export class Row extends Node {
 					const source = this.nodes[column];
 					return new Node(this.renderer, {
 						width: source.width,
-						stretchSelf: true,
+						alignSelf: 'stretch',
 						backgroundColor: source.settings.backgroundColor,
 						border: source.settings.border,
 						borderWidth: source.settings.borderWidth,
@@ -172,13 +176,6 @@ export class Row extends Node {
 		return Math.max(maxNodeHeight + this.totalInsetY, this.minHeight);
 	}
 
-	get totalHeight(): number {
-		if (this.settings.stretchSelf) {
-			return super.totalHeight;
-		}
-		return this.height + this.settings.marginBottom;
-	}
-
 	/**
 	 * @description Wraps the row content if the row is too wide.
 	 * @returns {void}
@@ -208,7 +205,7 @@ export class Row extends Node {
 				width: this.innerWidth,
 				justifyContent: this.settings.justifyContent,
 				columnGap: this.settings.columnGap,
-				stretchChildren: this.settings.stretchChildren,
+				alignItems: this.settings.alignItems,
 			}).setParent(this);
 			this.wraps[line].addNode(this.nodes[index], true);
 		}
@@ -249,7 +246,8 @@ export class Row extends Node {
 		for (const [i, { left }] of positions.entries()) {
 			const node = this.nodes[i];
 			const fixedHeight = node.fixedHeight;
-			if (this.settings.stretchChildren) node.fixedHeight = height;
+			if (stretches(this.settings.alignItems, node.settings.alignSelf))
+				node.fixedHeight = height;
 			try {
 				await node.render(x + (this.insets.left + left), childY);
 			} finally {

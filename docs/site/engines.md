@@ -18,7 +18,7 @@ jsPDF loads hyphenation dictionaries on demand for `ca`, `da`, `de`, `en`, `en-G
 
 Both bundle Source Sans 3. Typst uses variable faces; jsPDF uses static regular, bold, italic and bold italic faces. A jsPDF `Delta` fallback must be a registered Identity-H TrueType family.
 
-Register one face at a time with `await renderer.registerFont('Report', 'bold', bytes)`. Pass a `Uint8Array` or a URL string. jsPDF uses the supplied family and style and requires `Uint8Array.prototype.toBase64()`. Typst uses the font's embedded family and style. It also accepts bytes or URLs in `new Renderer({ fonts })`. The styles for `registerFont` and `Text.fontWeight` are `normal`, `bold`, `italic` and `bolditalic`.
+Register one face at a time with `await renderer.addFont('Report', 'bold', bytes)`. Pass a `Uint8Array` or a URL string. jsPDF uses the supplied family and style and requires `Uint8Array.prototype.toBase64()`. Typst uses the font's embedded family and style. It also accepts bytes or URLs in `new Renderer({ fonts })`. The styles for `addFont` and `Text.fontWeight` are `normal`, `bold`, `italic` and `bolditalic`.
 
 ## Tables and accessibility
 
