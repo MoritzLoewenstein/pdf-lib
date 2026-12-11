@@ -60,4 +60,4 @@ See the [implementation guide](docs/implementation.md) for layout responsibiliti
 
 To release, bump the version in `package.json` and land the change on `main`. After CI checks pass, GitHub Actions publishes the public tarball with an npm provenance attestation. Pull requests do not publish, and pushes that keep an already-published version skip publishing.
 
-Set `NPM_TOKEN` in the GitHub `npm` environment to a granular npm token with publish access and bypass 2FA enabled. For the first release, grant the token access to the `@moritzloewenstein` scope; after the package exists, you can restrict the token to this package.
+In the npm package settings, configure a GitHub Actions trusted publisher for `MoritzLoewenstein` / `pdf-lib` / `ci.yml` / environment `npm` and enable **Allow npm publish**. Use `ci.yml` because it calls the reusable publish workflow. CI does not require an npm token.

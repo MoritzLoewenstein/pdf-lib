@@ -24,7 +24,6 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - name: Check whether the npm version exists
         id: registry
@@ -60,14 +59,13 @@ jobs:
           name: npm-package
           path: ${{ steps.pack.outputs.file }}
           if-no-files-found: error
+      - name: Install OIDC-capable npm
+        if: steps.registry.outputs.publish == 'true'
+        working-directory: ${{ runner.temp }}
+        run: npm install --global npm@12.2.3
       - name: Publish with npm provenance
         if: steps.registry.outputs.publish == 'true'
+        working-directory: ${{ runner.temp }}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           PACKAGE_FILE: ${{ steps.pack.outputs.file }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo '::error::Set the NPM_TOKEN secret in the npm environment before publishing.'
-            exit 1
-          fi
-          pnpm publish "$PACKAGE_FILE" --no-git-checks --access public --provenance
+        run: npm publish "$PACKAGE_FILE" --access public --provenance
