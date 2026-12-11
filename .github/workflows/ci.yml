@@ -77,4 +77,4 @@ jobs:
         working-directory: ${{ runner.temp }}
         env:
           PACKAGE_FILE: ${{ steps.pack.outputs.file }}
-        run: npm publish "$PACKAGE_FILE" --access public --provenance --loglevel=verbose
+        run: npm publish "$PACKAGE_FILE" --access public --provenance
