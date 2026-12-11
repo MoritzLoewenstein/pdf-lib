@@ -2,8 +2,7 @@
 
 Use this folder for manual PDF rendering tests without touching production build output.
 
-Requires Node.js 26 or newer. The scripts run TypeScript directly with Node's
-built-in type stripping; no separate TypeScript runtime is needed.
+Use the Node.js version pinned in [package.json](../package.json). The scripts run TypeScript directly. [Build the compiler](../README.md#rebuild-the-bundled-engines) before running Typst cases or the benchmark. jsPDF cases run without it.
 
 ## Commands
 

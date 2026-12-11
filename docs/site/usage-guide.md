@@ -4,7 +4,7 @@ Start with a `Renderer`, add nodes in reading order, and render. Use this guide 
 
 ## Install and build a document
 
-Use Node.js 26 or newer. The package has three entry points:
+For Node.js, use the version declared in the package's `engines.node` (26.14.0). Choose one of three imports:
 
 | Import suffix                   | What it provides                                                                                       |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -72,6 +72,8 @@ For jsPDF, change the import to `@moritzloewenstein/pdf-lib/jspdf`. In browsers,
 - **`setEndOfDocument(node, background?)`** sets a separate closing node. Its optional background takes `backgroundColor` and border settings.
 - **`toArrayBuffer()`** returns `{ pdf, diagnostics }`; **`save(name, debug?)`** returns `{ diagnostics }`. An error produces `pdf: null` and prevents writing or opening a PDF. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
 
+Use one renderer per document and create a separate node for each position in the tree. Cycles, reused nodes and nodes from a different renderer produce errors. Each new jsPDF render rebuilds the pages from the current nodes. Put custom drawing in a node's `render()` method so it runs again when you call `save()` after `toArrayBuffer()`.
+
 ## Common box settings
 
 **Lengths.** A number is PDF points (1 pt = 1/72 inch). `Length` also accepts absolute units: `pt`, `px`, `mm`, `cm`, `in`, `pc`, and `q`; `1px` is 0.75 pt. No `%`, `em`, or `calc()`. `lineHeight` is a unitless multiplier.
@@ -94,6 +96,23 @@ Use `Grid` for visual layout and `Table` for data. Supply a flat array of `GridC
 
 Box padding on the `Grid` or `Table` surrounds the tracks. For padding **inside cells**, the per-cell option wins over the node's `cell` default, then the renderer's `gridCell` or `tableCell` default, then 4 pt. Within any one object a side-specific value wins over `padding`. `cellBorderWidth: 0` removes cell borders; `emptyCells: 'hide'` suppresses empty-cell borders without changing layout. Only `Table` accepts `headerRows` for repeated column headers. Rows stay intact; a row and any repeated headers must fit on a fresh page.
 
+Fixed columns do not shrink to fit `width` or `maxWidth`. Use `fr` to share the space left after fixed columns, padding and gaps. `alignItems` positions content vertically (`'start'`, `'center'` or `'end'`). For example, import `Table` and `TableCell` from the same engine as `renderer`:
+
+```ts
+renderer.addNode(
+	new Table(
+		renderer,
+		[
+			new TableCell('Region'),
+			new TableCell('Total'),
+			new TableCell('North'),
+			new TableCell('42'),
+		],
+		{ headerRows: 1, gridTemplateColumns: ['1fr', 80] },
+	),
+);
+```
+
 ### Text, headings, paragraphs, and lists
 
 - **`Text`** is plain text. Use `textAlign` along the reading direction and `verticalAlign` across it. For bottom-to-top text, `'top'`, `'middle'`, and `'bottom'` place it at the left, center, and right of the box, respectively. Horizontal text defaults to `'top'`, rotated text to `'middle'`.
@@ -102,6 +121,8 @@ Box padding on the `Grid` or `Table` surrounds the tracks. For padding **inside 
 - **`Delta`** accepts insert-only Quill content as `{ ops: [...] }` or an array of operations. It supports paragraphs, headings, lists, links, and image embeds. Both backends and `deltaToTypst()` ignore Quill `font` and `size` attributes, including those on terminating newlines. Set `fontFamily` and `fontSize` on the node or converter; heading styles and glyph fallback still apply. `headingLevelMax` sets the output level for Quill H1, shifts the remaining levels, and caps them at H6. `image` settings control embed margins and size caps.
 
 Set `fontFamily` and `color` on text nodes. The engines bundle Source Sans 3; the available `fontPreset` values are `'latin-greek'` (default), `'latin-cyrillic'`, and `'full'` (all glyphs in the upstream font, not all of Unicode). `Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`.
+
+Heading sizes scale from H1 to H6 by 1.6, 1.4, 1.25, 1.15, 1.05 and 1 times the base size. Top and bottom margins default to 0.6 and 0.3 times the heading size. For example, `headings: { 2: { fontSize: 18, weight: 'normal', marginTop: 0 } }` styles H2 and level-two Quill headings. With `headingLevelMax: 4`, Quill H1 uses H4 styles, H2 uses H5, and H3–H6 use H6.
 
 ### Images and vector SVG
 

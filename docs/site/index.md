@@ -22,7 +22,7 @@ bun add @moritzloewenstein/pdf-lib
 
 </div>
 
-With Node.js 26+, save this as `hello.mjs` and run `node hello.mjs` to create `hello.pdf`:
+With [Node.js set up](./usage-guide.md#install-and-build-a-document), save this as `hello.mjs` and run `node hello.mjs` to create `hello.pdf`:
 
 ```js
 import { Renderer, Text } from '@moritzloewenstein/pdf-lib/typst';
