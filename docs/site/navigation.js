@@ -69,3 +69,34 @@ requestAnimationFrame(() => requestAnimationFrame(applyMode));
 if (document.querySelector('.install-tabs')) {
 	import('./install-tabs.js');
 }
+
+for (const code of document.querySelectorAll('.article pre > code')) {
+	const button = document.createElement('button');
+	button.type = 'button';
+	button.className = 'copy-code';
+	button.setAttribute('aria-live', 'polite');
+	button.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+		<rect x="8" y="8" width="14" height="14" rx="2"/>
+		<path d="M5 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1"/>
+		<path/>
+	</svg>`;
+	const mark = button.querySelector('path:last-child');
+	function show(label, path = '') {
+		button.title = label;
+		button.setAttribute('aria-label', label);
+		mark.setAttribute('d', path);
+	}
+	show('Copy code');
+	let reset;
+	button.addEventListener('click', async () => {
+		clearTimeout(reset);
+		try {
+			await navigator.clipboard.writeText(code.textContent.trimEnd());
+			show('Copied', 'M11 15l3 3 5-6');
+		} catch {
+			show('Copy failed', 'M12 12l6 6m0-6-6 6');
+		}
+		reset = setTimeout(() => show('Copy code'), 2000);
+	});
+	code.after(button);
+}
