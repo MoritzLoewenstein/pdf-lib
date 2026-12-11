@@ -13,6 +13,7 @@ import {
 	rasterInfo,
 } from '../shared/image-source.ts';
 import {
+	asUint8Array,
 	checkGeometry,
 	checkHeight,
 	checkPageBody,
@@ -33,7 +34,6 @@ import {
 	type PageRenderContext,
 	pageMargins,
 	type RendererOptions,
-	type SaveOptions,
 } from '../shared/renderer.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
 import {
@@ -150,6 +150,7 @@ export class Renderer {
 			orientation: width > height ? 'landscape' : 'portrait',
 			format: [width, height],
 			putOnlyUsedFonts: true,
+			compress: true,
 		});
 		this.doc.setProperties({ title, author });
 		// jsPDF accepts only its built-in list of language codes and ignores others.
@@ -882,29 +883,20 @@ export class Renderer {
 		return this.#footerNodeFactory?.(context) ?? this.#footerNode;
 	}
 
-	/** Save the PDF, appending .pdf to the filename. */
-	async save(
-		name: string,
-		{ debug = false }: SaveOptions = {},
-	): Promise<{ diagnostics: RenderDiagnostics }> {
-		const { pdf, diagnostics } = await this.toArrayBuffer();
-		if (pdf) {
-			if (debug && typeof document !== 'undefined')
-				this.doc.output('dataurlnewwindow');
-			else this.doc.save(`${name}.pdf`);
-		}
-		return { diagnostics };
-	}
+	#pending?: Promise<RenderResult>;
 
 	/**
 	 * @description Render and return the PDF document as an ArrayBuffer.
 	 */
-	#pending?: Promise<RenderResult>;
 	toArrayBuffer(): Promise<RenderResult> {
 		this.#pending ??= this.#renderResult().finally(() => {
 			this.#pending = undefined;
 		});
 		return this.#pending;
+	}
+
+	toUint8Array() {
+		return this.toArrayBuffer().then(asUint8Array);
 	}
 
 	async #renderResult(): Promise<RenderResult> {

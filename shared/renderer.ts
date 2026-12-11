@@ -32,11 +32,6 @@ export interface PageRenderContext {
 	totalPages: number;
 }
 
-export interface SaveOptions {
-	/** Open the PDF in a new browser tab instead of downloading it. */
-	debug?: boolean;
-}
-
 export function pageMargins(options: PageMargins) {
 	const margin = options.margin ?? DEFAULT_PAGE_MARGIN;
 	return {

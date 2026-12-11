@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { inflateSync } from 'node:zlib';
 import {
 	getDocument,
 	OPS,
@@ -16,6 +17,18 @@ import { extractPdfSnapshot } from './extract-pdf-snapshot.ts';
 
 const FIXED_NOW_ISO = '2026-01-01T00:00:00.000Z';
 const FIXED_NOW = new Date(FIXED_NOW_ISO);
+
+function firstPageCommands(pdf: ArrayBuffer) {
+	const bytes = Buffer.from(pdf);
+	const stream = /\/Length (\d+)\s+\/Filter \/FlateDecode\s*>>\nstream\n/.exec(
+		bytes.toString('latin1'),
+	);
+	assert(stream, 'Expected a compressed page stream');
+	const start = stream.index + stream[0].length;
+	return inflateSync(bytes.subarray(start, start + Number(stream[1]))).toString(
+		'latin1',
+	);
+}
 
 describe('PDF regression', () => {
 	for (const testCase of pdfTestCases) {
@@ -552,7 +565,7 @@ describe('Renderer regression', () => {
 				),
 			);
 			const pdf = await renderPdf(renderer);
-			const raw = Buffer.from(pdf).toString('latin1');
+			const raw = firstPageCommands(pdf);
 			const {
 				pages: [{ items }],
 			} = await extractPdfSnapshot(pdf);
@@ -584,7 +597,7 @@ describe('Renderer regression', () => {
 			}),
 		);
 		const pdf = await renderPdf(renderer);
-		const raw = Buffer.from(pdf).toString('latin1');
+		const raw = firstPageCommands(pdf);
 		const {
 			pages: [{ items }],
 		} = await extractPdfSnapshot(pdf);
@@ -705,7 +718,7 @@ describe('Renderer regression', () => {
 			);
 			if (fallbackFont)
 				expect(raw).not.toContain('/BaseFont /Source#20Sans#203');
-			expect(/\bm\n[^\n]+ l\nS\n/.test(raw)).toBe(true);
+			expect(firstPageCommands(pdf)).toMatch(/\bm\n[^\n]+ l\nS\n/);
 			const task = getDocument({
 				data: new Uint8Array(pdf),
 				verbosity: VerbosityLevel.ERRORS,

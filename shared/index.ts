@@ -15,7 +15,7 @@ export type {
 } from './layout-diagnostics.ts';
 export { type Length, points } from './length.ts';
 export type { PageOptions, PageSize } from './page-size.ts';
-export type { PageRenderContext, SaveOptions } from './renderer.ts';
+export type { PageRenderContext } from './renderer.ts';
 export type { RichText, RichTextRun } from './rich-text.ts';
 export { ListItem } from './rich-text.ts';
 export type {

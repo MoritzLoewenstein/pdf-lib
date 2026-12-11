@@ -21,7 +21,10 @@ type Node = Pick<jspdf.Node, 'width' | 'totalHeight'>;
 type Container = Node & { addNode(node: Node): Container };
 
 export interface Renderer
-	extends Pick<jspdf.Renderer, 'save' | 'contentWidth' | 'toArrayBuffer'> {
+	extends Pick<
+		jspdf.Renderer,
+		'contentWidth' | 'toArrayBuffer' | 'toUint8Array'
+	> {
 	addNode(node: Node): void;
 	setHeader(
 		node: Node,

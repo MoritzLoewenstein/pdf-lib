@@ -15,17 +15,19 @@ npm install @moritzloewenstein/pdf-lib
 Save as `report.mjs` and run `node report.mjs` to create `report.pdf`:
 
 ```js
+import { writeFile } from 'node:fs/promises';
 import { H1, Paragraph, Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const report = new Renderer({ title: 'Monthly report', language: 'en' });
 report.addNode(new H1(report, 'Monthly report'));
 report.addNode(new Paragraph(report, 'Revenue increased by 12%.'));
 
-const { diagnostics } = await report.save('report');
-if (diagnostics.errors.length) throw new Error(diagnostics.errors[0].message);
+const { pdf, diagnostics } = await report.toUint8Array();
+if (!pdf) throw new Error(diagnostics.errors[0].message);
+await writeFile('report.pdf', pdf);
 ```
 
-Use `await report.toArrayBuffer()` **instead of** `save()` for `{ pdf, diagnostics }`. A render error returns `pdf: null`. Warnings alone do not prevent output.
+Both engines support `toUint8Array()` and `toArrayBuffer()` in Node.js and browsers. A render error returns `pdf: null`. Warnings alone do not prevent output.
 
 ## Choose an import
 

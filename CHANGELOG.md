@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: Both renderers drop `save()` and `SaveOptions`. Use `toArrayBuffer()` or the new `toUint8Array()` and let your application write, download or preview the returned PDF.
+- jsPDF now compresses PDF streams by default.
+
 ## 1.1.0
 
 ### Breaking changes

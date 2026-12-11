@@ -6,6 +6,7 @@ import {
 	rasterInfo,
 } from '../shared/image-source.ts';
 import {
+	asUint8Array,
 	checkGeometry,
 	checkHeight,
 	checkPageBody,
@@ -30,7 +31,6 @@ import {
 import {
 	type PageRenderContext,
 	pageMargins,
-	type SaveOptions,
 	type RendererOptions as SharedRendererOptions,
 } from '../shared/renderer.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
@@ -796,6 +796,11 @@ export class Renderer {
 		});
 		return this.#pending;
 	}
+
+	toUint8Array() {
+		return this.toArrayBuffer().then(asUint8Array);
+	}
+
 	async #renderResult(): Promise<RenderResult> {
 		const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
 		this.#diagnostics = diagnostics;
@@ -806,30 +811,5 @@ export class Renderer {
 			recordRenderFailure(diagnostics, error);
 		}
 		return { pdf, diagnostics };
-	}
-
-	async save(
-		name: string,
-		{ debug = false }: SaveOptions = {},
-	): Promise<{ diagnostics: RenderDiagnostics }> {
-		const { pdf, diagnostics } = await this.toArrayBuffer();
-		if (!pdf) return { diagnostics };
-		if (typeof document === 'undefined') {
-			const { writeFile } = await import('node:fs/promises');
-			await writeFile(`${name}.pdf`, new Uint8Array(pdf));
-			return { diagnostics };
-		}
-		const url = URL.createObjectURL(
-			new Blob([pdf], { type: 'application/pdf' }),
-		);
-		if (debug) window.open(url, '_blank', 'noopener');
-		else {
-			const link = document.createElement('a');
-			link.href = url;
-			link.download = `${name}.pdf`;
-			link.click();
-		}
-		setTimeout(() => URL.revokeObjectURL(url), 60_000);
-		return { diagnostics };
 	}
 }

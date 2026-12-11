@@ -20,9 +20,18 @@ export interface RenderDiagnostics {
 	warnings: Diagnostic[];
 }
 
-export interface RenderResult {
-	pdf: ArrayBuffer | null;
+export interface RenderResult<
+	T extends ArrayBuffer | Uint8Array = ArrayBuffer,
+> {
+	pdf: T | null;
 	diagnostics: RenderDiagnostics;
+}
+
+export function asUint8Array({
+	pdf,
+	diagnostics,
+}: RenderResult): RenderResult<Uint8Array<ArrayBuffer>> {
+	return { pdf: pdf && new Uint8Array(pdf), diagnostics };
 }
 
 export class LayoutFitError extends Error {

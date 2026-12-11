@@ -1651,8 +1651,8 @@ it('restricts node settings to declared keys in both engines', () => {
 	expectTypeOf<string>().not.toExtend<keyof jspdf.NodeSettings>();
 	expectTypeOf<string>().not.toExtend<keyof typst.NodeSettings>();
 	expectTypeOf<string>().not.toExtend<jspdf.TextSettings['fontWeight']>();
-	expectTypeOf<jspdf.Renderer['save']>().toEqualTypeOf<
-		typst.Renderer['save']
+	expectTypeOf<jspdf.Renderer['toArrayBuffer']>().toEqualTypeOf<
+		typst.Renderer['toArrayBuffer']
 	>();
 	expectTypeOf<jspdf.Renderer['addFont']>().toEqualTypeOf<
 		typst.Renderer['addFont']

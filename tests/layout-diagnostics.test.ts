@@ -9,6 +9,20 @@ for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],
 ] as const) {
+	it(`${backend} returns a byte view of the same in-flight PDF`, async () => {
+		const renderer = new engine.Renderer();
+		renderer.addNode(new engine.Text(renderer as never, 'Hello') as never);
+		const [bytes, buffer] = await Promise.all([
+			renderer.toUint8Array(),
+			renderer.toArrayBuffer(),
+		]);
+		assert(bytes.pdf instanceof Uint8Array);
+		expect(bytes.pdf.buffer).toBe(buffer.pdf);
+		expect(bytes.diagnostics).toBe(buffer.diagnostics);
+		expect(new TextDecoder().decode(bytes.pdf.subarray(0, 5))).toBe('%PDF-');
+		expect(new Blob([bytes.pdf]).size).toBe(buffer.pdf?.byteLength);
+	});
+
 	it(`${backend} fragments Text by default without losing lines, and rejects avoid for the same text`, async () => {
 		const lines = Array.from({ length: 85 }, (_, i) => `Line ${i + 1}`);
 		for (const breakInside of [undefined, 'avoid'] as const) {
@@ -198,7 +212,7 @@ for (const [backend, engine] of [
 		expect(36 + 2 * 84 - 27 - (height - right.y)).toBeLessThan(18);
 	});
 
-	it(`${backend} reports row widths including insets, padding and gaps, and never saves an invalid layout`, async () => {
+	it(`${backend} reports row widths including insets, padding and gaps and returns no PDF on overflow`, async () => {
 		const renderer = new engine.Renderer({ marginLeft: 51, marginRight: 29 });
 		const r = renderer as never;
 		const row = new engine.Row(r, {
@@ -219,7 +233,7 @@ for (const [backend, engine] of [
 				flexWrap: 'wrap',
 			}) as never,
 		);
-		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		const { pdf, diagnostics } = await renderer.toUint8Array();
 		expect(pdf).toBeNull();
 		expect(diagnostics.errors).toMatchObject([
 			{
@@ -228,8 +242,6 @@ for (const [backend, engine] of [
 			},
 			{ code: 'horizontal-overflow' },
 		]);
-		// This would fail with ENOENT if save attempted to write an invalid PDF.
-		expect(await renderer.save('/dev/null/invalid')).toEqual({ diagnostics });
 	});
 
 	it(`${backend} accepts auto Row and Column inside avoid, but doesn't silently fragment them`, async () => {

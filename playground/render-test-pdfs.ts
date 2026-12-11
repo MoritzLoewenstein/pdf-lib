@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import * as jspdf from '#jspdf';
@@ -101,12 +101,12 @@ async function render<R extends Renderer>(
 		});
 
 		await testCase.build(engine, renderer, context);
-		const outputBasePath = path.join(outputDir, testCase.name);
-		const { diagnostics } = await renderer.save(outputBasePath);
-		if (diagnostics.errors.length)
-			throw new Error(JSON.stringify(diagnostics.errors));
+		const { pdf, diagnostics } = await renderer.toUint8Array();
+		if (!pdf) throw new Error(JSON.stringify(diagnostics.errors));
 		for (const warning of diagnostics.warnings) console.warn(warning.message);
-		console.log(`Rendered: ${outputBasePath}.pdf`);
+		const outputPath = path.join(outputDir, `${testCase.name}.pdf`);
+		await writeFile(outputPath, pdf);
+		console.log(`Rendered: ${outputPath}`);
 	}
 }
 
