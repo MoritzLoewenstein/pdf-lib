@@ -90,7 +90,7 @@ export const textOrientationCase: PdfTestCase = {
 		const alignmentRow = new Row(renderer, {
 			width: INNER_WIDTH,
 			justifyContent: 'space-between',
-			fillHeight: false,
+			stretchChildren: false,
 			marginBottom: 12,
 		});
 
@@ -149,7 +149,7 @@ export const textOrientationCase: PdfTestCase = {
 
 		const wrapping = new Row(renderer, {
 			width: INNER_WIDTH,
-			fillHeight: false,
+			stretchChildren: false,
 		});
 		for (const [height, note] of [
 			[
@@ -163,7 +163,7 @@ export const textOrientationCase: PdfTestCase = {
 					width: 242,
 					justifyContent: 'flex-start',
 					columnGap: 8,
-					fillHeight: false,
+					stretchChildren: false,
 				})
 					.addNode(
 						new Text(renderer, 'UBERSICHT UBER DIE ABMESSUNGEN', {

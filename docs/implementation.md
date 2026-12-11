@@ -4,7 +4,7 @@ The [usage guide](site/usage-guide.md) describes the public contract. The engine
 
 ## Shared rules
 
-- [Lengths](../shared/length.ts) and [page sizes](../shared/page-size.ts) normalize public dimensions to points. jsPDF uses millimetres for drawing, so check the units before comparing values such as node width and height.
+- [Node settings](../shared/node-settings.ts), [page margins](../shared/renderer.ts) and [page sizes](../shared/page-size.ts) resolve absolute lengths to PDF points. Both engines measure, paginate and draw in points. Only image metadata uses intrinsic pixel dimensions.
 - [Layout diagnostics](../shared/layout-diagnostics.ts) check tree ownership, geometry and fit. These checks concern layout boxes, not every painted glyph or custom drawing. See [diagnostic tests](../tests/layout-diagnostics.test.ts) and [page breaks](../tests/page-break.test.ts).
 - [Rich text](../shared/rich-text.ts), [Delta](../shared/delta.ts) and [headings](../shared/headings.ts) define common inputs and styles. [Image sizing](../shared/image-size.ts) fits content inside padding and borders.
 - [Table tracks](../shared/table.ts) resolve spans, gaps and cell insets. Fixed tracks consume the width budget first. Fractional tracks divide the remainder. [Table tests](../tests/table.test.ts) cover fit, repeated headers and PDF structure.

@@ -76,12 +76,12 @@ export class Node {
 		this.#minHeight = this.settings.minHeight ?? 0;
 	}
 
-	set fullHeight(fullHeight: boolean) {
-		this.settings.fullHeight = fullHeight;
+	set stretchSelf(stretchSelf: boolean) {
+		this.settings.stretchSelf = stretchSelf;
 	}
 
-	get floatBottom() {
-		return this.settings.floatBottom ?? false;
+	get pinToBottom() {
+		return this.settings.pinToBottom ?? false;
 	}
 
 	/**
@@ -118,7 +118,7 @@ export class Node {
 	}
 
 	get minHeight(): number {
-		if (this.settings.fullHeight) {
+		if (this.settings.stretchSelf) {
 			return Math.max(this.#minHeight, this.#parent?.renderedAtHeight ?? 0);
 		}
 		return this.#minHeight;
@@ -155,7 +155,7 @@ export class Node {
 	get emptyFlowBox(): boolean {
 		return (
 			!this.settings.fillLastPage &&
-			!this.settings.fullHeight &&
+			!this.settings.stretchSelf &&
 			this.flowHeight === 0
 		);
 	}
@@ -178,7 +178,7 @@ export class Node {
 	}
 
 	get totalHeight(): number {
-		if (this.settings.fullHeight) {
+		if (this.settings.stretchSelf) {
 			return (this.#parent?.renderedAtHeight ?? 0) + this.settings.marginBottom;
 		}
 		return this.height + this.settings.marginBottom;

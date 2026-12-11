@@ -1,5 +1,5 @@
 import { bundledFontFamily } from '../shared/font-assets.ts';
-import type { Headings } from '../shared/headings.ts';
+import { loadFont } from '../shared/font-source.ts';
 import {
 	cachedImage,
 	loadImageBytes,
@@ -27,20 +27,21 @@ import {
 	type PageOptions,
 	pageDimensions,
 } from '../shared/page-size.ts';
+import {
+	type PageRenderContext,
+	pageMargins,
+	type SaveOptions,
+	type RendererOptions as SharedRendererOptions,
+} from '../shared/renderer.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
-import type { CellDefaults } from '../shared/table.ts';
 import {
 	type AutoLinkBehavior,
-	type ColorInput,
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_FONT_SIZE,
-	DEFAULT_PAGE_MARGIN,
-	type DocumentMetadata,
 	type EndOfDocumentBackground,
+	type FontStyle,
 	type FooterOptions,
 	type HeaderOptions,
-	type ListOptions,
-	type PageMargins,
 } from '../shared/types.ts';
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
@@ -49,30 +50,14 @@ import { Column, flowGap, Node, Page, PageBreak, Row, Text } from './nodes.ts';
 import { GridLayout } from './table.ts';
 
 export interface RendererOptions
-	extends PageOptions,
-		TypstRendererOptions,
-		PageMargins,
-		DocumentMetadata,
-		ListOptions,
-		CellDefaults {
-	/** Base font size for text and scaled headings. Defaults to 12 pt. */
-	fontSize?: Length;
-	headings?: Headings;
-	autoLinkBehavior?: AutoLinkBehavior;
-	backgroundColor?: ColorInput;
-	backgroundImage?: string | null;
-}
-
-interface PageRenderContext {
-	pageNumber: number;
-	totalPages: number;
-}
+	extends SharedRendererOptions,
+		TypstRendererOptions {}
 type Footer = Node | ((context: PageRenderContext) => Node);
 type PageContent = Node | (() => Node | Promise<Node>);
 
 export class Renderer {
 	private readonly options: RendererOptions;
-	readonly #margins: Required<PointSettings<PageMargins, keyof PageMargins>>;
+	readonly #margins: ReturnType<typeof pageMargins>;
 	readonly #pageSize: PageDimensions;
 	#nodes: (Node | { content: PageContent; size: PageDimensions })[] = [];
 	#header?: {
@@ -105,12 +90,7 @@ export class Renderer {
 	constructor(options: RendererOptions = {}) {
 		this.options = options;
 		this.fontSize = points(options.fontSize ?? DEFAULT_FONT_SIZE);
-		this.#margins = {
-			marginTop: points(options.marginTop ?? DEFAULT_PAGE_MARGIN),
-			marginRight: points(options.marginRight ?? DEFAULT_PAGE_MARGIN),
-			marginBottom: points(options.marginBottom ?? DEFAULT_PAGE_MARGIN),
-			marginLeft: points(options.marginLeft ?? DEFAULT_PAGE_MARGIN),
-		};
+		this.#margins = pageMargins(options);
 		this.#fonts = [...(options.fonts ?? [])];
 		this.#pageSize = pageDimensions(options.size);
 		this.#setPageSize(this.#pageSize);
@@ -185,21 +165,13 @@ export class Renderer {
 		return name || bundledFontFamily;
 	}
 
+	/** Typst reads the family and style from the font's embedded metadata. */
 	async registerFont(
-		name: string,
-		_style: string,
-		weights: string[],
+		_name: string,
+		_style: FontStyle,
+		source: string | Uint8Array,
 	): Promise<void> {
-		const bytes = await Promise.all(
-			weights.map(async (weight) => {
-				const url = `/pdf/${name}-${weight}.ttf`;
-				const response = await fetch(url);
-				if (!response.ok)
-					throw new Error(`Failed to load font ${url} (${response.status})`);
-				return new Uint8Array(await response.arrayBuffer());
-			}),
-		);
-		this.#fonts.push(...bytes);
+		this.#fonts.push(await loadFont(source));
 		this.#compiler = undefined;
 	}
 
@@ -814,7 +786,7 @@ export class Renderer {
 
 	async save(
 		name: string,
-		debug = false,
+		{ debug = false }: SaveOptions = {},
 	): Promise<{ diagnostics: RenderDiagnostics }> {
 		const { pdf, diagnostics } = await this.toArrayBuffer();
 		if (!pdf) return { diagnostics };

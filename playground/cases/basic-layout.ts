@@ -20,7 +20,7 @@ export const basicLayoutCase: PdfTestCase = {
 			justifyContent: 'space-between',
 			border: '1pt solid #d0d0d0',
 			backgroundColor: '#fafafa',
-			fillHeight: false,
+			stretchChildren: false,
 		});
 
 		headerRow
@@ -79,7 +79,7 @@ export const basicLayoutCase: PdfTestCase = {
 			marginBottom: 10,
 			justifyContent: 'space-between',
 			border: '1pt solid #cccccc',
-			fillHeight: false,
+			stretchChildren: false,
 		});
 
 		metadataRow
@@ -144,7 +144,7 @@ export const basicLayoutCase: PdfTestCase = {
 					justifyContent: 'space-between',
 					border: '1pt solid #cccccc',
 					backgroundColor: '#f8f8f8',
-					fillHeight: false,
+					stretchChildren: false,
 				});
 
 				footerRow

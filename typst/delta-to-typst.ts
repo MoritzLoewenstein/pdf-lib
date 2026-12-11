@@ -40,7 +40,7 @@ export interface DeltaToTypstOptions extends ListOptions {
 	/** Override Quill heading styles by level. Sizes and margins are in points. */
 	headings?: DeltaHeadings;
 	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
-	headingLevelMax?: HeadingLevel;
+	headingStartLevel?: HeadingLevel;
 	/** Typst language code, e.g. 'de' for German hyphenation. */
 	language?: string;
 	textAlign?: 'left' | 'justify';
@@ -162,7 +162,7 @@ export function deltaSource(
 		}
 		const heading = deltaHeadingLevel(
 			attributes.header,
-			options.headingLevelMax,
+			options.headingStartLevel,
 		);
 		const isList =
 			attributes.list === 'ordered' || attributes.list === 'bullet';

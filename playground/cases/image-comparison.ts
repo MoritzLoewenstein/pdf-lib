@@ -65,7 +65,7 @@ export function addImageComparisons<R extends Renderer>(
 				width,
 				justifyContent: 'flex-start',
 				columnGap: 12,
-				fillHeight: false,
+				stretchChildren: false,
 				marginBottom: 14,
 			})
 				.addNode(notes)

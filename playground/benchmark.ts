@@ -79,7 +79,7 @@ async function benchmark<R extends Renderer>(
 					const row = new Row(renderer, {
 						width: 510,
 						columnGap: 10,
-						fillHeight: false,
+						stretchChildren: false,
 					});
 					for (const side of ['North', 'South']) {
 						const card = new Column(renderer, { width: 250, padding: 6 });

@@ -513,7 +513,7 @@ function alignmentFixture(engine: string, lineHeightFactor?: number) {
 			}));
 			const row = {
 				width: 300,
-				fillHeight: false,
+				stretchChildren: false,
 				marginBottom: 8,
 			};
 			if (renderer instanceof jspdf.Renderer) {
@@ -1538,6 +1538,39 @@ function pdfFills({
 it('restricts node settings to declared keys in both engines', () => {
 	expectTypeOf<string>().not.toExtend<keyof jspdf.NodeSettings>();
 	expectTypeOf<string>().not.toExtend<keyof typst.NodeSettings>();
+	expectTypeOf<string>().not.toExtend<jspdf.TextSettings['fontWeight']>();
+	expectTypeOf<jspdf.Renderer['save']>().toEqualTypeOf<
+		typst.Renderer['save']
+	>();
+	expectTypeOf<jspdf.Renderer['registerFont']>().toEqualTypeOf<
+		typst.Renderer['registerFont']
+	>();
+});
+
+it('converts absolute lengths without creating a renderer', () => {
+	expect(jspdf.points('25.4mm')).toBeCloseTo(72);
+	expect(typst.points('96px')).toBe(72);
+});
+
+it('registers separate font faces from bytes and an explicit URL', async () => {
+	const renderer = new JsPdfRenderer();
+	const regular = (await import('../fonts/normal.ts')).default;
+	const bold = (await import('../fonts/bold.ts')).default;
+	await renderer.registerFont(
+		'Report',
+		'normal',
+		Uint8Array.fromBase64(regular),
+	);
+	await renderer.registerFont('Report', 'bold', `data:font/ttf;base64,${bold}`);
+	expect(renderer.doc.getFontList().Report).toEqual(['normal', 'bold']);
+	renderer.addNode(
+		new jspdf.Text(renderer, 'Custom face', {
+			fontFamily: 'Report',
+			fontWeight: 'bold',
+		}),
+	);
+	const snapshot = await extractPdfSnapshot(await renderPdf(renderer));
+	expect(snapshot.pages[0].items[0].text).toBe('Custom face');
 });
 
 it('configures jsPDF to draw directly in PDF points', () => {
@@ -1702,7 +1735,7 @@ testEngines(
 		const row = new engine.Row(renderer, {
 			width: 200,
 			breakInside: 'avoid',
-			fillHeight: true,
+			stretchChildren: true,
 		});
 		row.addNode(
 			new engine.Node(renderer, {
@@ -1727,7 +1760,7 @@ testEngines(
 		const uniformRow = new engine.Row(renderer, {
 			width: 200,
 			breakInside: 'avoid',
-			fillHeight: true,
+			stretchChildren: true,
 		});
 		uniformRow.addNode(
 			new engine.Node(renderer, { ...uniformBorder, height: 20 }),
@@ -2291,7 +2324,7 @@ testEngines(
 			width: 501,
 			justifyContent: 'flex-start',
 			columnGap: 8,
-			fillHeight: true,
+			stretchChildren: true,
 		});
 		row.addNode(
 			new engine.Text(renderer, text, {
@@ -2304,7 +2337,7 @@ testEngines(
 				fontWeight: 'bold',
 				textAlign: 'center',
 				textOrientation: 'bottom-to-top',
-				fullHeight: true,
+				stretchSelf: true,
 			}),
 		);
 		row.addNode(
@@ -2637,7 +2670,7 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 		]);
 		const options = {
 			fontSize: 10,
-			headingLevelMax: 4 as const,
+			headingStartLevel: 4 as const,
 			headings: {
 				4: { fontSize: 17 },
 				5: { fontSize: 14 },

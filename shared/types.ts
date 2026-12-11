@@ -7,6 +7,7 @@ export type RGBAColor = [number, number, number, number];
 export type ColorInput = string | RGBColor | RGBAColor;
 
 export type AutoLinkBehavior = 'link' | 'linkUnstyled' | 'none';
+export type FontStyle = 'normal' | 'bold' | 'italic' | 'bolditalic';
 
 export interface DocumentMetadata {
 	title?: string;
@@ -91,10 +92,10 @@ export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
 	/** Explicit height in points. Omit to size to content. */
 	height?: Height;
 	minHeight?: Length;
-	fullHeight?: boolean;
+	stretchSelf?: boolean;
 	/** Avoid a page break after the box when possible. Defaults to `auto`, or `avoid` for headings. */
 	breakAfter?: 'auto' | 'avoid';
-	floatBottom?: boolean;
+	pinToBottom?: boolean;
 }
 
 export interface EndOfDocumentBackground extends BorderSettings {
@@ -116,7 +117,7 @@ export interface RowSettings extends ColumnSettings {
 	/** Minimum horizontal space between adjacent columns, in points. */
 	columnGap?: Length;
 	flexWrap?: 'wrap' | 'nowrap';
-	fillHeight?: boolean;
+	stretchChildren?: boolean;
 }
 
 export interface TextSettings extends NodeSettings {
@@ -124,7 +125,7 @@ export interface TextSettings extends NodeSettings {
 	breakInside?: 'auto' | 'avoid';
 	headingLevel?: HeadingLevel;
 	fontSize?: Length;
-	fontWeight?: string;
+	fontWeight?: FontStyle;
 	fontFamily?: string;
 	color?: ColorInput;
 	textAlign?: 'left' | 'center' | 'right' | 'justify';
@@ -167,7 +168,7 @@ export interface DeltaSettings extends ListSettings {
 	/** Override Quill heading styles by level. Sizes and margins use points. */
 	headings?: Headings;
 	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
-	headingLevelMax?: HeadingLevel;
+	headingStartLevel?: HeadingLevel;
 	image?: {
 		marginTop?: Length;
 		marginBottom?: Length;

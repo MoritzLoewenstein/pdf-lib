@@ -99,7 +99,7 @@ export class Row extends Node {
 					const source = this.nodes[column];
 					return new Node(this.renderer, {
 						width: source.width,
-						fullHeight: true,
+						stretchSelf: true,
 						backgroundColor: source.settings.backgroundColor,
 						border: source.settings.border,
 						borderWidth: source.settings.borderWidth,
@@ -173,7 +173,7 @@ export class Row extends Node {
 	}
 
 	get totalHeight(): number {
-		if (this.settings.fullHeight) {
+		if (this.settings.stretchSelf) {
 			return super.totalHeight;
 		}
 		return this.height + this.settings.marginBottom;
@@ -208,7 +208,7 @@ export class Row extends Node {
 				width: this.innerWidth,
 				justifyContent: this.settings.justifyContent,
 				columnGap: this.settings.columnGap,
-				fillHeight: this.settings.fillHeight,
+				stretchChildren: this.settings.stretchChildren,
 			}).setParent(this);
 			this.wraps[line].addNode(this.nodes[index], true);
 		}
@@ -249,7 +249,7 @@ export class Row extends Node {
 		for (const [i, { left }] of positions.entries()) {
 			const node = this.nodes[i];
 			const fixedHeight = node.fixedHeight;
-			if (this.settings.fillHeight) node.fixedHeight = height;
+			if (this.settings.stretchChildren) node.fixedHeight = height;
 			try {
 				await node.render(x + (this.insets.left + left), childY);
 			} finally {

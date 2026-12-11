@@ -18,7 +18,7 @@ jsPDF loads hyphenation dictionaries on demand for `ca`, `da`, `de`, `en`, `en-G
 
 Both bundle Source Sans 3. Typst uses variable faces; jsPDF uses static regular, bold, italic and bold italic faces. A jsPDF `Delta` fallback must be a registered Identity-H TrueType family.
 
-In browsers, `registerFont(name, style, weights)` fetches `/pdf/<name>-<weight>.ttf` for each weight. jsPDF registers the given name and style and requires `Uint8Array.prototype.toBase64()`. Typst uses the font's embedded family and style instead. It also accepts font bytes or URLs in `new Renderer({ fonts })`.
+Register one face at a time with `await renderer.registerFont('Report', 'bold', bytes)`. Pass a `Uint8Array` or a URL string. jsPDF uses the supplied family and style and requires `Uint8Array.prototype.toBase64()`. Typst uses the font's embedded family and style. It also accepts bytes or URLs in `new Renderer({ fonts })`. The styles for `registerFont` and `Text.fontWeight` are `normal`, `bold`, `italic` and `bolditalic`.
 
 ## Tables and accessibility
 
@@ -28,7 +28,7 @@ Neither node API supports first-column row headers. Bold text in a data cell doe
 
 ## Images and SVG
 
-In Node.js, jsPDF loads PNG and JPEG images from local paths or HTTP(S). Typst also accepts `file:`, data and blob URLs. Its automatic raster sizing in Node.js reads PNG or JPEG dimensions. With explicit dimensions, the compiler decodes the bytes directly. Typst ignores the raster `type` hint.
+In Node.js, both engines load PNG and JPEG images from local paths and `file:`, HTTP(S), `data:` or `blob:` URLs. With explicit dimensions, Typst decodes the bytes directly and ignores the raster `type` hint.
 
 Typst fits SVG artwork proportionally inside its viewport. jsPDF follows the SVG's `preserveAspectRatio`. Use the node's `link` for a clickable graphic across engines. Internal SVG links may be lost, and neither engine turns `<title>` or `<desc>` into PDF alternative text automatically.
 

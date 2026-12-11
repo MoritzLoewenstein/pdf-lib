@@ -214,7 +214,7 @@ export class Column extends Node {
 		for (const [i, node] of nodes.entries()) {
 			const previous = nodes[i - 1];
 			let nodeY = currentY + node.flowOffset(previous);
-			if (i === nodes.length - 1 && node.floatBottom) {
+			if (i === nodes.length - 1 && node.pinToBottom) {
 				nodeY =
 					y +
 					(this.renderedAtHeight ?? this.height) -

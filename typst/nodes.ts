@@ -161,11 +161,11 @@ export class Node {
 		this.parent = parent;
 		return this;
 	}
-	set fullHeight(value: boolean) {
-		this.settings.fullHeight = value;
+	set stretchSelf(value: boolean) {
+		this.settings.stretchSelf = value;
 	}
-	get floatBottom() {
-		return this.settings.floatBottom ?? false;
+	get pinToBottom() {
+		return this.settings.pinToBottom ?? false;
 	}
 	get breakAfter() {
 		return this.settings.breakAfter ?? 'auto';
@@ -212,7 +212,7 @@ export class Node {
 	}
 	/** @internal Undefined when the native content must be measured. */
 	get layoutContent(): boolean | undefined {
-		if (this.settings.fullHeight || this.settings.fillLastPage) return true;
+		if (this.settings.stretchSelf || this.settings.fillLastPage) return true;
 		if (this.fixedHeight >= 0) return this.fixedHeight > 0;
 		if (this.minHeight > 0 || this.totalInsetY > 0) return true;
 		return this.hasBodyContent;
@@ -482,7 +482,7 @@ export class Column extends Node {
 			await Promise.all(
 				nodes.map(async (node, i) => {
 					const bottom =
-						i === nodes.length - 1 && node.floatBottom && this.fixedHeight >= 0;
+						i === nodes.length - 1 && node.pinToBottom && this.fixedHeight >= 0;
 					const gap = flowGap(node, nodes[i - 1]);
 					return (
 						(bottom ? '#v(1fr)\n' : '') +
@@ -652,7 +652,7 @@ export class Row extends Node {
 			(this.nodes.every((node) => !node.splittable) &&
 				this.nodes.some(
 					(node) =>
-						(this.settings.fillHeight || node.settings.fullHeight) &&
+						(this.settings.stretchChildren || node.settings.stretchSelf) &&
 						(node.borderFrame() ||
 							(node.settings.backgroundColor &&
 								borderRadii(node.settings).some((radius) => radius > 0))),
@@ -667,7 +667,8 @@ export class Row extends Node {
 					? 'auto'
 					: this.renderer.length(node.width),
 			);
-			const stretch = this.settings.fillHeight || node.settings.fullHeight;
+			const stretch =
+				this.settings.stretchChildren || node.settings.stretchSelf;
 			const borders = resolveBorders(node.settings);
 			const radii = borderRadii(node.settings);
 			const frame =
@@ -773,7 +774,7 @@ export class Text extends Node {
 	}
 	private textLayout(lines = this.lines) {
 		const s = this.settings;
-		const weight = String(s.fontWeight ?? 'normal').toLowerCase();
+		const weight = s.fontWeight ?? 'normal';
 		const text = lines
 			.map((line) => `#text(${quoted(line)})`)
 			.join('#linebreak()');
@@ -974,7 +975,7 @@ class RichTextFlow extends Node {
 			return;
 		const level = deltaHeadingLevel(
 			block.attributes.header,
-			this.settings.headingLevelMax,
+			this.settings.headingStartLevel,
 		);
 		if (level)
 			return headingStyle(level, this.settings.fontSize, {
@@ -1046,7 +1047,7 @@ class RichTextFlow extends Node {
 				fontSize: s.fontSize,
 				language: s.language ?? r.language,
 				textAlign: s.textAlign,
-				headingLevelMax: s.headingLevelMax,
+				headingStartLevel: s.headingStartLevel,
 				headings: Object.fromEntries(
 					levels.map((level) => [
 						level,

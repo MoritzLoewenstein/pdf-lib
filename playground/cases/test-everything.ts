@@ -65,7 +65,7 @@ export const testEverythingCase: PdfTestCase = {
 			renderer.addNode(node);
 
 		renderer.setHeader(
-			new Row(renderer, { width, fillHeight: false })
+			new Row(renderer, { width, stretchChildren: false })
 				.addNode(label('ORBIT AFTER DARK', { width: half, color: midnight }))
 				.addNode(
 					label('PDF-LIB  /  LAYOUT LAB', { width: half, textAlign: 'right' }),
@@ -76,7 +76,7 @@ export const testEverythingCase: PdfTestCase = {
 			({ pageNumber, totalPages }) =>
 				new Row(renderer, {
 					width,
-					fillHeight: false,
+					stretchChildren: false,
 					paddingTop: 9,
 					borderTop: '1pt solid #d8d0e7',
 				})
@@ -106,7 +106,7 @@ export const testEverythingCase: PdfTestCase = {
 			new Row(renderer, {
 				width,
 				minHeight: 180,
-				fillHeight: false,
+				stretchChildren: false,
 				padding: 22,
 				backgroundColor: color,
 				borderTopLeftRadius: 26,
@@ -171,7 +171,7 @@ export const testEverythingCase: PdfTestCase = {
 		);
 
 		add(
-			new Row(renderer, { width, columnGap: gap, fillHeight: false })
+			new Row(renderer, { width, columnGap: gap, stretchChildren: false })
 				.addNode(
 					new Column(renderer, {
 						width: half,
@@ -254,7 +254,7 @@ export const testEverythingCase: PdfTestCase = {
 			flexWrap: 'wrap',
 			justifyContent: 'flex-start',
 			columnGap: gap,
-			fillHeight: false,
+			stretchChildren: false,
 		});
 		for (const [stop, fill] of [
 			['01  Moon deck', lilac],
@@ -409,7 +409,7 @@ export const testEverythingCase: PdfTestCase = {
 		add(section('Turn it sideways'));
 		const fieldWidth = width - 62 - gap;
 		add(
-			new Row(renderer, { width, columnGap: gap, fillHeight: false })
+			new Row(renderer, { width, columnGap: gap, stretchChildren: false })
 				.addNode(
 					text('LATE NIGHT FIELD NOTES', {
 						width: 62,
@@ -509,7 +509,7 @@ export const testEverythingCase: PdfTestCase = {
 		const comparison = new Row(renderer, {
 			width,
 			columnGap: gap,
-			fillHeight: false,
+			stretchChildren: false,
 		});
 		for (const [caption, textAlign] of [
 			['RAGGED RIGHT', 'left'],

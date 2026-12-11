@@ -121,14 +121,14 @@ export function parseDeltaColor(
 
 export function deltaHeadingLevel(
 	value: unknown,
-	headingLevelMax: HeadingLevel = 1,
+	headingStartLevel: HeadingLevel = 1,
 ): HeadingLevel | undefined {
 	const level =
 		typeof value === 'number' || typeof value === 'string'
 			? Number(value)
 			: NaN;
 	return Number.isInteger(level) && level >= 1 && level <= 6
-		? (Math.min(6, level + headingLevelMax - 1) as HeadingLevel)
+		? (Math.min(6, level + headingStartLevel - 1) as HeadingLevel)
 		: undefined;
 }
 

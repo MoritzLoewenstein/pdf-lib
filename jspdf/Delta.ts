@@ -311,7 +311,7 @@ class RichTextFlow extends Node {
 				!this.#getListType(block.attributes) &&
 				deltaHeadingLevel(
 					block.attributes.header,
-					this.settings.headingLevelMax,
+					this.settings.headingStartLevel,
 				);
 			const headingStyle = level
 				? resolveHeadingStyle(level, this.settings.fontSize, {

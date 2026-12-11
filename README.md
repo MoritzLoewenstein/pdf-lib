@@ -6,6 +6,8 @@ Create PDFs in JavaScript or TypeScript from rows, columns, text, tables, images
 
 ## Create a PDF in Node.js
 
+Use Node.js 26 or newer. Both engines return layout dimensions in PDF points. You can pass lengths such as `'10mm'` directly or use `points('10mm')` in calculations.
+
 ```sh
 npm install @moritzloewenstein/pdf-lib
 ```
@@ -43,7 +45,7 @@ For vector SVG with jsPDF, also install `svg2pdf.js@^2.9.0` and render in a brow
 
 ## Develop locally
 
-Use the Node.js and pnpm versions pinned in [package.json](package.json) and run `pnpm install --frozen-lockfile`. In an orb, `.agents/setup` installs both the toolchain and dependencies.
+For the same toolchain as CI, use Node.js from [.node-version](.node-version) and pnpm from [package.json](package.json). Run `pnpm install --frozen-lockfile`. In an orb, `.agents/setup` installs both the toolchain and dependencies.
 
 - Run `pnpm run typecheck` and `pnpm run test:pdf` for type checks and jsPDF regression tests without building Typst.
 - [Build Typst](#rebuild-the-bundled-engines) before running `pnpm test`, `pnpm build`, `pnpm run docs:build`, or the [Typst playground](playground/README.md). The published package includes the compiler.

@@ -523,7 +523,7 @@ for (const [backend, engine] of [
 		] as never);
 		const row = new engine.Row(r, {
 			width: 200,
-			fillHeight: false,
+			stretchChildren: false,
 		}).addNodes([
 			chapter,
 			new engine.Text(r, 'Side', {

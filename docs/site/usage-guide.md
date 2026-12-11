@@ -4,7 +4,7 @@ Start with a `Renderer`, add nodes in reading order, and render. Use this guide 
 
 ## Install and build a document
 
-For Node.js, use the version declared in the package's `engines.node` (26.14.0). Choose one of three imports:
+Use Node.js 26 or newer or a modern browser. Choose one of three imports:
 
 | Import suffix                   | What it provides                                                                                       |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -70,13 +70,13 @@ For jsPDF, change the import to `@moritzloewenstein/pdf-lib/jspdf`. In browsers,
 - **`Page`** starts one dedicated page and must be top-level. Its own size defaults to A4 and it never fragments. Use `addPage(() => node, { size })` to compute node dimensions with the page size active. Without `size`, `addPage()` inherits the renderer's setting. Ordinary flow after either starts on a new sheet using the renderer's size.
 - **`PageBreak`** starts a new page in the running flow. The default `skipIfEmpty: true` collapses weak breaks and avoids leading and trailing blank pages. Pass `false` for a strong break that preserves the empty page boundary. Breaks are only valid in document flow or in a chain of variable-height, breakable `Column` nodes—not inside rows, explicit pages, or decorations.
 - **`setEndOfDocument(node, background?)`** sets a separate closing node. Its optional background takes `backgroundColor` and border settings.
-- **`toArrayBuffer()`** returns `{ pdf, diagnostics }`; **`save(name, debug?)`** returns `{ diagnostics }`. An error produces `pdf: null` and prevents writing or opening a PDF. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
+- **`toArrayBuffer()`** returns `{ pdf, diagnostics }`; **`save(name)`** returns `{ diagnostics }`. In browsers, `save(name, { debug: true })` opens a new tab instead of downloading. An error produces `pdf: null` and prevents writing or opening a PDF. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
 
 Use one renderer per document and create a separate node for each position in the tree. Cycles, reused nodes and nodes from a different renderer produce errors. Each new jsPDF render rebuilds the pages from the current nodes. Put custom drawing in a node's `render()` method so it runs again when you call `save()` after `toArrayBuffer()`.
 
 ## Common box settings
 
-**Lengths.** A number is PDF points (1 pt = 1/72 inch). `Length` also accepts absolute units: `pt`, `px`, `mm`, `cm`, `in`, `pc`, and `q`; `1px` is 0.75 pt. No `%`, `em`, or `calc()`. `lineHeight` is a unitless multiplier.
+**Lengths.** Numeric inputs, layout measurements and drawing coordinates use PDF points (72 pt per inch). `Length` also accepts `pt`, `px`, `mm`, `cm`, `in`, `pc`, and `q`; `1px` is 0.75 pt. For calculations, import `points` from the same entry point as `Renderer`, for example `renderer.contentWidth - points('10mm')`. `lineHeight` is a unitless multiplier.
 
 **Size and spacing.** `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
 
@@ -84,7 +84,7 @@ Use one renderer per document and create a separate node for each position in th
 
 **Page flow.** `Row`, `Column`, and horizontal `Text` default to `breakInside: 'auto'`. Use `'avoid'` to keep a box and its descendants together. Fixed-height boxes and rotated text stay intact. Use `breakAfter: 'avoid'` to keep a node with the next one when possible, or `'auto'` to allow a break. These settings do not implement full CSS fragmentation or widow/orphan control. If a box still cannot fit on a fresh page or overflows its parent, rendering reports an error rather than silently shrinking it.
 
-**Stretch and placement.** `fillLastPage` lets the final body node expand into the remaining page body. `Row` defaults to `fillHeight: true` to stretch shorter children to the row height; with it disabled, `fullHeight` can opt an individual row child into stretching. `floatBottom` positions the last child of a fixed-height `Column` at its bottom inset.
+**Stretch and placement.** `fillLastPage` lets the final body node expand into the remaining page body. `Row` defaults to `stretchChildren: true` to stretch shorter children to the row height; with it disabled, `stretchSelf` can opt an individual row child into stretching. `pinToBottom` positions the last child of a fixed-height `Column` at its bottom inset.
 
 ## Choose a node
 
@@ -118,11 +118,11 @@ renderer.addNode(
 - **`Text`** is plain text. Use `textAlign` along the reading direction and `verticalAlign` across it. For bottom-to-top text, `'top'`, `'middle'`, and `'bottom'` place it at the left, center, and right of the box, respectively. Horizontal text defaults to `'top'`, rotated text to `'middle'`.
 - **`Heading` and `H1`–`H6`** style and size plain-text headings by level. Defaults are bold and scaled from the renderer's base font size; headings default to `breakAfter: 'avoid'` and `breakInside: 'avoid'`. Set per-level defaults with `Renderer({ headings })`, then override individual options at the node.
 - **`Paragraph`, `OrderedList`, and `UnorderedList`** accept `RichText`: a string or an array of [styled runs](./reference.md#richtextrun). Pass a list an array of `ListItem`s. A `ListItem` takes its text and, optionally, nested lists: `[{ type: 'unordered', items: [new ListItem('Detail')] }]`. Set `orderedList` or `unorderedList` with `marginLeft` (inset before the markers) and `gap` (spacing between siblings); node settings override renderer settings field by field.
-- **`Delta`** accepts insert-only Quill content as `{ ops: [...] }` or an array of operations. It supports paragraphs, headings, lists, links, and image embeds. Both backends and `deltaToTypst()` ignore Quill `font` and `size` attributes, including those on terminating newlines. Set `fontFamily` and `fontSize` on the node or converter; heading styles and glyph fallback still apply. `headingLevelMax` sets the output level for Quill H1, shifts the remaining levels, and caps them at H6. `image` settings control embed margins and size caps.
+- **`Delta`** accepts insert-only Quill content as `{ ops: [...] }` or an array of operations. It supports paragraphs, headings, lists, links, and image embeds. Both backends and `deltaToTypst()` ignore Quill `font` and `size` attributes, including those on terminating newlines. Set `fontFamily` and `fontSize` on the node or converter; heading styles and glyph fallback still apply. `headingStartLevel` sets the output level for Quill H1, shifts the remaining levels, and caps them at H6. `image` settings control embed margins and size caps.
 
 Set `fontFamily` and `color` on text nodes. The engines bundle Source Sans 3; the available `fontPreset` values are `'latin-greek'` (default), `'latin-cyrillic'`, and `'full'` (all glyphs in the upstream font, not all of Unicode). `Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`.
 
-Heading sizes scale from H1 to H6 by 1.6, 1.4, 1.25, 1.15, 1.05 and 1 times the base size. Top and bottom margins default to 0.6 and 0.3 times the heading size. For example, `headings: { 2: { fontSize: 18, weight: 'normal', marginTop: 0 } }` styles H2 and level-two Quill headings. With `headingLevelMax: 4`, Quill H1 uses H4 styles, H2 uses H5, and H3–H6 use H6.
+Heading sizes scale from H1 to H6 by 1.6, 1.4, 1.25, 1.15, 1.05 and 1 times the base size. Top and bottom margins default to 0.6 and 0.3 times the heading size. For example, `headings: { 2: { fontSize: 18, weight: 'normal', marginTop: 0 } }` styles H2 and level-two Quill headings. With `headingStartLevel: 4`, Quill H1 uses H4 styles, H2 uses H5, and H3–H6 use H6.
 
 ### Images and vector SVG
 
@@ -178,4 +178,4 @@ const source = deltaToTypst(
 );
 ```
 
-It accepts `{ ops: [...] }` or an insert operation array. `DeltaToTypstOptions` supports `fontFamily`, `fontSize` (12 pt by default), `fallbackFont`, `color`, `lineHeight`, `language`, `textAlign`, `headings`, `headingLevelMax`, `orderedList`, `unorderedList`, `linkColor`, `autoLinkBehavior`, `underlineLinks`, `underlineThickness`, and `imagePath`. For an image insert, `imagePath(source)` must return a local Typst path; provide matching bytes in `files` when compiling. Quill image `attributes.alt` is preserved in the generated source. Unsupported formats and non-image embeds are ignored.
+It accepts `{ ops: [...] }` or an insert operation array. `DeltaToTypstOptions` supports `fontFamily`, `fontSize` (12 pt by default), `fallbackFont`, `color`, `lineHeight`, `language`, `textAlign`, `headings`, `headingStartLevel`, `orderedList`, `unorderedList`, `linkColor`, `autoLinkBehavior`, `underlineLinks`, `underlineThickness`, and `imagePath`. For an image insert, `imagePath(source)` must return a local Typst path; provide matching bytes in `files` when compiling. Quill image `attributes.alt` is preserved in the generated source. Unsupported formats and non-image embeds are ignored.

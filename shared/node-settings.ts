@@ -44,7 +44,7 @@ export function rowSettings(settings: RowSettings) {
 	return {
 		...settings,
 		columnGap: settings.columnGap ?? 0,
-		fillHeight: settings.fillHeight ?? true,
+		stretchChildren: settings.stretchChildren ?? true,
 		justifyContent: settings.justifyContent ?? 'space-between',
 		flexWrap: settings.flexWrap ?? 'nowrap',
 	};

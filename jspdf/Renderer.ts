@@ -5,6 +5,7 @@ import {
 	defaultFontPreset,
 	jspdfFontFaces,
 } from '../shared/font-assets.ts';
+import { loadFont } from '../shared/font-source.ts';
 import type { Headings } from '../shared/headings.ts';
 import {
 	cachedImage,
@@ -22,26 +23,27 @@ import {
 	type RenderResult,
 	recordRenderFailure,
 } from '../shared/layout-diagnostics.ts';
-import { type Length, points } from '../shared/length.ts';
+import { points } from '../shared/length.ts';
 import {
 	type PageDimensions,
 	type PageOptions,
 	pageDimensions,
 } from '../shared/page-size.ts';
+import {
+	type PageRenderContext,
+	pageMargins,
+	type RendererOptions,
+	type SaveOptions,
+} from '../shared/renderer.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
-import type { CellDefaults } from '../shared/table.ts';
 import {
 	type AutoLinkBehavior,
-	type ColorInput,
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_FONT_SIZE,
-	DEFAULT_PAGE_MARGIN,
-	type DocumentMetadata,
 	type EndOfDocumentBackground,
+	type FontStyle,
 	type FooterOptions,
 	type HeaderOptions,
-	type ListOptions,
-	type PageMargins,
 } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
 import { Column } from './Column.ts';
@@ -51,25 +53,7 @@ import { PageBreak } from './PageBreak.ts';
 import { Row } from './Row.ts';
 import { Text } from './Text.ts';
 
-export interface RendererOptions
-	extends PageOptions,
-		PageMargins,
-		DocumentMetadata,
-		ListOptions,
-		CellDefaults {
-	/** Base font size for text and scaled headings. Defaults to 12 pt. */
-	fontSize?: Length;
-	headings?: Headings;
-	autoLinkBehavior?: AutoLinkBehavior;
-	fontPreset?: FontPreset;
-	backgroundColor?: ColorInput;
-	backgroundImage?: string | null;
-}
-
-interface PageRenderContext {
-	pageNumber: number;
-	totalPages: number;
-}
+export type { RendererOptions };
 
 type HeaderFooterNodeFactory = (context: PageRenderContext) => Node;
 type PageContent = Node | (() => Node | Promise<Node>);
@@ -96,10 +80,7 @@ export class Renderer {
 	#footerNode: Node | null = null;
 	#footerNodeFactory: HeaderFooterNodeFactory | null = null;
 
-	#marginTop: number;
-	#marginRight: number;
-	#marginBottom: number;
-	#marginLeft: number;
+	readonly #margins: ReturnType<typeof pageMargins>;
 	#endOfDocumentNode: Node | null = null;
 	#endOfDocumentBackground: EndOfDocumentBackground | undefined;
 	#backgroundColor: number[];
@@ -123,10 +104,6 @@ export class Renderer {
 
 	constructor({
 		size,
-		marginTop = DEFAULT_PAGE_MARGIN,
-		marginRight = DEFAULT_PAGE_MARGIN,
-		marginBottom = DEFAULT_PAGE_MARGIN,
-		marginLeft = DEFAULT_PAGE_MARGIN,
 		backgroundColor = [255, 255, 255],
 		backgroundImage = null,
 		fontSize = DEFAULT_FONT_SIZE,
@@ -140,6 +117,7 @@ export class Renderer {
 		title,
 		author,
 		language,
+		...margins
 	}: RendererOptions = {}) {
 		this.fontSize = points(fontSize);
 		this.language = language;
@@ -162,10 +140,7 @@ export class Renderer {
 		// jsPDF accepts only its built-in list of language codes and ignores others.
 		if (language)
 			this.doc.setLanguage(language as Parameters<jsPDF['setLanguage']>[0]);
-		this.#marginTop = points(marginTop);
-		this.#marginRight = points(marginRight);
-		this.#marginBottom = points(marginBottom);
-		this.#marginLeft = points(marginLeft);
+		this.#margins = pageMargins(margins);
 		this.#backgroundColor = convertColor(backgroundColor);
 		this.#backgroundImage = backgroundImage;
 	}
@@ -194,27 +169,16 @@ export class Renderer {
 		return bundledFontFamily;
 	}
 
-	/**
-	 * @description Register a font to be used in the PDF.
-	 * @param {String} name Name of the font.
-	 * @param {String} style Style of the font (normal / italic).
-	 * @param {Array<String>} weights Weights of the font to be registered.
-	 */
+	/** Register one TrueType face from bytes or a URL. */
 	async registerFont(
 		name: string,
-		style: string,
-		weights: string[],
+		style: FontStyle,
+		source: string | Uint8Array,
 	): Promise<void> {
-		for (const weight of weights) {
-			const fontUrl = `/pdf/${name}-${weight}.ttf`;
-			const response = await fetch(fontUrl);
-			if (!response.ok)
-				throw new Error(`Failed to load font ${fontUrl} (${response.status})`);
-			const fontFile = await response.arrayBuffer();
-			const fileName = `${name}-${weight}.ttf`;
-			this.doc.addFileToVFS(fileName, new Uint8Array(fontFile).toBase64());
-			this.doc.addFont(fileName, name, style, weight);
-		}
+		const bytes = await loadFont(source);
+		const fileName = `${name}-${style}.ttf`;
+		this.doc.addFileToVFS(fileName, bytes.toBase64());
+		this.doc.addFont(fileName, name, style);
 	}
 
 	/**
@@ -469,10 +433,7 @@ export class Renderer {
 		this.#owners.clear();
 		checkGeometry(
 			{
-				marginTop: this.#marginTop,
-				marginRight: this.#marginRight,
-				marginBottom: this.#marginBottom,
-				marginLeft: this.#marginLeft,
+				...this.#margins,
 				headerHeight: this.#headerHeight,
 				footerHeight: this.#footerHeight,
 				headerGap: this.#headerMargin,
@@ -602,7 +563,7 @@ export class Renderer {
 				const node = nodes[index];
 				const previous = nodes[index - 1];
 				await node.render(
-					this.#marginLeft,
+					this.#margins.marginLeft,
 					currentY + node.flowOffset(previous),
 					index === nodes.length - 1 &&
 						i === pages.length - (lastPageIsEmpty ? 2 : 1),
@@ -639,10 +600,10 @@ export class Renderer {
 					height: this.doc.internal.pageSize.height - this.totalPageMargins,
 					...this.#endOfDocumentBackground,
 				});
-				await backgroundNode.render(this.#marginLeft, this.#bodyTop);
+				await backgroundNode.render(this.#margins.marginLeft, this.#bodyTop);
 			}
 			await this.#endOfDocumentNode.render(
-				this.#marginLeft,
+				this.#margins.marginLeft,
 				this.doc.internal.pageSize.height -
 					this.#occupiedHeight(this.#endOfDocumentNode) -
 					this.bodyBottomSpace,
@@ -654,17 +615,19 @@ export class Renderer {
 	/** Available page width between the page margins, in points. */
 	get contentWidth(): number {
 		return (
-			this.doc.internal.pageSize.width - this.#marginLeft - this.#marginRight
+			this.doc.internal.pageSize.width -
+			this.#margins.marginLeft -
+			this.#margins.marginRight
 		);
 	}
 
 	get #bodyTop(): number {
-		return this.#marginTop + this.#headerHeight + this.#headerMargin;
+		return this.#margins.marginTop + this.#headerHeight + this.#headerMargin;
 	}
 
 	/** @internal Space reserved below the body, in PDF units. */
 	get bodyBottomSpace(): number {
-		return this.#marginBottom + this.#footerHeight + this.#footerMargin;
+		return this.#margins.marginBottom + this.#footerHeight + this.#footerMargin;
 	}
 
 	get totalPageMargins(): number {
@@ -874,7 +837,11 @@ export class Renderer {
 	 */
 	async #renderHeader(): Promise<void> {
 		if (!this.#headerNode) return;
-		await this.#headerNode.render(this.#marginLeft, this.#marginTop, false);
+		await this.#headerNode.render(
+			this.#margins.marginLeft,
+			this.#margins.marginTop,
+			false,
+		);
 	}
 
 	/**
@@ -885,26 +852,23 @@ export class Renderer {
 		if (!footerNode) return;
 		const y =
 			this.doc.internal.pageSize.height -
-			(this.#footerHeight + this.#marginBottom);
-		await footerNode.render(this.#marginLeft, y, false);
+			(this.#footerHeight + this.#margins.marginBottom);
+		await footerNode.render(this.#margins.marginLeft, y, false);
 	}
 
 	#getFooter(context: PageRenderContext): Node | null {
 		return this.#footerNodeFactory?.(context) ?? this.#footerNode;
 	}
 
-	/**
-	 * @description Save the PDF file.
-	 * @param {String} name Name of the file to save. Without file ending.
-	 * @param {Boolean} debug If true, the PDF will not be downloaded, but opened in a new tab instead.
-	 */
+	/** Save the PDF, appending .pdf to the filename. */
 	async save(
 		name: string,
-		debug = false,
+		{ debug = false }: SaveOptions = {},
 	): Promise<{ diagnostics: RenderDiagnostics }> {
 		const { pdf, diagnostics } = await this.toArrayBuffer();
 		if (pdf) {
-			if (debug) this.doc.output('dataurlnewwindow');
+			if (debug && typeof document !== 'undefined')
+				this.doc.output('dataurlnewwindow');
 			else this.doc.save(`${name}.pdf`);
 		}
 		return { diagnostics };

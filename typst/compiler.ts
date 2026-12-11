@@ -4,6 +4,7 @@ import {
 	defaultFontPreset,
 	typstFontFaces,
 } from '../shared/font-assets.ts';
+import { loadFont, readLocalFile } from '../shared/font-source.ts';
 
 export { bundledFontFamily };
 
@@ -37,24 +38,6 @@ function loadWasm(wasmUrl?: string | URL) {
 			throw error;
 		});
 	return wasm;
-}
-
-async function readLocalFile(url: string | URL) {
-	if (!String(url).startsWith('file:') || typeof process === 'undefined')
-		return;
-	const fs = process.getBuiltinModule?.('node:fs/promises');
-	if (fs) return fs.readFile(new URL(url));
-}
-
-async function loadFont(font: string | Uint8Array) {
-	if (typeof font !== 'string') return font;
-	const file = await readLocalFile(font);
-	if (file) return file;
-	const response = await fetch(font);
-	if (!response.ok) {
-		throw new Error(`Failed to load Typst font: ${font} (${response.status})`);
-	}
-	return new Uint8Array(await response.arrayBuffer());
 }
 
 export async function createCompiler({
