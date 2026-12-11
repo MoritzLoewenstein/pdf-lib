@@ -1,0 +1,24 @@
+[package]
+name = "pdf-lib-typst"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+js-sys = "=0.3.107"
+serde_json = "1"
+# Pin main-patched's Chromium-style rounded-border fixes.
+# https://github.com/typst/typst/issues/8583
+typst = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "945c7d0fc06a71bc576ff97f4eab291e1592b975" }
+typst-eval = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "945c7d0fc06a71bc576ff97f4eab291e1592b975" }
+typst-layout = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "945c7d0fc06a71bc576ff97f4eab291e1592b975" }
+typst-pdf = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "945c7d0fc06a71bc576ff97f4eab291e1592b975" }
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+strip = "debuginfo"

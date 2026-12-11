@@ -1,0 +1,232 @@
+import type { ColumnSettings } from '../shared/types.ts';
+import { Node } from './Node.ts';
+import { PageBreak } from './PageBreak.ts';
+import type { Renderer } from './Renderer.ts';
+import { GridLayout } from './Table.ts';
+
+function hasBreakableGrid(node: Node): boolean {
+	return (
+		node.splittable &&
+		(node instanceof GridLayout ||
+			(node instanceof Column && node.layoutChildren.some(hasBreakableGrid)))
+	);
+}
+
+/**
+ * @class Column
+ * @description Column node for rendering multiple nodes in a column.
+ */
+export class Column extends Node {
+	protected children: Node[] = [];
+	constructor(renderer: Renderer, settings: ColumnSettings = {}) {
+		super(renderer, settings);
+	}
+
+	get layoutChildren(): readonly Node[] {
+		return this.children;
+	}
+
+	get splittable(): boolean {
+		return (
+			(this.settings.breakInside ?? 'auto') === 'auto' && this.fixedHeight < 0
+		);
+	}
+
+	get hasFlowBreak(): boolean {
+		return (
+			this.splittable &&
+			this.children.some(
+				(node) =>
+					node instanceof PageBreak ||
+					node.endsPage ||
+					(node instanceof Column && node.hasFlowBreak),
+			)
+		);
+	}
+
+	split(startingY: number, extraMargin = 0): Node[] {
+		if (!this.splittable) return [this];
+		const padding = this.renderer.toPDFUnit(this.totalInsetY);
+		const pageHeight = this.renderer.doc.internal.pageSize.height;
+		const freshY = this.renderer.totalPageMargins + padding + extraMargin;
+		let currentY = startingY + padding;
+		const splits: Node[] = [];
+		let nodes: Node[] = [];
+		const flush = (forced: boolean) => {
+			if (nodes.length) {
+				const part = new Column(this.renderer, {
+					...this.settings,
+					breakInside: 'avoid',
+					marginTop: splits.length ? 0 : this.settings.marginTop,
+					marginBottom: forced ? 0 : this.settings.marginBottom,
+				}).addNodes(nodes);
+				part.endsPage = forced;
+				splits.push(part);
+			}
+			nodes = [];
+			currentY = freshY;
+		};
+		const originalNodes = [...this.children];
+		for (let i = 0; i < originalNodes.length; i++) {
+			const node = originalNodes[i];
+			if (node instanceof PageBreak) {
+				flush(false);
+				splits.push(node);
+				continue;
+			}
+			if (node instanceof Column && node.hasFlowBreak) {
+				const parts = node.split(
+					currentY + node.flowOffset(nodes.at(-1)),
+					extraMargin + padding,
+				);
+				originalNodes.splice(i, 1, ...parts);
+				i--;
+				continue;
+			}
+			if (node.emptyFlowBox) {
+				if (node.endsPage) {
+					if (nodes.length) flush(true);
+					else if (!splits.length) {
+						splits.push(node);
+						currentY = freshY;
+					}
+				}
+				continue;
+			}
+			const overflow =
+				currentY + node.flowHeight + node.gapAfter(nodes.at(-1)) > pageHeight;
+			if (
+				overflow &&
+				node.splittable &&
+				node.fixedHeight < 0 &&
+				(node.flowHeight > pageHeight - freshY || hasBreakableGrid(node))
+			) {
+				const parts = node.split(
+					currentY + node.flowOffset(nodes.at(-1)),
+					extraMargin + padding,
+					!nodes.length,
+				);
+				if (parts.length && !(parts.length === 1 && parts[0] === node)) {
+					originalNodes.splice(i + 1, 0, ...parts);
+					continue;
+				}
+			}
+			if (overflow) {
+				const moved: Node[] = [];
+				let movedHeight = 0;
+				while (nodes.at(-1)?.breakAfter === 'avoid') {
+					const previous = nodes.at(-1);
+					const added =
+						previous.flowHeight + (moved[0] ?? node).gapAfter(previous);
+					if (freshY + movedHeight + added + node.flowHeight > pageHeight)
+						break;
+					moved.unshift(nodes.pop());
+					movedHeight += added;
+				}
+				flush(true);
+				nodes = moved;
+				currentY += movedHeight - node.gapAfter(moved.at(-1));
+			}
+			currentY += node.flowHeight + node.gapAfter(nodes.at(-1));
+			nodes.push(node);
+			if (node.endsPage) flush(true);
+		}
+		flush(false);
+		return splits;
+	}
+
+	/**
+	 * @description Add a node to the column
+	 * @param {Node} node the node to add to the column
+	 * @returns {Column} The column instance
+	 */
+	addNode(node: Node): this {
+		this.children.push(node);
+		node.setParent(this);
+		return this;
+	}
+
+	/**
+	 * @description Add multiple nodes to the column
+	 * @param {Node} nodes the nodes to add to the column
+	 * @returns {Column} The column instance
+	 */
+	addNodes(nodes: Node[]): this {
+		this.children.push(...nodes);
+		nodes.forEach((node) => {
+			node.setParent(this);
+		});
+		return this;
+	}
+
+	async prepareForRender(): Promise<void> {
+		await Promise.all(this.children.map((node) => node.prepareForRender()));
+		for (const node of this.children) this.renderer.omitEmptyBodyNode(node);
+	}
+
+	get height(): number {
+		const nodes = this.children.filter((node) => !node.emptyFlowBox);
+		return Math.max(
+			nodes.reduce(
+				(height, node, i) =>
+					height + node.flowHeight + node.gapAfter(nodes[i - 1]),
+				this.renderer.toPDFUnit(this.totalInsetY),
+			),
+			this.minHeight,
+		);
+	}
+
+	get nodeLength(): number {
+		return this.children.length;
+	}
+
+	get lastNode(): Node {
+		return this.children.at(-1);
+	}
+
+	/**
+	 * @description Remove the last node from the column
+	 * @returns {Node} The last node of the column
+	 */
+	removeLastNode(): Node | undefined {
+		return this.children.pop();
+	}
+
+	/**
+	 *
+	 * @param {Number} x x offset of the rendering
+	 * @param {Number} y y offset of the rendering
+	 * @param {Boolean} lastElementOfDocument is this the last element of the document
+	 * @async
+	 */
+	async render(
+		x: number,
+		y: number,
+		lastElementOfDocument = false,
+		atPageStart = false,
+	): Promise<void> {
+		await super.render(x, y, lastElementOfDocument, atPageStart);
+		let currentY = y + this.renderer.toPDFUnit(this.insets.top);
+		const nodes = this.children.filter((node) => !node.emptyFlowBox);
+		for (const [i, node] of nodes.entries()) {
+			const previous = nodes[i - 1];
+			let nodeY = currentY + node.flowOffset(previous);
+			if (i === nodes.length - 1 && node.floatBottom) {
+				nodeY =
+					y +
+					this.renderedAtHeight -
+					this.renderer.toPDFUnit(this.insets.bottom) -
+					node.flowHeight -
+					(previous ? node.flowMarginTop : 0);
+			}
+
+			await node.render(
+				x + this.renderer.toPDFUnit(this.insets.left),
+				nodeY,
+				false,
+				i === 0,
+			);
+			currentY += node.flowHeight + node.gapAfter(previous);
+		}
+	}
+}

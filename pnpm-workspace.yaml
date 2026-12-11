@@ -1,0 +1,4 @@
+allowBuilds:
+  core-js: false
+minimumReleaseAgeExclude:
+  - fast-justify@0.0.2

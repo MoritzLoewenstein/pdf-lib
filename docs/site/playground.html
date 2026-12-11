@@ -1,0 +1,40 @@
+<parcel:layout src="./layout.html"></parcel:layout>
+<title>Playground · pdf-lib</title>
+<div class="playground">
+<h1>Playground</h1>
+<p class="lede">Write a document once. See how each engine lays it out.</p>
+<form id="playground-form">
+	<div class="tools">
+		<label for="engine">Engine</label>
+		<select id="engine">
+			<option value="jspdf">jsPDF</option>
+			<option value="typst">Typst</option>
+		</select>
+		<button id="run" type="submit">Run code <span aria-hidden="true">↗</span></button>
+	</div>
+	<p id="status" role="status" aria-live="polite"></p>
+	<div class="panes">
+		<section class="pane" aria-labelledby="code-label">
+			<div class="pane-bar"><label id="code-label" for="code">JavaScript</label></div>
+			<textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="code-help"></textarea>
+			<p id="code-help" class="pane-note">Use the <code>pdf</code> namespace and return a <code>Renderer</code>. Code runs in an isolated browser frame.</p>
+		</section>
+		<section class="pane" aria-labelledby="preview-title" id="preview">
+			<div class="pane-bar">
+				<h2 id="preview-title">PDF preview</h2>
+				<a id="open-pdf" href="about:blank" target="_blank" rel="noopener" hidden>Open PDF ↗</a>
+			</div>
+			<div class="paper">
+				<canvas id="pdf-page" role="img" aria-label="Rendered PDF page" hidden></canvas>
+			</div>
+			<div id="pagination" class="pane-note pagination" hidden>
+				<button id="previous-page" type="button" aria-label="Previous page">←</button>
+				<span id="page-number" aria-live="polite"></span>
+				<button id="next-page" type="button" aria-label="Next page">→</button>
+			</div>
+		</section>
+	</div>
+</form>
+<template id="runner"><iframe src="./sandbox.html" sandbox="allow-scripts" title="JavaScript runner" hidden></iframe></template>
+<script type="module" src="./playground.js"></script>
+</div>

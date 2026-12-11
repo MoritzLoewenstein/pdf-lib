@@ -1,0 +1,4 @@
+/target/
+/pkg/compiler.js
+/pkg/compiler_bg.wasm
+/RUST_LIBRARY_COPYRIGHT.html

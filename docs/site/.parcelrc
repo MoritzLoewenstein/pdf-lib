@@ -1,0 +1,18 @@
+{
+	"extends": "@parcel/config-default",
+	"transformers": {
+		"*.md": [
+			"./reference-transformer.mjs",
+			{
+				"plugin": "@parcel/transformer-markdown",
+				"config": {
+					"layout": "layout.html",
+					"gfm": true,
+					"anchors": true,
+					"title": true,
+					"description": true
+				}
+			}
+		]
+	}
+}

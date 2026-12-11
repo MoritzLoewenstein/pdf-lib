@@ -1,0 +1,228 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { Image } from '../jspdf/Image.ts';
+import type { Renderer } from '../jspdf/Renderer.ts';
+
+interface ImageFixture {
+	path: string;
+	width: number;
+	height: number;
+}
+
+function readPngDimensions(filePath: string): {
+	width: number;
+	height: number;
+} {
+	const buffer = readFileSync(filePath);
+	const signature = '89504e470d0a1a0a';
+	if (buffer.subarray(0, 8).toString('hex') !== signature) {
+		throw new Error(`Unsupported PNG fixture: ${filePath}`);
+	}
+	return {
+		width: buffer.readUInt32BE(16),
+		height: buffer.readUInt32BE(20),
+	};
+}
+
+function loadFixture(fileName: string): ImageFixture {
+	const fixturePath = path.resolve(process.cwd(), 'images', fileName);
+	const { width, height } = readPngDimensions(fixturePath);
+	return {
+		path: fixturePath,
+		width,
+		height,
+	};
+}
+
+const LOGO = loadFixture('logo.png');
+const TEST_IMAGE = loadFixture('test.png');
+
+function createRendererMock(fixtures: ImageFixture[]) {
+	const fixtureMap = new Map(
+		fixtures.map((fixture) => [fixture.path, fixture]),
+	);
+	const renderer = {
+		toPDFUnit: (value: number) => value,
+		getImageDimensions: vi.fn(async (imagePath: string) => {
+			const fixture = fixtureMap.get(imagePath);
+			if (!fixture) {
+				throw new Error(`Unknown image fixture: ${imagePath}`);
+			}
+			return {
+				width: fixture.width,
+				height: fixture.height,
+			};
+		}),
+		renderImage: vi.fn<Renderer['renderImage']>(),
+		doc: {
+			internal: {
+				pageSize: {
+					height: 1000,
+				},
+			},
+		},
+		marginBottom: 0,
+		contentWidth: 3000,
+	};
+	const mock = renderer as typeof renderer & Renderer;
+	mock.renderImage.mockResolvedValue(mock);
+	return mock;
+}
+
+describe('Image auto sizing', () => {
+	it('resolves height from width when height is auto', async () => {
+		const renderer = createRendererMock([LOGO]);
+		const image = new Image(renderer, LOGO.path, {
+			width: 200,
+			height: 'auto',
+		});
+		const expectedHeight = (200 * LOGO.height) / LOGO.width;
+
+		await image.render(10, 20);
+
+		expect(renderer.getImageDimensions).toHaveBeenCalledWith(LOGO.path);
+		const renderImageCall = renderer.renderImage.mock.calls[0];
+		expect(renderImageCall[0]).toBe(LOGO.path);
+		expect(renderImageCall[1]).toBe('PNG');
+		expect(renderImageCall[2]).toBe(10);
+		expect(renderImageCall[3]).toBe(20);
+		expect(renderImageCall[4]).toBe(200);
+		expect(renderImageCall[5]).toBeCloseTo(expectedHeight, 12);
+		expect(image.totalHeight).toBeCloseTo(expectedHeight, 12);
+	});
+
+	it('resolves width from height when width is auto', async () => {
+		const renderer = createRendererMock([LOGO]);
+		const image = new Image(renderer, LOGO.path, {
+			width: 'auto',
+			height: 120,
+		});
+		const expectedWidth = (120 * LOGO.width) / LOGO.height;
+
+		await image.render(0, 0);
+
+		const renderImageCall = renderer.renderImage.mock.calls[0];
+		expect(renderImageCall[0]).toBe(LOGO.path);
+		expect(renderImageCall[1]).toBe('PNG');
+		expect(renderImageCall[2]).toBe(0);
+		expect(renderImageCall[3]).toBe(0);
+		expect(renderImageCall[4]).toBeCloseTo(expectedWidth, 12);
+		expect(renderImageCall[5]).toBe(120);
+	});
+
+	it('uses intrinsic size when width and height are auto', async () => {
+		const renderer = createRendererMock([TEST_IMAGE]);
+		const image = new Image(renderer, TEST_IMAGE.path, {
+			width: 'auto',
+			height: 'auto',
+		});
+
+		await image.render(0, 0);
+
+		expect(renderer.renderImage).toHaveBeenCalledWith(
+			TEST_IMAGE.path,
+			'PNG',
+			0,
+			0,
+			TEST_IMAGE.width,
+			TEST_IMAGE.height,
+		);
+	});
+
+	it('does not load intrinsic dimensions when both values are numeric', async () => {
+		const renderer = createRendererMock([TEST_IMAGE]);
+		const image = new Image(renderer, TEST_IMAGE.path, {
+			width: 111,
+			height: 55,
+		});
+
+		await image.render(0, 0);
+
+		expect(renderer.getImageDimensions).not.toHaveBeenCalled();
+		expect(renderer.renderImage).toHaveBeenCalledWith(
+			TEST_IMAGE.path,
+			'PNG',
+			0,
+			0,
+			111,
+			55,
+		);
+	});
+
+	it('scales both dimensions at the default body-width limit', async () => {
+		const renderer = createRendererMock([TEST_IMAGE]);
+		renderer.contentWidth = 160;
+		const image = new Image(renderer, TEST_IMAGE.path, {
+			width: 240,
+			height: 90,
+		});
+
+		await image.render(0, 0);
+
+		expect(renderer.renderImage).toHaveBeenCalledWith(
+			TEST_IMAGE.path,
+			'PNG',
+			0,
+			0,
+			160,
+			60,
+		);
+	});
+
+	it('fits intrinsic image size into max width and height', async () => {
+		const renderer = createRendererMock([LOGO]);
+		const image = new Image(renderer, LOGO.path, {
+			maxWidth: 140,
+			maxHeight: 50,
+		});
+		const expectedScale = Math.min(140 / LOGO.width, 50 / LOGO.height, 1);
+
+		await image.render(0, 0);
+
+		const renderImageCall = renderer.renderImage.mock.calls[0];
+		expect(renderImageCall[4]).toBeCloseTo(LOGO.width * expectedScale, 12);
+		expect(renderImageCall[5]).toBeCloseTo(LOGO.height * expectedScale, 12);
+		expect(renderImageCall[4]).toBeLessThanOrEqual(140);
+		expect(renderImageCall[5]).toBeLessThanOrEqual(50);
+	});
+
+	it('scales down resolved auto-size dimensions to max bounds', async () => {
+		const renderer = createRendererMock([LOGO]);
+		const image = new Image(renderer, LOGO.path, {
+			width: 200,
+			height: 'auto',
+			maxWidth: 120,
+			maxHeight: 40,
+		});
+		const autoHeight = (200 * LOGO.height) / LOGO.width;
+		const expectedScale = Math.min(120 / 200, 40 / autoHeight, 1);
+
+		await image.render(0, 0);
+
+		const renderImageCall = renderer.renderImage.mock.calls[0];
+		expect(renderImageCall[4]).toBeCloseTo(200 * expectedScale, 12);
+		expect(renderImageCall[5]).toBeCloseTo(autoHeight * expectedScale, 12);
+	});
+
+	it('does not upscale when image already fits max bounds', async () => {
+		const renderer = createRendererMock([LOGO]);
+		const image = new Image(renderer, LOGO.path, {
+			width: 90,
+			height: 30,
+			maxWidth: 300,
+			maxHeight: 300,
+		});
+
+		await image.render(0, 0);
+
+		expect(renderer.renderImage).toHaveBeenCalledWith(
+			LOGO.path,
+			'PNG',
+			0,
+			0,
+			90,
+			30,
+		);
+	});
+});

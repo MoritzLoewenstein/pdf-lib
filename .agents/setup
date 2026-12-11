@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+node_version="$(node -p 'require("./package.json").engines.node')"
+pnpm_version="$(node -p 'require("./package.json").devEngines.packageManager.version')"
+export PATH="$HOME/.local/bin:$PATH"
+
+if [[ "$(node --version)" != "v$node_version" ]] || [[ "$(pnpm --version 2>/dev/null || true)" != "$pnpm_version" ]]; then
+  time npm install --global --prefix "$HOME/.local" "node@$node_version" "pnpm@$pnpm_version"
+fi
+if ! grep -Fqx 'export PATH="$HOME/.local/bin:$PATH"' "$HOME/.bash_profile" 2>/dev/null; then
+  echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bash_profile"
+fi
+
+echo "Installing locked dependencies with Node $(node --version) and pnpm $(pnpm --version)"
+time pnpm install --frozen-lockfile
