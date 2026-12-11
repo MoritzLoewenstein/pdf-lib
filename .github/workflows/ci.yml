@@ -14,3 +14,11 @@ jobs:
     concurrency:
       group: check-${{ github.head_ref || github.ref }}
       cancel-in-progress: true
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: read
+      id-token: write

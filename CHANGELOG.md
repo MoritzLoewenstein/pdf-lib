@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- New versions publish to npm with provenance automatically after CI passes on `main`.
+
 ## 1.0.0 (npm)
 
 First release on npm. Earlier versions below were released through GitHub Packages.

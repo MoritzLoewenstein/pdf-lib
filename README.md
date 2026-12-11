@@ -392,6 +392,6 @@ Both node renderers and `deltaToTypst` accept explicit link targets that pass `U
 
 ## Publish to npm
 
-Run **Publish to npm** from `main` in GitHub Actions. It runs the checks before publishing the public tarball with an npm provenance attestation.
+To release, bump the version in `package.json` and land the change on `main`. After CI checks pass, GitHub Actions publishes the public tarball with an npm provenance attestation. Pull requests do not publish, and pushes that keep an already-published version skip publishing.
 
 Set `NPM_TOKEN` in the GitHub `npm` environment to a granular npm token with publish access and bypass 2FA enabled. For the first release, grant the token access to the `@moritzloewenstein` scope; after the package exists, you can restrict the token to this package.
