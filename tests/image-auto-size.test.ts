@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Image } from '../jspdf/Image.ts';
-import type { Renderer } from '../jspdf/Renderer.ts';
+import { Renderer } from '../jspdf/Renderer.ts';
 
 interface ImageFixture {
 	path: string;
@@ -69,6 +69,71 @@ function createRendererMock(fixtures: ImageFixture[]) {
 	mock.renderImage.mockResolvedValue(mock);
 	return mock;
 }
+
+describe('Image loading', () => {
+	it('does not treat inherited object keys as cached images', async () => {
+		await expect(
+			new Renderer().getImageDimensions('constructor'),
+		).rejects.toMatchObject({ code: 'ENOENT' });
+	});
+
+	it.each(['node', 'browser'])(
+		'retries failed %s downloads and reuses successful ones',
+		async (runtime) => {
+			const renderer = new Renderer();
+			const url = 'https://example.org/logo.png';
+			const fetch = vi
+				.spyOn(globalThis, 'fetch')
+				.mockResolvedValueOnce(new Response(null, { status: 503 }))
+				.mockResolvedValueOnce(
+					new Response(new Uint8Array(readFileSync(LOGO.path))),
+				);
+			if (runtime === 'browser') vi.stubGlobal('Image', class {});
+			try {
+				const draw = () => renderer.renderImage(url, 'PNG', 0, 0, 10, 10);
+				await expect(draw()).rejects.toThrow('503');
+				await Promise.all([draw(), draw()]);
+				await draw();
+				expect(fetch).toHaveBeenCalledTimes(2);
+			} finally {
+				fetch.mockRestore();
+				vi.unstubAllGlobals();
+			}
+		},
+	);
+
+	it('retries failed browser dimension lookups', async () => {
+		let attempts = 0;
+		vi.stubGlobal(
+			'Image',
+			class {
+				naturalWidth = 30;
+				naturalHeight = 10;
+				onerror: (error: Error) => void;
+				onload: () => void;
+				set src(_url: string) {
+					queueMicrotask(() =>
+						++attempts === 1
+							? this.onerror(new Error('offline'))
+							: this.onload(),
+					);
+				}
+			},
+		);
+		try {
+			const renderer = new Renderer();
+			await expect(renderer.getImageDimensions('logo.png')).rejects.toThrow(
+				'offline',
+			);
+			expect(await renderer.getImageDimensions('logo.png')).toEqual({
+				width: 30,
+				height: 10,
+			});
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+});
 
 describe('Image auto sizing', () => {
 	it('resolves height from width when height is auto', async () => {

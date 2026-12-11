@@ -7,7 +7,7 @@ import {
 	OPS,
 	VerbosityLevel,
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as jspdf from '../../index.ts';
 import { Column, Delta, Renderer, Text } from '../../index.ts';
 import { pdfTestCases } from '../../playground/cases/index.ts';
@@ -43,6 +43,40 @@ describe('PDF regression', () => {
 });
 
 describe('Renderer regression', () => {
+	it('rebuilds pages on repeated output and includes later additions', async () => {
+		const renderer = new Renderer({ size: 'a5' });
+		renderer.addNode(new Text(renderer, 'First'));
+		renderer.addPage(() => new Text(renderer, 'Second'), {
+			size: 'a4 landscape',
+		});
+		const snapshot = async () => extractPdfSnapshot(await renderPdf(renderer));
+		const first = await snapshot();
+		expect(first.pageCount).toBe(2);
+		expect(await snapshot()).toEqual(first);
+
+		renderer.addNode(new Text(renderer, 'Third'));
+		const next = await snapshot();
+		expect(next.pages.slice(0, 2)).toEqual(first.pages);
+		expect(
+			next.pages.map((page) => page.items.map((item) => item.text)),
+		).toEqual([['First'], ['Second'], ['Third']]);
+	});
+
+	it('rejects HTTP errors before registering a font', async () => {
+		const renderer = new Renderer();
+		const fetch = vi
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValue(new Response(null, { status: 503 }));
+		try {
+			await expect(
+				renderer.registerFont('Missing', 'normal', ['400']),
+			).rejects.toThrow('/pdf/Missing-400.ttf (503)');
+			expect(renderer.doc.getFontList()).not.toHaveProperty('Missing');
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+
 	it('justifies wrapped text to the padded box edge without stretching the last line', async () => {
 		const text =
 			'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor.';

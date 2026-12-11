@@ -82,6 +82,19 @@ interface NodeImageInfo {
 	format: ImageFormat;
 }
 
+function cachedImage<T>(
+	cache: Map<string, Promise<T>>,
+	url: string,
+	load: () => Promise<T>,
+) {
+	const existing = cache.get(url);
+	if (existing) return existing;
+	const promise = load();
+	cache.set(url, promise);
+	promise.catch(() => cache.delete(url));
+	return promise;
+}
+
 /**
  * @class Renderer
  */
@@ -107,9 +120,9 @@ export class Renderer {
 	#backgroundColor: number[];
 	#backgroundImage: string | null;
 
-	#imagePromises: Record<string, Promise<HTMLImageElement>> = {};
+	#imagePromises = new Map<string, Promise<HTMLImageElement>>();
 	#browserImageBytes = new Map<string, Promise<Uint8Array>>();
-	#nodeImagePromises: Record<string, Promise<NodeImageInfo>> = {};
+	#nodeImagePromises = new Map<string, Promise<NodeImageInfo>>();
 	#svgPromises = new Map<string, Promise<string>>();
 	#fontPreset: FontPreset;
 	doc: jsPDF;
@@ -210,9 +223,10 @@ export class Renderer {
 	): Promise<void> {
 		for (const weight of weights) {
 			const fontUrl = `/pdf/${name}-${weight}.ttf`;
-			const fontFile = await fetch(fontUrl).then((fontBinary) =>
-				fontBinary.arrayBuffer(),
-			);
+			const response = await fetch(fontUrl);
+			if (!response.ok)
+				throw new Error(`Failed to load font ${fontUrl} (${response.status})`);
+			const fontFile = await response.arrayBuffer();
 			const fileName = `${name}-${weight}.ttf`;
 			this.doc.addFileToVFS(fileName, new Uint8Array(fontFile).toBase64());
 			this.doc.addFont(fileName, name, style, weight);
@@ -276,44 +290,38 @@ export class Renderer {
 	 * @param {String} url URL of the image to load.
 	 * @returns {Promise} Promise that resolves with the loaded image.
 	 */
-	async #loadImage(url: string): Promise<HTMLImageElement> {
-		if (this.#imagePromises[url]) return this.#imagePromises[url];
-		const promise = new Promise<HTMLImageElement>((resolve, reject) => {
-			const img = new Image();
-			img.src = url;
-			img.onload = () => {
-				resolve(img);
-			};
-			img.onerror = reject;
-		});
-		this.#imagePromises[url] = promise;
-		return promise;
+	#loadImage(url: string): Promise<HTMLImageElement> {
+		return cachedImage(
+			this.#imagePromises,
+			url,
+			() =>
+				new Promise<HTMLImageElement>((resolve, reject) => {
+					const img = new Image();
+					img.onload = () => resolve(img);
+					img.onerror = reject;
+					img.src = url;
+				}),
+		);
 	}
 
-	async #loadSvg(source: string): Promise<string> {
+	#loadSvg(source: string): Promise<string> {
 		source = svgSource(source);
-		let promise = this.#svgPromises.get(source);
-		if (!promise) {
-			promise = (async () => {
-				if (
-					typeof window === 'undefined' &&
-					!/^(https?:|data:|blob:)/i.test(source)
-				) {
-					const { readFile } = await import('node:fs/promises');
-					return readFile(
-						source.startsWith('file:') ? new URL(source) : source,
-						'utf8',
-					);
-				}
-				const response = await fetch(source);
-				if (!response.ok)
-					throw new Error(`Failed to load SVG (${response.status}): ${source}`);
-				return response.text();
-			})();
-			this.#svgPromises.set(source, promise);
-			promise.catch(() => this.#svgPromises.delete(source));
-		}
-		return promise;
+		return cachedImage(this.#svgPromises, source, async () => {
+			if (
+				typeof window === 'undefined' &&
+				!/^(https?:|data:|blob:)/i.test(source)
+			) {
+				const { readFile } = await import('node:fs/promises');
+				return readFile(
+					source.startsWith('file:') ? new URL(source) : source,
+					'utf8',
+				);
+			}
+			const response = await fetch(source);
+			if (!response.ok)
+				throw new Error(`Failed to load SVG (${response.status}): ${source}`);
+			return response.text();
+		});
 	}
 
 	async getSvgDimensions(
@@ -465,11 +473,8 @@ export class Renderer {
 		return url.replaceAll('/', '-').replaceAll('\\', '-').replaceAll(':', '-');
 	}
 
-	async #loadNodeImageInfo(url: string): Promise<NodeImageInfo> {
-		if (this.#nodeImagePromises[url]) {
-			return this.#nodeImagePromises[url];
-		}
-		const promise = (async () => {
+	#loadNodeImageInfo(url: string): Promise<NodeImageInfo> {
+		return cachedImage(this.#nodeImagePromises, url, async () => {
 			const binary = await this.#readImageBinary(url);
 			const format = this.#detectImageFormat(binary);
 			const dimensions = this.#getImageDimensionsFromBinary(binary, format);
@@ -479,9 +484,7 @@ export class Renderer {
 				height: dimensions.height,
 				format,
 			};
-		})();
-		this.#nodeImagePromises[url] = promise;
-		return promise;
+		});
 	}
 
 	/**
@@ -569,11 +572,11 @@ export class Renderer {
 			);
 			return this;
 		}
-		const bytes =
-			this.#browserImageBytes.get(url) ?? this.#prepareBrowserImage(url);
-		this.#browserImageBytes.set(url, bytes);
+		const bytes = await cachedImage(this.#browserImageBytes, url, () =>
+			this.#prepareBrowserImage(url),
+		);
 		this.doc.addImage(
-			await bytes,
+			bytes,
 			format,
 			x,
 			y,
@@ -632,11 +635,21 @@ export class Renderer {
 		return node.flowHeight + node.flowMarginTop + node.flowMarginBottom;
 	}
 
-	/**
-	 * @private
-	 * @description Actually render the PDF.
-	 */
+	#hasRendered = false;
 	async #render(): Promise<void> {
+		if (this.#hasRendered) {
+			// Replace even partially painted pages, keeping registered fonts and document settings.
+			const [width, height] = this.#pageSize.map((value) =>
+				this.toPDFUnit(value),
+			);
+			const count = this.doc.getNumberOfPages();
+			this.doc.addPage(
+				[width, height],
+				width > height ? 'landscape' : 'portrait',
+			);
+			for (let i = count; i > 0; i--) this.doc.deletePage(i);
+		}
+		this.#hasRendered = true;
 		this.#ignoredBodyNodes = new WeakSet();
 		this.#owners.clear();
 		checkGeometry(
