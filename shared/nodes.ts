@@ -1,18 +1,17 @@
-import { type DeltaOperation, deltaBlocks, type QuillDelta } from './delta.ts';
+import {
+	type DeltaOperation,
+	deltaBlocks,
+	type ParsedLineBlock,
+	type QuillDelta,
+} from './delta.ts';
 import type { HeadingLevel } from './headings.ts';
 import { points } from './length.ts';
 import { validateMargins } from './margins.ts';
+import { type ListItem, paragraphBlock, type RichText } from './rich-text.ts';
 import {
-	type ListItem,
-	listBlocks,
-	paragraphBlock,
-	type RichText,
-} from './rich-text.ts';
-import {
-	type GridCell,
+	type Cell,
 	type GridSettings,
 	gridTracks,
-	type TableCell,
 	type TableSettings,
 } from './table.ts';
 import type {
@@ -33,9 +32,12 @@ import type {
 export class Node {
 	declare private readonly nodeBrand: never;
 	readonly settings: Readonly<
-		NodeSettings | TextSettings | ImageSettings | PageBreakSettings
+		ColumnSettings | TextSettings | ImageSettings | PageBreakSettings
 	>;
-	constructor(settings: NodeSettings = {}) {
+	constructor(settings?: NodeSettings);
+	/** @internal */
+	constructor(settings?: ColumnSettings);
+	constructor(settings: ColumnSettings = {}) {
 		const { marginTop, marginBottom } = settings;
 		validateMargins(
 			marginTop === 'auto' ? 0 : points(marginTop ?? 0),
@@ -58,14 +60,8 @@ class Container extends Node {
 	get children(): readonly Node[] {
 		return this.#children;
 	}
-	addNode(node: Node): this {
-		this.#children.push(node);
-		return this;
-	}
-	addNodes(nodes: readonly Node[]): this {
-		nodes.forEach((node) => {
-			this.addNode(node);
-		});
+	add(...nodes: Node[]): this {
+		this.#children.push(...nodes);
 		return this;
 	}
 	removeLastNode() {
@@ -126,20 +122,16 @@ export class Text extends Node {
 		this.text = text;
 	}
 }
-export class Heading extends Text {
-	constructor(level: HeadingLevel, text: string, settings: TextSettings = {}) {
-		super(text, { ...settings, headingLevel: level });
-	}
-}
+type HeadingSettings = Omit<TextSettings, 'headingLevel'>;
 function heading(
 	level: HeadingLevel,
 ): new (
 	text: string,
-	settings?: TextSettings,
-) => Heading {
-	return class extends Heading {
-		constructor(text: string, settings?: TextSettings) {
-			super(level, text, settings);
+	settings?: HeadingSettings,
+) => Text {
+	return class extends Text {
+		constructor(text: string, settings?: HeadingSettings) {
+			super(text, { ...settings, headingLevel: level });
 		}
 	};
 }
@@ -189,14 +181,35 @@ export class Paragraph extends RichTextFlow<ParagraphSettings> {
 		super([paragraphBlock(content)], settings);
 	}
 }
-export class OrderedList extends RichTextFlow<ListSettings> {
-	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
-		super(listBlocks(items, 'ordered'), settings);
+class List extends RichTextFlow<ListSettings> {
+	declare readonly blocks: ParsedLineBlock[];
+	constructor(
+		items: readonly ListItem[],
+		settings: ListSettings,
+		list: 'ordered' | 'bullet',
+	) {
+		const blocks: ParsedLineBlock[] = [];
+		for (const item of items) {
+			if (item instanceof List) {
+				const parent = blocks.at(-1);
+				if (!parent)
+					throw new TypeError('A nested list requires a preceding text item.');
+				if (!item.blocks.length) continue;
+				parent.sublists ??= [];
+				parent.sublists.push(item);
+			} else blocks.push(paragraphBlock(item, { list }));
+		}
+		super(blocks, settings);
 	}
 }
-export class UnorderedList extends RichTextFlow<ListSettings> {
+export class OrderedList extends List {
 	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
-		super(listBlocks(items, 'unordered'), settings);
+		super(items, settings, 'ordered');
+	}
+}
+export class UnorderedList extends List {
+	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
+		super(items, settings, 'bullet');
 	}
 }
 
@@ -204,14 +217,14 @@ export class Grid extends Node {
 	declare readonly settings: Readonly<GridSettings>;
 	/** @internal Resolve cell insets independently for every placement. */
 	readonly resolveTracks: ReturnType<typeof gridTracks>;
-	constructor(cells: readonly GridCell[], settings: GridSettings) {
+	constructor(cells: readonly Cell[], settings: GridSettings) {
 		super(settings);
 		this.resolveTracks = gridTracks(cells, settings, this instanceof Table);
 	}
 }
 export class Table extends Grid {
 	declare readonly settings: Readonly<TableSettings>;
-	constructor(cells: readonly TableCell[], settings: TableSettings) {
+	constructor(cells: readonly Cell[], settings: TableSettings) {
 		super(cells, settings);
 	}
 }

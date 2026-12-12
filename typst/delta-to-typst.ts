@@ -1,5 +1,4 @@
 import type {
-	DeltaHeadings,
 	DeltaOperation,
 	ParsedImageBlock,
 	ParsedLineBlock,
@@ -17,9 +16,11 @@ import {
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import {
 	type HeadingLevel,
+	type Headings,
 	headingStyle as resolveHeadingStyle,
 } from '../shared/headings.ts';
 import { type Length, points } from '../shared/length.ts';
+import type { OrderedList, UnorderedList } from '../shared/nodes.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
@@ -42,7 +43,7 @@ export interface DeltaToTypstOptions extends ListOptions {
 	fontFamily?: string;
 	fontSize?: Length;
 	/** Override Quill heading styles by level. Sizes and margins are in points. */
-	headings?: DeltaHeadings;
+	headings?: Headings;
 	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
 	headingStartLevel?: HeadingLevel;
 	/** Typst language code, e.g. 'de' for German hyphenation. */
@@ -81,8 +82,8 @@ export function typstColor(value: unknown): string | undefined {
 // Typst leading is the gap between font boxes, not the distance between baselines.
 export function typstParagraphs(
 	body: string,
-	justify: boolean,
-	factor: number,
+	justify: boolean | 'justified',
+	factor: number | 'factor',
 ): string {
 	return `#context {\n let font-box = measure(text("H")).height\n set par(justify: ${justify}, leading: calc.max(0pt, text.size * ${factor} - font-box))\n [${body}]\n}`;
 }
@@ -182,6 +183,7 @@ export function deltaSource(
 	image: (block: ParsedImageBlock) => string,
 	outerMargins = false,
 	resolveFont?: (face: FontFaceOptions) => string,
+	sublist?: (child: OrderedList | UnorderedList) => string,
 ): string {
 	const { fontSize, runs, wrap } = paragraphStyle(options, resolveFont);
 	const listStyles = blocks.some(
@@ -254,8 +256,10 @@ export function deltaSource(
 					? Math.max(0, attributes.indent)
 					: 0;
 			listDepth = Math.min(indent, listDepth + 1);
+			const children =
+				sublist && block.sublists ? block.sublists.map(sublist).join('') : '';
 			out.push(
-				`${'  '.repeat(listDepth)}${attributes.list === 'ordered' ? '+' : '-'} ${body || '#text("")'}`,
+				`${'  '.repeat(listDepth)}${attributes.list === 'ordered' ? '+' : '-'} ${body || '#text("")'}${children}`,
 			);
 			seenContent = true;
 			previousWasParagraph = false;
@@ -275,8 +279,17 @@ export function deltaSource(
 			// Adjacent weak gaps would collapse. Emit their sum before the next block.
 			gap(trailingMargin + (outerMargins && !seenContent ? 0 : marginTop));
 			trailingMargin = marginBottom;
+			// Heading sizes differ from the surrounding paragraph's font box.
+			const title =
+				options.lineHeight === undefined
+					? body
+					: typstParagraphs(
+							body,
+							options.textAlign === 'justify',
+							options.lineHeight,
+						);
 			out.push(
-				`#[#show heading: set block(above: 0pt, below: 0pt)\n#heading(level: ${heading})[#text(size: ${size}pt)[${body}]]]`,
+				`#[#show heading: set block(above: 0pt, below: 0pt)\n#heading(level: ${heading})[#text(size: ${size}pt)[${title}]]]`,
 				'',
 			);
 		} else {

@@ -1,21 +1,17 @@
 import type { Diagnostic } from '../shared/layout-diagnostics.ts';
 import { richTextSettings } from '../shared/node-settings.ts';
 import { type Grid, Table } from '../shared/nodes.ts';
-import { paragraphBlock } from '../shared/rich-text.ts';
-import {
-	type GridCell,
-	type GridTracks,
-	gridGeometry,
-	isEmptyCell,
-} from '../shared/table.ts';
+import { paragraphBlock, type RichText } from '../shared/rich-text.ts';
+import { type GridTracks, gridGeometry, isEmptyCell } from '../shared/table.ts';
 import { paragraphStyle } from './delta-to-typst.ts';
-import { Node, typstInset } from './nodes.ts';
+import { Column, Node, typstInset } from './nodes.ts';
 import type { Renderer } from './renderer.ts';
 
 function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 	const { runs, wrap } = paragraphStyle(
 		{
 			...richTextSettings({ fontSize: renderer.fontSize }),
+			lineHeight: renderer.lineHeight,
 			fontFamily: renderer.fontFamily(),
 			language: renderer.language,
 			autoLinkBehavior: renderer.autoLinkBehavior,
@@ -24,7 +20,7 @@ function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 	);
 	return {
 		wrap,
-		cellBody: (content: GridCell['content']) =>
+		cellBody: (content: RichText) =>
 			isEmptyCell(content) ? '' : runs(paragraphBlock(content)),
 	};
 }
@@ -45,13 +41,16 @@ export function cellMeasurement(renderer: Renderer) {
 export class GridLayout extends Node {
 	readonly #tracks: GridTracks;
 	readonly #element: 'table' | 'grid';
+	readonly #children: Node[];
+	readonly #sources: string[] = [];
 	#cellWidths: number[][] = [];
 	#rowHeights?: number[];
 
-	constructor(grid: Grid, tracks: GridTracks) {
+	constructor(grid: Grid, tracks: GridTracks, children: Node[]) {
 		const { settings } = grid;
 		const { top, right, bottom, left } = tracks.padding;
 		super({
+			width: 0,
 			marginTop: settings.marginTop,
 			marginBottom: settings.marginBottom,
 			paddingTop: top,
@@ -61,6 +60,12 @@ export class GridLayout extends Node {
 		});
 		this.#tracks = tracks;
 		this.#element = grid instanceof Table ? 'table' : 'grid';
+		this.#children = children;
+		for (const child of children) child.setParent(this);
+	}
+
+	get layoutChildren() {
+		return this.#children;
 	}
 
 	async prepareForRender() {
@@ -71,6 +76,37 @@ export class GridLayout extends Node {
 		this.settings.width = width;
 		this.#cellWidths = cellWidths;
 		this.#rowHeights = undefined;
+		if (!this.#children.length) return;
+		for (const [i, row] of this.#tracks.cellRows.entries()) {
+			for (const [j, { child }] of row.entries()) {
+				if (child === undefined) continue;
+				this.#children[child].settings.width = cellWidths[i][j];
+			}
+		}
+		// Prepare siblings together so intrinsic widths share one compiler query.
+		await Promise.all(
+			this.#children.map(async (body, child) => {
+				await body.prepareForRender();
+				// A top-aligned, indivisible cell already contains a full-width column.
+				const [node] = body.layoutChildren;
+				if (
+					this.#tracks.alignItems === 'start' &&
+					node instanceof Column &&
+					node.width === body.width &&
+					node.fixedHeight < 0 &&
+					!node.minHeight &&
+					!node.emptyFlowBox &&
+					!node.flowMarginTop &&
+					!node.flowMarginBottom
+				) {
+					this.#sources[child] = await node.toTypst();
+					return;
+				}
+				// Align the cell box, not the contents of its fixed-height descendants.
+				this.#sources[child] =
+					`#block(breakable: false)[#align(top)[${await body.toTypst()}]]`;
+			}),
+		);
 	}
 
 	get splittable(): boolean {
@@ -131,15 +167,17 @@ export class GridLayout extends Node {
 		const cellSpec = (rows: typeof cells) =>
 			rows
 				.flat()
-				.map(({ content, colSpan, inset }) => {
-					const source = cellBody(content);
+				.map(({ content, child, colSpan, inset }) => {
+					const source =
+						child === undefined ? cellBody(content) : this.#sources[child];
 					const sides = typstInset(inset);
 					const args = [
 						colSpan > 1 && `colspan: ${colSpan}`,
 						sides !== defaultInset && `inset: ${sides}`,
 						perCellStroke && source && `stroke: ${stroke}`,
 					].filter(Boolean);
-					return `cell${args.length ? `(${args.join(', ')})` : ''}[${source ? `${direction}#par[${source}]` : ''}]`;
+					const body = child === undefined ? `#par[${source}]` : source;
+					return `cell${args.length ? `(${args.join(', ')})` : ''}[${source ? direction + body : ''}]`;
 				})
 				.join(',\n');
 		const header = headerRows
@@ -154,7 +192,11 @@ export class GridLayout extends Node {
 	fitProbes(measure: (expression: string) => number) {
 		const { cellBody } = cellStyle(this.renderer, this.warnings);
 		return this.#tracks.cellRows.map((row, i) =>
-			row.map(({ content }, j) => {
+			row.map(({ content, child }, j) => {
+				if (child !== undefined)
+					return measure(
+						`(measure(block(width: ${this.#cellWidths[i][j]}pt)[${this.#sources[child]}]).height / 1pt, 0)`,
+					);
 				const source = cellBody(content);
 				return source
 					? measure(`cell-size(${this.#cellWidths[i][j]}pt, [${source}])`)

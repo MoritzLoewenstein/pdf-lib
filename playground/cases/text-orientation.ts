@@ -13,7 +13,7 @@ export const textOrientationCase: PdfTestCase = {
 	build(renderer) {
 		const width = paperlab(renderer, 'TYPE     /     SIDEWAYS-LR', plum);
 		const anchors = ['left', 'center', 'right'] as const;
-		renderer.addNodes([
+		renderer.add(
 			masthead(
 				width,
 				'Text orientation',
@@ -77,7 +77,7 @@ export const textOrientationCase: PdfTestCase = {
 						{ flex: 2, alignItems: 'stretch' },
 					),
 				],
-				{ width, gap: 24, alignItems: 'flex-start', marginBottom: 20 },
+				{ width, gap: 24, alignItems: 'start', marginBottom: 20 },
 			),
 			new Row(
 				[140, 220].map(
@@ -115,11 +115,11 @@ export const textOrientationCase: PdfTestCase = {
 									{ flex: 1, alignItems: 'stretch', paddingTop: 8 },
 								),
 							],
-							{ flex: 1, gap: 16, alignItems: 'flex-start' },
+							{ flex: 1, gap: 16, alignItems: 'start' },
 						),
 				),
-				{ width, gap: 14, alignItems: 'flex-start' },
+				{ width, gap: 14, alignItems: 'start' },
 			),
-		]);
+		);
 	},
 };

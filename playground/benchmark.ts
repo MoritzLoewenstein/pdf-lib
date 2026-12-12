@@ -4,13 +4,15 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as jspdf from '#jspdf';
 import * as typst from '#typst';
 import {
+	Cell,
 	Column,
 	Delta,
+	Grid,
 	Image,
+	Node,
 	PageBreak,
 	Row,
 	Table,
-	TableCell,
 	Text,
 } from '../index.ts';
 import type { PdfTestEngine } from './cases/types.ts';
@@ -26,6 +28,8 @@ const workloads = [
 	'wrapped cards',
 	'flex pagination',
 	'images',
+	'node grid',
+	'node grid (unique)',
 ] as const;
 const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
 const observation =
@@ -41,15 +45,15 @@ async function benchmark(
 	const start = performance.now();
 	const renderer = new Renderer();
 	for (let page = 1; page <= pages; page++) {
-		if (page > 1) renderer.addNode(new PageBreak());
+		if (page > 1) renderer.add(new PageBreak());
 		const sheet = new Column({ width: renderer.contentWidth });
-		sheet.addNode(new Text(`Landscape survey ${page}`, { fontSize: 20 }));
+		sheet.add(new Text(`Landscape survey ${page}`, { fontSize: 20 }));
 		switch (workload) {
 			case 'text':
-				sheet.addNode(new Text(`${prose} `.repeat(16), { fontSize: 11 }));
+				sheet.add(new Text(`${prose} `.repeat(16), { fontSize: 11 }));
 				break;
 			case 'rich text':
-				sheet.addNode(
+				sheet.add(
 					new Delta(
 						Array.from({ length: 10 }, (_, i) => [
 							{ insert: `Sector ${i + 1}: `, attributes: { bold: true } },
@@ -62,11 +66,11 @@ async function benchmark(
 				break;
 			case 'tables': {
 				const cells = Array.from({ length: 20 }, (_, i) => [
-					new TableCell(`Sector ${i + 1}`),
-					new TableCell('North access'),
-					new TableCell(`${page * 20 + i} m`),
+					new Cell(`Sector ${i + 1}`),
+					new Cell('North access'),
+					new Cell(`${page * 20 + i} m`),
 				]).flat();
-				sheet.addNode(
+				sheet.add(
 					new Table(cells, {
 						gridTemplateColumns: ['1fr', '2fr', '1fr'],
 						cell: { padding: 4 },
@@ -79,20 +83,20 @@ async function benchmark(
 					const row = new Row({
 						width: 510,
 						columnGap: 10,
-						alignItems: 'flex-start',
+						alignItems: 'start',
 					});
 					for (const side of ['North', 'South']) {
 						const card = new Column({ flex: 1, padding: 6 });
-						card.addNode(new Text(`${side} ${i + 1}`, { fontWeight: 'bold' }));
-						card.addNode(new Text(observation, { fontSize: 10 }));
-						row.addNode(card);
+						card.add(new Text(`${side} ${i + 1}`, { fontWeight: 'bold' }));
+						card.add(new Text(observation, { fontSize: 10 }));
+						row.add(card);
 					}
-					sheet.addNode(row);
+					sheet.add(row);
 				}
 				break;
 			case 'intrinsic flex':
 				for (let i = 0; i < 10; i++)
-					sheet.addNode(
+					sheet.add(
 						new Row(
 							[
 								new Text(`Sector ${page}.${i}`),
@@ -104,7 +108,7 @@ async function benchmark(
 				break;
 			case 'vertical flex':
 				for (let i = 0; i < 6; i++)
-					sheet.addNode(
+					sheet.add(
 						new Column(
 							[
 								new Row([new Text(`Station ${i}`)], {
@@ -118,7 +122,7 @@ async function benchmark(
 					);
 				break;
 			case 'wrapped cards':
-				sheet.addNode(
+				sheet.add(
 					new Row(
 						Array.from(
 							{ length: 24 },
@@ -135,7 +139,7 @@ async function benchmark(
 				);
 				break;
 			case 'flex pagination':
-				sheet.addNode(
+				sheet.add(
 					new Row(
 						[
 							new Column(
@@ -154,18 +158,51 @@ async function benchmark(
 					),
 				);
 				break;
+			case 'node grid':
+			case 'node grid (unique)': {
+				const cards = 24;
+				const start = workload === 'node grid' ? 1 : (page - 1) * cards + 1;
+				sheet.add(
+					new Grid(
+						Array.from(
+							{ length: cards },
+							(_, i) =>
+								new Cell(
+									new Column(
+										[
+											new Row(
+												[
+													new Text('Plot'),
+													new Text(String(start + i), { fontWeight: 'bold' }),
+												],
+												{ width: 'fit-content', gap: 4 },
+											),
+											new Node({
+												width: `${((i % 10) + 1) * 10}%`,
+												height: 6,
+												backgroundColor: '#006357',
+											}),
+										],
+										{ gap: 4, padding: 6 },
+									),
+								),
+						),
+						{ gridTemplateColumns: ['1fr', '1fr', '1fr'], gap: 10 },
+					),
+				);
+				break;
+			}
 			case 'images':
 				for (let i = 0; i < 12; i++) {
-					sheet.addNode(
+					sheet.add(
 						new Image(logo, {
 							width: 304,
 							height: 'auto',
-							type: 'PNG',
 						}),
 					);
 				}
 		}
-		renderer.addNode(sheet);
+		renderer.add(sheet);
 	}
 	const built = performance.now();
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();

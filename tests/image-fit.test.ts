@@ -36,7 +36,7 @@ it.each([
 			objectPosition,
 		});
 		await image.attach(renderer).render(10, 20);
-		expect(draw).toHaveBeenCalledWith(raster, 'PNG', 15 + x, 25 + y, w, h);
+		expect(draw).toHaveBeenCalledWith(raster, 15 + x, 25 + y, w, h);
 		if (w > 100) {
 			expect(rect).toHaveBeenCalledWith(15, 25, 100, 100, null);
 			expect(clip).toHaveBeenCalledOnce();
@@ -63,7 +63,7 @@ it('reserves the numeric flexGrow basis and centers capped artwork in the alloca
 	const draw = vi.spyOn(renderer, 'renderSvg').mockResolvedValue();
 	const svg = new PdfSvg(vector, { width: 60, flexGrow: 1, maxHeight: 30 });
 	const image = new PdfImage(raster, { flex: 1 });
-	const row = new Row({ width: 300, alignItems: 'flex-start' }).addNodes([
+	const row = new Row({ width: 300, alignItems: 'start' }).addNodes([
 		svg,
 		image,
 	]);
@@ -76,7 +76,7 @@ it('reserves the numeric flexGrow basis and centers capped artwork in the alloca
 it('keeps the same flex basis and capped width in Typst', async () => {
 	const svg = new typst.Svg(vector, { width: 60, flexGrow: 1, maxHeight: 30 });
 	const image = new typst.Image(raster, { flex: 1 });
-	const row = new typst.Row({ width: 300, alignItems: 'flex-start' }).addNodes([
+	const row = new typst.Row({ width: 300, alignItems: 'start' }).addNodes([
 		svg,
 		image,
 	]);
@@ -98,8 +98,8 @@ it('clips positioned vector and raster images in native Typst output', async () 
 	expect(source).toContain('clip: true');
 	expect(source).toContain('dx: -100pt, dy: 0pt');
 	expect(source).toContain('alt: "Artwork"');
-	renderer.addNode(new Svg(vector, settings));
-	renderer.addNode(new Image(raster, settings));
+	renderer.add(new Svg(vector, settings));
+	renderer.add(new Image(raster, settings));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	expect(diagnostics.errors).toEqual([]);
 	expect(pdf).not.toBeNull();

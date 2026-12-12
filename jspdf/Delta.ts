@@ -22,7 +22,11 @@ import {
 	loadParagraphLayout,
 	wrapHyphenatedText,
 } from '../shared/paragraph-layout.ts';
-import { paragraphBlock, type RichText } from '../shared/rich-text.ts';
+import {
+	nestedListSettings,
+	paragraphBlock,
+	type RichText,
+} from '../shared/rich-text.ts';
 import type {
 	DeltaSettings,
 	FontFaceOptions,
@@ -97,6 +101,7 @@ type DeltaListMarker = DeltaTextListMarker | DeltaBulletListMarker;
 
 interface DeltaLineUnit {
 	type: 'line';
+	decorationThickness?: number;
 	runs: DeltaTextRun[];
 	height: number;
 	textOffset: number;
@@ -110,7 +115,6 @@ interface DeltaLineUnit {
 interface DeltaImageUnit {
 	type: 'image';
 	source: string;
-	format: string;
 	width: number;
 	imageHeight: number;
 	marginLeft: number;
@@ -185,7 +189,6 @@ export class RichTextFlow extends Node {
 		settings: DeltaSettings = {},
 	) {
 		super(richTextSettings(settings));
-		if (settings.width === undefined) this.settings.width = undefined;
 		this.blocks = blocks;
 		this.#fallbackOverride = settings.fallbackFont;
 		this.#fontColor = convertColor(this.settings.color);
@@ -229,7 +232,10 @@ export class RichTextFlow extends Node {
 		return this.flowHeight;
 	}
 
-	async prepareForRender(cellOverflow?: string): Promise<void> {
+	async prepareForRender(
+		cellOverflow?: string,
+		parentItem?: { trackStart: number; textOffset: number },
+	): Promise<void> {
 		if (this.#preparedWidth === this.width) return;
 
 		if (
@@ -324,7 +330,7 @@ export class RichTextFlow extends Node {
 				const list = (this.settings as ListSettings)[key];
 				const defaults = this.renderer[key];
 				const indent = list?.marginLeft ?? defaults?.marginLeft;
-				const parent = listOffsets[depth - 1];
+				const parent = listOffsets[depth - 1] ?? parentItem;
 				// Explicit insets start at the parent's text; an unset nested
 				// inset preserves the existing 18-unit marker-to-marker step.
 				const trackStart =
@@ -350,6 +356,19 @@ export class RichTextFlow extends Node {
 				cellOverflow,
 			});
 			units.push(...lineUnits);
+			if (item && block.sublists) {
+				for (const child of block.sublists) {
+					const nested = new RichTextFlow(child.blocks, {
+						...nestedListSettings(this.settings, child.settings),
+						width: this.innerWidth,
+						maxWidth: this.innerWidth,
+					}).attach(this.renderer);
+					nested.warnings = this.warnings;
+					await nested.prepareForRender(cellOverflow, listOffsets[item.depth]);
+					// Paginate only after all markers, styles and offsets are resolved.
+					units.push(...nested.#units);
+				}
+			}
 		}
 
 		this.#textLayoutCache.clear();
@@ -518,7 +537,6 @@ export class RichTextFlow extends Node {
 			const imageY = currentY + unit.marginTop;
 			await this.renderer.renderImage(
 				unit.source,
-				unit.format,
 				imageX,
 				imageY,
 				unit.width,
@@ -617,6 +635,7 @@ export class RichTextFlow extends Node {
 				units.length === 0 ? (headingStyle?.marginTop ?? item?.gap ?? 0) : 0;
 			units.push({
 				type: 'line',
+				decorationThickness: this.settings.textDecorationThickness,
 				runs: lineRuns,
 				height: marginTop + lineHeight,
 				textOffset,
@@ -1151,7 +1170,7 @@ export class RichTextFlow extends Node {
 	}
 
 	#lineHeightForFontSize(fontSize: number): number {
-		return fontSize * this.settings.lineHeight;
+		return fontSize * (this.settings.lineHeight ?? this.renderer.lineHeight);
 	}
 
 	#stylesEqual(a: DeltaTextStyle, b: DeltaTextStyle): boolean {
@@ -1273,7 +1292,7 @@ export class RichTextFlow extends Node {
 				const fontHeight = doc.getFontSize();
 				const baselineY = y + fontHeight * (2 - doc.getLineHeightFactor());
 				const thickness =
-					this.settings.textDecorationThickness ??
+					unit.decorationThickness ??
 					fontHeight * (underline?.thickness ?? 0.05);
 				const underlineY =
 					baselineY + fontHeight * (underline?.offset ?? 0.1) + thickness / 2;
@@ -1300,7 +1319,7 @@ export class RichTextFlow extends Node {
 					run.style.color[1],
 					run.style.color[2],
 				);
-				doc.setLineWidth(this.settings.textDecorationThickness ?? em * 0.05);
+				doc.setLineWidth(unit.decorationThickness ?? em * 0.05);
 				doc.line(currentX, strikeY, spanX, strikeY);
 			}
 
@@ -1343,49 +1362,18 @@ export class RichTextFlow extends Node {
 
 		const marginTop = options?.marginTop ?? 4;
 		const marginBottom = options?.marginBottom ?? 1;
-		const imageHeight = height;
-		const imageWidth = width;
-		const format = this.#resolveImageFormat(
-			block.source,
-			block.attributes.type,
-		);
 
 		return {
 			type: 'image',
 			source: block.source,
-			format,
-			width: imageWidth,
-			imageHeight,
+			width,
+			imageHeight: height,
 			marginLeft: left,
 			marginTop,
 			marginBottom,
 			link: parseLink(block.attributes.link),
-			height: imageHeight + marginTop + marginBottom,
+			height: height + marginTop + marginBottom,
 		};
-	}
-
-	#resolveImageFormat(source: string, typeFromAttributes?: string): string {
-		const fromAttributes = typeFromAttributes?.toUpperCase();
-		if (fromAttributes === 'PNG' || fromAttributes === 'JPEG') {
-			return fromAttributes;
-		}
-		if (fromAttributes === 'JPG') {
-			return 'JPEG';
-		}
-
-		const extensionMatch = source
-			.toLowerCase()
-			.match(/\.([a-z0-9]+)(?:\?|#|$)/);
-		const extension = extensionMatch?.[1];
-		if (extension === 'png') return 'PNG';
-		if (extension === 'jpg' || extension === 'jpeg') return 'JPEG';
-
-		const configuredType = (this.settings.image?.type ?? 'PNG').toUpperCase();
-		if (configuredType === 'JPEG' || configuredType === 'PNG') {
-			return configuredType;
-		}
-		if (configuredType === 'JPG') return 'JPEG';
-		return 'PNG';
 	}
 
 	#getListType(attributes: DeltaAttributes): ListType {

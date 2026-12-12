@@ -29,7 +29,7 @@ export const paginatedReportCase: PdfTestCase = {
 		const total = archive.reduce((sum, [, count]) => sum + count, 0);
 		const largest = Math.max(...archive.map(([, count]) => count));
 		const date = (context?.nowIso ?? new Date().toISOString()).slice(0, 10);
-		renderer.addNodes([
+		renderer.add(
 			masthead(
 				width,
 				'Report with a page break',
@@ -70,13 +70,13 @@ export const paginatedReportCase: PdfTestCase = {
 							new Column(
 								[
 									new Column({
-										width: ((width - 170) * count) / largest,
+										width: `${(count / largest) * 100}%`,
 										height: 13,
 										backgroundColor: color,
 										borderTopRightRadius: 8,
 									}),
 								],
-								{ width: width - 170, backgroundColor: '#eef2fc' },
+								{ backgroundColor: '#eef2fc' },
 							),
 							label(String(count), {
 								width: 40,
@@ -84,7 +84,7 @@ export const paginatedReportCase: PdfTestCase = {
 								fontSize: 13,
 							}),
 						],
-						{ width, alignItems: 'flex-start', marginBottom: 10 },
+						{ gap: 10, alignItems: 'start', marginBottom: 10 },
 					),
 			),
 			label('PAGE BREAK     /     INVENTORY FOLLOWS', {
@@ -170,6 +170,6 @@ export const paginatedReportCase: PdfTestCase = {
 				'Compare the two preview frames: their bottom edges should align. In the Sketches row, all four cells grow to match the longer note.',
 				{ width, color: navy, fontSize: 13, marginTop: 18 },
 			),
-		]);
+		);
 	},
 };

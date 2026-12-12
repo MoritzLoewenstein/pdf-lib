@@ -41,8 +41,8 @@ import { H1, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer({ title: 'Quarterly report', language: 'en' });
-renderer.addNode(new H1('Quarterly report'));
-renderer.addNode(
+renderer.add(new H1('Quarterly report'));
+renderer.add(
 	new Paragraph([
 		{ text: 'Revenue increased ' },
 		{ text: '12%', fontWeight: 'bold' },
@@ -71,16 +71,16 @@ const note = new Paragraph('All prices include tax and shipping.');
 const section = new Column([new Column([note], { width: 100 }), note], {
 	width: 300,
 });
-const a = new JsPDF().addNode(section);
-const b = new Typst().addNode(section);
+const a = new JsPDF().add(section);
+const b = new Typst().add(section);
 const results = await Promise.all([a.toUint8Array(), b.toUint8Array()]);
 ```
 
-`Column`, `Row` and `Page` accept an optional array of children before their settings. Both containers and renderers support `addNode(node)` and `addNodes(nodes)`. Read `container.children.length` or `container.children.at(-1)` and use `removeLastNode()` to pop a child. TypeScript exposes children and node settings as readonly. Each render reads the current tree. A container cannot contain itself, even indirectly.
+`Column`, `Row` and `Page` accept an optional array of children before their settings. On containers and renderers, use `add(node)`, `add(title, body)` or `add(...nodes)` for an array. Each call returns the container or renderer for chaining. Read `container.children.length` or `container.children.at(-1)` and use `removeLastNode()` to pop a child. TypeScript exposes children and node settings as readonly. Each render reads the current tree. A container cannot contain itself, even indirectly.
 
-Use `await a.measure(note, { width: 100 })` to measure a separate placement before pagination. The optional `width` sets the available parent width. Import `MeasureOptions` and `Measurement` from the package root. The result includes `width`, `height` and `totalHeight` (including vertical margins) in points. For `Text`, `lines` includes jsPDF's wrapped lines or Typst's explicit line breaks. Typst uses the compiler to measure auto-sized text and estimates the height of containers with explicit page breaks.
+Use `await a.measure(note, { width: 100 })` to measure a separate placement before pagination. The optional `width` sets the available parent width. Import `MeasureOptions` and `Measurement` from the package root. Both engines return `width`, `height` and `totalHeight` (including vertical margins) in points. Typst uses the compiler to measure auto-sized text and estimates the height of containers with explicit page breaks.
 
-`measure(page)` uses the page's own size and the renderer's margins without changing the active sheet. It returns the content box, not the paper dimensions. Only `Text` and headings accept `width: 'fit-content'`, their default.
+`measure(page)` uses the page's own size and the renderer's margins without changing the active sheet. It returns the content box, not the paper dimensions.
 
 Call `await renderer.addFont(source)` before measuring custom fonts. `measure()` rejects unknown fonts, invalid dimensions and invalid nesting. It leaves render diagnostics unchanged. A successful measurement does not guarantee that the content fits. For example, two children may each fit on a dedicated page but overflow it together. Render the document and check `diagnostics.errors` for overflow.
 
@@ -89,7 +89,7 @@ Call `await renderer.addFont(source)` before measuring custom fonts. `measure()`
 - **`Renderer`** starts with `size: 'a4'`, 36 pt margins on all sides, and a 12 pt base font size. Set `margin` for all sides, then override individual sides, for example `{ margin: '15mm', marginBottom: '20mm' }`. `pageWidth` and `pageHeight` describe the active sheet in points. `contentWidth` and `contentHeight` exclude margins and reserved decorations. Before layout, automatic decoration heights are estimates.
 - **`size`** accepts `a3`, `a4`, `a5`, `b4`, `b5`, `jis-b4`, `jis-b5`, `letter`, `legal`, and `ledger`, optionally paired with `portrait` or `landscape` (for example, `'letter landscape'`). Orientation keywords alone use A4. Use `'100mm 150mm'` or `['100mm', '150mm']` for custom width and height, or one length for a square. Numbers are points; dimensions must be positive and no larger than 14,400 pt.
 - **`setHeader(node, { height, marginBottom })`** and **`setFooter(nodeOrFactory, { height, marginTop })`** reserve a 12 pt gap by default. Omit `height` to measure the decoration. A footer factory receives `{ pageNumber, totalPages }`; give it an explicit height if later results can be taller than the sample.
-- **`Page`** occupies one dedicated sheet and must be top-level. `addNode(page)` and `addPage(page)` both use `page.settings.size` or inherit the renderer's size. `addPage(page, { size })` overrides that size for one placement. Ordinary flow resumes on a new sheet using the renderer's size.
+- **`Page`** occupies one dedicated sheet and must be top-level. It arranges children like a column, with `gap`, `rowGap`, `alignItems` and `justifyContent`. `add(page)` and `addPage(page)` both use `page.settings.size` or inherit the renderer's size. `addPage(page, { size })` overrides that size for one placement. Ordinary flow resumes on a new sheet using the renderer's size.
 - **`addPage(() => node, { size })`** runs the factory with the selected page dimensions active. Set the size on `addPage()` because the factory cannot change it after layout starts. For example, `renderer.addPage(() => new Text('Plan', { width: renderer.contentWidth }), { size: 'a3 landscape' })`.
 - **`PageBreak`** starts a new page in the running flow. The default `skipIfEmpty: true` collapses weak breaks and avoids leading and trailing blank pages. Pass `false` for a strong break that preserves the empty page boundary. Breaks are only valid in document flow or in a chain of variable-height, breakable `Column` nodes—not inside rows, explicit pages, or decorations.
 - **`setEndOfDocument(node, background?)`** sets a separate closing node. Its optional background takes `backgroundColor` and border settings.
@@ -101,7 +101,9 @@ Use one renderer per document. Each jsPDF render rebuilds the pages, so put cust
 
 **Lengths.** Numeric inputs, layout measurements and drawing coordinates use PDF points (72 pt per inch). `Length` also accepts `pt`, `px`, `mm`, `cm`, `in`, `pc`, and `q`; `1px` is 0.75 pt. For calculations, import `points` from `@moritzloewenstein/pdf-lib`, for example `renderer.contentWidth - points('10mm')`. `lineHeight` is a unitless multiplier.
 
-**Size and spacing.** `Paragraph`, lists and `Delta` default to their parent's inner width. `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
+**Width.** `Node`, `Row`, `Column`, `Paragraph`, lists and `Delta` fill the available width by default (`'auto'`). In a row, these children share the space left after fixed items and gaps. `Text` and headings default to `'fit-content'`. Use `width: '100%'` to fill a track or `maxWidth: '50%'` to cap an item. Both percentages refer to the parent's inner width before gaps, or the page's content width at the top level. `Page` dimensions and box heights still use absolute lengths.
+
+**Size and spacing.** `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
 
 **Paint and links.** Set `backgroundColor` and `border`, for example `'2pt solid #555'`. `borderWidth`, `borderColor` and `borderStyle` override the shorthand. Per-side settings apply last, for example `borderBottom: 'none'`. A solid border defaults to 1 pt black. `borderRadius` rounds the background and border without clipping content; corner-specific values take precedence. Colors can be strings or RGB/RGBA tuples. Explicit `link` targets are checked for URL syntax, not vetted by scheme; apply an allowlist if accepting untrusted targets.
 
@@ -113,7 +115,18 @@ Use one renderer per document. Each jsPDF render rebuilds the pages, so put cust
 
 ### Layout: Row, Column, Grid, and Table
 
-Use `Column` for vertical flow and `Row` for side-by-side boxes. Both expose `addNode(node)` and `addNodes(nodes)`.
+Use `Column` for vertical flow and `Row` for side-by-side boxes.
+
+**Fit the content.** Set `width: 'fit-content'` on a `Column` to fit its widest child or on a `Row` to fit its widest line, including gaps. Both include padding and borders and respect `maxWidth`. Children that fill or depend on the parent's width (including growing row items and percentage widths) keep the available width as their reference. Use intrinsic or fixed widths for a compact badge:
+
+```ts
+new Row([new Text('Gate'), new Text('A12', { fontWeight: 'bold' })], {
+	width: 'fit-content',
+	padding: 6,
+	gap: 4,
+	backgroundColor: '#eef2fc',
+});
+```
 
 **Flexible sizes.** Use `flex: 1` for equal shares or give a child `flex: 2` for twice the share. This example reserves 80 pt for a badge and two 12 pt gaps, then divides the remaining 396 pt into 132 pt and 264 pt:
 
@@ -128,30 +141,36 @@ new Row(
 );
 ```
 
-`flex` sets a growth weight and a zero starting size. `flexGrow` and `flexBasis` override those values individually. With `flexGrow` alone a row uses the child's numeric width as its basis. `maxWidth` caps growth. With `flexWrap: 'wrap'`, each line forms from the starting sizes and gaps, then distributes space independently. Give cards a nonzero `flexBasis` to make them wrap. Children never shrink to fit; an overfull line with the default `'nowrap'` fails.
+`flex` sets a growth weight and a zero starting size. `flexGrow` and `flexBasis` override those values individually. With `flexGrow` alone a row uses the child's explicit length or percentage width as its basis. `maxWidth` caps growth. With `flexWrap: 'wrap'`, each line forms from the starting sizes and gaps, then distributes space independently. Give cards a nonzero `flexBasis` to make them wrap. Children never shrink to fit; an overfull line with the default `'nowrap'` fails.
+
+A percentage `flexBasis` uses the row's inner width or the column's fixed inner height. Without a fixed column height, the percentage adds no minimum. Two `50%` items plus a gap exceed one row; use `flex: 1` on both to split the space after gaps.
 
 In a `Column`, a positive `flexBasis` replaces `height` as the starting size. Children keep at least their content height and basis. A fixed height, `minHeight` or a taller sibling in a stretching row can give the column extra height to distribute. A content-sized column doesn't expand to fill the page. Oversized, breakable content flows onto the next page.
 
 Use `new Node({ flex: 1 })` for a spacer that can collapse to zero. If a row leaves no width for a flexible text, image or container, rendering fails with `horizontal-overflow`.
 
-**Alignment.** `justifyContent` positions children along the direction of flow. Choose `'flex-start'` (column default), `'center'`, `'flex-end'` or `'space-between'` (row default). `alignItems` works across the flow: `'flex-start'` (column default), `'center'`, `'flex-end'` or `'stretch'` (row default). Override it per child with `alignSelf`; `'auto'` inherits the container setting. Set both axes to `'center'` to center a logo in a box without calculating padding.
+**Alignment.** `justifyContent` positions children along the direction of flow. Choose `'start'` (column default), `'center'`, `'end'` or `'space-between'` (row default). `alignItems` works across the flow: `'start'` (column default), `'center'`, `'end'` or `'stretch'` (row default). Override it per child with `alignSelf`; `'auto'` inherits the container setting. Set both axes to `'center'` to center a logo in a box without calculating padding.
 
 Use `gap` on `Column`, `Row`, `Grid` or `Table` to set spacing between items. `columnGap` overrides the horizontal gap and `rowGap` overrides the vertical gap, including between wrapped lines. In a `Column`, the gap adds to the larger of the two adjoining margins. Gaps do not add space at page boundaries.
 
-Use `Grid` for visual layout and `Table` for data. Supply a flat array of `GridCell` or `TableCell` values in left-to-right row order. `gridTemplateColumns` defines the tracks: give absolute lengths or positive `fr` weights totaling at least `1fr`. Optional `gridTemplateRows` specifies a fixed length or `'auto'` for each row. Use `colSpan` on a cell to occupy adjacent columns in one row; supply complete rows, with empty cells if necessary.
+Use `Grid` for visual layout and `Table` for data. Both take a flat array of `Cell` values in left-to-right row order. In Typst, `Table` tags header and data cells and associates each data cell with its column headers, even when the cell contains a layout node. `Grid` does not add table tags.
+
+`gridTemplateColumns` defines the tracks: give absolute lengths or positive `fr` weights totaling at least `1fr`. Optional `gridTemplateRows` specifies a fixed length or `'auto'` for each row. Use `colSpan` to occupy adjacent columns in one row. Supply complete rows, with empty cells if necessary.
+
+`Cell` accepts rich text or a layout node. For example, `new Cell(new Column([new Text('Total'), new Text('42')]), { colSpan: 2 })` stacks two labels across two tracks. The node gets the span's width including internal gaps, minus cell padding and borders. `Page` and `PageBreak` cannot appear inside a cell.
 
 Box padding on the `Grid` or `Table` surrounds the tracks. For padding **inside cells**, the per-cell option wins over the node's `cell` default, then the renderer's `gridCell` or `tableCell` default, then 4 pt. Within any one object a side-specific value wins over `padding`. `cellBorderWidth: 0` removes cell borders; `emptyCells: 'hide'` suppresses empty-cell borders without changing layout. Only `Table` accepts `headerRows` for repeated column headers. Rows stay intact; a row and any repeated headers must fit on a fresh page.
 
 Fixed columns do not shrink to fit `width` or `maxWidth`. Use `fr` to share the space left after fixed columns, padding and gaps. `alignItems` positions content vertically (`'start'`, `'center'` or `'end'`). For example:
 
 ```ts
-renderer.addNode(
+renderer.add(
 	new Table(
 		[
-			new TableCell('Region'),
-			new TableCell('Total'),
-			new TableCell('North'),
-			new TableCell('42'),
+			new Cell('Region'),
+			new Cell('Total'),
+			new Cell('North'),
+			new Cell(new Text('42', { width: '100%', textAlign: 'right' })),
 		],
 		{ headerRows: 1, gridTemplateColumns: ['1fr', 80] },
 	),
@@ -160,9 +179,11 @@ renderer.addNode(
 
 ### Text, headings, paragraphs, and lists
 
+Set `new Renderer({ lineHeight: 1.6 })` to change the default spacing for text, headings, rich text, lists and cells. Override it on a node, for example `new Text('First\nSecond', { fontSize: 10, lineHeight: 2 })` for 20 pt between baselines. The default is `1.2`. `Text` and Typst paragraphs keep at least the font's own height between lines. Use `gap` or margins for spacing between nodes.
+
 - **`Text`** uses `textAlign` along the reading direction and `alignContent` across it. With `writingMode: 'horizontal-tb'` (default), `'start'`, `'center'` and `'end'` place text at the top, center and bottom. With `'sideways-lr'`, text reads bottom to top and the same values mean left, center and right. `alignContent` defaults to `'start'` for horizontal text and `'center'` for rotated text.
-- **[`H1`–`H6`](./reference.md#h1-h6)** share the same text settings. Headings default to bold, `breakAfter: 'avoid'` and `breakInside: 'avoid'`. Set defaults per level with `new Renderer({ headings })`, then override individual options on each node.
-- **`Paragraph`, `OrderedList`, and `UnorderedList`** accept `RichText`: a string or an array of [styled runs](./reference.md#richtextrun). Pass a list an array of `ListItem`s. A `ListItem` takes its text and, optionally, nested lists: `[{ type: 'unordered', items: [new ListItem('Detail')] }]`. Set `orderedList` or `unorderedList` with `marginLeft` (inset before the markers) and `gap` (spacing between siblings); node settings override renderer settings field by field.
+- **[`H1`–`H6`](./reference.md#h1-h6)** set their own level. For a dynamic level, use `new Text(title, { headingLevel: level })`. Headings default to bold, `breakAfter: 'avoid'` and `breakInside: 'avoid'`. Set defaults per level with `new Renderer({ headings })`, then override individual options on each node.
+- **`Paragraph`** accepts a string or an array of [styled runs](./reference.md#richtextrun). **`OrderedList` and `UnorderedList`** accept an array of these values and [nested lists](#nested-lists).
 - **`Delta`** accepts insert-only Quill content as `{ ops: [...] }` or an array of operations. It supports paragraphs, headings, lists, links, and image embeds. Both backends and `deltaToTypst()` ignore Quill `font` and `size` attributes, including those on terminating newlines. Set `fontFamily` and `fontSize` on the node or converter; heading styles and glyph fallback still apply. `headingStartLevel` sets the output level for Quill H1, shifts the remaining levels, and caps them at H6. `image` settings control embed margins and size caps.
 
 Set `fontFamily` and `color` on text nodes. The engines bundle Source Sans 3; the available `fontPreset` values are `'latin-greek'` (default), `'latin-cyrillic'`, and `'full'` (all glyphs in the upstream font, not all of Unicode). `Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`.
@@ -170,6 +191,29 @@ Set `fontFamily` and `color` on text nodes. The engines bundle Source Sans 3; th
 Combine `fontWeight: 'normal' | 'bold'` and `fontStyle: 'normal' | 'italic'` on `Text`, headings and rich text runs. For a run, use `textDecorationLine: 'underline'`, `'line-through'`, `'underline line-through'` or `'none'`. Set `linkStyle: { color: '#286', textDecorationLine: 'none' }` on a paragraph, list or Delta to style links. Explicit run settings override link defaults. `textDecorationThickness` controls both lines.
 
 Heading sizes scale from H1 to H6 by 1.6, 1.4, 1.25, 1.15, 1.05 and 1 times the base size. Top and bottom margins default to 0.6 and 0.3 times the heading size. For example, `headings: { 2: { fontSize: 18, fontWeight: 'normal', marginTop: 0 } }` styles H2 and level-two Quill headings. With `headingStartLevel: 4`, Quill H1 uses H4 styles, H2 uses H5, and H3–H6 use H6.
+
+### Nested lists
+
+For a flat list, use `new UnorderedList(['Paper', 'Ink'])`. To nest a list, put it immediately after its parent item. In this example, “Print” is step 2 and “Black” is item 1 under “Ink”.
+
+```ts
+new OrderedList([
+	'Prepare materials',
+	new UnorderedList(
+		[
+			'Paper',
+			[{ text: 'Ink', fontWeight: 'bold' }],
+			new OrderedList(['Black', 'Blue']),
+		],
+		{ fontSize: 10, color: '#64748b', lineHeight: 1.5 },
+	),
+	'Print',
+]);
+```
+
+Consecutive sublists share the preceding item. Each ordered list starts at 1 and continues across page breaks. Starting with a sublist throws a `TypeError` because it has no parent. [`ListItem`](./reference.md#listitem) is a TypeScript type only.
+
+Nested lists inherit typography, links and marker settings. Set `orderedList` or `unorderedList` on a renderer or list with `marginLeft` (inset before markers) and `gap` (extra space between siblings). The nearest setting wins for each field. Set box options such as width, padding and borders on the outer list. Nested lists flow within that box.
 
 ### Images and vector SVG
 

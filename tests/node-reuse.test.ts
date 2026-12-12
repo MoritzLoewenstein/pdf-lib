@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	Cell,
 	Column,
 	Delta,
 	H2,
@@ -7,7 +8,6 @@ import {
 	Paragraph,
 	Row,
 	Table,
-	TableCell,
 	Text,
 } from '../index.ts';
 import * as jspdf from '../jspdf.ts';
@@ -23,26 +23,26 @@ it('keeps custom layout factories specific to their engine', async () => {
 	const label = new Text('Label');
 	const custom = new jspdf.CustomNode((layout) => layout(label));
 	const { pdf, diagnostics } = await new typst.Renderer()
-		.addNode(custom)
+		.add(custom)
 		.toArrayBuffer();
 	expect(pdf).toBeNull();
 	expect(diagnostics.errors[0].message).toContain('another engine');
 	const { pages } = await snapshot(
-		new jspdf.Renderer().addNode(custom).addNode(custom),
+		new jspdf.Renderer().add(custom).add(custom),
 	);
 	expect(pages[0].items.map((item) => item.text)).toEqual(['Label', 'Label']);
 });
 
 it('renders one definition concurrently with independent document defaults', async () => {
 	const heading = new H2('Title');
-	const component = new Column({ width: 220 }).addNodes([
+	const component = new Column({ width: 220 }).add(
 		heading,
 		new Text('Body'),
-		new Table([new TableCell('Cell')], {
+		new Table([new Cell('Cell')], {
 			gridTemplateColumns: [120],
 			cellBorderWidth: 0,
 		}),
-	]);
+	);
 	const renderers = [
 		jspdf.Renderer,
 		typst.Renderer,
@@ -54,7 +54,7 @@ it('renders one definition concurrently with independent document defaults', asy
 			fontSize: 10 + i,
 			headings: { 2: { fontSize: 18 + i } },
 			tableCell: { padding: 2 + i },
-		}).addNode(component),
+		}).add(component),
 	);
 	const results = await Promise.all(renderers.map(snapshot));
 	for (const [i, { pages }] of results.entries()) {
@@ -84,7 +84,7 @@ describe.each([
 			expect(narrow.width).toBeCloseTo(120);
 			expect(wide.width).toBeCloseTo(700);
 			expect(narrow.height).toBeGreaterThan(wide.height);
-			renderer.addNode(new Column([delta], { width: 140, padding: 10 }));
+			renderer.add(new Column([delta], { width: 140, padding: 10 }));
 		}
 		const { pages } = await snapshot(renderer);
 		expect(
@@ -128,9 +128,9 @@ describe.each([
 		expect(row.children).toHaveLength(1);
 		const page = new Page([row], { size: [360, 280] });
 		const extra = new Text('Extra');
-		expect(page.addNode(extra).removeLastNode()).toBe(extra);
+		expect(page.add(extra).removeLastNode()).toBe(extra);
 		renderer
-			.addNodes([page, new Page([row])])
+			.add(page, new Page([row]))
 			.addPage(page)
 			.addPage(page, { size: [320, 420] });
 		renderer.addPage(
@@ -186,9 +186,7 @@ describe.each([
 		await expect(
 			renderer.measure(new Text('Bad'), { width: 0 }),
 		).rejects.toThrow('width');
-		const { diagnostics } = await renderer
-			.addNode(new Text('OK'))
-			.toUint8Array();
+		const { diagnostics } = await renderer.add(new Text('OK')).toUint8Array();
 		expect(diagnostics.errors).toEqual([]);
 	});
 
@@ -211,22 +209,22 @@ describe.each([
 			height: 72,
 			totalHeight: 83,
 		});
-		const { pages } = await snapshot(renderer.addNode(new Text('Only')));
+		const { pages } = await snapshot(renderer.add(new Text('Only')));
 		expect(pages[0].items.map((item) => item.text)).toEqual(['Only']);
 	});
 
 	it('wraps one paragraph independently at two widths and rebuilds on the next render', async () => {
 		const paragraph = new Paragraph('One two three four five six seven eight');
-		const narrow = new Column({ width: 70 }).addNode(paragraph);
-		const wide = new Column({ width: 300 }).addNode(paragraph);
-		const renderer = new engine.Renderer().addNode(narrow).addNode(wide);
+		const narrow = new Column({ width: 70 }).add(paragraph);
+		const wide = new Column({ width: 300 }).add(paragraph);
+		const renderer = new engine.Renderer().add(narrow).add(wide);
 		const { pages } = await snapshot(renderer);
 		const lines = pages[0].items.filter((item) => item.text.trim());
 		expect(lines.length).toBeGreaterThan(2);
 		expect(lines.at(-1)?.text).toBe('One two three four five six seven eight');
 		for (const line of lines.slice(0, -1))
 			expect(line.width).toBeLessThanOrEqual(70);
-		narrow.addNode(new Text('Added'));
+		narrow.add(new Text('Added'));
 		const second = await snapshot(renderer);
 		expect(
 			second.pages[0].items.filter((item) => item.text === 'Added'),
@@ -237,7 +235,7 @@ describe.each([
 		const renderer = new engine.Renderer()
 			.setHeader(label)
 			.setFooter(() => label, { height: 30 })
-			.addNode(label)
+			.add(label)
 			.addPage(async () => label);
 		const { pages } = await snapshot(renderer);
 		expect(pages).toHaveLength(2);

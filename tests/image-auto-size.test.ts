@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { Delta, Image as Raster } from '../index.ts';
 import { Image } from '../jspdf/Image.ts';
 import { Renderer } from '../jspdf/Renderer.ts';
 
@@ -70,6 +71,52 @@ function createRendererMock(fixtures: ImageFixture[]) {
 }
 
 describe('Image loading', () => {
+	it.each(['node', 'browser'])(
+		'infers background, Image and Delta formats from bytes in %s',
+		async (runtime) => {
+			// 2x1 JPEG, deliberately labelled as a PNG.
+			const jpeg =
+				'data:image/png;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAIBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+			const png = `data:image/jpeg;base64,${readFileSync(LOGO.path, 'base64')}`;
+			const renderer = new Renderer({ backgroundImage: jpeg });
+			const addImage = vi.spyOn(renderer.doc, 'addImage');
+			if (runtime === 'browser') {
+				vi.stubGlobal('Image', class {});
+				vi.stubGlobal('createImageBitmap', async () => ({
+					width: 2,
+					height: 1,
+					close() {},
+				}));
+				vi.stubGlobal('document', {
+					createElement: () => ({
+						getContext: () => ({ drawImage() {} }),
+						toBlob: async (done: BlobCallback) =>
+							done(await (await fetch(jpeg)).blob()),
+					}),
+				});
+				vi.spyOn(renderer, 'getImageDimensions').mockResolvedValue({
+					width: 2,
+					height: 1,
+				});
+			}
+			try {
+				renderer.add(
+					new Raster(png, { width: 20, height: 10 }),
+					new Delta([{ insert: { image: jpeg }, attributes: { type: 'PNG' } }]),
+				);
+				const { diagnostics } = await renderer.toArrayBuffer();
+				expect(diagnostics.errors).toEqual([]);
+				expect(addImage.mock.calls).toMatchObject([
+					{ 1: 'JPEG' },
+					{ 1: 'PNG' },
+					{ 1: 'JPEG' },
+				]);
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		},
+	);
+
 	it('does not treat inherited object keys as cached images', async () => {
 		await expect(
 			new Renderer().getImageDimensions('constructor'),
@@ -89,7 +136,7 @@ describe('Image loading', () => {
 				);
 			if (runtime === 'browser') vi.stubGlobal('Image', class {});
 			try {
-				const draw = () => renderer.renderImage(url, 'PNG', 0, 0, 10, 10);
+				const draw = () => renderer.renderImage(url, 0, 0, 10, 10);
 				await expect(draw()).rejects.toThrow('503');
 				await Promise.all([draw(), draw()]);
 				await draw();
@@ -148,11 +195,10 @@ describe('Image auto sizing', () => {
 		expect(renderer.getImageDimensions).toHaveBeenCalledWith(LOGO.path);
 		const renderImageCall = renderer.renderImage.mock.calls[0];
 		expect(renderImageCall[0]).toBe(LOGO.path);
-		expect(renderImageCall[1]).toBe('PNG');
-		expect(renderImageCall[2]).toBe(10);
-		expect(renderImageCall[3]).toBe(20);
-		expect(renderImageCall[4]).toBe(200);
-		expect(renderImageCall[5]).toBeCloseTo(expectedHeight, 12);
+		expect(renderImageCall[1]).toBe(10);
+		expect(renderImageCall[2]).toBe(20);
+		expect(renderImageCall[3]).toBe(200);
+		expect(renderImageCall[4]).toBeCloseTo(expectedHeight, 12);
 		expect(image.totalHeight).toBeCloseTo(expectedHeight, 12);
 	});
 
@@ -168,11 +214,10 @@ describe('Image auto sizing', () => {
 
 		const renderImageCall = renderer.renderImage.mock.calls[0];
 		expect(renderImageCall[0]).toBe(LOGO.path);
-		expect(renderImageCall[1]).toBe('PNG');
+		expect(renderImageCall[1]).toBe(0);
 		expect(renderImageCall[2]).toBe(0);
-		expect(renderImageCall[3]).toBe(0);
-		expect(renderImageCall[4]).toBeCloseTo(expectedWidth, 12);
-		expect(renderImageCall[5]).toBe(120);
+		expect(renderImageCall[3]).toBeCloseTo(expectedWidth, 12);
+		expect(renderImageCall[4]).toBe(120);
 	});
 
 	it('uses intrinsic size when width and height are auto', async () => {
@@ -186,7 +231,6 @@ describe('Image auto sizing', () => {
 
 		expect(renderer.renderImage).toHaveBeenCalledWith(
 			TEST_IMAGE.path,
-			'PNG',
 			0,
 			0,
 			TEST_IMAGE.width,
@@ -206,7 +250,6 @@ describe('Image auto sizing', () => {
 		expect(renderer.getImageDimensions).not.toHaveBeenCalled();
 		expect(renderer.renderImage).toHaveBeenCalledWith(
 			TEST_IMAGE.path,
-			'PNG',
 			0,
 			0,
 			111,
@@ -226,7 +269,6 @@ describe('Image auto sizing', () => {
 
 		expect(renderer.renderImage).toHaveBeenCalledWith(
 			TEST_IMAGE.path,
-			'PNG',
 			0,
 			0,
 			160,
@@ -245,10 +287,10 @@ describe('Image auto sizing', () => {
 		await image.attach(renderer).render(0, 0);
 
 		const renderImageCall = renderer.renderImage.mock.calls[0];
-		expect(renderImageCall[4]).toBeCloseTo(LOGO.width * expectedScale, 12);
-		expect(renderImageCall[5]).toBeCloseTo(LOGO.height * expectedScale, 12);
-		expect(renderImageCall[4]).toBeLessThanOrEqual(140);
-		expect(renderImageCall[5]).toBeLessThanOrEqual(50);
+		expect(renderImageCall[3]).toBeCloseTo(LOGO.width * expectedScale, 12);
+		expect(renderImageCall[4]).toBeCloseTo(LOGO.height * expectedScale, 12);
+		expect(renderImageCall[3]).toBeLessThanOrEqual(140);
+		expect(renderImageCall[4]).toBeLessThanOrEqual(50);
 	});
 
 	it('scales down resolved auto-size dimensions to max bounds', async () => {
@@ -265,8 +307,8 @@ describe('Image auto sizing', () => {
 		await image.attach(renderer).render(0, 0);
 
 		const renderImageCall = renderer.renderImage.mock.calls[0];
-		expect(renderImageCall[4]).toBeCloseTo(200 * expectedScale, 12);
-		expect(renderImageCall[5]).toBeCloseTo(autoHeight * expectedScale, 12);
+		expect(renderImageCall[3]).toBeCloseTo(200 * expectedScale, 12);
+		expect(renderImageCall[4]).toBeCloseTo(autoHeight * expectedScale, 12);
 	});
 
 	it('does not upscale when image already fits max bounds', async () => {
@@ -280,13 +322,6 @@ describe('Image auto sizing', () => {
 
 		await image.attach(renderer).render(0, 0);
 
-		expect(renderer.renderImage).toHaveBeenCalledWith(
-			LOGO.path,
-			'PNG',
-			0,
-			0,
-			90,
-			30,
-		);
+		expect(renderer.renderImage).toHaveBeenCalledWith(LOGO.path, 0, 0, 90, 30);
 	});
 });

@@ -69,7 +69,7 @@ for (const [backend, engine] of [
 						breakInside: 'auto',
 						width: 200,
 					});
-					parent.addNode(column);
+					parent.add(column);
 					parent = column;
 				}
 				for (const token of scenario.nodes) {
@@ -80,12 +80,12 @@ for (const [backend, engine] of [
 									width: 180,
 									height: token === 'Full' ? renderer.pageHeight : undefined,
 								});
-					parent.addNode(
+					parent.add(
 						depth === 2
 							? new Column({
 									breakInside: 'auto',
 									width: 200,
-								}).addNode(node)
+								}).add(node)
 							: node,
 					);
 				}
@@ -125,20 +125,20 @@ for (const [backend, engine] of [
 				totalPages: number;
 			}) => new Text(`Footer ${pageNumber}/${totalPages}`),
 		);
-		renderer.addNode(
+		renderer.add(
 			new Column({
 				breakInside: 'auto',
 				width: 220,
 				paddingTop: 7,
 				paddingBottom: 7,
-			}).addNodes([
+			}).add(
 				new Text('A', { marginBottom: 170 }),
 				new PageBreak(),
 				new PageBreak({ skipIfEmpty: false }),
 				new PageBreak({ skipIfEmpty: false }),
 				new Text('B', { marginTop: 130 }),
 				new PageBreak(),
-			]),
+			),
 		);
 		const task = getDocument({
 			data: new Uint8Array(await renderPdf(renderer)),
@@ -168,8 +168,8 @@ for (const [backend, engine] of [
 
 	it(`${backend} PageBreak separates end-of-document content`, async () => {
 		const renderer = new engine.Renderer();
-		renderer.addNode(new Text('Body'));
-		renderer.addNode(new PageBreak());
+		renderer.add(new Text('Body'));
+		renderer.add(new PageBreak());
 		renderer.setEndOfDocument(new Text('End'));
 		const task = getDocument({
 			data: new Uint8Array(await renderPdf(renderer)),
@@ -195,13 +195,13 @@ for (const [backend, engine] of [
 
 	it(`${backend} collapses weak breaks across column boundaries`, async () => {
 		const renderer = new engine.Renderer();
-		renderer.addNode(new Text('A'));
-		renderer.addNode(new PageBreak());
-		renderer.addNode(
-			new Column({ breakInside: 'auto' }).addNodes([
+		renderer.add(new Text('A'));
+		renderer.add(new PageBreak());
+		renderer.add(
+			new Column({ breakInside: 'auto' }).add(
 				new PageBreak({ skipIfEmpty: false }),
 				new Text('B'),
-			]),
+			),
 		);
 		const task = getDocument({
 			data: new Uint8Array(await renderPdf(renderer)),
@@ -242,11 +242,11 @@ for (const [backend, engine] of [
 						const marker = new PageBreak({
 							skipIfEmpty: token === 'w',
 						});
-						renderer.addNode(
+						renderer.add(
 							nested
 								? new Column({
 										breakInside: 'auto',
-									}).addNode(marker)
+									}).add(marker)
 								: marker,
 						);
 					}
@@ -286,31 +286,31 @@ for (const [backend, engine] of [
 	] as const) {
 		it(`${backend} rejects PageBreak inside ${kind}`, async () => {
 			const renderer = new engine.Renderer();
-			renderer.addNode(new Text('Body'));
+			renderer.add(new Text('Body'));
 			const marker = new PageBreak();
 			const column = new Column({
 				breakInside: 'auto',
 				width: 220,
 				height: kind === 'fixed column' ? 80 : undefined,
-			}).addNode(marker);
+			}).add(marker);
 			if (kind === 'explicit') renderer.addPage(column);
 			else if (kind === 'header') renderer.setHeader(column);
 			else if (kind === 'footer') renderer.setFooter(column);
 			else if (kind === 'end') renderer.setEndOfDocument(column);
 			else if (kind === 'fixed column') {
-				renderer.addNode(column);
+				renderer.add(column);
 			} else if (kind === 'opaque ancestor') {
-				renderer.addNode(
+				renderer.add(
 					new Column({
 						breakInside: 'avoid',
-					}).addNode(column),
+					}).add(column),
 				);
 			} else {
 				const Container = kind === 'Column' ? Column : Row;
-				renderer.addNode(
+				renderer.add(
 					new Container({
 						breakInside: kind === 'auto Row' ? 'auto' : 'avoid',
-					}).addNode(marker),
+					}).add(marker),
 				);
 			}
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();

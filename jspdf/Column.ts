@@ -154,7 +154,7 @@ export class Column extends Node {
 	 * @returns {Column} The column instance
 	 */
 	addNode(node: Node): this {
-		applyColumnBasis(node);
+		applyColumnBasis(node, this);
 		this.children.push(node.setParent(this));
 		return this;
 	}
@@ -170,11 +170,7 @@ export class Column extends Node {
 	}
 
 	async prepareForRender(): Promise<void> {
-		await prepareColumn(
-			this.children,
-			this.innerWidth,
-			this.settings.alignItems,
-		);
+		await prepareColumn(this.children, this, this.settings.alignItems);
 		for (const node of this.children) this.renderer.omitEmptyBodyNode(node);
 	}
 

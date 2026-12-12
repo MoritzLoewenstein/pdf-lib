@@ -20,6 +20,8 @@ export interface RendererOptions
 		CellDefaults {
 	/** Base font size for text and scaled headings. Defaults to 12 pt. */
 	fontSize?: Length;
+	/** Default line spacing as a multiplier of the font size. Defaults to 1.2. */
+	lineHeight?: number;
 	headings?: Headings;
 	autoLinkBehavior?: AutoLinkBehavior;
 	fontPreset?: FontPreset;

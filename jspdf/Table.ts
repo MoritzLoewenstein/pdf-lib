@@ -13,7 +13,7 @@ import { Node } from './Node.ts';
 type CellText = ReturnType<CellLayout['prepareCell']>;
 type MeasuredRow = {
 	cells: {
-		text?: CellText;
+		body?: CellText | Node;
 		left: number;
 		width: number;
 		inset: Pick<Tracks['padding'], 'top' | 'bottom' | 'left'>;
@@ -77,7 +77,7 @@ class GridFragment extends Node {
 			const rule = (left: number, right: number, y: number) =>
 				doc.line(x + left - halfStroke, y, x + right + halfStroke, y);
 			const borderedRows = this.rows.map(({ cells }) =>
-				tracks.emptyCells === 'hide' ? cells.filter(({ text }) => text) : cells,
+				tracks.emptyCells === 'hide' ? cells.filter(({ body }) => body) : cells,
 			);
 			const horizontal = (
 				at: number,
@@ -123,13 +123,17 @@ class GridFragment extends Node {
 		}
 		const alignment = { start: 0, center: 0.5, end: 1 }[tracks.alignItems];
 		for (const row of this.rows) {
-			for (const { text, left, inset } of row.cells) {
-				if (!text) continue;
+			for (const { body, left, inset } of row.cells) {
+				if (!body) continue;
 				const free = Math.max(
 					0,
-					row.height - inset.top - inset.bottom - text.height,
+					row.height - inset.top - inset.bottom - body.height,
 				);
-				text.render(x + left + inset.left, y + inset.top + alignment * free);
+				const rendered = body.render(
+					x + left + inset.left,
+					y + inset.top + alignment * free,
+				);
+				if (rendered) await rendered;
 			}
 			y += row.height + gap;
 		}
@@ -139,10 +143,16 @@ class GridFragment extends Node {
 /** @internal */
 export class GridLayout extends GridFragment {
 	readonly #table: boolean;
+	readonly #children: Node[];
 
-	constructor(grid: Grid, tracks: Tracks) {
+	constructor(grid: Grid, tracks: Tracks, children: Node[]) {
 		super(tracks, grid.settings);
 		this.#table = grid instanceof Table;
+		this.#children = children;
+		for (const child of children) child.setParent(this);
+	}
+	get layoutChildren() {
+		return this.#children;
 	}
 	get splittable(): boolean {
 		return true;
@@ -160,12 +170,19 @@ export class GridLayout extends GridFragment {
 		if (this.rows.length && this.settings.width === width) return;
 		const cells = cellRows.flat();
 		const name = this.#table ? 'Table' : 'Grid';
-		const texts: (CellText | undefined)[] = [];
+		const bodies: (CellText | Node | undefined)[] = [];
 		let layout: CellLayout | undefined;
 		for (const [i, row] of cellRows.entries()) {
-			for (const [j, { content }] of row.entries()) {
+			for (const [j, { content, child }] of row.entries()) {
+				if (child !== undefined) {
+					const body = this.#children[child];
+					body.settings.width = cellWidths[i][j];
+					await body.prepareForRender();
+					bodies.push(body);
+					continue;
+				}
 				if (isEmptyCell(content)) {
-					texts.push(undefined);
+					bodies.push(undefined);
 					continue;
 				}
 				if (!layout) {
@@ -173,7 +190,7 @@ export class GridLayout extends GridFragment {
 					layout = new CellLayout().attach(renderer);
 					layout.warnings = this.warnings;
 				}
-				texts.push(
+				bodies.push(
 					layout.prepareCell(
 						content,
 						cellWidths[i][j],
@@ -182,9 +199,9 @@ export class GridLayout extends GridFragment {
 				);
 			}
 		}
-		const heights = texts.map(
-			(text, i) =>
-				(text?.height ?? 0) + cells[i].inset.top + cells[i].inset.bottom,
+		const heights = bodies.map(
+			(body, i) =>
+				(body?.height ?? 0) + cells[i].inset.top + cells[i].inset.bottom,
 		);
 		// Include the resolved vertical insets in the heights passed to Yoga.
 		const boxes = layoutGrid(
@@ -208,7 +225,7 @@ export class GridLayout extends GridFragment {
 						);
 					}
 					return {
-						text: texts[index],
+						body: bodies[index],
 						left: box.left,
 						width: box.width,
 						inset: {

@@ -13,13 +13,15 @@ export const deltaNodeCase: PdfTestCase = {
 		'Inline styles, nested lists, links and embedded images from Quill Delta operations.',
 	build(renderer) {
 		const width = paperlab(renderer, 'RICH TEXT     /     QUILL DELTA', red);
+		const embedWidth = 225;
+		const padding = 12;
 		const body = {
 			color: ink,
 			fontSize: 13,
 			lineHeight: 1.32,
 			linkStyle: { color: red },
 		};
-		renderer.addNodes([
+		renderer.add(
 			masthead(
 				width,
 				'Quill Delta rich text',
@@ -129,7 +131,7 @@ export const deltaNodeCase: PdfTestCase = {
 										{ insert: '\n' },
 										{
 											insert: { image: exampleImage('fold.png') },
-											attributes: { width: 225, height: 'auto' },
+											attributes: { width: embedWidth, height: 'auto' },
 										},
 										{ insert: '\n' },
 										{
@@ -142,14 +144,14 @@ export const deltaNodeCase: PdfTestCase = {
 							),
 						],
 						{
-							width: 249,
-							padding: 12,
+							width: embedWidth + 2 * padding,
+							padding,
 							backgroundColor: '#fff5eb',
 							borderBottomRightRadius: 24,
 						},
 					),
 				],
-				{ width, gap: 30, alignItems: 'flex-start' },
+				{ width, gap: 30, alignItems: 'start' },
 			),
 			new Text(
 				'Proof check: wrapped lines start under the first word, not the marker. The linked logo sits above the print, and the caption comes last.',
@@ -162,6 +164,6 @@ export const deltaNodeCase: PdfTestCase = {
 					borderTop: `1pt solid ${red}`,
 				},
 			),
-		]);
+		);
 	},
 };

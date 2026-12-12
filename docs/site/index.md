@@ -30,7 +30,7 @@ import { Text } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const doc = new Renderer();
-doc.addNode(new Text('Hello, world!'));
+doc.add(new Text('Hello, world!'));
 
 const { pdf, diagnostics } = await doc.toUint8Array();
 if (!pdf) throw new Error(diagnostics.errors[0].message);

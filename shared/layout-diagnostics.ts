@@ -1,3 +1,5 @@
+import { isPercentage } from './length.ts';
+
 export interface Diagnostic {
 	code:
 		| 'ambiguous-font-family'
@@ -90,16 +92,20 @@ export function checkGeometry(
 	for (const [key, value] of Object.entries(values)) {
 		if (
 			value === undefined ||
+			((key === 'width' || key === 'maxWidth' || key === 'flexBasis') &&
+				isPercentage(value)) ||
 			(key === 'width' && (value === 'fit-content' || value === 'auto')) ||
 			(key === 'height' && value === 'auto') ||
 			(key === 'fixedHeight' && value === -1) ||
-			(typeof value === 'number' && Number.isFinite(value) && value >= 0)
+			(typeof value === 'number' &&
+				Number.isFinite(value) &&
+				(key === 'lineHeight' ? value > 0 : value >= 0))
 		)
 			continue;
 		errors.push({
 			code: 'invalid-geometry',
 			path,
-			message: `${key} must be a finite nonnegative size (got ${String(value)}).`,
+			message: `${key} must be a finite ${key === 'lineHeight' ? 'positive multiplier' : 'nonnegative size'} (got ${String(value)}).`,
 		});
 	}
 }

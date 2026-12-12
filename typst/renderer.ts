@@ -41,7 +41,12 @@ import {
 } from '../shared/types.ts';
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
-import { quoted, typstColor, typstImageAlt } from './delta-to-typst.ts';
+import {
+	quoted,
+	typstColor,
+	typstImageAlt,
+	typstParagraphs,
+} from './delta-to-typst.ts';
 import {
 	Column,
 	flowGap,
@@ -61,6 +66,18 @@ export interface RendererOptions
 		Pick<TypstRendererOptions, 'wasmUrl'> {}
 type Footer = Node | ((context: PageRenderContext) => Node);
 type PageContent = Node | (() => Node | Promise<Node>);
+
+// Share identical expressions within one query while retaining each placement's index.
+function measurementBatch() {
+	const expressions = new Map<string, number>();
+	function measure(expression: string) {
+		const index = expressions.get(expression);
+		if (index !== undefined) return index;
+		expressions.set(expression, expressions.size);
+		return expressions.size - 1;
+	}
+	return { expressions, measure };
+}
 
 export class Renderer extends Document<Node> {
 	private readonly options: RendererOptions;
@@ -84,7 +101,6 @@ export class Renderer extends Document<Node> {
 	#diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
 	#explicitPageMargins?: number;
 	readonly fontSize: number;
-	lineHeightFactor = 1.2;
 
 	constructor(options: RendererOptions = {}) {
 		super(
@@ -184,7 +200,10 @@ export class Renderer extends Document<Node> {
 	}
 
 	get #textDefaults() {
-		return `#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, lang: ${quoted(this.language)}` : ''})\n#set block(spacing: 0pt)\n`;
+		return `#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, lang: ${quoted(this.language)}` : ''})
+#set block(spacing: 0pt)
+#let pdf-lib-text(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
+${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 	}
 
 	#widthBatch?: { items: Node[]; ready: Promise<void> };
@@ -205,15 +224,23 @@ export class Renderer extends Document<Node> {
 
 	async #measureWidths(items: Node[]) {
 		const { compile } = await this.#loadCompiler();
-		const bodies = await Promise.all(
-			items.map((node) => node.toTypst(false, false, undefined, 0, 0)),
+		const { expressions, measure } = measurementBatch();
+		const indices = await Promise.all(
+			items.map(async (node) => {
+				const probe = node instanceof Text ? node.widthProbe() : undefined;
+				return measure(
+					probe ??
+						`measure([${await node.toTypst(false, false, undefined, 0, 0)}]).width / 1pt`,
+				);
+			}),
 		);
 		const [widths] = await compile<number[]>(
-			`${this.#textDefaults}#context [#metadata((${bodies.map((body) => `measure([${body}]).width / 1pt`).join(',')},)) <pdf-lib-widths>]`,
+			`${this.#textDefaults}#context [#metadata((${[...expressions.keys()].join(',')},)) <pdf-lib-widths>]`,
 			{ files: await this.#files() },
 			'<pdf-lib-widths>',
 		);
-		for (const [i, node] of items.entries()) node.settings.width = widths[i];
+		for (const [i, node] of items.entries())
+			node.settings.width = widths[indices[i]];
 	}
 
 	protected async measureBox(layout: Node) {
@@ -284,19 +311,6 @@ export class Renderer extends Document<Node> {
 	) {
 		const { name } = await this.#asset(source);
 		return `#image(${quoted(name)}, width: ${width}, height: ${height}, fit: ${quoted(fit)}${typstImageAlt(alt)})`;
-	}
-
-	async renderImage(
-		source: string,
-		_format: string,
-		x: number,
-		y: number,
-		width: number,
-		height: number,
-	): Promise<this> {
-		const image = await this.image(source, `${width}pt`, `${height}pt`);
-		this.#place(image, x, y);
-		return this;
 	}
 
 	#place(source: string, x: number, y: number) {
@@ -386,28 +400,35 @@ export class Renderer extends Document<Node> {
 		for (const entry of limits) {
 			if (entry.breakable) checkHeight(entry, 0, this.#diagnostics.errors);
 		}
-		// One query per section. Identical expressions share a tuple slot, but
-		// every occurrence still checks its own available space and node path.
-		const expressions = new Map<string, number>();
-		function measure(expression: string) {
-			const index = expressions.get(expression);
-			if (index !== undefined) return index;
-			expressions.set(expression, expressions.size);
-			return expressions.size - 1;
-		}
+		const { expressions, measure } = measurementBatch();
+		// Cell probes already measure the full, indivisible subtree. In tree order,
+		// only propagate that coverage through containers whose height follows content.
+		const covered = new Set<Node>();
 		// A Row needs exact track widths. Elsewhere text is capped by its
 		// parent, except for root text with a cap wider than the page body.
 		const probes = limits.flatMap((entry) => {
 			const { node, parent, breakable } = entry;
-			// Native images have explicit dimensions after prepareForRender().
-			if (node.constructor === Image || node.constructor === Svg) {
+			// Plain boxes and prepared images have known natural heights.
+			if (
+				node.constructor === Node ||
+				node.constructor === Image ||
+				node.constructor === Svg
+			) {
 				checkHeight(entry, entry.node.height, this.#diagnostics.errors);
 				return [];
 			}
+			const inCell =
+				parent && (parent instanceof GridLayout || covered.has(parent));
+			if (
+				inCell &&
+				node.fixedHeight < 0 &&
+				(node instanceof Column || node instanceof Row)
+			)
+				covered.add(node);
 			const height =
-				!breakable ||
+				(!breakable && (!inCell || node.fixedHeight >= 0)) ||
 				node.layoutContent === undefined ||
-				(parent instanceof Row && parent.needsCellHeight(node));
+				(breakable && parent instanceof Row && parent.needsCellHeight(node));
 			const width =
 				node.settings.width === 'fit-content' &&
 				(!(node instanceof Text) ||
@@ -452,7 +473,7 @@ export class Renderer extends Document<Node> {
 			const cellSize = grids.length ? cellMeasurement(this) : '';
 			[sizes] = await compiler<[number, number][]>(
 				`${prefix}${cellSize}#context [#metadata((${[...expressions.keys()].join(',\n')},)) <pdf-lib-body-sizes>]`,
-				{ files: probes.length ? await this.#files() : {} },
+				{ files: probes.length || grids.length ? await this.#files() : {} },
 				'<pdf-lib-body-sizes>',
 			);
 			for (const entry of lines) {

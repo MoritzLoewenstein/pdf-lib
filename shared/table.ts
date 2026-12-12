@@ -1,5 +1,12 @@
 import { LayoutFitError } from './layout-diagnostics.ts';
-import { type Length, points } from './length.ts';
+import {
+	isPercentage,
+	type Length,
+	type Percentage,
+	points,
+	relativePoints,
+} from './length.ts';
+import { Node } from './nodes.ts';
 import type { RichText } from './rich-text.ts';
 import type { PaddingSettings } from './types.ts';
 
@@ -10,19 +17,20 @@ export function isEmptyCell(content: RichText): boolean {
 		: !content.some(({ text }) => hasText.test(text));
 }
 
-export interface GridCellSettings extends PaddingSettings {
+export interface CellSettings extends PaddingSettings {
 	/** Number of adjacent columns occupied by this cell. Defaults to one. */
 	colSpan?: number;
 }
 
-export class GridCell {
-	readonly content: RichText;
+/** Rich text or a layout node that stays together in one Grid or Table row. */
+export class Cell {
+	readonly content: RichText | Node;
 	readonly colSpan: number;
 	/** @internal */
 	readonly padding: PaddingSettings;
 	constructor(
-		content: RichText,
-		{ colSpan = 1, ...padding }: GridCellSettings = {},
+		content: RichText | Node,
+		{ colSpan = 1, ...padding }: CellSettings = {},
 	) {
 		this.content = content;
 		this.colSpan = colSpan;
@@ -30,13 +38,11 @@ export class GridCell {
 	}
 }
 
-export class TableCell extends GridCell {}
-
 export interface GridSettings extends PaddingSettings {
 	gridTemplateColumns: readonly (Length | `${number}fr`)[];
 	gridTemplateRows?: readonly (Length | 'auto')[];
-	width?: Length;
-	maxWidth?: Length;
+	width?: Length | Percentage;
+	maxWidth?: Length | Percentage;
 	/** Outside the node. Omitted at the start of a page. */
 	marginTop?: Length | 'auto';
 	/** Outside the node. Omitted at the end of a page. */
@@ -74,6 +80,15 @@ function length(value: Length, name: string, positive = false) {
 	return n;
 }
 
+function gridWidth(value: GridSettings['width'], name: string) {
+	if (value === undefined) return;
+	if (isPercentage(value)) {
+		length(relativePoints(value, 100), name, true);
+		return value;
+	}
+	return length(value, name, true);
+}
+
 function resolvePadding(
 	settings: PaddingSettings,
 	local?: PaddingSettings,
@@ -101,7 +116,7 @@ function resolvePadding(
 }
 
 export function gridTracks(
-	cells: readonly GridCell[],
+	cells: readonly Cell[],
 	settings: TableSettings,
 	table: boolean,
 ) {
@@ -109,9 +124,9 @@ export function gridTracks(
 	const incompleteRow =
 		'Provide gridTemplateColumns and a nonzero number of complete rows.';
 	if (!source?.length || !cells.length) throw new RangeError(incompleteRow);
-	const cellRows: GridCell[][] = [];
+	const cellRows: Cell[][] = [];
 	let occupied = 0;
-	let row: GridCell[] = [];
+	let row: Cell[] = [];
 	for (const cell of cells) {
 		const { colSpan } = cell;
 		if (!Number.isSafeInteger(colSpan) || colSpan < 1) {
@@ -186,14 +201,6 @@ export function gridTracks(
 		'cellBorderWidth',
 	);
 	const local = settings.cell;
-	const resolveCells = (defaults?: PaddingSettings) =>
-		cellRows.map((row) =>
-			row.map(({ content, colSpan, padding }) => ({
-				content,
-				colSpan,
-				inset: resolvePadding(padding, local, defaults, 4, cellBorderWidth),
-			})),
-		);
 	const tracks = {
 		columns,
 		rows,
@@ -201,23 +208,33 @@ export function gridTracks(
 		alignItems,
 		emptyCells,
 		fractionSum,
-		width:
-			settings.width === undefined
-				? undefined
-				: length(settings.width, 'width', true),
-		maxWidth:
-			settings.maxWidth === undefined
-				? undefined
-				: length(settings.maxWidth, 'maxWidth', true),
+		width: gridWidth(settings.width, 'width'),
+		maxWidth: gridWidth(settings.maxWidth, 'maxWidth'),
 		columnGap: length(settings.columnGap ?? settings.gap ?? 0, 'columnGap'),
 		rowGap: length(settings.rowGap ?? settings.gap ?? 0, 'rowGap'),
 		padding: resolvePadding(settings),
 		cellBorderWidth,
 	};
-	return (defaults: CellDefaults) => ({
-		...tracks,
-		cellRows: resolveCells(table ? defaults.tableCell : defaults.gridCell),
-	});
+	return (defaults: CellDefaults) => {
+		const renderer = table ? defaults.tableCell : defaults.gridCell;
+		const children: Node[] = [];
+		const resolved = cellRows.map((row) =>
+			row.map(({ content, colSpan, padding }) => {
+				const inset = resolvePadding(
+					padding,
+					local,
+					renderer,
+					4,
+					cellBorderWidth,
+				);
+				if (!(content instanceof Node)) return { content, colSpan, inset };
+				const child = children.length;
+				children.push(content);
+				return { content: '', child, colSpan, inset };
+			}),
+		);
+		return { ...tracks, cellRows: resolved, children };
+	};
 }
 
 export type GridTracks = ReturnType<ReturnType<typeof gridTracks>>;
@@ -225,11 +242,13 @@ export type GridTracks = ReturnType<ReturnType<typeof gridTracks>>;
 export function gridGeometry(tracks: GridTracks, available: number) {
 	const { columns, cellRows, columnGap, fractionSum, padding } = tracks;
 	const insetX = padding.left + padding.right;
+	const resolveWidth = (value: typeof tracks.width) =>
+		relativePoints(value ?? available, available);
 	const budget =
 		Math.min(
 			available,
-			tracks.width ?? available,
-			tracks.maxWidth ?? available,
+			resolveWidth(tracks.width),
+			resolveWidth(tracks.maxWidth),
 		) - insetX;
 	const fixed = columns.reduce<number>(
 		(sum, col) => sum + (typeof col === 'number' ? col : 0),
@@ -249,10 +268,13 @@ export function gridGeometry(tracks: GridTracks, available: number) {
 	if (
 		(fractionSum ? fixed >= budget : fixed > budget) ||
 		cellWidths.some((row, i) =>
-			row.some(
-				(width, j) =>
-					width < 0 || (width === 0 && !isEmptyCell(cellRows[i][j].content)),
-			),
+			row.some((width, j) => {
+				const { content, child } = cellRows[i][j];
+				return (
+					width < 0 ||
+					(width === 0 && (child !== undefined || !isEmptyCell(content)))
+				);
+			}),
 		)
 	) {
 		throw new LayoutFitError(

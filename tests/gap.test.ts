@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+	Cell,
 	Column,
 	Grid,
-	GridCell,
 	Node,
 	PageBreak,
 	Row,
@@ -24,12 +24,12 @@ function gapTests(engine: PdfTestEngine) {
 	it('adds column gaps to collapsed margins, skipping empty nodes and page breaks', async () => {
 		const renderer = new engine.Renderer();
 		const column = new Column({ gap: 25, rowGap: '9pt' });
-		column.addNode(new Text('First', { height: 30, marginBottom: 7 }));
-		column.addNode(new Node());
-		column.addNode(new Text('Second', { height: 30, marginTop: 4 }));
-		column.addNode(new PageBreak());
-		column.addNode(new Text('Third', { height: 30 }));
-		renderer.addNode(column);
+		column.add(new Text('First', { height: 30, marginBottom: 7 }));
+		column.add(new Node());
+		column.add(new Text('Second', { height: 30, marginTop: 4 }));
+		column.add(new PageBreak());
+		column.add(new Text('Third', { height: 30 }));
+		renderer.add(column);
 		const [[first, second], [third]] = await labels(renderer);
 		expect((await renderer.measure(column)).totalHeight).toBe(106);
 		expect(first.y - second.y).toBeCloseTo(46, 1);
@@ -53,9 +53,9 @@ function gapTests(engine: PdfTestEngine) {
 							gap: '15pt',
 						});
 			for (const text of ['One', 'Two', 'Three', 'Four']) {
-				box.addNode(new Text(text, { width: 80, height: 50 }));
+				box.add(new Text(text, { width: 80, height: 50 }));
 			}
-			renderer.addNode(box);
+			renderer.add(box);
 			const pages = await labels(renderer);
 			expect((await renderer.measure(box)).totalHeight).toBe(245);
 			expect(pages.map((page) => page.map((item) => item.text))).toEqual([
@@ -79,16 +79,16 @@ function gapTests(engine: PdfTestEngine) {
 						...settings,
 						width: 112,
 						flexWrap: 'wrap',
-						justifyContent: 'flex-start',
+						justifyContent: 'start',
 					});
 					for (const text of texts)
-						row.addNode(new Text(text, { width: 50, height: 35 }));
-					renderer.addNode(row);
+						row.add(new Text(text, { width: 50, height: 35 }));
+					renderer.add(row);
 				} else {
 					const Layout = kind === 'Grid' ? Grid : Table;
-					renderer.addNode(
+					renderer.add(
 						new Layout(
-							texts.map((text) => new GridCell(text)),
+							texts.map((text) => new Cell(text)),
 							{
 								...settings,
 								gridTemplateColumns: [50, 50],

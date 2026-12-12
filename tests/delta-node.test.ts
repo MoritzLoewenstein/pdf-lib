@@ -45,6 +45,7 @@ function createRendererMock(pageHeight = 1000) {
 
 	const renderer = {
 		fontSize: 12,
+		lineHeight: 1.2,
 		fontFamily: (name?: string) => name ?? 'helvetica',
 		doc,
 		totalPageMargins: 50,
@@ -207,8 +208,8 @@ describe('Delta', () => {
 			'https://cdn.example.com/demo.png',
 		);
 		expect(renderer.renderImage).toHaveBeenCalledTimes(1);
-		const [, format, x, y, width, height] = renderer.renderImage.mock.calls[0];
-		expect(format).toBe('PNG');
+		const [source, x, y, width, height] = renderer.renderImage.mock.calls[0];
+		expect(source).toBe('https://cdn.example.com/demo.png');
 		expect(x).toBe(12);
 		expect(y).toBeGreaterThan(24);
 		expect(width).toBeLessThanOrEqual(300);

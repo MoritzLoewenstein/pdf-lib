@@ -4,7 +4,7 @@ import {
 	type LayoutNode,
 	type RenderDiagnostics,
 } from './layout-diagnostics.ts';
-import { type Length, points } from './length.ts';
+import { type Length, type Percentage, points } from './length.ts';
 import { fixedMargin } from './margins.ts';
 import {
 	Column,
@@ -23,14 +23,17 @@ import {
 	type PageOptions,
 	pageDimensions,
 } from './page-size.ts';
-import { type PageRenderContext, pageMargins } from './renderer.ts';
+import {
+	type PageRenderContext,
+	pageMargins,
+	type RendererOptions,
+} from './renderer.ts';
 import type { CellDefaults, GridTracks } from './table.ts';
 import type {
 	EndOfDocumentBackground,
 	FooterOptions,
 	HeaderOptions,
 	NodeSettings,
-	PageMargins,
 } from './types.ts';
 import { DEFAULT_DECORATION_MARGIN } from './types.ts';
 
@@ -46,23 +49,22 @@ export interface Measurement {
 	width: number;
 	height: number;
 	totalHeight: number;
-	lines?: readonly string[];
 }
 
 interface Layout {
 	readonly flowMarginTop: number;
 	readonly flowMarginBottom: number;
-	readonly settings: { marginTop?: number | 'auto'; maxWidth?: number };
+	readonly settings: {
+		marginTop?: number | 'auto';
+		maxWidth?: number | Percentage;
+	};
 	readonly totalHeight: number;
 	prepareForRender(): Promise<void>;
 }
 
 type Backend<N extends Layout> = {
 	Node: new (settings: NodeSettings) => N;
-	Text: new (
-		text: string,
-		settings: Text['settings'],
-	) => N & { lines: string[] };
+	Text: new (text: string, settings: Text['settings']) => N;
 	Column: new (settings: Column['settings']) => N & { addNode(child: N): void };
 	Row: new (settings: Row['settings']) => N & { addNode(child: N): void };
 	Page: new (settings: Page['settings']) => N & { addNode(child: N): void };
@@ -73,7 +75,7 @@ type Backend<N extends Layout> = {
 		blocks: RichTextFlow['blocks'],
 		settings: RichTextFlow['settings'],
 	) => N;
-	GridLayout: new (grid: Grid, tracks: GridTracks) => N;
+	GridLayout: new (grid: Grid, tracks: GridTracks, children: N[]) => N;
 };
 
 export abstract class CustomNode<N> extends Node {
@@ -92,6 +94,7 @@ export abstract class CustomNode<N> extends Node {
 }
 
 export abstract class Document<N extends Layout & LayoutNode<N>> {
+	readonly lineHeight: number;
 	abstract readonly gridCell?: CellDefaults['gridCell'];
 	abstract readonly tableCell?: CellDefaults['tableCell'];
 	readonly #backend: Backend<N>;
@@ -128,22 +131,20 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	protected footer?: { node: Footer; options: FooterOptions };
 	protected end?: { node: Node; background?: EndOfDocumentBackground };
 
-	protected constructor(
-		backend: Backend<N>,
-		options: PageOptions & PageMargins,
-	) {
+	protected constructor(backend: Backend<N>, options: RendererOptions) {
+		this.lineHeight = options.lineHeight ?? 1.2;
+		if (!Number.isFinite(this.lineHeight) || this.lineHeight <= 0)
+			throw new RangeError('lineHeight must be finite and positive.');
 		this.#backend = backend;
 		this.margins = pageMargins(options);
 		this.pageSize = pageDimensions(options.size);
 		this.activePageSize = this.pageSize;
 	}
-	addNode(node: Node): this {
-		if (node instanceof Page) return this.addPage(node);
-		this.#body.push(node);
-		return this;
-	}
-	addNodes(nodes: readonly Node[]): this {
-		for (const node of nodes) this.addNode(node);
+	add(...nodes: Node[]): this {
+		for (const node of nodes) {
+			if (node instanceof Page) this.addPage(node);
+			else this.#body.push(node);
+		}
 		return this;
 	}
 	addPage(content: PageContent, { size }: PageOptions = {}): this {
@@ -177,8 +178,6 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 				return new engine.Text(node.text, node.settings);
 			if (node instanceof RichTextFlow)
 				return new engine.RichTextFlow(node.blocks, node.settings);
-			if (node instanceof Grid)
-				return new engine.GridLayout(node, node.resolveTracks(defaults));
 			if (node instanceof PageBreak) return new engine.PageBreak(node.settings);
 			if (node instanceof Svg)
 				return new engine.Svg(node.source, node.settings);
@@ -189,6 +188,18 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 					'A node cannot contain itself.',
 					'invalid-nesting',
 				);
+			if (node instanceof Grid) {
+				const tracks = node.resolveTracks(defaults);
+				ancestors.push(node);
+				const children = tracks.children.map((child) => {
+					// Each cell is an indivisible containing block with its own inner width.
+					const cell = new engine.Column({ breakInside: 'avoid' });
+					cell.addNode(build(child));
+					return cell;
+				});
+				ancestors.pop();
+				return new engine.GridLayout(node, tracks, children);
+			}
 			if (
 				node instanceof Column ||
 				node instanceof Row ||
@@ -317,7 +328,6 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 				box.height +
 				Math.max(fixedMargin(layout.settings.marginTop), layout.flowMarginTop) +
 				layout.flowMarginBottom,
-			lines: layout instanceof this.#backend.Text ? layout.lines : undefined,
 		};
 	}
 }

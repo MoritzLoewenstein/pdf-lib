@@ -23,7 +23,7 @@ import {
 	positionFractions,
 } from '../shared/image-size.ts';
 import { LayoutNode } from '../shared/layout-node.ts';
-import { pointSettings, points } from '../shared/length.ts';
+import { pointSettings, points, relativePoints } from '../shared/length.ts';
 import { fixedMargin } from '../shared/margins.ts';
 import {
 	alignment,
@@ -32,11 +32,14 @@ import {
 	richTextSettings,
 	rowSettings,
 } from '../shared/node-settings.ts';
+import type { OrderedList, UnorderedList } from '../shared/nodes.ts';
+import { nestedListSettings } from '../shared/rich-text.ts';
 import { svgSource } from '../shared/svg.ts';
 import type {
 	ColumnSettings,
 	DeltaSettings,
 	ImageSettings,
+	ListSettings,
 	ListStyle,
 	PageBreakSettings,
 	PageSettings,
@@ -47,9 +50,9 @@ import type {
 import { parseLink } from '../shared/util.ts';
 import {
 	deltaSource,
+	paragraphStyle,
 	quoted,
 	typstColor,
-	typstParagraphs,
 	withLink,
 } from './delta-to-typst.ts';
 import { distributeHeight } from './flex.ts';
@@ -450,7 +453,7 @@ export class Column extends Node {
 	}
 
 	addNode(node: Node): this {
-		applyColumnBasis(node);
+		applyColumnBasis(node, this);
 		this.children.push(node.setParent(this));
 		return this;
 	}
@@ -487,21 +490,22 @@ export class Column extends Node {
 	async prepareForRender() {
 		await prepareColumn(
 			this.children,
-			this.innerWidth,
+			this,
 			this.settings.alignItems,
+			(items) => this.renderer.fitRowItems(items),
 		);
 	}
 	protected get minHeightAlign() {
 		return this.settings.justifyContent === 'center'
 			? 'horizon'
-			: this.settings.justifyContent === 'flex-end'
+			: this.settings.justifyContent === 'end'
 				? 'bottom'
 				: 'top';
 	}
 	get needsHeight() {
 		return (
 			(this.settings.justifyContent &&
-				this.settings.justifyContent !== 'flex-start') ||
+				this.settings.justifyContent !== 'start') ||
 			this.children.some(
 				(n) => n.settings.flexGrow || n.settings.marginTop === 'auto',
 			)
@@ -509,7 +513,7 @@ export class Column extends Node {
 	}
 	#alignChild(node: Node, body: string) {
 		const align = alignment(this.settings.alignItems, node.settings.alignSelf);
-		if (align === 'center' || align === 'flex-end')
+		if (align === 'center' || align === 'end')
 			return `#align(${align === 'center' ? 'center' : 'right'})[${body}]`;
 		return body;
 	}
@@ -554,7 +558,7 @@ export class Column extends Node {
 		);
 		if (!distribute)
 			return (
-				(justify === 'center' || justify === 'flex-end' ? spacer : '') +
+				(justify === 'center' || justify === 'end' ? spacer : '') +
 				parts.join('\n') +
 				(justify === 'center' ? `\n${spacer}` : '')
 			);
@@ -717,14 +721,44 @@ export class Row extends Node {
 		return this.nodes.some((node) => !node.emptyFlowBox);
 	}
 	async prepareForRender() {
-		await prepareRow(
-			this.nodes,
-			this.innerWidth,
-			this.settings,
-			Node,
-			(items) => this.renderer.fitRowItems(items),
+		await prepareRow(this.nodes, this, this.settings, Node, (items) =>
+			this.renderer.fitRowItems(items),
 		);
 		this.wrap();
+	}
+	// A horizontal stack cannot split across pages or distribute spare space.
+	#stack() {
+		if (this.fragmented || this.minHeight || this.settings.flexWrap === 'wrap')
+			return;
+		let container: Row | Column = this;
+		while (container.settings.breakInside !== 'avoid') {
+			const parent: Node | null = container.parent;
+			if (!(parent instanceof Column || parent instanceof Row)) return;
+			container = parent;
+		}
+		const labels: Text[] = [];
+		let width = (this.nodes.length - 1) * this.settings.columnGap;
+		for (const node of this.nodes) {
+			if (!(node instanceof Text) || !node.canStack) return;
+			const align = alignment(
+				this.settings.alignItems,
+				node.settings.alignSelf,
+			);
+			if (align !== 'stretch' && align !== 'start') return;
+			labels.push(node);
+			width += node.width;
+		}
+		if (Math.abs(width - this.innerWidth) > 1e-8) return;
+		// Grid follows the document language; stack requires an explicit direction.
+		const { language } = this.renderer;
+		if (
+			language &&
+			(!/^[a-z]{2,3}$/i.test(language) ||
+				new Intl.Locale(language).maximize().script !== 'Latn')
+		)
+			return;
+		const items = labels.map((label) => label.stackItem());
+		return `#stack(dir: ltr, spacing: ${this.renderer.length(this.settings.columnGap)}, ${items.join(', ')})`;
 	}
 	protected async content(
 		bounded = false,
@@ -739,6 +773,8 @@ export class Row extends Node {
 			);
 		}
 		if (!this.nodes.length) return '';
+		const stack = !bounded && this.#stack();
+		if (stack) return stack;
 		const spread = this.settings.justifyContent === 'space-between';
 		const tracks: string[] = [];
 		const cells: string[] = [];
@@ -771,7 +807,7 @@ export class Row extends Node {
 			const vertical =
 				align === 'center'
 					? ', align: horizon'
-					: align === 'flex-end'
+					: align === 'end'
 						? ', align: bottom'
 						: '';
 			const borders = resolveBorders(node.settings);
@@ -820,8 +856,7 @@ export class Row extends Node {
 			? this.settings.columnGap / 2
 			: this.settings.columnGap;
 		const { justifyContent } = this.settings;
-		const shifted =
-			justifyContent === 'center' || justifyContent === 'flex-end';
+		const shifted = justifyContent === 'center' || justifyContent === 'end';
 		let spacing = this.renderer.length(gutter);
 		const minimum =
 			bounded && !allocation ? 0 : this.minHeight - this.totalInsetY;
@@ -902,7 +937,7 @@ export class Text extends Node {
 	calculateTextHeight(text: string | string[]) {
 		return (
 			(Array.isArray(text) ? text : text.split(/\r?\n/)).length *
-			(this.#fontSize * this.renderer.lineHeightFactor)
+			(this.#fontSize * (this.settings.lineHeight ?? this.renderer.lineHeight))
 		);
 	}
 	get height(): number {
@@ -939,7 +974,47 @@ export class Text extends Node {
 	lineProbe() {
 		return this.text.trim() ? this.textLayout(['I']) : '';
 	}
-	private textLayout(lines = this.lines) {
+	get canStack() {
+		const s = this.settings;
+		return (
+			typeof s.width === 'number' &&
+			this.width > 0 &&
+			this.text.trim() !== '' &&
+			!/[\r\n]/.test(this.text) &&
+			s.writingMode === 'horizontal-tb' &&
+			(!s.alignContent || s.alignContent === 'start') &&
+			!s.headingLevel &&
+			!s.link &&
+			!s.backgroundColor &&
+			typstInset(this.insets) === '0pt' &&
+			!this.flowMarginTop &&
+			!this.flowMarginBottom &&
+			!this.minHeight &&
+			this.fixedHeight < 0
+		);
+	}
+	stackItem() {
+		return `[#block(width: ${this.renderer.length(this.width)})[${this.textLayout(this.lines, true)}]]`;
+	}
+	/** @internal Return the fitted width directly instead of laying out the fitted block again. */
+	widthProbe() {
+		const s = this.settings;
+		if (
+			!this.text ||
+			s.headingLevel ||
+			s.link ||
+			s.writingMode !== 'horizontal-tb'
+		)
+			return;
+		const body = `[${this.textLayout()}]`;
+		const inset = typstInset(this.insets);
+		const box = inset === '0pt' ? body : `block(inset: ${inset}, ${body})`;
+		const cap = this.renderer.length(
+			Math.min(this.maxWidth, this.availableWidth),
+		);
+		return `calc.min(${cap}, measure(${box}).width) / 1pt`;
+	}
+	private textLayout(lines = this.lines, explicitParagraph = false) {
 		const s = this.settings;
 		const text = lines.map((line) => `#${quoted(line)}`).join('#linebreak()');
 		const font = this.renderer.fontFamily(s.fontFamily, s, this.warnings);
@@ -953,13 +1028,16 @@ export class Text extends Node {
 			font === bundledFontFamily
 				? quoted(font)
 				: `(${quoted(font)}, ${quoted(bundledFontFamily)})`;
-		const style = `#set text(font: ${family}, size: ${this.renderer.length(this.#fontSize)}, fill: ${typstColor(s.color) ?? 'black'}, weight: ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, style: ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'})`;
+		const factor =
+			s.lineHeight === undefined ? '' : `, factor: ${s.lineHeight}`;
 		const paragraph = (body: string) =>
-			`${style}\n${typstParagraphs(body, s.textAlign === 'justify', this.renderer.lineHeightFactor)}`;
+			`#pdf-lib-text(${family}, ${this.renderer.length(this.#fontSize)}, ${typstColor(s.color) ?? 'black'}, ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'}, ${s.textAlign === 'justify'}${factor})[${body}]`;
 		if (s.writingMode !== 'sideways-lr') {
 			const cross = this.minHeightAlign;
+			// Stack labels need explicit PDF paragraph tags inside the line-height scope.
+			const body = explicitParagraph ? `#par[${text}]` : text;
 			return paragraph(
-				`#align(${align}${cross === 'top' ? '' : ` + ${cross}`})[${text}]`,
+				`#align(${align}${cross === 'top' ? '' : ` + ${cross}`})[${body}]`,
 			);
 		}
 		const vertical =
@@ -1008,7 +1086,9 @@ export class Image extends Node {
 	async prepareForRender() {
 		const s = this.settings;
 		const { width, height } = await fitImageSize(
-			typeof s.width === 'number' ? s.width : 'auto',
+			s.width === 'auto'
+				? 'auto'
+				: relativePoints(s.width, this.availableWidth),
 			s.height,
 			this.maxWidth,
 			s.maxHeight ?? Infinity,
@@ -1086,7 +1166,6 @@ export class RichTextFlow extends Node {
 		settings: DeltaSettings = {},
 	) {
 		super(richTextSettings(settings));
-		if (settings.width === undefined) this.settings.width = undefined;
 		this.blocks = blocks;
 		for (const block of blocks) {
 			if (block.type !== 'image') continue;
@@ -1191,6 +1270,34 @@ export class RichTextFlow extends Node {
 			marginLeft: overrides?.marginLeft ?? defaults?.marginLeft,
 			gap: overrides?.gap ?? defaults?.gap,
 		});
+		const sublist = (
+			node: OrderedList | UnorderedList,
+			parent: ListSettings,
+		): string => {
+			const settings = nestedListSettings(parent, node.settings);
+			const ordered = node.blocks[0].attributes.list === 'ordered';
+			const key = ordered ? 'orderedList' : 'unorderedList';
+			const { marginLeft, gap } = listStyle(r[key], settings[key]);
+			const { runs, wrap } = paragraphStyle(
+				{
+					...settings,
+					language: r.language,
+					fontFamily: r.fontFamily(settings.fontFamily),
+					lineHeight: settings.lineHeight ?? r.lineHeight,
+					autoLinkBehavior: settings.autoLinkBehavior ?? r.autoLinkBehavior,
+				},
+				(face) => r.fontFamily(settings.fontFamily, face, this.warnings),
+			);
+			const items = node.blocks.map((block) => {
+				const children =
+					block.sublists?.map((child) => sublist(child, settings)).join('') ??
+					'';
+				return `[${runs(block) || '#text("")'}${children}]`;
+			});
+			const indent =
+				marginLeft ?? Math.max(0, 18 - points(parent.fontSize ?? r.fontSize));
+			return `#[${wrap(`#context ${ordered ? 'enum' : 'list'}(indent: ${points(indent)}pt, spacing: par.leading + ${points(gap ?? 0)}pt, ${items.join(',')})`)}]`;
+		};
 		const assets = new Map(
 			await Promise.all(
 				Array.from(this.#images, async ([block, image]) => {
@@ -1222,7 +1329,7 @@ export class RichTextFlow extends Node {
 				color: s.color,
 				linkStyle: s.linkStyle,
 				autoLinkBehavior: s.autoLinkBehavior ?? r.autoLinkBehavior,
-				lineHeight: s.lineHeight,
+				lineHeight: s.lineHeight ?? r.lineHeight,
 				orderedList: listStyle(r.orderedList, s.orderedList),
 				unorderedList: listStyle(r.unorderedList, s.unorderedList),
 				textDecorationThickness: s.textDecorationThickness,
@@ -1234,6 +1341,7 @@ export class RichTextFlow extends Node {
 			},
 			true,
 			(face) => r.fontFamily(s.fontFamily, face, this.warnings),
+			(child) => sublist(child, s),
 		);
 	}
 }

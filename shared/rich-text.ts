@@ -1,5 +1,6 @@
 import type { ParsedLineBlock } from './delta.ts';
-import type { FontFaceOptions, LinkStyle } from './types.ts';
+import type { OrderedList, UnorderedList } from './nodes.ts';
+import type { FontFaceOptions, LinkStyle, ListSettings } from './types.ts';
 
 export interface RichTextRun extends FontFaceOptions, LinkStyle {
 	text: string;
@@ -8,19 +9,8 @@ export interface RichTextRun extends FontFaceOptions, LinkStyle {
 
 export type RichText = string | readonly RichTextRun[];
 
-/** An item and its optional nested lists, independent of the PDF engine. */
-export class ListItem {
-	readonly content: RichText;
-	readonly children: readonly {
-		type: 'ordered' | 'unordered';
-		items: readonly ListItem[];
-	}[];
-
-	constructor(content: RichText, children: ListItem['children'] = []) {
-		this.content = content;
-		this.children = children;
-	}
-}
+/** A nested list belongs to the preceding text item. */
+export type ListItem = RichText | OrderedList | UnorderedList;
 
 export function paragraphBlock(
 	content: RichText,
@@ -48,18 +38,22 @@ export function paragraphBlock(
 	};
 }
 
-export function listBlocks(
-	items: readonly ListItem[],
-	type: 'ordered' | 'unordered',
-	indent = 0,
-): ParsedLineBlock[] {
-	return items.flatMap((item) => [
-		paragraphBlock(item.content, {
-			list: type === 'ordered' ? 'ordered' : 'bullet',
-			indent,
-		}),
-		...item.children.flatMap((child) =>
-			listBlocks(child.items, child.type, indent + 1),
-		),
-	]);
+// Inherit typography and marker styles, never the containing box's dimensions.
+export function nestedListSettings(
+	parent: ListSettings,
+	child: ListSettings,
+): ListSettings {
+	return {
+		fontFamily: child.fontFamily ?? parent.fontFamily,
+		fontSize: child.fontSize ?? parent.fontSize,
+		color: child.color ?? parent.color,
+		lineHeight: child.lineHeight ?? parent.lineHeight,
+		textAlign: child.textAlign ?? parent.textAlign,
+		textDecorationThickness:
+			child.textDecorationThickness ?? parent.textDecorationThickness,
+		autoLinkBehavior: child.autoLinkBehavior ?? parent.autoLinkBehavior,
+		linkStyle: { ...parent.linkStyle, ...child.linkStyle },
+		orderedList: { ...parent.orderedList, ...child.orderedList },
+		unorderedList: { ...parent.unorderedList, ...child.unorderedList },
+	};
 }

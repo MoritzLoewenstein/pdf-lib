@@ -1,15 +1,10 @@
 import { getDocument, OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { assert, expect, it } from 'vitest';
-import { Column, Grid, Node, Table } from '../index.ts';
+import { Cell, Column, Grid, Image, Node, Row, Table, Text } from '../index.ts';
 import { Renderer as JsPdfRenderer } from '../jspdf.ts';
 import type { RenderResult } from '../shared/layout-diagnostics.ts';
 import type { RichText } from '../shared/rich-text.ts';
-import {
-	type CellDefaults,
-	GridCell,
-	TableCell,
-	type TableSettings,
-} from '../shared/table.ts';
+import type { CellDefaults, TableSettings } from '../shared/table.ts';
 import type { ColumnSettings } from '../shared/types.ts';
 import { Renderer as TypstRenderer } from '../typst.ts';
 
@@ -24,7 +19,6 @@ function renderTable(
 	filler = 0,
 	grid = false,
 ) {
-	const Cell = grid ? GridCell : TableCell;
 	return renderCells(
 		engine,
 		rows.flat().map((content) => new Cell(content)),
@@ -36,7 +30,7 @@ function renderTable(
 
 function renderCells(
 	engine: (typeof engines)[number],
-	cells: readonly GridCell[],
+	cells: readonly Cell[],
 	settings: TableSettings,
 	filler = 0,
 	grid = false,
@@ -55,14 +49,14 @@ function renderCells(
 	const Renderer = engine === 'jsPDF' ? JsPdfRenderer : TypstRenderer;
 	const renderer = new Renderer(options);
 	const Layout = grid ? Grid : Table;
-	if (filler) renderer.addNode(new Node({ minHeight: filler }));
+	if (filler) renderer.add(new Node({ minHeight: filler }));
 	const node = columns.reduce<Node>(
-		(child, column) => new Column(column).addNode(child),
+		(child, column) => new Column(column).add(child),
 		new Layout(cells, settings),
 	);
 	if (decoration === 'header') renderer.setHeader(node, { height: 50 });
 	else if (decoration === 'footer') renderer.setFooter(node, { height: 50 });
-	else renderer.addNode(node);
+	else renderer.add(node);
 	return renderer.toArrayBuffer();
 }
 
@@ -161,7 +155,6 @@ it.each(engines)(
 	'%s resolves asymmetric cell padding separately from the outer box',
 	async (engine) => {
 		for (const grid of [true, false]) {
-			const Cell = grid ? GridCell : TableCell;
 			const [{ items, horizontalRules }] = await pdfPages(
 				await renderCells(
 					engine,
@@ -242,7 +235,6 @@ it.each(engines)(
 		};
 		const options = { marginTop: 0, marginBottom: 0 };
 		for (const grid of [true, false]) {
-			const Cell = grid ? GridCell : TableCell;
 			const args = (rows: number[], settings: Partial<TableSettings>) =>
 				[
 					rows.map(() => new Cell('')),
@@ -253,7 +245,7 @@ it.each(engines)(
 			const renderer = new Renderer(options);
 			const Layout = grid ? Grid : Table;
 			await render(
-				(node) => renderer.addNode(node),
+				(node) => renderer.add(node),
 				() => renderer.toArrayBuffer(),
 				new Node(filler),
 				(rows, settings) => new Layout(...args(rows, settings)),
@@ -409,12 +401,85 @@ it.each(engines)('%s uses even widths for equal fractions', async (engine) => {
 	}
 });
 
+it.each(engines)(
+	'%s repeats node headers and keeps node content in its data cell',
+	async (engine) => {
+		const Renderer = engine === 'Typst' ? TypstRenderer : JsPdfRenderer;
+		const renderer = new Renderer({ size: [240, 110], margin: 0 });
+		const logo = new URL('../images/logo.png', import.meta.url).href;
+		renderer.add(
+			new Table(
+				[
+					new Cell(new Text('Name')),
+					new Cell('Status'),
+					new Cell('One'),
+					new Cell(
+						new Row([new Text('A'), new Text('B')], {
+							width: 'fit-content',
+							gap: 5,
+						}),
+					),
+					new Cell(new Text('Three')),
+					new Cell(new Image(logo, { width: 24, height: 20, alt: 'Logo' })),
+				],
+				{
+					gridTemplateColumns: ['1fr', '1fr'],
+					headerRows: 1,
+					gridTemplateRows: [35, 55, 55],
+				},
+			),
+		);
+		const pages = await pdfPages(await renderer.toArrayBuffer());
+		expect(
+			pages.map(({ items }) =>
+				items.flatMap(({ str }) => str.trim().split(/\s+/)),
+			),
+		).toEqual([
+			['Name', 'Status', 'One', 'A', 'B'],
+			['Name', 'Status', 'Three'],
+		]);
+		if (engine !== 'Typst') return;
+		const children = (node: (typeof pages)[number]['structure']) =>
+			node.children.filter((child) => 'role' in child);
+		for (const [i, { structure }] of pages.entries()) {
+			const [table] = children(children(structure)[0]);
+			expect(table.role).toBe('Table');
+			const [head, body] = children(table);
+			expect([head.role, body.role]).toEqual(['THead', 'TBody']);
+			const headers = children(children(head)[0]);
+			for (const header of headers) {
+				expect(header).toMatchObject({
+					role: 'TH',
+					scope: 'Column',
+					structId: expect.any(String),
+				});
+				// Repeated headers are visible on both pages but tagged only once.
+				expect(children(header).map((child) => child.role)).toEqual(
+					i ? [] : ['P'],
+				);
+			}
+			expect(headers[0].structId).not.toBe(headers[1].structId);
+			const [name, status] = children(children(body)[i]);
+			expect(name).toMatchObject({
+				role: 'TD',
+				headers: [headers[0].structId],
+				children: [{ role: 'P' }],
+			});
+			expect(status).toMatchObject({
+				role: 'TD',
+				headers: [headers[1].structId],
+				children: i
+					? [{ role: 'Figure', alt: 'Logo' }]
+					: [{ role: 'P' }, { role: 'P' }],
+			});
+		}
+	},
+);
+
 it('Typst preserves a fixed header above repeated auto tracks across pages', async () => {
 	const renderer = new TypstRenderer({ size: [200, 100], margin: 0 });
-	const cells = ['Header', 'One', 'Two', 'Three'].map(
-		(text) => new TableCell(text),
-	);
-	renderer.addNode(
+	const cells = ['Header', 'One', 'Two', 'Three'].map((text) => new Cell(text));
+	renderer.add(
 		new Table(cells, {
 			gridTemplateColumns: [100],
 			gridTemplateRows: [40, 'auto', 'auto', 'auto'],
@@ -493,10 +558,10 @@ it.each(engines)(
 );
 
 it('validates complete rows, track counts, and Table-only headers', () => {
-	const cells = [new TableCell('Name'), new TableCell('Value')];
+	const cells = [new Cell('Name'), new Cell('Value')];
 	expect(
 		() =>
-			new Table([...cells, new TableCell('Missing cell')], {
+			new Table([...cells, new Cell('Missing cell')], {
 				gridTemplateColumns: [100, 100],
 			}),
 	).toThrow(/complete rows/);
@@ -514,12 +579,12 @@ it('validates complete rows, track counts, and Table-only headers', () => {
 	);
 	const settings = { gridTemplateColumns: [100, 100] };
 	expect(
-		() => new Grid([new GridCell('Invalid', { colSpan: 1.5 })], settings),
+		() => new Grid([new Cell('Invalid', { colSpan: 1.5 })], settings),
 	).toThrow(/positive integer/);
 	expect(
 		() =>
 			new Table(
-				[cells[0], new TableCell('Crosses', { colSpan: 2 }), cells[1]],
+				[cells[0], new Cell('Crosses', { colSpan: 2 }), cells[1]],
 				settings,
 			),
 	).toThrow(/crosses a row boundary/);
@@ -531,12 +596,12 @@ it.each(engines)(
 		const url = 'https://example.org/open';
 		const span = { colSpan: 2 };
 		const cells = [
-			new GridCell('First spanning header', span),
-			new GridCell('Item'),
-			new GridCell('Second'),
-			new GridCell([{ text: 'Open', link: url }], span),
-			new GridCell('Third', span),
-			new GridCell('End'),
+			new Cell('First spanning header', span),
+			new Cell('Item'),
+			new Cell('Second'),
+			new Cell([{ text: 'Open', link: url }], span),
+			new Cell('Third', span),
+			new Cell('End'),
 		];
 		const settings = {
 			gridTemplateColumns: [64, '2fr', '1fr'],
@@ -549,13 +614,7 @@ it.each(engines)(
 			await renderCells(engine, cells, settings, 0, true),
 		);
 		const table = await pdfPages(
-			await renderCells(
-				engine,
-				cells.map(
-					({ content, colSpan }) => new TableCell(content, { colSpan }),
-				),
-				{ ...settings, headerRows: 1 },
-			),
+			await renderCells(engine, cells, { ...settings, headerRows: 1 }),
 		);
 		const text = (pages: typeof grid) =>
 			pages.map(({ items }) => items.map(({ str }) => str));
@@ -596,7 +655,6 @@ it.each(engines)(
 	'%s aligns cell content vertically without moving the tracks',
 	async (engine) => {
 		for (const grid of [false, true]) {
-			const Cell = grid ? GridCell : TableCell;
 			const cells = [
 				new Cell('Short'),
 				new Cell('Alphabetical Watermelon', { colSpan: 2 }),
@@ -652,7 +710,7 @@ it.each(engines)(
 	async (engine) => {
 		const { pdf, diagnostics } = await renderCells(
 			engine,
-			[new TableCell('Same'), new TableCell('Same', { paddingTop: 26 })],
+			[new Cell('Same'), new Cell('Same', { paddingTop: 26 })],
 			{ gridTemplateColumns: [100], gridTemplateRows: [30, 30] },
 		);
 		expect(pdf).toBeNull();
@@ -694,7 +752,6 @@ it.each(engines)(
 	'%s rejects unbreakable cell content but allows normal wrapping',
 	async (engine) => {
 		for (const grid of [false, true]) {
-			const Cell = grid ? GridCell : TableCell;
 			const settings = { gridTemplateColumns: [28, 34, 96], columnGap: 11 };
 			const cells = (content: RichText) => [
 				new Cell(content, { colSpan: 2 }),
@@ -737,7 +794,6 @@ it.each(engines)(
 	'%s checks fixed rows in page headers and footers',
 	async (engine) => {
 		for (const grid of [false, true]) {
-			const Cell = grid ? GridCell : TableCell;
 			for (const decoration of ['header', 'footer'] as const) {
 				const settings = { gridTemplateColumns: [90], gridTemplateRows: [5] };
 				const options = { decoration, columns: [{}] };
@@ -777,7 +833,6 @@ it.each(engines)(
 	'%s splits rows in nested breakable Columns before moving to a fresh page',
 	async (engine) => {
 		for (const grid of [false, true]) {
-			const Cell = grid ? GridCell : TableCell;
 			const cells = ['First', 'Second', 'Third'].map(
 				(label) => new Cell(label),
 			);
@@ -812,7 +867,6 @@ it.each(engines)(
 	'%s lays out spanning cells from the left in an RTL document',
 	async (engine) => {
 		for (const grid of [false, true]) {
-			const Cell = grid ? GridCell : TableCell;
 			const cells = [
 				new Cell('Alpha', { colSpan: 2 }),
 				new Cell('Beta'),
@@ -854,7 +908,6 @@ it.each(engines)(
 	'%s allows empty cells in short fixed rows',
 	async (engine) => {
 		for (const grid of [false, true]) {
-			const Cell = grid ? GridCell : TableCell;
 			const cells = [
 				new Cell('Before'),
 				new Cell(''),
@@ -884,7 +937,6 @@ it.each(engines)(
 	'%s hides empty spanning cell borders without changing row geometry',
 	async (engine) => {
 		for (const grid of [false, true]) {
-			const Cell = grid ? GridCell : TableCell;
 			const cells = [
 				new Cell('Before'),
 				new Cell('Side'),
@@ -967,7 +1019,6 @@ it.each(engines)(
 	'%s counts borders against fixed cell width and row height',
 	async (engine) => {
 		for (const grid of [false, true]) {
-			const Cell = grid ? GridCell : TableCell;
 			const cells = [new Cell('')];
 			const settings = {
 				gridTemplateColumns: [10],
@@ -1024,7 +1075,7 @@ it.each(engines)(
 	'%s checks fixed tracks against the active page size',
 	async (engine) => {
 		const settings = { gridTemplateColumns: [350, 295], columnGap: 12 };
-		const cells = [new GridCell('Start'), new GridCell('End')];
+		const cells = [new Cell('Start'), new Cell('End')];
 		const portrait = await renderTable(
 			engine,
 			[row('Start', 'End')],

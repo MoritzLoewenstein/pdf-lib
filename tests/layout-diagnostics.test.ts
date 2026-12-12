@@ -23,7 +23,7 @@ for (const [backend, engine] of [
 	it(`${backend} checks actual glyph widths when maxWidth exceeds the page`, async () => {
 		for (const glyph of ['i', 'W']) {
 			const renderer = new engine.Renderer();
-			renderer.addNode(
+			renderer.add(
 				new Text(glyph.repeat(100), {
 					maxWidth: 900,
 				}),
@@ -39,13 +39,13 @@ for (const [backend, engine] of [
 	it(`${backend} keeps wrapped left-aligned text at the column edge in RTL documents`, async () => {
 		const renderer = new engine.Renderer({ language: 'ar' });
 		const column = new Column({ width: 100 });
-		column.addNode(new Text('Anchor', { width: 100, textAlign: 'left' }));
-		column.addNode(
+		column.add(new Text('Anchor', { width: 100, textAlign: 'left' }));
+		column.add(
 			new Text('Wrapped words in a narrow column', {
 				textAlign: 'left',
 			}),
 		);
-		renderer.addNode(column);
+		renderer.add(column);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		assert(pdf, JSON.stringify(diagnostics.errors));
 		const { pages } = await extractPdfSnapshot(pdf);
@@ -56,7 +56,7 @@ for (const [backend, engine] of [
 
 	it(`${backend} returns a byte view of the same in-flight PDF`, async () => {
 		const renderer = new engine.Renderer();
-		renderer.addNode(new Text('Hello'));
+		renderer.add(new Text('Hello'));
 		const [bytes, buffer] = await Promise.all([
 			renderer.toUint8Array(),
 			renderer.toArrayBuffer(),
@@ -72,7 +72,7 @@ for (const [backend, engine] of [
 		const lines = Array.from({ length: 85 }, (_, i) => `Line ${i + 1}`);
 		for (const breakInside of [undefined, 'avoid'] as const) {
 			const renderer = new engine.Renderer();
-			renderer.addNode(new Text(lines.join('\n'), { breakInside }));
+			renderer.add(new Text(lines.join('\n'), { breakInside }));
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			if (breakInside === 'avoid') {
 				expect(pdf).toBeNull();
@@ -98,22 +98,22 @@ for (const [backend, engine] of [
 			marginLeft: 24,
 			marginRight: 48,
 		});
-		renderer.addNode(new Text('BEFORE'));
+		renderer.add(new Text('BEFORE'));
 		for (const size of [undefined, 'landscape letter'] as const) {
 			const page = new Page({ size });
 			const outer = new Column({ width: 1000, breakInside: 'avoid' });
 			const inner = new Column({ width: 1000 });
-			inner.addNode(
+			inner.add(
 				new Text(size ?? 'inherited', {
 					width: 1000,
 					textAlign: 'right',
 				}),
 			);
-			outer.addNode(inner);
-			page.addNode(outer);
-			renderer.addNode(page);
+			outer.add(inner);
+			page.add(outer);
+			renderer.add(page);
 		}
-		renderer.addNode(new Text('AFTER'));
+		renderer.add(new Text('AFTER'));
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		assert(pdf, JSON.stringify(diagnostics.errors));
 		const { pages } = await extractPdfSnapshot(pdf);
@@ -165,22 +165,22 @@ for (const [backend, engine] of [
 				size: 'a4 landscape',
 			});
 			if (reason === 'vertical-overflow') {
-				page.addNodes(
-					['FIRST', 'SECOND'].map(
+				page.add(
+					...['FIRST', 'SECOND'].map(
 						(text) => new Text(text, { height: '100mm' }),
 					),
 				);
 			} else if (reason === 'invalid-page-break') {
-				page.addNode(new PageBreak());
+				page.add(new PageBreak());
 			} else {
-				page.addNode(new Column().addNode(new Page()));
+				page.add(new Column().add(new Page()));
 			}
 			if (reason === 'vertical-overflow')
 				await expect(renderer.measure(page)).resolves.toMatchObject({
 					height: expect.any(Number),
 				});
 			else await expect(renderer.measure(page)).rejects.toThrow();
-			renderer.addNode(page);
+			renderer.add(page);
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			expect(pdf).toBeNull();
 			expect(diagnostics.errors).toMatchObject([
@@ -192,7 +192,7 @@ for (const [backend, engine] of [
 	it(`${backend} wraps both fixed and fit-content text at maxWidth in the resulting PDF`, async () => {
 		const renderer = new engine.Renderer({ marginLeft: 24 });
 		for (const width of [200, 'fit-content'] as const) {
-			renderer.addNode(
+			renderer.add(
 				new Text('ALPHA BRAVO CHARLIE DELTA', {
 					width,
 					maxWidth: 80,
@@ -224,8 +224,8 @@ for (const [backend, engine] of [
 			paddingLeft: 7,
 			paddingRight: 23,
 		};
-		renderer.addNode(new Text('LEFT', { ...box, paddingTop: 9 }));
-		renderer.addNode(
+		renderer.add(new Text('LEFT', { ...box, paddingTop: 9 }));
+		renderer.add(
 			new Text('RIGHT', {
 				...box,
 				paddingBottom: 27,
@@ -258,9 +258,9 @@ for (const [backend, engine] of [
 			paddingRight: 7,
 			columnGap: 12,
 		});
-		row.addNodes([new Node({ width: 38 }), new Node({ width: 57 })]);
-		renderer.addNode(row);
-		renderer.addNode(
+		row.add(new Node({ width: 38 }), new Node({ width: 57 }));
+		renderer.add(row);
+		renderer.add(
 			new Row({
 				width: renderer.contentWidth + 1,
 				maxWidth: renderer.contentWidth + 1,
@@ -285,15 +285,15 @@ for (const [backend, engine] of [
 		] as const) {
 			for (const height of [20, 300]) {
 				const renderer = new engine.Renderer();
-				const inner = new Outer({ width: 100 }).addNode(
+				const inner = new Outer({ width: 100 }).add(
 					new Text('Nested', {
 						width: 80,
 						minHeight: `${height}mm`,
 					}),
 				);
-				const middle = new Middle({ width: 110 }).addNode(inner);
-				renderer.addNode(
-					new Outer({ width: 120, breakInside: 'avoid' }).addNode(middle),
+				const middle = new Middle({ width: 110 }).add(inner);
+				renderer.add(
+					new Outer({ width: 120, breakInside: 'avoid' }).add(middle),
 				);
 				const { pdf, diagnostics } = await renderer.toArrayBuffer();
 				if (height === 20) {
@@ -316,7 +316,7 @@ for (const [backend, engine] of [
 
 	it(`${backend} rejects an indivisible oversized line in otherwise breakable Text`, async () => {
 		const renderer = new engine.Renderer();
-		renderer.addNode(
+		renderer.add(
 			new Text('I', {
 				width: 300,
 				fontSize: 1000,
@@ -332,8 +332,8 @@ for (const [backend, engine] of [
 	it(`${backend} diagnoses a cycle without rejecting repeated siblings`, async () => {
 		const renderer = new engine.Renderer();
 		const root = new Column();
-		root.addNode(new Row().addNode(root));
-		renderer.addNode(root);
+		root.add(new Row().add(root));
+		renderer.add(root);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(pdf).toBeNull();
 		expect(diagnostics.errors).toMatchObject([
@@ -361,7 +361,7 @@ for (const [backend, engine] of [
 			],
 		] as const) {
 			const renderer = new engine.Renderer(options);
-			renderer.addNode(
+			renderer.add(
 				new Column({
 					...settings,
 					minHeight: 10,
@@ -385,7 +385,7 @@ for (const [backend, engine] of [
 				}),
 				{ height: slot === 'header' ? 5 : undefined },
 			);
-			if (!slot) renderer.addNode(new Text('BODY'));
+			if (!slot) renderer.add(new Text('BODY'));
 			renderer.setFooter(
 				new Text('FOOTER1\nFOOTER2', {
 					width: 150,
@@ -423,9 +423,9 @@ for (const [backend, engine] of [
 					width: 150,
 				}),
 		);
-		renderer.addNode(new Text('ONE'));
-		renderer.addNode(new PageBreak());
-		renderer.addNode(new Text('TWO'));
+		renderer.add(new Text('ONE'));
+		renderer.add(new PageBreak());
+		renderer.add(new Text('TWO'));
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(pdf).toBeNull();
 		expect(diagnostics.errors).toMatchObject([
@@ -436,7 +436,7 @@ for (const [backend, engine] of [
 	it(`${backend} places the document ending on a new page only when needed`, async () => {
 		for (const height of [120, 260]) {
 			const renderer = new engine.Renderer();
-			renderer.addNode(
+			renderer.add(
 				new Text('BODY', {
 					width: 100,
 					height: `${height}mm`,
@@ -468,14 +468,14 @@ for (const [backend, engine] of [
 				marginBottom: 11,
 			});
 			const bodyHeight = renderer.contentHeight;
-			renderer.addNode(new Text('Previous', { width: 105 }));
+			renderer.add(new Text('Previous', { width: 105 }));
 			const card = new Column({
 				width: 140,
 				breakInside: 'avoid',
 				minHeight: bodyHeight + (extra * 72) / 25.4,
 			});
-			card.addNode(new Text('Card', { width: 100 }));
-			renderer.addNode(card);
+			card.add(new Text('Card', { width: 100 }));
+			renderer.add(card);
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			if (extra) {
 				expect(pdf).toBeNull();
@@ -505,7 +505,7 @@ for (const [backend, engine] of [
 			paddingRight: 10,
 			height: '30mm',
 		});
-		card.addNodes([
+		card.add(
 			new Text('The line is still inside the physical page.', {
 				width: 112,
 				height: '18mm',
@@ -514,8 +514,8 @@ for (const [backend, engine] of [
 				width: 105,
 				height: '18mm',
 			}),
-		]);
-		renderer.addNode(card);
+		);
+		renderer.add(card);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(pdf).toBeNull();
 		expect(diagnostics.errors).toEqual(
@@ -536,7 +536,7 @@ for (const [backend, engine] of [
 		const renderer = new engine.Renderer({ marginTop: 0, marginBottom: 0 });
 		const chapter = new Column({
 			width: 100,
-		}).addNodes([
+		}).add(
 			new Text('First', {
 				width: 90,
 				height: '160mm',
@@ -545,18 +545,18 @@ for (const [backend, engine] of [
 				width: 90,
 				height: '150mm',
 			}),
-		]);
+		);
 		const row = new Row({
 			width: 200,
-			alignItems: 'flex-start',
-		}).addNodes([
+			alignItems: 'start',
+		}).add(
 			chapter,
 			new Text('Side', {
 				width: 70,
 				height: '100mm',
 			}),
-		]);
-		renderer.addNode(row);
+		);
+		renderer.add(row);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		assert(pdf, JSON.stringify(diagnostics.errors));
 		const { pages } = await extractPdfSnapshot(pdf);
@@ -575,16 +575,16 @@ for (const [backend, engine] of [
 			breakInside: 'auto',
 		});
 		for (const label of ['First', 'Second', 'Third']) {
-			row.addNode(
+			row.add(
 				new Text(label, {
 					width: 60,
 					height: '100mm',
 				}),
 			);
 		}
-		renderer.addNode(row);
-		renderer.addNode(new PageBreak());
-		renderer.addNode(new Text('After', { width: 85 }));
+		renderer.add(row);
+		renderer.add(new PageBreak());
+		renderer.add(new Text('After', { width: 85 }));
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		assert(pdf, JSON.stringify(diagnostics.errors));
 		const { pages } = await extractPdfSnapshot(pdf);
@@ -628,7 +628,7 @@ for (const [backend, engine] of [
 			],
 			{ width: 180 },
 		);
-		renderer.addNode(delta);
+		renderer.add(delta);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(pdf).toBeNull();
 		expect(diagnostics.errors).toMatchObject([{ code: 'vertical-overflow' }]);

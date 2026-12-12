@@ -56,7 +56,7 @@ describe('PDF regression', () => {
 describe('Renderer regression', () => {
 	it('rebuilds pages on repeated output and includes later additions', async () => {
 		const renderer = new Renderer({ size: 'a5' });
-		renderer.addNode(new Text('First'));
+		renderer.add(new Text('First'));
 		renderer.addPage(() => new Text('Second'), {
 			size: 'a4 landscape',
 		});
@@ -65,7 +65,7 @@ describe('Renderer regression', () => {
 		expect(first.pageCount).toBe(2);
 		expect(await snapshot()).toEqual(first);
 
-		renderer.addNode(new Text('Third'));
+		renderer.add(new Text('Third'));
 		const next = await snapshot();
 		expect(next.pages.slice(0, 2)).toEqual(first.pages);
 		expect(
@@ -96,7 +96,7 @@ describe('Renderer regression', () => {
 		const padding = 8;
 		async function lines(textAlign: 'left' | 'justify', content = text) {
 			const renderer = new Renderer({ marginLeft: marginLeft });
-			renderer.addNode(
+			renderer.add(
 				new Text(content, {
 					width,
 					paddingLeft: padding,
@@ -156,7 +156,7 @@ describe('Renderer regression', () => {
 					marginLeft: 24,
 					marginRight: 24,
 				});
-				renderer.addNode(
+				renderer.add(
 					new Delta(
 						[
 							{ insert: 'Klima', attributes: { bold: true } },
@@ -188,9 +188,8 @@ describe('Renderer regression', () => {
 
 	it('keeps a single line fixed while leading still controls wrapped lines', async () => {
 		async function positions(leading: number) {
-			const renderer = new Renderer();
-			renderer.doc.setLineHeightFactor(leading);
-			renderer.addNode(
+			const renderer = new Renderer({ lineHeight: leading });
+			renderer.add(
 				new Text('ALLGEMEINER TEIL', {
 					width: 200,
 					fontSize: 9,
@@ -200,10 +199,8 @@ describe('Renderer regression', () => {
 					backgroundColor: '#406fa0',
 				}),
 			);
-			renderer.addNode(
-				new Text('WrapOne WrapTwo', { width: 58, fontSize: 12 }),
-			);
-			renderer.addNode(
+			renderer.add(new Text('WrapOne WrapTwo', { width: 58, fontSize: 12 }));
+			renderer.add(
 				new Text('ROTATED', {
 					width: 36,
 					minHeight: 110,
@@ -261,7 +258,7 @@ describe('Renderer regression', () => {
 			},
 			{ color: '#663300', linkStyle: { color: '#3300CC' } },
 		);
-		renderer.addNode(delta);
+		renderer.add(delta);
 
 		const task = getDocument({
 			data: new Uint8Array(await renderPdf(renderer)),
@@ -302,7 +299,7 @@ describe('Renderer regression', () => {
 		'positions bold text after the full WinAnsi advance of "%s"',
 		async (normal, advance) => {
 			const renderer = new Renderer();
-			renderer.addNode(
+			renderer.add(
 				new Delta(
 					[{ insert: normal }, { insert: 'Fett', attributes: { bold: true } }],
 					{ fontFamily: 'helvetica', fontSize: 18, width: 510 },
@@ -328,7 +325,7 @@ describe('Renderer regression', () => {
 	it('justifies wrapped rich text without stretching across a style change', async () => {
 		const renderer = new Renderer({ marginLeft: 24 });
 		const width = 140;
-		renderer.addNode(
+		renderer.add(
 			new Delta(
 				[
 					{ insert: 'Ein Bei' },
@@ -376,7 +373,7 @@ describe('Renderer regression', () => {
 		'justifies narrow lines without a spacing cap for gap "%s" and still wraps long words',
 		async (gap) => {
 			const renderer = new Renderer({ marginLeft: 24 });
-			renderer.addNode(
+			renderer.add(
 				new Delta([{ insert: `A${gap}B dunkel\nDokumentgestaltung\n` }], {
 					width: 60,
 					fontFamily: 'courier',
@@ -408,7 +405,7 @@ describe('Renderer regression', () => {
 	it('keeps wrapped link hitboxes aligned with justified text', async () => {
 		const renderer = new Renderer({ marginLeft: 24 });
 		const url = 'https://example.com/report';
-		renderer.addNode(
+		renderer.add(
 			new Delta(
 				[
 					{ insert: 'Hin ' },
@@ -457,7 +454,7 @@ describe('Renderer regression', () => {
 			{ length: 65 },
 			(_, index) => `${String(index).padStart(2, '0')} vier sechs`,
 		);
-		renderer.addNode(
+		renderer.add(
 			new Delta([{ insert: `${expected.join(' ')} Ende\n` }], {
 				width: 100,
 				fontFamily: 'courier',
@@ -534,7 +531,7 @@ describe('Renderer regression', () => {
 				renderer.doc.setFont('Source Sans 3', 'normal');
 				renderer.doc.getFont().metadata.post.underlineThickness = 0;
 			}
-			renderer.addNode(
+			renderer.add(
 				new Delta(
 					[
 						{ insert: 'Groß\n' },
@@ -577,7 +574,7 @@ describe('Renderer regression', () => {
 	it('leaves a gap across adjacent descender characters without moving the text', async () => {
 		const renderer = new Renderer({ marginLeft: 24 });
 		const text = 'aaa jpy aa';
-		renderer.addNode(
+		renderer.add(
 			new Delta([{ insert: text, attributes: { underline: true } }], {
 				fontFamily: 'courier',
 				fontSize: 12,
@@ -607,7 +604,7 @@ describe('Renderer regression', () => {
 
 	it('does not embed a bundled font in a WinAnsi-only PDF when using a standard font', async () => {
 		const renderer = new Renderer();
-		renderer.addNode(
+		renderer.add(
 			new Delta([{ insert: 'München – 24 °C, m², m³, µm und €.\n' }], {
 				fontFamily: 'helvetica',
 			}),
@@ -619,7 +616,7 @@ describe('Renderer regression', () => {
 
 	it('embeds Source Sans 3 by default', async () => {
 		const renderer = new Renderer();
-		renderer.addNode(
+		renderer.add(
 			new Delta([{ insert: 'München – 24 °C, m², m³, µm und €.\n' }]),
 		);
 		const raw = Buffer.from(await renderPdf(renderer)).toString('latin1');
@@ -646,7 +643,7 @@ describe('Renderer regression', () => {
 			const url = 'https://example.com/report';
 			const control = 'München – °C m² m³ µ €';
 			const symbols = 'CH₄ 10⁴ ΔT μm → ≤ − ≈ ✓ Łódź Česko';
-			renderer.addNode(
+			renderer.add(
 				new Delta(
 					{
 						ops: [
@@ -666,7 +663,7 @@ describe('Renderer regression', () => {
 			);
 			// A 12 pt line fits one of these graphemes, but not two. The
 			// combining mark, VS and ZWJ sequence must never wrap separately.
-			renderer.addNode(
+			renderer.add(
 				new Delta(
 					{ ops: [{ insert: 'Ae\u0301👩‍💻☀️B\n' }] },
 					{
@@ -677,7 +674,7 @@ describe('Renderer regression', () => {
 				),
 			);
 			for (const width of [42, 48]) {
-				renderer.addNode(
+				renderer.add(
 					new Delta(
 						{ ops: [{ insert: 'A CO₂-X\n' }] },
 						{
@@ -785,8 +782,8 @@ describe('Renderer regression', () => {
  import {Node, Delta} from "./index.ts";
  import {Renderer} from "./jspdf.ts";
 			const renderer = new Renderer({ marginTop: 0, marginBottom: 24 });
-			if (${kind !== 'multipage'}) renderer.addNode(new Node({ minHeight: "287mm" }));
-			renderer.addNode(new Delta({ ops: ${JSON.stringify(ops)} }, { width: 200, paddingTop: 8, paddingBottom: 8 }));
+			if (${kind !== 'multipage'}) renderer.add(new Node({ minHeight: "287mm" }));
+			renderer.add(new Delta({ ops: ${JSON.stringify(ops)} }, { width: 200, paddingTop: 8, paddingBottom: 8 }));
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			process.stdout.write(pdf ? new Uint8Array(pdf).toBase64() : JSON.stringify(diagnostics.errors));
 		`,
@@ -834,9 +831,9 @@ describe('Renderer regression', () => {
 				],
 				{ width: 100, fontFamily: 'courier', fontSize: 12 },
 			);
-			renderer.addNode(
+			renderer.add(
 				nested
-					? new Column({ breakInside: 'auto', width: 100 }).addNode(node)
+					? new Column({ breakInside: 'auto', width: 100 }).add(node)
 					: node,
 			);
 

@@ -1,6 +1,7 @@
 import {
 	type Length,
 	nodeLengthKeys,
+	type Percentage,
 	type PointSettings,
 	pointSettings,
 } from './length.ts';
@@ -13,7 +14,10 @@ import type {
 	RowSettings,
 } from './types.ts';
 
-type Box = NodeSettings<Length | 'fit-content' | 'auto', Length | 'auto'>;
+type Box = NodeSettings<
+	Length | Percentage | 'fit-content' | 'auto',
+	Length | 'auto'
+>;
 export type Resolved<
 	S extends Box = Box,
 	K extends keyof S = never,
@@ -36,7 +40,7 @@ export function nodeSettings(
 	} else if (s.flexGrow && s.width === undefined) s.flexBasis ??= 0;
 	return {
 		...s,
-		width: s.width ?? 100,
+		width: s.width === 'auto' ? undefined : s.width,
 		marginBottom: s.marginBottom ?? 0,
 		paddingLeft: s.paddingLeft ?? s.padding ?? 0,
 		paddingRight: s.paddingRight ?? s.padding ?? 0,
@@ -93,7 +97,7 @@ export function imageSettings(settings: ImageSettings) {
 }
 
 export function richTextSettings(settings: DeltaSettings): DeltaSettings &
-	Required<Pick<DeltaSettings, 'color' | 'lineHeight' | 'textAlign'>> & {
+	Required<Pick<DeltaSettings, 'color' | 'textAlign'>> & {
 		linkStyle: Required<LinkStyle>;
 	} {
 	return {
@@ -103,7 +107,6 @@ export function richTextSettings(settings: DeltaSettings): DeltaSettings &
 			color: settings.linkStyle?.color ?? '#1a0dab',
 			textDecorationLine: settings.linkStyle?.textDecorationLine ?? 'underline',
 		},
-		lineHeight: settings.lineHeight ?? 1.2,
 		textAlign: settings.textAlign ?? 'left',
 	};
 }

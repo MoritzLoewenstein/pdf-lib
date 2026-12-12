@@ -1,7 +1,5 @@
 export type {
 	DeltaAttributes,
-	DeltaHeadingStyle,
-	DeltaHeadings,
 	DeltaImageInsert,
 	DeltaOperation,
 	QuillDelta,
@@ -14,7 +12,7 @@ export type {
 	RenderDiagnostics,
 	RenderResult,
 } from './layout-diagnostics.ts';
-export { type Length, points } from './length.ts';
+export { type Length, type Percentage, points } from './length.ts';
 export {
 	Column,
 	Delta,
@@ -25,7 +23,6 @@ export {
 	H4,
 	H5,
 	H6,
-	Heading,
 	Image,
 	Node,
 	OrderedList,
@@ -40,13 +37,11 @@ export {
 } from './nodes.ts';
 export type { PageOptions, PageSize } from './page-size.ts';
 export type { PageRenderContext } from './renderer.ts';
-export type { RichText, RichTextRun } from './rich-text.ts';
-export { ListItem } from './rich-text.ts';
+export type { ListItem, RichText, RichTextRun } from './rich-text.ts';
 export {
-	GridCell,
-	type GridCellSettings,
+	Cell,
+	type CellSettings,
 	type GridSettings,
-	TableCell,
 	type TableSettings,
 } from './table.ts';
 export type {

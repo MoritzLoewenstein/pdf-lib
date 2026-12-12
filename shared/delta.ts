@@ -1,5 +1,6 @@
 import type { HeadingLevel } from './headings.ts';
 import { points } from './length.ts';
+import type { OrderedList, UnorderedList } from './nodes.ts';
 import type {
 	AutoLinkBehavior,
 	ColorInput,
@@ -9,11 +10,6 @@ import type {
 	TextDecorationLine,
 } from './types.ts';
 import { convertColor, parseLink } from './util.ts';
-
-export type {
-	HeadingStyle as DeltaHeadingStyle,
-	Headings as DeltaHeadings,
-} from './headings.ts';
 
 export interface DeltaAttributes {
 	bold?: boolean;
@@ -28,7 +24,6 @@ export interface DeltaAttributes {
 	width?: number | string;
 	height?: number | string;
 	alt?: string;
-	type?: string;
 	[key: string]: unknown;
 }
 
@@ -63,6 +58,7 @@ export interface QuillDelta {
 
 export interface ParsedLineBlock {
 	type: 'line';
+	sublists?: (OrderedList | UnorderedList)[];
 	segments: { text: string; attributes: DeltaAttributes }[];
 	attributes: DeltaAttributes;
 }

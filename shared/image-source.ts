@@ -43,7 +43,7 @@ export function rasterInfo(bytes: Uint8Array): {
 	}
 	if (bytes[0] !== 0xff || bytes[1] !== 0xd8) {
 		throw new Error(
-			'Unsupported image format in Node runtime. Only PNG and JPEG are supported.',
+			'Unsupported image format. Only PNG and JPEG are supported.',
 		);
 	}
 

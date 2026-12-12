@@ -1,21 +1,20 @@
 import {
+	Cell,
 	Column,
 	Delta,
 	Grid,
-	GridCell,
 	H1,
 	H2,
 	Image,
-	ListItem,
 	OrderedList,
 	Page,
 	PageBreak,
 	Paragraph,
 	Row,
 	Table,
-	TableCell,
 	Text,
 	type TextSettings,
+	UnorderedList,
 } from '../../index.ts';
 import { exampleImage } from './example-image.ts';
 import type { PdfTestCase } from './types.ts';
@@ -77,7 +76,7 @@ function cover(width: number) {
 					borderRadius: 35,
 				}),
 			],
-			{ width, alignItems: 'flex-start', marginBottom: 10 },
+			{ width, alignItems: 'start', marginBottom: 10 },
 		),
 		art(
 			'beacon',
@@ -121,7 +120,6 @@ function cover(width: number) {
 					],
 					{
 						flex: 1,
-						height: 193,
 						padding: '6mm',
 						backgroundColor: sand,
 						borderTop: '2pt solid #102d3c',
@@ -135,7 +133,7 @@ function cover(width: number) {
 					},
 				),
 			],
-			{ width, gap: 12, marginTop: 14 },
+			{ gap: 12, marginTop: 14, breakInside: 'avoid' },
 		),
 		new Row(
 			[
@@ -282,7 +280,7 @@ const stations = [
 
 function logbook(width: number) {
 	const cells = [
-		new TableCell(
+		new Cell(
 			[
 				{
 					text: 'GREBE POINT     /     WALK 01                                     29 OBSERVATIONS     +     LOCAL TIME',
@@ -293,21 +291,19 @@ function logbook(width: number) {
 			{ colSpan: 4 },
 		),
 		...['Ref.', 'Time', 'Station / subject', 'Field note'].map(
-			(text) => new TableCell([{ text, fontWeight: 'bold', color: teal }]),
+			(text) => new Cell([{ text, fontWeight: 'bold', color: teal }]),
 		),
 	];
 	for (const [i, [site, subject, note]] of stations.entries()) {
 		const minutes = 9 * 60 + 20 + i * 10;
 		cells.push(
-			new TableCell([{ text: number(i + 1), fontWeight: 'bold', color: rust }]),
-			new TableCell(
-				`${number(Math.floor(minutes / 60))}:${number(minutes % 60)}`,
-			),
-			new TableCell([
+			new Cell([{ text: number(i + 1), fontWeight: 'bold', color: rust }]),
+			new Cell(`${number(Math.floor(minutes / 60))}:${number(minutes % 60)}`),
+			new Cell([
 				{ text: `${site}  /  `, color: teal, fontWeight: 'bold' },
 				{ text: subject, fontStyle: 'italic', color: ink },
 			]),
-			new TableCell(note),
+			new Cell(note),
 		);
 	}
 	return new Table(cells, {
@@ -321,13 +317,13 @@ function logbook(width: number) {
 	});
 }
 
-function key(width: number) {
+function key() {
 	return new Column(
 		[
 			label('READ THE RETURN JOURNEY', { color: rust, marginBottom: 8 }),
 			new Grid(
 				[
-					new GridCell(
+					new Cell(
 						[
 							{
 								text: 'Two visits to the same shelf',
@@ -337,19 +333,18 @@ function key(width: number) {
 						],
 						{ colSpan: 3 },
 					),
-					new GridCell('Ref.'),
-					new GridCell('Ebb  /  water falls'),
-					new GridCell('Flood  /  water rises'),
-					new GridCell('07 + 25'),
-					new GridCell('Bladders rest on rock'),
-					new GridCell('Fronds lift into the light'),
-					new GridCell('05 + 27'),
-					new GridCell('Barnacles shut'),
-					new GridCell('Feeding fans emerge'),
+					new Cell('Ref.'),
+					new Cell('Ebb  /  water falls'),
+					new Cell('Flood  /  water rises'),
+					new Cell('07 + 25'),
+					new Cell('Bladders rest on rock'),
+					new Cell('Fronds lift into the light'),
+					new Cell('05 + 27'),
+					new Cell('Barnacles shut'),
+					new Cell('Feeding fans emerge'),
 				],
 				{
 					gridTemplateColumns: [66, '1fr', '1.15fr'],
-					width: width - 36,
 					gap: 4,
 					cell: { padding: 5 },
 					cellBorderWidth: 0,
@@ -357,7 +352,6 @@ function key(width: number) {
 			),
 		],
 		{
-			width,
 			marginTop: 18,
 			padding: 16,
 			backgroundColor: sea,
@@ -396,7 +390,7 @@ function foldout(width: number) {
 					{ flex: 1, alignItems: 'stretch', height: 182 },
 				),
 		),
-		{ width, columnGap: 6, alignItems: 'flex-start' },
+		{ width, columnGap: 6, alignItems: 'start' },
 	);
 	return new Page([
 		label('FOLDOUT    /    WATER LEVEL IN METRES    +    LOCAL TIME', {
@@ -411,16 +405,12 @@ function foldout(width: number) {
 						label('READ THE CURVE', { color: teal, marginBottom: 6 }),
 						new OrderedList(
 							[
-								new ListItem('Follow the ebb from 06:00 to noon.', [
-									{
-										type: 'unordered',
-										items: [
-											new ListItem('The biggest hourly drop is 1.0 m.'),
-											new ListItem('The lowest reading is 0.8 m.'),
-										],
-									},
+								'Follow the ebb from 06:00 to noon.',
+								new UnorderedList([
+									'The biggest hourly drop is 1.0 m.',
+									'The lowest reading is 0.8 m.',
 								]),
-								new ListItem('Read back up the flood to 18:00.'),
+								'Read back up the flood to 18:00.',
 							],
 							{
 								...prose,
@@ -521,12 +511,12 @@ export const lowWaterCase: PdfTestCase = {
 						width: Math.floor(renderer.contentWidth),
 						paddingTop: 7,
 						borderTop: '1pt solid #145963',
-						alignItems: 'flex-start',
+						alignItems: 'start',
 					},
 				),
 			{ marginTop: 12 },
 		);
-		renderer.addNodes([
+		renderer.add(
 			cover(width),
 			specimens(width),
 			new PageBreak(),
@@ -537,8 +527,8 @@ export const lowWaterCase: PdfTestCase = {
 				{ ...prose, width, marginBottom: 15 },
 			),
 			logbook(width),
-			key(width),
-		]);
+			key(),
+		);
 		renderer.addPage(() => foldout(Math.floor(renderer.contentWidth)), {
 			size: 'a4 landscape',
 		});

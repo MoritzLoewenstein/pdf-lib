@@ -20,10 +20,10 @@ import { H1, Paragraph } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const report = new Renderer({ title: 'Monthly report', language: 'en' });
-report.addNodes([
+report.add(
 	new H1('Monthly report'),
 	new Paragraph('Revenue increased by 12%.'),
-]);
+);
 
 const { pdf, diagnostics } = await report.toUint8Array();
 if (!pdf) throw new Error(diagnostics.errors[0].message);

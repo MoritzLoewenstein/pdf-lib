@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Breaking:** `ListItem` is now a type only. Replace `new ListItem(text)` with a string or styled runs. Put nested lists directly after their parent, e.g. `new OrderedList(['Prepare', new UnorderedList(['Paper', 'Ink']), 'Print'])`. Each sublist can override inherited text and marker styles and keeps its own numbering across pages.
+- **Breaking:** Use `add(node)`, `add(first, second)` or `add(...nodes)` instead of `addNode` and `addNodes` on renderers, rows, columns and pages. `addPage` still supports page factories and size overrides.
+- **Breaking:** Replace `Heading(level, title)` with `new Text(title, { headingLevel: level })` or use `H1`–`H6` for fixed levels. Use `HeadingStyle` and `Headings` instead of `DeltaHeadingStyle` and `DeltaHeadings`.
+- **Breaking:** Use `start` and `end` instead of `flex-start` and `flex-end`. `Page` now accepts column gaps and alignment settings and no longer accepts `flex`, `flexGrow`, `flexBasis` or `alignSelf`.
+- **Breaking:** `measure()` returns only `width`, `height` and `totalHeight`. The removed `lines` field described different line breaks in each engine.
+- **Breaking:** PNG and JPEG formats are detected from the bytes. Remove `ImageSettings.type` and `DeltaSettings.image.type`. Use `Image` and `Svg` nodes instead of the low-level `renderImage` and `renderSvg` methods.
+- Set `lineHeight` on the renderer or override it on individual text nodes, headings, paragraphs, lists and Delta content. The shared default is `1.2` (previously `1.15` for jsPDF `Text`). This replaces Typst's mutable `lineHeightFactor` and jsPDF `doc.setLineHeightFactor()` for node layout.
+- **Breaking:** `Node`, `Row` and `Column` now fill the available width instead of defaulting to 100 pt. In rows, auto-width children share the remaining space. Set `width: 100` to retain the old size.
+- Use percentages for `width`, `maxWidth` and `flexBasis`, and `width: 'fit-content'` for rows and columns. Measurements still return PDF points.
+- **Breaking:** Replace `GridCell` and `TableCell` with `Cell`, and `GridCellSettings` with `CellSettings`. Both `Grid` and `Table` now accept rich text or layout nodes in cells. Rows stay together across page breaks. Typst preserves table tags and column header associations.
 - Share remaining row width or column height with `flex`, `flexGrow` and `flexBasis`. Wrapped rows distribute space independently on each line.
 - Center or end-align children with `justifyContent`, `alignItems` and `alignSelf` in both engines. Columns also support `space-between` and horizontal stretching.
 - Size and position artwork inside `Image` and `Svg` with `objectFit` and `objectPosition`. Flex images default to `contain` and keep their allocated row width when `maxHeight` caps the drawing.

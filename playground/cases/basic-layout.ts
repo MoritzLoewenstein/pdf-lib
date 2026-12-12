@@ -33,7 +33,7 @@ export const basicLayoutCase: PdfTestCase = {
 		'Row alignment and a single block of text flowing across pages with running headers and footers.',
 	build(renderer) {
 		const width = paperlab(renderer, 'LAYOUT     /     OPEN STUDIO WEEK', ink);
-		renderer.addNode(
+		renderer.add(
 			new Column(
 				[
 					masthead(
@@ -58,7 +58,7 @@ export const basicLayoutCase: PdfTestCase = {
 						),
 						{
 							width,
-							alignItems: 'flex-start',
+							alignItems: 'start',
 							justifyContent: 'space-between',
 							padding: 12,
 							backgroundColor: '#edf2eb',

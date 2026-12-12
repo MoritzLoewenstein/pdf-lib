@@ -73,7 +73,7 @@ export class Text extends Node {
 		if (
 			this.settings.textAlign === 'justify' &&
 			this.settings.writingMode === 'horizontal-tb' &&
-			(this.#usesAvailableWidth || typeof this.settings.width === 'number') &&
+			(this.#usesAvailableWidth || this.settings.width !== 'fit-content') &&
 			this.innerWidth > 0
 		) {
 			await this.#justifyParagraphs();
@@ -241,7 +241,7 @@ export class Text extends Node {
 		const descent =
 			(-(bounds?.[1] ?? font.metadata.decender ?? -200) * size) / 1000;
 		const lineAdvance = Math.max(
-			size * this.renderer.doc.getLineHeightFactor(),
+			size * (this.settings.lineHeight ?? this.renderer.lineHeight),
 			ascent + descent,
 		);
 		return {

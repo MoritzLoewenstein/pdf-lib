@@ -150,7 +150,7 @@ export class Row extends Node {
 	}
 
 	async prepareForRender(): Promise<void> {
-		await prepareRow(this.nodes, this.innerWidth, this.settings, Node);
+		await prepareRow(this.nodes, this, this.settings, Node);
 		this.wrap();
 	}
 
@@ -259,7 +259,7 @@ export class Row extends Node {
 			);
 			if (align === 'stretch') node.fixedHeight = height;
 			const top =
-				align === 'center' || align === 'flex-end'
+				align === 'center' || align === 'end'
 					? offset(align, height - node.flowHeight)
 					: 0;
 			try {

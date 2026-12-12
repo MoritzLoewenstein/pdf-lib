@@ -109,7 +109,6 @@ function engineApi(program, entry) {
 	const constructors = new Map();
 
 	for (const exported of exports) {
-		if (exported.name === 'Heading') continue;
 		const symbol = originalSymbol(checker, exported);
 		if (!symbol.valueDeclaration) continue;
 		const type = checker.getTypeOfSymbolAtLocation(
@@ -179,16 +178,21 @@ function engineApi(program, entry) {
 			'FontFaceOptions',
 			'HeadingStyle',
 			'LinkStyle',
+			'ListItem',
 			'ListStyle',
 			'Measurement',
 			'MeasureOptions',
 			'PaddingSettings',
+			'RichText',
 			'RichTextRun',
 		].map((name) => {
 			const symbol = originalSymbol(
 				checker,
 				exports.find((symbol) => symbol.name === name),
 			);
+			const declaration = symbol.declarations[0];
+			if (ts.isTypeAliasDeclaration(declaration))
+				return [name, `type ${name} = ${declaration.type.getText()};`];
 			return [
 				name,
 				interfaceText(
@@ -279,7 +283,7 @@ export function apiReference() {
 		'PageBreak',
 		'Page',
 		'Grid',
-		'GridCell',
+		'Cell',
 	];
 	const renderingNames = ['Renderer', 'CustomNode', 'LayoutNode'];
 	const layout = layoutNames.flatMap((name) =>

@@ -1,4 +1,5 @@
 import { fitImageSize, imagePlacement } from '../shared/image-size.ts';
+import { relativePoints } from '../shared/length.ts';
 import { imageSettings, type Resolved } from '../shared/node-settings.ts';
 import type { ImageSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
@@ -42,19 +43,14 @@ export class Image extends Node {
 		width: number,
 		height: number,
 	): Promise<void> {
-		await this.renderer.renderImage(
-			this.source,
-			this.settings.type ?? 'PNG',
-			x,
-			y,
-			width,
-			height,
-		);
+		await this.renderer.renderImage(this.source, x, y, width, height);
 	}
 
 	async prepareForRender(): Promise<void> {
 		this.#size = await fitImageSize(
-			this.settings.width,
+			this.settings.width === 'auto'
+				? 'auto'
+				: relativePoints(this.settings.width, this.availableWidth),
 			this.settings.height,
 			this.maxWidth,
 			this.settings.maxHeight ?? Infinity,

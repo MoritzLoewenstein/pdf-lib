@@ -11,6 +11,21 @@ const pointsPerUnit = {
 type Unit = keyof typeof pointsPerUnit;
 type UnitLength = `${number}${Unit}`;
 export type Length = number | UnitLength;
+export type Percentage = `${number}%`;
+
+export function isPercentage(value: unknown): value is Percentage {
+	return (
+		typeof value === 'string' &&
+		/^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(value) &&
+		Number.isFinite(Number(value.slice(0, -1)))
+	);
+}
+
+export function relativePoints(value: number | Percentage, available: number) {
+	return typeof value === 'number'
+		? value
+		: available * (Number(value.slice(0, -1)) / 100);
+}
 
 /** Resolve an absolute length into PDF points. Invalid input becomes NaN. */
 export function points(value: number | string): number {
@@ -64,6 +79,10 @@ export function pointSettings<T extends object, K extends keyof T>(
 		const value = settings[key];
 		if (
 			typeof value === 'string' &&
+			!(
+				(key === 'width' || key === 'maxWidth' || key === 'flexBasis') &&
+				isPercentage(value)
+			) &&
 			!(key === 'marginTop' && value === 'auto') &&
 			!(
 				(key === 'width' || key === 'height') &&

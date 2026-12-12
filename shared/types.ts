@@ -1,5 +1,5 @@
 import type { HeadingLevel, Headings } from './headings.ts';
-import type { Length } from './length.ts';
+import type { Length, Percentage } from './length.ts';
 import type { PageOptions } from './page-size.ts';
 
 export type RGBColor = [number, number, number];
@@ -94,12 +94,14 @@ export interface PaddingSettings {
 	paddingBottom?: Length;
 }
 
-export interface NodeSettings<Width = Length, Height = Length>
-	extends BorderSettings,
+export interface NodeSettings<
+	Width = Length | Percentage | 'auto',
+	Height = Length,
+> extends BorderSettings,
 		PaddingSettings {
 	width?: Width;
-	/** Maximum box width in points. Defaults to the active page's content width. */
-	maxWidth?: Length;
+	/** Percentages use the parent's inner width. Defaults to the active page's content width. */
+	maxWidth?: Length | Percentage;
 	/** Omitted at page start. In a fixed-height Column, auto margins share free space. */
 	marginTop?: Length | 'auto';
 	/** Outside the box. Omitted at the end of a page. */
@@ -115,9 +117,9 @@ export interface NodeSettings<Width = Length, Height = Length>
 	/** Growth weight after reserving basis sizes and gaps. Overrides flex. */
 	flexGrow?: number;
 	/** Starting main-axis size before growth. Children never shrink below their content height. */
-	flexBasis?: Length;
+	flexBasis?: Length | Percentage;
 	/** Override the parent container's cross-axis alignment. */
-	alignSelf?: 'auto' | 'stretch' | 'flex-start' | 'center' | 'flex-end';
+	alignSelf?: 'auto' | 'stretch' | 'start' | 'center' | 'end';
 	/** Avoid a page break after the box when possible. Defaults to `auto`, or `avoid` for headings. */
 	breakAfter?: 'auto' | 'avoid';
 }
@@ -126,11 +128,12 @@ export interface EndOfDocumentBackground extends BorderSettings {
 	backgroundColor?: ColorInput | null;
 }
 
-export interface ColumnSettings extends NodeSettings {
-	/** Main-axis placement. Defaults to flex-start in columns and space-between in rows. */
-	justifyContent?: 'space-between' | 'flex-start' | 'center' | 'flex-end';
-	/** Cross-axis placement. Defaults to flex-start in columns and stretch in rows. */
-	alignItems?: 'stretch' | 'flex-start' | 'center' | 'flex-end';
+export interface ColumnSettings
+	extends NodeSettings<Length | Percentage | 'auto' | 'fit-content'> {
+	/** Main-axis placement. Defaults to start in columns and space-between in rows. */
+	justifyContent?: 'space-between' | 'start' | 'center' | 'end';
+	/** Cross-axis placement. Defaults to start in columns and stretch in rows. */
+	alignItems?: 'stretch' | 'start' | 'center' | 'end';
 	/** Space between children, in addition to adjoining margins. */
 	gap?: Length;
 	/** Overrides gap between children or wrapped row lines. */
@@ -139,7 +142,14 @@ export interface ColumnSettings extends NodeSettings {
 	breakInside?: 'auto' | 'avoid';
 }
 
-export interface PageSettings extends NodeSettings, PageOptions {}
+export interface PageSettings
+	extends Omit<
+			ColumnSettings,
+			'width' | 'breakInside' | 'flex' | 'flexGrow' | 'flexBasis' | 'alignSelf'
+		>,
+		PageOptions {
+	width?: Length;
+}
 
 export interface RowSettings extends ColumnSettings {
 	/** Minimum horizontal space between adjacent columns, in points. */
@@ -148,12 +158,14 @@ export interface RowSettings extends ColumnSettings {
 }
 
 export interface TextSettings
-	extends NodeSettings<Length | 'fit-content'>,
+	extends NodeSettings<Length | Percentage | 'fit-content'>,
 		FontFaceOptions {
 	/** Allow horizontal text to fragment (`auto`) or keep it intact (`avoid`, the default for headings). */
 	breakInside?: 'auto' | 'avoid';
 	headingLevel?: HeadingLevel;
 	fontSize?: Length;
+	/** Unitless baseline spacing, with a minimum of the font box height. */
+	lineHeight?: number;
 	fontFamily?: string;
 	color?: ColorInput;
 	textAlign?: 'left' | 'center' | 'right' | 'justify';
@@ -203,19 +215,15 @@ export interface DeltaSettings extends ListSettings {
 		marginRight?: Length;
 		maxWidth?: Length;
 		maxHeight?: Length;
-		/** Raster format fallback in jsPDF. Typst detects the format. */
-		type?: string;
 	};
 	language?: string;
 }
 
 type Horizontal = 'left' | 'center' | 'right';
 type Vertical = 'top' | 'center' | 'bottom';
-type Percentage = `${number}%`;
 
 export interface ImageSettings
-	extends NodeSettings<Length | 'auto', Length | 'auto'> {
-	type?: string;
+	extends NodeSettings<Length | Percentage | 'auto', Length | 'auto'> {
 	maxHeight?: Length;
 	/** Size the artwork inside the content box. Flex images default to contain. */
 	objectFit?: 'fill' | 'contain' | 'cover' | 'none' | 'scale-down';
@@ -231,7 +239,4 @@ export interface ImageSettings
 }
 
 /** SVG viewport sizing follows Image; artwork remains vector content. */
-export interface SvgSettings extends ImageSettings {
-	/** SVG does not accept a raster image format override. */
-	type?: never;
-}
+export type SvgSettings = ImageSettings;

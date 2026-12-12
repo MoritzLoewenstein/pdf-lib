@@ -25,7 +25,7 @@ export function addImageComparisons(
 		'IMAGE LAB     /     DIMENSIONS IN PT',
 		accent,
 	);
-	renderer.addNode(masthead(width, title, guide, accent, tint, mark));
+	renderer.add(masthead(width, title, guide, accent, tint, mark));
 	for (const [index, sample] of samples.entries()) {
 		const [w, h] = sample.frame;
 		// The reference bounds are independent of the measured image. Each edge adds 2 pt inset and 1 pt border.
@@ -53,11 +53,11 @@ export function addImageComparisons(
 			],
 			{ flex: 1, alignItems: 'stretch' },
 		);
-		renderer.addNode(
+		renderer.add(
 			new Row([notes, new Column([frame], { width: 322, paddingLeft: 6 })], {
 				width,
 				gap: 20,
-				alignItems: 'flex-start',
+				alignItems: 'start',
 				minHeight: 92,
 				paddingTop: 5,
 				paddingBottom: 5,
@@ -72,7 +72,7 @@ export function addImageComparisons(
 		['none', 'center'],
 		['scale-down', 'left'],
 	] as const;
-	renderer.addNode(
+	renderer.add(
 		new Row(
 			fits.map(
 				([objectFit, objectPosition]) =>

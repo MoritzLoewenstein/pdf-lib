@@ -22,7 +22,7 @@ export function paperlab(
 				label('PAPERLAB     /     PRINT STUDIES'),
 				label(section, { color: accent }),
 			],
-			{ width, alignItems: 'flex-start' },
+			{ width, alignItems: 'start' },
 		),
 		{ marginBottom: 13 },
 	);
@@ -37,7 +37,7 @@ export function paperlab(
 					width,
 					paddingTop: 8,
 					borderTop: `1pt solid ${accent}`,
-					alignItems: 'flex-start',
+					alignItems: 'start',
 				},
 			),
 		{ marginTop: 12 },
@@ -81,10 +81,9 @@ export function masthead(
 		],
 		{
 			width,
-			height: 105,
 			backgroundColor: color,
 			borderBottomRightRadius: 53,
-			alignItems: 'flex-start',
+			alignItems: 'start',
 			marginBottom: 20,
 		},
 	);

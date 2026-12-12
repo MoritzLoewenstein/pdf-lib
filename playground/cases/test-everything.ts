@@ -1,14 +1,13 @@
 import {
+	Cell,
 	Column,
 	Delta,
 	Grid,
-	GridCell,
 	Image,
 	type Node,
 	PageBreak,
 	Row,
 	Table,
-	TableCell,
 	Text,
 } from '../../index.ts';
 import { exampleImage } from './example-image.ts';
@@ -61,33 +60,29 @@ export const testEverythingCase: PdfTestCase = {
 			});
 		const description = (content: string) =>
 			text(content, { width, color: slate, marginBottom: 12 });
-		const add = (node: Node) => renderer.addNode(node);
+		const add = (node: Node) => renderer.add(node);
 
 		renderer.setHeader(
-			new Row({ width, gap, alignItems: 'flex-start' })
-				.addNode(label('ORBIT AFTER DARK', { flex: 1, color: midnight }))
-				.addNode(
-					label('PDF-LIB  /  LAYOUT LAB', { flex: 1, textAlign: 'right' }),
-				),
+			new Row({ width, gap, alignItems: 'start' })
+				.add(label('ORBIT AFTER DARK', { flex: 1, color: midnight }))
+				.add(label('PDF-LIB  /  LAYOUT LAB', { flex: 1, textAlign: 'right' })),
 			{ marginBottom: 15 },
 		);
 		renderer.setFooter(
 			({ pageNumber, totalPages }) =>
 				new Row({
 					width,
-					alignItems: 'flex-start',
+					alignItems: 'start',
 					paddingTop: 9,
 					borderTop: '1pt solid #d8d0e7',
 				})
-					.addNode(
+					.add(
 						label('ORBIT FIELD GUIDE  /  MÜNCHEN, 2030', {
-							width: 330,
 							color: slate,
 						}),
 					)
-					.addNode(
+					.add(
 						label(`Page ${pageNumber} of ${totalPages}`, {
-							width: 100,
 							textAlign: 'right',
 						}),
 					),
@@ -106,21 +101,21 @@ export const testEverythingCase: PdfTestCase = {
 				width,
 				minHeight: 180,
 				gap: 19,
-				alignItems: 'flex-start',
+				alignItems: 'start',
 				padding: 22,
 				backgroundColor: color,
 				borderTopLeftRadius: 26,
 				borderBottomRightRadius: 38,
 			})
-				.addNode(
+				.add(
 					new Column({ flex: 1, alignItems: 'stretch' })
-						.addNode(
+						.add(
 							label(chapter, {
 								color: badgeColor,
 								marginBottom: 8,
 							}),
 						)
-						.addNode(
+						.add(
 							text(title, {
 								headingLevel: 1,
 								fontSize: 43,
@@ -129,14 +124,14 @@ export const testEverythingCase: PdfTestCase = {
 								marginBottom: 6,
 							}),
 						)
-						.addNode(
+						.add(
 							text(subtitle, {
 								color: white,
 								fontSize: 13,
 							}),
 						),
 				)
-				.addNode(
+				.add(
 					text(badge, {
 						width: 80,
 						height: 80,
@@ -149,7 +144,7 @@ export const testEverythingCase: PdfTestCase = {
 					}),
 				);
 
-		// 01 / Box model and wrapping rows.
+		// 01 / Box model and grid cards.
 		add(
 			hero(
 				'01  /  THE BOX MODEL',
@@ -168,11 +163,10 @@ export const testEverythingCase: PdfTestCase = {
 		);
 
 		add(
-			new Row({ width, columnGap: gap, alignItems: 'flex-start' })
-				.addNode(
+			new Row({ columnGap: gap, minHeight: 160, breakInside: 'avoid' })
+				.add(
 					new Column({
-						flex: 1,
-						height: 160,
+						alignItems: 'stretch',
 						padding: '16px',
 						paddingLeft: 18,
 						backgroundColor: lilac,
@@ -185,26 +179,23 @@ export const testEverythingCase: PdfTestCase = {
 						borderBottomRightRadius: 32,
 						borderBottomLeftRadius: 0,
 					})
-						.addNode(label('A  /  FOUR SIDES', { width: 208, marginBottom: 8 }))
-						.addNode(
+						.add(label('A  /  FOUR SIDES', { marginBottom: 8 }))
+						.add(
 							text('Prism pass', {
-								width: 208,
 								fontSize: 23,
 								fontWeight: 'bold',
 								marginBottom: 8,
 							}),
 						)
-						.addNode(
+						.add(
 							text(
 								'Top 4 pt   /   Right 1 pt\nBottom 3 pt   /   Left 9 pt\nWatch the colors meet around the curves.',
-								{ width: 208 },
 							),
 						),
 				)
-				.addNode(
+				.add(
 					new Column({
-						flex: 1,
-						height: 160,
+						alignItems: 'stretch',
 						padding: 16,
 						paddingTop: 20,
 						backgroundColor: peach,
@@ -215,54 +206,44 @@ export const testEverythingCase: PdfTestCase = {
 						borderTopRightRadius: 0,
 						borderBottomRightRadius: 44,
 					})
-						.addNode(
+						.add(
 							label('B  /  ONE MISSING EDGE', {
-								width: 208,
 								color: '#9a3c37',
 								marginBottom: 8,
 							}),
 						)
-						.addNode(
+						.add(
 							text('Sunset pass', {
-								width: 208,
 								fontSize: 23,
 								fontWeight: 'bold',
 								marginBottom: 8,
 							}),
 						)
-						.addNode(
+						.add(
 							text(
 								'Start with an outline. Unset the top, then make the bottom heavier. The fill keeps its shape.',
-								{ width: 208 },
 							),
 						),
 				),
 		);
 
-		add(section('Let the row wrap'));
+		add(section('Three tracks, four stops'));
 		add(
 			description(
-				'Three equal cards fit on the first line. The fourth wraps back to the left.',
+				'Three equal grid tracks share the space. The fourth card starts a new row.',
 			),
 		);
-		const cardWidth = (width - 2 * gap) / 3;
-		const stops = new Row({
-			width,
-			flexWrap: 'wrap',
-			justifyContent: 'flex-start',
-			columnGap: gap,
-			alignItems: 'flex-start',
-		});
+		const stops: Cell[] = [];
 		for (const [stop, fill] of [
 			['01  Moon deck', lilac],
 			['02  Meteor bar', mint],
 			['03  Night market', yellow],
 			['04  Dawn walk', peach],
 		]) {
-			stops.addNode(
-				new Column({ width: cardWidth, paddingBottom: 7 }).addNode(
+			stops.push(
+				new Cell(
 					text(stop, {
-						width: cardWidth,
+						width: '100%',
 						height: 54,
 						paddingLeft: 13,
 						alignContent: 'center',
@@ -274,7 +255,16 @@ export const testEverythingCase: PdfTestCase = {
 				),
 			);
 		}
-		add(stops);
+		add(
+			new Grid([...stops, new Cell('', { colSpan: 2 })], {
+				gridTemplateColumns: ['1fr', '1fr', '1fr'],
+				columnGap: gap,
+				rowGap: 7,
+				marginBottom: 7,
+				cell: { padding: 0 },
+				cellBorderWidth: 0,
+			}),
+		);
 		add(
 			label(
 				'BOX-SIZING: BORDER-BOX  /  PADDING AND BORDERS FIT INSIDE THE SET WIDTH',
@@ -315,10 +305,10 @@ export const testEverythingCase: PdfTestCase = {
 				backgroundColor: mint,
 				borderRadius: 18,
 				breakInside: 'avoid',
-			}).addNode(
+			}).add(
 				new Grid(
 					[
-						new GridCell(
+						new Cell(
 							[
 								{
 									text: 'NIGHT MARKET  /  SITE MAP',
@@ -328,18 +318,18 @@ export const testEverythingCase: PdfTestCase = {
 							],
 							{ colSpan: 3, paddingLeft: 16 },
 						),
-						new GridCell([
+						new Cell([
 							{ text: 'A  /  Entry', fontWeight: 'bold', color: jade },
 						]),
-						new GridCell([
+						new Cell([
 							{
 								text: 'B  /  Telescope lawn',
 								fontWeight: 'bold',
 								color: violet,
 							},
 						]),
-						new GridCell('C  /  Lookout'),
-						new GridCell(
+						new Cell('C  /  Lookout'),
+						new Cell(
 							[
 								{
 									text: 'D  /  Warm drinks and red-light gear',
@@ -348,7 +338,7 @@ export const testEverythingCase: PdfTestCase = {
 							],
 							{ colSpan: 2 },
 						),
-						new GridCell('  '),
+						new Cell('  '),
 					],
 					{
 						gridTemplateColumns: [108, '2fr', '1fr'],
@@ -377,26 +367,26 @@ export const testEverythingCase: PdfTestCase = {
 				backgroundColor: lilac,
 				borderRadius: 18,
 				breakInside: 'avoid',
-			}).addNode(
+			}).add(
 				new Table(
 					[
 						...['Time', 'Event', 'Meet at'].map(
 							(heading) =>
-								new TableCell([
+								new Cell([
 									{ text: heading, fontWeight: 'bold', color: violet },
 								]),
 						),
-						new TableCell('20:30'),
-						new TableCell('Blue-hour photo walk'),
-						new TableCell('Entry'),
-						new TableCell('22:15'),
-						new TableCell(
+						new Cell('20:30'),
+						new Cell('Blue-hour photo walk'),
+						new Cell('Entry'),
+						new Cell('22:15'),
+						new Cell(
 							'Find Saturn through a telescope and sketch the rings before they drift out of view.',
 						),
-						new TableCell('Telescope lawn'),
-						new TableCell('05:10'),
-						new TableCell('First light and hot chocolate'),
-						new TableCell('Lookout'),
+						new Cell('Telescope lawn'),
+						new Cell('05:10'),
+						new Cell('First light and hot chocolate'),
+						new Cell('Lookout'),
 					],
 					{
 						headerRows: 1,
@@ -423,8 +413,8 @@ export const testEverythingCase: PdfTestCase = {
 		);
 		add(section('Turn it sideways'));
 		add(
-			new Row({ width, columnGap: gap, alignItems: 'flex-start' })
-				.addNode(
+			new Row({ columnGap: gap, breakInside: 'avoid' })
+				.add(
 					text('LATE NIGHT FIELD NOTES', {
 						width: 62,
 						height: 114,
@@ -441,30 +431,29 @@ export const testEverythingCase: PdfTestCase = {
 						borderBottomLeftRadius: 15,
 					}),
 				)
-				.addNode(
+				.add(
 					new Column({
 						flex: 1,
 						alignItems: 'stretch',
-						height: 114,
 						padding: 13,
 						backgroundColor: peach,
 						borderTopRightRadius: 15,
 						borderBottomRightRadius: 15,
 					})
-						.addNode(
+						.add(
 							label('FIELD KIT  /  INTRINSIC IMAGE SIZING', {
 								marginBottom: 5,
 							}),
 						)
-						.addNode(
+						.add(
 							text(
 								'Two upward lines. One logo scaled to fit 140 × 19 pt without stretching.',
 								{ marginBottom: 7 },
 							),
 						)
-						.addNode(
+						.add(
 							new Image(logo, {
-								alignSelf: 'flex-start',
+								alignSelf: 'start',
 								width: 'auto',
 								height: 'auto',
 								maxWidth: 140,
@@ -523,13 +512,13 @@ export const testEverythingCase: PdfTestCase = {
 		const comparison = new Row({
 			width,
 			columnGap: gap,
-			alignItems: 'flex-start',
+			alignItems: 'start',
 		});
 		for (const [caption, textAlign] of [
 			['RAGGED RIGHT', 'left'],
 			['JUSTIFIED', 'justify'],
 		] as const) {
-			comparison.addNode(
+			comparison.add(
 				new Column({
 					flex: 1,
 					alignItems: 'stretch',
@@ -537,8 +526,8 @@ export const testEverythingCase: PdfTestCase = {
 					backgroundColor: lilac,
 					borderRadius: 14,
 				})
-					.addNode(label(caption, { marginBottom: 6 }))
-					.addNode(
+					.add(label(caption, { marginBottom: 6 }))
+					.add(
 						text(
 							'At the edge of the lawn, the city lights fade. Give your eyes a minute and the faint stars will start to show up, one by one, over the trees.',
 							{ textAlign },

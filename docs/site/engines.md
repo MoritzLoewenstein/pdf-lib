@@ -2,13 +2,13 @@
 
 Choose **Typst** for native typesetting, tagged content or vector SVG in Node.js. Choose **jsPDF** for direct drawing or to avoid downloading the Typst compiler in a browser. Both accept the same document nodes from the package root, but line breaks and page counts can differ. Compare your document in the [Playground](./playground.html).
 
-| Feature        | Typst (`/typst`)                                                                                                    | jsPDF (`/jspdf`)                                                                       |
-| -------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Setup          | Bundled WASM compiler. Pass `wasmUrl` in browsers. Compilation runs on the calling thread.                          | Install the [jsPDF peers](./usage-guide.md#install-for-jspdf). No Typst compiler.      |
-| Layout         | Native blocks, grids and page flow. `measure()` uses Typst for auto-sized text; `lines` reflects explicit newlines. | Yoga positions row children. The renderer measures text and splits content into pages. |
-| PDF structure  | Tagged headings and tables. `Image` and `Svg` use `alt`; Quill images use `attributes.alt`.                         | Untagged. Headings and repeated table headers are visual only.                         |
-| Custom drawing | Generate Typst source for body nodes.                                                                               | Draw through `renderer.doc` in `render(x, y)`.                                         |
-| Vector SVG     | Node.js and browsers.                                                                                               | Requires a browser DOM and `svg2pdf.js`.                                               |
+| Feature        | Typst (`/typst`)                                                                            | jsPDF (`/jspdf`)                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Setup          | Bundled WASM compiler. Pass `wasmUrl` in browsers. Compilation runs on the calling thread.  | Install the [jsPDF peers](./usage-guide.md#install-for-jspdf). No Typst compiler.      |
+| Layout         | Native blocks, grids and page flow. `measure()` uses Typst for auto-sized text.             | Yoga positions row children. The renderer measures text and splits content into pages. |
+| PDF structure  | Tagged headings and tables. `Image` and `Svg` use `alt`; Quill images use `attributes.alt`. | Untagged. Headings and repeated table headers are visual only.                         |
+| Custom drawing | Generate Typst source for body nodes.                                                       | Draw through `renderer.doc` in `render(x, y)`.                                         |
+| Vector SVG     | Node.js and browsers.                                                                       | Requires a browser DOM and `svg2pdf.js`.                                               |
 
 ## Text and fonts
 
@@ -23,7 +23,7 @@ Pass a `Uint8Array` or a URL string to `addFont()` for each file. Both engines r
 ```ts
 await renderer.addFont(regularBytes);
 await renderer.addFont(boldBytes);
-renderer.addNode(
+renderer.add(
 	new Paragraph([{ text: 'Total: ' }, { text: '42', fontWeight: 'bold' }]),
 );
 ```
@@ -46,7 +46,7 @@ Neither node API supports first-column row headers. Bold text in a data cell doe
 
 ## Images and SVG
 
-In Node.js, both engines load PNG and JPEG images from local paths and `file:`, HTTP(S), `data:` or `blob:` URLs. With explicit dimensions, Typst decodes the bytes directly and ignores the raster `type` hint.
+In Node.js, both engines load PNG and JPEG images from local paths and `file:`, HTTP(S), `data:` or `blob:` URLs. Both detect the format from the image bytes. Use `Image` for raster images and `Svg` for vector artwork.
 
 Typst fits SVG artwork proportionally inside its viewport. jsPDF follows the SVG's `preserveAspectRatio`. Use the node's `link` for a clickable graphic across engines. Internal SVG links may be lost, and neither engine turns `<title>` or `<desc>` into PDF alternative text automatically.
 

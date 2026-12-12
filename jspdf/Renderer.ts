@@ -57,7 +57,7 @@ type ExplicitPage = {
 	size: PageDimensions;
 };
 
-type NodeImageInfo = ReturnType<typeof rasterInfo> & { bytes: Uint8Array };
+type RasterImage = ReturnType<typeof rasterInfo> & { bytes: Uint8Array };
 
 /**
  * @class Renderer
@@ -79,8 +79,7 @@ export class Renderer extends Document<Node> {
 	#backgroundImage: string | null;
 
 	#imagePromises = new Map<string, Promise<HTMLImageElement>>();
-	#browserImageBytes = new Map<string, Promise<Uint8Array>>();
-	#nodeImagePromises = new Map<string, Promise<NodeImageInfo>>();
+	#rasters = new Map<string, Promise<RasterImage>>();
 	#svgPromises = new Map<string, Promise<string>>();
 	#fontPreset: FontPreset;
 	doc: jsPDF;
@@ -249,7 +248,7 @@ export class Renderer extends Document<Node> {
 		return svgDimensions(await this.#loadSvg(source));
 	}
 
-	/** Render trusted SVG as vector PDF content, using browser SVG text measurement. */
+	/** @internal Render trusted SVG as vector PDF content, using browser SVG text measurement. */
 	async renderSvg(
 		source: string,
 		x: number,
@@ -280,12 +279,14 @@ export class Renderer extends Document<Node> {
 		return typeof Image !== 'undefined';
 	}
 
-	#loadNodeImageInfo(url: string): Promise<NodeImageInfo> {
-		return cachedImage(this.#nodeImagePromises, url, async () => {
-			const bytes = await loadImageBytes(
-				url,
-				(status) => `Failed to load image from URL: ${url} (${status})`,
-			);
+	#loadRaster(url: string): Promise<RasterImage> {
+		return cachedImage(this.#rasters, url, async () => {
+			const bytes = this.#hasBrowserImageSupport()
+				? await this.#prepareBrowserImage(url)
+				: await loadImageBytes(
+						url,
+						(status) => `Failed to load image from URL: ${url} (${status})`,
+					);
 			return { bytes, ...rasterInfo(bytes) };
 		});
 	}
@@ -298,11 +299,8 @@ export class Renderer extends Document<Node> {
 		url: string,
 	): Promise<{ width: number; height: number }> {
 		if (!this.#hasBrowserImageSupport()) {
-			const imageInfo = await this.#loadNodeImageInfo(url);
-			return {
-				width: imageInfo.width,
-				height: imageInfo.height,
-			};
+			const { width, height } = await this.#loadRaster(url);
+			return { width, height };
 		}
 		const img = await this.#loadImage(url);
 		return {
@@ -343,41 +341,15 @@ export class Renderer extends Document<Node> {
 		}
 	}
 
-	/**
-	 * @description Render an image on the PDF.
-	 * @param {String} url URL of the image to render.
-	 * @param {String} format Format of the image in all caps.
-	 * @param {Number} x x position of the image.
-	 * @param {Number} y y position of the image.
-	 * @param {Number} width width of the image.
-	 * @param {Number} height height of the image.
-	 * @returns {Promise<Renderer>} The renderer instance.
-	 */
+	/** @internal */
 	async renderImage(
 		url: string,
-		format: string,
 		x: number,
 		y: number,
 		width: number,
 		height: number,
 	): Promise<this> {
-		if (!this.#hasBrowserImageSupport()) {
-			const imageInfo = await this.#loadNodeImageInfo(url);
-			this.doc.addImage(
-				imageInfo.bytes,
-				format || imageInfo.format,
-				x,
-				y,
-				width,
-				height,
-				url,
-				'FAST',
-			);
-			return this;
-		}
-		const bytes = await cachedImage(this.#browserImageBytes, url, () =>
-			this.#prepareBrowserImage(url),
-		);
+		const { bytes, format } = await this.#loadRaster(url);
 		this.doc.addImage(bytes, format, x, y, width, height, url, 'FAST');
 		return this;
 	}
@@ -552,7 +524,6 @@ export class Renderer extends Document<Node> {
 			if (this.#backgroundImage !== null) {
 				await this.renderImage(
 					this.#backgroundImage,
-					'PNG',
 					0,
 					0,
 					this.doc.internal.pageSize.width,

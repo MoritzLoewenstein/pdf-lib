@@ -26,7 +26,7 @@ describe.each([
 		async (settings, width, height) => {
 			const renderer = new api.Renderer();
 			const node = new Svg(source, { ...settings });
-			renderer.addNode(node);
+			renderer.add(node);
 			const measured = await renderer.measure(node);
 			expect(measured.width).toBe(width);
 			expect(measured.height).toBeCloseTo(height);
@@ -112,7 +112,7 @@ describe.each([
 
 it('gives an actionable error for jsPDF Svg rendering in Node', async () => {
 	const renderer = new jspdf.Renderer();
-	renderer.addNode(new Svg(source));
+	renderer.add(new Svg(source));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	expect(pdf).toBeNull();
 	expect(diagnostics.errors).toMatchObject([
@@ -125,7 +125,7 @@ it('gives an actionable error for jsPDF Svg rendering in Node', async () => {
 
 it('embeds Typst SVG vectors, node links and alt text without rasterizing', async () => {
 	const renderer = new typst.Renderer();
-	renderer.addNode(
+	renderer.add(
 		new Svg(source, {
 			width: 240,
 			height: 'auto',

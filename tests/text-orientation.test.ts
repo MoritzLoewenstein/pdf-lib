@@ -22,7 +22,6 @@ function createRendererMock() {
 		setFontSize: vi.fn(),
 		setFont: vi.fn(),
 		getFont: () => ({ postScriptName: 'Helvetica', metadata: {} }),
-		getLineHeightFactor: () => 1.15,
 		setTextColor: vi.fn(),
 		text: vi.fn<Renderer['doc']['text']>(),
 		internal: {
@@ -33,6 +32,7 @@ function createRendererMock() {
 	};
 
 	const renderer = {
+		lineHeight: 1.15,
 		doc,
 		fontFamily: () => 'helvetica',
 		marginBottom: 0,

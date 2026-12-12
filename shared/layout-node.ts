@@ -1,6 +1,7 @@
 import type { Diagnostic } from './layout-diagnostics.ts';
+import { relativePoints } from './length.ts';
 import { nodeSettings, type Resolved } from './node-settings.ts';
-import type { NodeSettings, TextSettings } from './types.ts';
+import type { ColumnSettings, NodeSettings, TextSettings } from './types.ts';
 
 /** Mutable state for one placement or page fragment. */
 export abstract class LayoutNode<
@@ -17,8 +18,8 @@ export abstract class LayoutNode<
 
 	constructor(input?: NodeSettings);
 	/** @internal */
-	constructor(input: TextSettings);
-	constructor(input: TextSettings = {}) {
+	constructor(input: TextSettings | ColumnSettings);
+	constructor(input: TextSettings | ColumnSettings = {}) {
 		this.settings = nodeSettings(input);
 		this.fixedHeight =
 			typeof this.settings.height === 'number' ? this.settings.height : -1;
@@ -34,17 +35,27 @@ export abstract class LayoutNode<
 	}
 
 	get maxWidth(): number {
-		return this.settings.maxWidth ?? this.renderer.contentWidth;
+		const cap = this.settings.maxWidth;
+		return typeof cap === 'string'
+			? relativePoints(cap, this.availableWidth)
+			: (cap ?? this.renderer.contentWidth);
+	}
+	protected get availableWidth(): number {
+		return this.parent?.innerWidth ?? this.renderer.contentWidth;
 	}
 
 	abstract get innerWidth(): number;
 
 	get width(): number {
-		const width =
-			this.settings.width ??
-			this.parent?.innerWidth ??
-			this.renderer.contentWidth;
-		return typeof width === 'number' ? Math.min(width, this.maxWidth) : 0;
+		const width = this.settings.width;
+		if (typeof width === 'number') return Math.min(width, this.maxWidth);
+		const available = this.availableWidth;
+		return Math.min(
+			width === undefined || width === 'fit-content' || width === 'auto'
+				? available
+				: relativePoints(width, available),
+			this.maxWidth,
+		);
 	}
 
 	/** @internal */
