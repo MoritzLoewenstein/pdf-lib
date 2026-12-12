@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fonts
+
+- Set `fontPreset: 'none'` on either renderer or `createTypstRenderer()` to skip bundled fonts. For node layouts, register each required face with `addFont()` and specify `fontFamily` when several families match. Missing or ambiguous faces stop rendering in this mode.
+
 ### Performance
 
 - Typst reuses measured text widths and row heights in fixed-height flex columns, avoiding repeated layout work.

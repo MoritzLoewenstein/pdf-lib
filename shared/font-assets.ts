@@ -1,5 +1,5 @@
 export const bundledFontFamily = 'Source Sans 3';
-export type FontPreset = 'latin-greek' | 'latin-cyrillic' | 'full';
+export type FontPreset = 'latin-greek' | 'latin-cyrillic' | 'full' | 'none';
 export const defaultFontPreset: FontPreset = 'latin-greek';
 
 /** Variable font faces for Typst: 2 files, all weights 200–900 via fvar axis. */

@@ -13,6 +13,7 @@ function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 		{
 			...richTextSettings({ fontSize: renderer.fontSize }),
 			lineHeight: renderer.lineHeight,
+			useBundledFonts: renderer.useBundledFonts,
 			fontFamily: renderer.fontFamily(),
 			language: renderer.language,
 			autoLinkBehavior: renderer.autoLinkBehavior,

@@ -24,6 +24,7 @@ export interface RendererOptions
 	lineHeight?: number;
 	headings?: Headings;
 	autoLinkBehavior?: AutoLinkBehavior;
+	/** Source Sans 3 subset. Use 'none' to skip all bundled font downloads. */
 	fontPreset?: FontPreset;
 	backgroundColor?: ColorInput;
 	backgroundImage?: string | null;

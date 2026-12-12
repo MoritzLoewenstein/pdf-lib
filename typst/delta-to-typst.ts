@@ -121,19 +121,26 @@ const listBodyRule = `#let pdf-lib-item(body) = layout(size => {
   body
 })`;
 
+type ParagraphOptions = DeltaToTypstOptions & { useBundledFonts?: boolean };
+
 export function paragraphStyle(
-	options: DeltaToTypstOptions,
+	options: ParagraphOptions,
 	resolveFont?: (face: FontFaceOptions) => string,
 ) {
 	const {
 		fontFamily: font = bundledFontFamily,
 		language,
-		fallbackFont = bundledFontFamily,
+		fallbackFont,
+		useBundledFonts = true,
 	} = options;
 	const justify = options.textAlign === 'justify';
 	const fontSize = deltaDimension(options.fontSize) ?? DEFAULT_FONT_SIZE;
-	const fonts = (...families: string[]) =>
-		`(${[...new Set([...families, fallbackFont, bundledFontFamily])].map(quoted).join(', ')},)`;
+	const fonts = (family: string) => {
+		const names = new Set([family]);
+		if (fallbackFont) names.add(fallbackFont);
+		if (useBundledFonts) names.add(bundledFontFamily);
+		return `(${[...names].map(quoted).join(', ')},)`;
+	};
 	const thickness =
 		options.textDecorationThickness === undefined
 			? undefined
@@ -201,7 +208,7 @@ export function paragraphStyle(
 
 export function deltaSource(
 	blocks: ReturnType<typeof parseDeltaBlocks>,
-	options: DeltaToTypstOptions,
+	options: ParagraphOptions,
 	image: (block: ParsedImageBlock) => string,
 	outerMargins = false,
 	resolveFont?: (face: FontFaceOptions) => string,

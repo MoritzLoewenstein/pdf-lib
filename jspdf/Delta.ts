@@ -28,6 +28,7 @@ import {
 } from '../shared/rich-text.ts';
 import type { DeltaSettings, FontFaceOptions } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
+import { canEncode, type PdfFont, warnMissingGlyph } from './font.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -130,41 +131,7 @@ function graphemes(text: string) {
 	return graphemeSegmenter.segment(text);
 }
 
-type PdfFont = ReturnType<Renderer['doc']['getFont']>;
 const standardFontNames = new Set<string>(Object.values(FontNames));
-
-function canEncode(font: PdfFont, text: string): boolean {
-	// jsPDF's TTF encoder operates on UTF-16 code units, and does not
-	// apply variation selectors or shape emoji sequences.
-	if (
-		/[\p{Surrogate}\p{Default_Ignorable_Code_Point}\u{10000}-\u{10FFFF}]/u.test(
-			text,
-		)
-	)
-		return false;
-	const metadata = font.metadata;
-	if (
-		font.encoding === 'Identity-H' &&
-		typeof metadata.characterToGlyph === 'function'
-	) {
-		return [...text].every(
-			(char) => metadata.characterToGlyph(char.charCodeAt(0)) !== 0,
-		);
-	}
-	if (font.encoding === 'WinAnsiEncoding') {
-		const encoding = metadata.Unicode?.encoding?.WinAnsiEncoding;
-		return [...text].every((char) => {
-			const code = char.charCodeAt(0);
-			return (
-				(code >= 32 && code <= 126) ||
-				(code >= 160 && code <= 255) ||
-				Boolean(encoding?.[code])
-			);
-		});
-	}
-	// An unknown encoding is not a coverage guarantee. Keep plain ASCII.
-	return /^[\x20-\x7E]+$/.test(text);
-}
 
 export class RichTextFlow extends Node {
 	declare settings: Resolved<ReturnType<typeof richTextSettings>>;
@@ -403,6 +370,10 @@ export class RichTextFlow extends Node {
 				!canEncode(doc.setFont(style.font, style.fontStyle).getFont(), text),
 		);
 		doc.setFont(previous.fontName, previous.fontStyle);
+		if (needsFallback && !this.renderer.useBundledFonts) {
+			warnMissingGlyph(this.warnings);
+			return;
+		}
 		if (needsFallback) {
 			// A grapheme can start in one styled segment and end in another.
 			return new Set(segments.map(({ style }) => style.fontStyle));

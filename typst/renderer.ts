@@ -97,7 +97,7 @@ export class Renderer extends Document<Node> {
 	#assets = new Map<string, Promise<{ name: string; bytes: Uint8Array }>>();
 	#assetId = 0;
 	#fonts: Uint8Array[] = [];
-	#availableFamilies = new Set([bundledFontFamily.toLowerCase()]);
+	#availableFamilies = new Set<string>();
 	#families = new FontFamilies();
 	#compiler?: ReturnType<typeof createCompiler>;
 	#placement?: string[];
@@ -127,6 +127,8 @@ export class Renderer extends Document<Node> {
 				'Use await renderer.addFont(source) instead of Renderer({ fonts }).',
 			);
 		this.options = options;
+		if (this.useBundledFonts)
+			this.#availableFamilies.add(bundledFontFamily.toLowerCase());
 		this.fontSize = points(options.fontSize ?? DEFAULT_FONT_SIZE);
 	}
 
@@ -177,8 +179,12 @@ export class Renderer extends Document<Node> {
 		);
 	}
 	/** @internal */
+	get useBundledFonts() {
+		return this.options.fontPreset !== 'none';
+	}
+	/** @internal */
 	get usesBundledFontsOnly() {
-		return this.#fonts.length === 0;
+		return this.useBundledFonts && this.#fonts.length === 0;
 	}
 	/** @internal */
 	fontFamily(
@@ -187,6 +193,16 @@ export class Renderer extends Document<Node> {
 		warnings?: RenderDiagnostics['warnings'],
 	) {
 		// The paragraph base is also resolved for runs that never use the regular face.
+		if (!this.useBundledFonts) {
+			if (!face)
+				return name
+					? this.#families.embeddedName({}, name)
+					: (this.#families.baseFamily() ?? '');
+			return this.#families.embeddedName(
+				face,
+				this.#families.requireFamily(name, face, true),
+			);
+		}
 		const family = name ?? this.#families.defaultName(face ?? {}, warnings);
 		return this.#families.embeddedName(face ?? {}, family);
 	}
@@ -208,7 +224,10 @@ export class Renderer extends Document<Node> {
 	}
 
 	get #textDefaults() {
-		return `#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, ${typstLanguage(this.language)}` : ''})
+		const font = this.useBundledFonts
+			? bundledFontFamily
+			: this.#families.baseFamily();
+		return `#set text(${font ? `font: ${quoted(font)}, ` : ''}top-edge: "ascender", bottom-edge: "descender"${this.language ? `, ${typstLanguage(this.language)}` : ''})
 #set block(spacing: 0pt)
 #let pdf-lib-text(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
 ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
@@ -590,7 +609,11 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 				background: this.end.background,
 			};
 		const { compile: compiler, overrides } = await this.#loadCompiler();
-		this.#families.warnFallbackOverride(this.#diagnostics.warnings, overrides);
+		if (this.useBundledFonts)
+			this.#families.warnFallbackOverride(
+				this.#diagnostics.warnings,
+				overrides,
+			);
 		this.#ignoredBodyNodes = new WeakSet();
 		this.#nativeEmptyNodes = new WeakSet();
 		checkGeometry(

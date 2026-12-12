@@ -6,6 +6,7 @@ export interface Diagnostic {
 	code:
 		| 'ambiguous-font-family'
 		| 'fallback-font-overridden'
+		| 'missing-glyph'
 		| 'missing-font-family'
 		| 'horizontal-overflow'
 		| 'vertical-overflow'
@@ -53,12 +54,23 @@ export class LayoutFitError extends Error {
 	}
 }
 
+export class FontSelectionError extends Error {
+	readonly code: 'missing-font-family' | 'ambiguous-font-family';
+	constructor(message: string, code: FontSelectionError['code']) {
+		super(message);
+		this.code = code;
+	}
+}
+
 export function recordRenderFailure(
 	diagnostics: RenderDiagnostics,
 	error: unknown,
 ) {
 	diagnostics.errors.push({
-		code: error instanceof LayoutFitError ? error.code : 'render-failed',
+		code:
+			error instanceof LayoutFitError || error instanceof FontSelectionError
+				? error.code
+				: 'render-failed',
 		message: error instanceof Error ? error.message : String(error),
 	});
 }

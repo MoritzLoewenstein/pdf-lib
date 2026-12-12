@@ -666,6 +666,107 @@ it.each([jspdf, typst])(
 	},
 );
 
+testEngines('$name renders without bundled fonts', async ({ engine }) => {
+	const renderer = new engine.Renderer({ fontPreset: 'none' });
+	await renderer.addFont(
+		new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href,
+	);
+	await renderer.addFont(
+		new URL('./fixtures/DejaVuSerif-Bold.ttf', import.meta.url).href,
+	);
+	const text = new Text('Report');
+	expect((await renderer.measure(text)).height).toBeGreaterThan(0);
+	renderer.add(
+		text,
+		new Paragraph([{ text: 'Bold', fontWeight: 'bold' }]),
+		new OrderedList(['First', new UnorderedList(['Nested'])]),
+		new Delta([{ insert: 'Delta' }]),
+		new Table([new Cell('Cell')], { gridTemplateColumns: [120] }),
+	);
+	const { pdf, diagnostics } = await renderer.toUint8Array();
+	expect(diagnostics).toEqual({ errors: [], warnings: [] });
+	assert(pdf);
+	expect((await firstPage(pdf)).text.join(' ')).toMatch(
+		/Report.*Bold.*First.*Nested.*Delta.*Cell/,
+	);
+});
+
+testEngines(
+	'$name requires an unambiguous face only for text with fontPreset none',
+	async ({ engine }) => {
+		const options = { fontPreset: 'none' } as const;
+		const images = new engine.Renderer(options);
+		images.add(
+			new Image(new URL('../images/logo.png', import.meta.url).href, {
+				width: 64,
+				height: 'auto',
+			}),
+		);
+		await renderPdf(images);
+		const empty = new engine.Renderer(options);
+		await expect(empty.measure(new Text('No face'))).rejects.toThrow(/addFont/);
+		empty.add(new Text('No face'));
+		expect(await empty.toUint8Array()).toMatchObject({
+			pdf: null,
+			diagnostics: { errors: [{ code: 'missing-font-family' }] },
+		});
+		const supplied = Uint8Array.fromBase64(
+			(await import('../fonts/normal.ts')).default,
+		);
+		const regular = new engine.Renderer(options);
+		await regular.addFont(supplied, { fontFamily: 'Source Sans 3' });
+		regular.add(new Text('Regular', { fontFamily: 'Source Sans 3' }));
+		expect((await regular.toUint8Array()).diagnostics).toEqual({
+			errors: [],
+			warnings: [],
+		});
+		const missing = new engine.Renderer(options);
+		await missing.addFont(supplied, { fontFamily: 'Source Sans 3' });
+		missing.add(
+			new Paragraph([{ text: 'Missing', fontWeight: 'bold' }], {
+				fontFamily: 'Source Sans 3',
+			}),
+		);
+		expect(await missing.toUint8Array()).toMatchObject({
+			pdf: null,
+			diagnostics: {
+				errors: [
+					{
+						code: 'missing-font-family',
+						message: expect.stringMatching(/bold/),
+					},
+				],
+			},
+		});
+		const ambiguous = new engine.Renderer(options);
+		await ambiguous.addFont(supplied);
+		await ambiguous.addFont(
+			new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href,
+			{ fontFamily: 'Brand' },
+		);
+		await ambiguous.measure(new Paragraph('OK', { fontFamily: 'Brand' }));
+		ambiguous.add(
+			new Table([new Cell('Ambiguous')], { gridTemplateColumns: [120] }),
+		);
+		expect(await ambiguous.toUint8Array()).toMatchObject({
+			pdf: null,
+			diagnostics: { errors: [{ code: 'ambiguous-font-family' }] },
+		});
+	},
+);
+
+it('jsPDF allows explicit standard fonts without a bundled fallback', async () => {
+	const renderer = new jspdf.Renderer({ fontPreset: 'none' });
+	renderer.add(
+		new Text('Standard', { fontFamily: 'Helvetica' }),
+		new Paragraph('Missing Ж', { fontFamily: 'helvetica' }),
+	);
+	const { pdf, diagnostics } = await renderer.toUint8Array();
+	expect(diagnostics.warnings).toMatchObject([{ code: 'missing-glyph' }]);
+	assert(pdf);
+	expect(renderer.doc.getFontList()).not.toHaveProperty('Source Sans 3');
+});
+
 it.each(['jsPDF', 'Typst'])(
 	'renders only the selected bundled font coverage in %s',
 	async (engine) => {

@@ -1,6 +1,6 @@
 import { bundledFontFamily } from './font-assets.ts';
 import { loadFont } from './font-source.ts';
-import type { Diagnostic } from './layout-diagnostics.ts';
+import { type Diagnostic, FontSelectionError } from './layout-diagnostics.ts';
 import type { FontFaceOptions } from './types.ts';
 
 /** jsPDF selects weight and style together with one face name. */
@@ -169,6 +169,39 @@ export class FontFamilies {
 			}
 		}
 		return bundledFontFamily;
+	}
+	// Paragraphs need base metrics even when every run uses a non-regular face.
+	baseFamily() {
+		return (this.#faces.get('normal') ?? this.#faces.values().next().value)
+			?.values()
+			.next().value;
+	}
+
+	requireFamily(
+		name: string | undefined,
+		face: FontFaceOptions,
+		embedded = false,
+	) {
+		const style = fontFace(face);
+		const families = this.#faces.get(style);
+		if (name) {
+			if (families?.has(name)) return name;
+			if (embedded && families) {
+				for (const family of families.values()) {
+					if (family.toLowerCase() === name.toLowerCase()) return family;
+				}
+			}
+		} else if (families) {
+			if (families.size === 1) return [...families.keys()][0];
+			throw new FontSelectionError(
+				`Multiple families match ${style}: ${[...families.keys()].join(', ')}. Set fontFamily explicitly.`,
+				'ambiguous-font-family',
+			);
+		}
+		throw new FontSelectionError(
+			`No ${style} font${name ? ` for "${name}"` : ''}. Register it with addFont() before measuring or rendering.`,
+			'missing-font-family',
+		);
 	}
 
 	embeddedName(face: FontFaceOptions, name: string) {

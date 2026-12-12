@@ -84,12 +84,18 @@ export class Renderer extends Document<Node> {
 	#fontPreset: FontPreset;
 	doc: jsPDF;
 	#families = new FontFamilies();
+	/** @internal */
+	get useBundledFonts() {
+		return this.#fontPreset !== 'none';
+	}
 	get defaultFont() {
-		return this.#families.defaultName({});
+		return this.useBundledFonts
+			? this.#families.defaultName({})
+			: this.#families.requireFamily(undefined, {});
 	}
 	/** @internal */
 	hasFontFamily(name: string) {
-		if (name === bundledFontFamily) return true;
+		if (this.useBundledFonts && name === bundledFontFamily) return true;
 		const fonts = this.doc.getFontList();
 		return (
 			Object.hasOwn(fonts, name) || Object.hasOwn(fonts, name.toLowerCase())
@@ -101,6 +107,16 @@ export class Renderer extends Document<Node> {
 		face: FontFaceOptions,
 		warnings?: RenderDiagnostics['warnings'],
 	) {
+		if (!this.useBundledFonts) {
+			if (name) {
+				const fonts = this.doc.getFontList();
+				const style = fontFace(face);
+				if (fonts[name]?.includes(style)) return name;
+				if (fonts[name.toLowerCase()]?.includes(style))
+					return name.toLowerCase();
+			}
+			return this.#families.requireFamily(name, face);
+		}
 		return name ?? this.#families.defaultName(face, warnings);
 	}
 	readonly fontSize: number;
@@ -175,8 +191,9 @@ export class Renderer extends Document<Node> {
 
 	/** @internal Register only the bundled Delta fallback faces needed by a line. */
 	async prepareDeltaFallback(
-		styles: Iterable<keyof (typeof staticFontFaces)[FontPreset]>,
-	): Promise<string> {
+		styles: Iterable<ReturnType<typeof fontFace>>,
+	): Promise<string | undefined> {
+		if (this.#fontPreset === 'none') return;
 		const faces = staticFontFaces[this.#fontPreset];
 		await Promise.all(
 			Array.from(styles, async (style) => {
@@ -839,7 +856,8 @@ export class Renderer extends Document<Node> {
 	async #renderResult(): Promise<RenderResult> {
 		const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
 		this.#diagnostics = diagnostics;
-		this.#families.warnFallbackOverride(diagnostics.warnings);
+		if (this.useBundledFonts)
+			this.#families.warnFallbackOverride(diagnostics.warnings);
 		let pdf: ArrayBuffer | null = null;
 		try {
 			await this.#render();

@@ -188,7 +188,16 @@ Set `new Renderer({ lineHeight: 1.6 })` to change the default spacing for text, 
 - **`Paragraph`** accepts a string or an array of [styled runs](./reference.md#richtextrun). **`OrderedList` and `UnorderedList`** accept an array of these values and [nested lists](#nested-lists).
 - **`Delta`** accepts insert-only Quill content as `{ ops: [...] }` or an array of operations. It supports paragraphs, headings, lists, links, and image embeds. Both backends and `deltaToTypst()` ignore Quill `font` and `size` attributes, including those on terminating newlines. Set `fontFamily` and `fontSize` on the node or converter; heading styles and glyph fallback still apply. `headingStartLevel` sets the output level for Quill H1, shifts the remaining levels, and caps them at H6. `image` settings control embed margins and size caps.
 
-Set `fontFamily` and `color` on text nodes. The engines bundle Source Sans 3; the available `fontPreset` values are `'latin-greek'` (default), `'latin-cyrillic'`, and `'full'` (all glyphs in the upstream font, not all of Unicode). `Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`.
+Set `fontFamily` and `color` on text nodes. The Source Sans 3 presets are `'latin-greek'` (default), `'latin-cyrillic'` and `'full'` (all glyphs in the upstream font, not all of Unicode). To skip bundled fonts entirely, set `fontPreset: 'none'` and register the [faces you use](./engines.md) before measuring or rendering:
+
+```ts
+const renderer = new Renderer({ fontPreset: 'none' });
+await renderer.addFont('/fonts/Inter-Regular.ttf');
+await renderer.addFont('/fonts/Inter-Bold.ttf');
+renderer.add(new H1('Report'), new Paragraph('Monthly totals'));
+```
+
+`Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`.
 
 Combine `fontWeight: 'normal' | 'bold'` and `fontStyle: 'normal' | 'italic'` on `Text`, headings and rich text runs. For a run, use `textDecorationLine: 'underline'`, `'line-through'`, `'underline line-through'` or `'none'`. Set `linkStyle: { color: '#286', textDecorationLine: 'none' }` on a paragraph, list or Delta to style links. Explicit run settings override link defaults. `textDecorationThickness` controls both lines.
 

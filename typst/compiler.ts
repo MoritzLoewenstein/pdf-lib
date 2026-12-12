@@ -47,6 +47,8 @@ async function compilerFonts(
 	preset: FontPreset,
 ) {
 	const supplied = await Promise.all(fonts.map(loadFont));
+	if (preset === 'none')
+		return { bytes: supplied, overrides: new Set<string>() };
 	const faces = supplied.flatMap(typstFontInfo);
 	const overrides = new Set(
 		faces

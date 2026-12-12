@@ -14,6 +14,7 @@ import {
 } from '../shared/paragraph-layout.ts';
 import type { TextSettings } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
+import { canEncode, warnMissingGlyph } from './font.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -431,6 +432,14 @@ export class Text extends Node {
 		}
 		const dimensions = this.#dimensions ?? this.#measureLines();
 		this.#setFont();
+		if (
+			!this.renderer.useBundledFonts &&
+			this.#lines.some(
+				(line) => line && !canEncode(this.renderer.doc.getFont(), line),
+			)
+		) {
+			warnMissingGlyph(this.warnings);
+		}
 		const [red, green, blue, alpha] = convertColor(this.settings.color);
 		this.renderer.doc.setTextColor(red, green, blue);
 		if (alpha !== undefined) setOpacity(this.renderer.doc, alpha);

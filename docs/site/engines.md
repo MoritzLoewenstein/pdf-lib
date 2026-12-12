@@ -38,6 +38,14 @@ An unknown `fontFamily` or `fallbackFont` stops rendering. Check `diagnostics.er
 
 jsPDF requires static TrueType files and `Uint8Array.prototype.toBase64()`. Typst also accepts variable fonts. In both engines, call `await renderer.addFont(source)` for each file before measuring or rendering. Only the raw Typst compiler, `createTypstRenderer()` from `/typst-util`, accepts a `fonts` array.
 
+### Skip the bundled fonts
+
+With `fontPreset: 'none'`, neither engine loads Source Sans 3, even as a fallback. You can supply it yourself without an override warning. Image-only documents need no fonts. For text, register each required weight and style before `measure()` or rendering.
+
+If no face matches, rendering fails with `missing-font-family`. If several families match, `ambiguous-font-family` becomes an error: set `fontFamily` on the node. `measure()` rejects in both cases. Check that your fonts cover the text. jsPDF warns with `missing-glyph` when it detects unsupported characters without a fallback. The Typst compiler does not expose glyph warnings on successful renders.
+
+For raw Typst, use `createTypstRenderer({ fontPreset: 'none', fonts: [bytes] })` and select the embedded family in your source. The node-level checks do not apply to raw source.
+
 ## Tables and accessibility
 
 Use `Table` for data and `Grid` for layout. Both engines repeat `headerRows` on continuation pages. Typst marks these rows as column headers (`TH`) even on a single page. Without `headerRows`, it still tags the table and data cells (`TD`). `Grid` has no table tags.

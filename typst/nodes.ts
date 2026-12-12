@@ -1042,7 +1042,7 @@ export class Text extends Node {
 					? 'center'
 					: 'left';
 		const family =
-			font === bundledFontFamily
+			!this.renderer.useBundledFonts || font === bundledFontFamily
 				? quoted(font)
 				: `(${quoted(font)}, ${quoted(bundledFontFamily)})`;
 		const factor =
@@ -1306,6 +1306,7 @@ export class RichTextFlow extends Node {
 			const { runs, wrap } = paragraphStyle(
 				{
 					...settings,
+					useBundledFonts: r.useBundledFonts,
 					fontFamily: r.fontFamily(settings.fontFamily),
 					lineHeight: settings.lineHeight ?? r.lineHeight,
 					autoLinkBehavior: settings.autoLinkBehavior ?? r.autoLinkBehavior,
@@ -1338,6 +1339,7 @@ export class RichTextFlow extends Node {
 		return deltaSource(
 			this.blocks,
 			{
+				useBundledFonts: r.useBundledFonts,
 				fontFamily: r.fontFamily(s.fontFamily),
 				fallbackFont: s.fallbackFont && r.fontFamily(s.fallbackFont),
 				fontSize: s.fontSize,
