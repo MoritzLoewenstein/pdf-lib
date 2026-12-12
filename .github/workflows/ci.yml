@@ -38,8 +38,9 @@ jobs:
         id: registry
         shell: bash
         run: |
-          version_url=$(node -p 'const { name, version } = require("./package.json"); `${encodeURIComponent(name)}/${encodeURIComponent(version)}`')
-          status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "https://registry.npmjs.org/$version_url")
+          version_url=$(node -p 'const { name, version } = require("./package.json"); `https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`')
+          echo "url=$version_url" >> "$GITHUB_OUTPUT"
+          status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$version_url")
           case "$status" in
             200) echo 'This version is already on npm; skipping publish.' ;;
             404) echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
@@ -77,4 +78,12 @@ jobs:
         working-directory: ${{ runner.temp }}
         env:
           PACKAGE_FILE: ${{ steps.pack.outputs.file }}
-        run: npm publish "$PACKAGE_FILE" --access public --provenance
+          VERSION_URL: ${{ steps.registry.outputs.url }}
+        run: |
+          npm publish "$PACKAGE_FILE" --access public --provenance || {
+            result=$?
+            # Another publisher may have released this version since the initial check.
+            status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$VERSION_URL") || exit "$result"
+            [[ "$status" == 200 ]] || exit "$result"
+            echo 'This version is already on npm; no further action needed.'
+          }
