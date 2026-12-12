@@ -31,6 +31,7 @@ async function benchmark<R extends Renderer>(
 		PageBreak,
 	}: PdfTestEngine<R>,
 	workload: (typeof workloads)[number],
+	prose = observation,
 ) {
 	const before = process.memoryUsage();
 	const start = performance.now();
@@ -44,7 +45,7 @@ async function benchmark<R extends Renderer>(
 		switch (workload) {
 			case 'text':
 				sheet.addNode(
-					new Text(renderer, `${observation} `.repeat(16), { fontSize: 11 }),
+					new Text(renderer, `${prose} `.repeat(16), { fontSize: 11 }),
 				);
 				break;
 			case 'rich text':
@@ -123,6 +124,14 @@ async function benchmark<R extends Renderer>(
 }
 
 for (const workload of workloads) await benchmark('jsPDF', jspdf, workload);
-await benchmark('Typst cold', typst, 'text');
-for (const workload of workloads)
+// Separate compiler startup, new content, and an exact repeat of the same source.
+await benchmark(
+	'Typst cold',
+	typst,
+	'text',
+	observation.replace('north', 'south'),
+);
+await benchmark('Typst warm', typst, 'text');
+await benchmark('Typst repeat', typst, 'text');
+for (const workload of workloads.slice(1))
 	await benchmark('Typst warm', typst, workload);

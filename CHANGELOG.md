@@ -4,6 +4,7 @@
 
 - Breaking: Both renderers drop `save()` and `SaveOptions`. Use `toArrayBuffer()` or the new `toUint8Array()` and let your application write, download or preview the returned PDF.
 - jsPDF now compresses PDF streams by default.
+- Typst renders text, tables, nested layouts and images faster by avoiding redundant layout measurements.
 
 ## 1.1.0
 

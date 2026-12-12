@@ -631,6 +631,26 @@ it.each(engines)(
 );
 
 it.each(engines)(
+	'%s checks padding separately for identical cell content',
+	async (engine) => {
+		const { pdf, diagnostics } = await renderCells(
+			engine,
+			[new TableCell('Same'), new TableCell('Same', { paddingTop: 26 })],
+			{ gridTemplateColumns: [100], gridTemplateRows: [30, 30] },
+		);
+		expect(pdf).toBeNull();
+		expect(diagnostics.errors).toMatchObject([
+			{
+				code: 'vertical-overflow',
+				message: expect.stringContaining(
+					'row 2 content exceeds its track height',
+				),
+			},
+		]);
+	},
+);
+
+it.each(engines)(
 	'%s rejects content taller than a fixed Grid row',
 	async (engine) => {
 		const { pdf, diagnostics } = await renderTable(

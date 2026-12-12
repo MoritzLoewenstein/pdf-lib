@@ -1,3 +1,6 @@
+import type { Diagnostic } from '../shared/layout-diagnostics.ts';
+import { richTextSettings } from '../shared/node-settings.ts';
+import { paragraphBlock } from '../shared/rich-text.ts';
 import {
 	type GridCell,
 	type GridSettings,
@@ -7,7 +10,8 @@ import {
 	type TableCell,
 	type TableSettings,
 } from '../shared/table.ts';
-import { Node, Paragraph } from './nodes.ts';
+import { paragraphStyle } from './delta-to-typst.ts';
+import { Node } from './nodes.ts';
 import type { Renderer } from './renderer.ts';
 
 export {
@@ -18,17 +22,29 @@ export {
 	type TableSettings,
 } from '../shared/table.ts';
 
-class CellParagraph extends Paragraph {
-	content() {
-		return super.content();
-	}
+function cellStyle(renderer: Renderer) {
+	return paragraphStyle(
+		{
+			...richTextSettings({}, renderer.fontSize),
+			fontFamily: renderer.fontFamily(),
+			language: renderer.language,
+			autoLinkBehavior: renderer.autoLinkBehavior,
+		},
+		(face) => renderer.fontFamily(undefined, face),
+	);
 }
 
-type NativeCell = {
-	source: string;
-	colSpan: number;
-	inset: ReturnType<typeof gridTracks>['padding'];
-};
+// Typst clamps overfull lines. For wrapping content, probe slightly wider
+// for overflow but always take the height at the actual column width.
+export function cellMeasurement(renderer: Renderer) {
+	const { wrap } = cellStyle(renderer);
+	return `#let cell-size(w, content) = {
+		let body = [${wrap('#content')}]
+		let size = measure(body)
+		if size.width <= w { (size.height / 1pt, size.width / 1pt) }
+		else { (measure(body, width: w).height / 1pt, measure(body, width: w + 0.05pt).width / 1pt) }
+	}\n`;
+}
 
 /** @internal Shared native rendering and preflight for Grid and Table. */
 export class GridLayout extends Node {
@@ -74,36 +90,43 @@ export class GridLayout extends Node {
 	get splittable(): boolean {
 		return true;
 	}
+	protected get hasBodyContent() {
+		// A fixed track or vertical cell inset guarantees positive height,
+		// even when all cells are empty. Leave zero-inset auto rows to Typst.
+		const { rows, cellRows } = this.#tracks;
+		if (
+			rows.some((row) => row !== 'auto') ||
+			cellRows.some((row) => row.some(({ inset }) => inset.top || inset.bottom))
+		)
+			return true;
+		return undefined;
+	}
 
 	async toTypst(...args: Parameters<Node['toTypst']>) {
 		return `#align(left)[${await super.toTypst(...args)}]`;
 	}
 
-	async #nativeRows() {
-		const { renderer } = this;
-		return Promise.all(
-			this.#tracks.cellRows.map((row) =>
-				Promise.all(
-					row.map(async ({ content, colSpan, inset }) => ({
-						colSpan,
-						inset,
-						source: isEmptyCell(content)
-							? ''
-							: `#set text(dir: auto)\n${await new CellParagraph(renderer, content).content()}`,
-					})),
-				),
-			),
+	#nativeRows() {
+		const { runs, wrap } = cellStyle(this.renderer);
+		const cells = this.#tracks.cellRows.map((row) =>
+			row.map(({ content, colSpan, inset }) => ({
+				colSpan,
+				inset,
+				source: isEmptyCell(content)
+					? ''
+					: `#set text(dir: auto)\n#par[${runs(paragraphBlock(content))}]`,
+			})),
 		);
+		return { cells, wrap };
 	}
 
-	#native(
-		cells: NativeCell[][],
-		rows: (number | 'auto')[],
-		headerRows: number,
-	) {
+	protected async content(): Promise<string> {
+		const { cells, wrap } = this.#nativeRows();
 		const { renderer } = this;
 		const {
 			columns,
+			rows,
+			headerRows,
 			columnGap,
 			rowGap,
 			alignItems,
@@ -121,94 +144,88 @@ export class GridLayout extends Node {
 		);
 		const stroke = cellBorderWidth ? renderer.length(cellBorderWidth) : 'none';
 		const perCellStroke = emptyCells === 'hide' && cellBorderWidth > 0;
-		const cellSpec = (rows: NativeCell[][]) =>
+		const cellSpec = (rows: typeof cells) =>
 			rows
 				.flat()
 				.map(({ source, colSpan, inset }) => {
-					const sides = Object.entries(inset)
-						.map(([side, value]) => `${side}: ${renderer.length(value)}`)
-						.join(', ');
-					return `${this.#element}.cell(breakable: false, colspan: ${colSpan}, inset: (${sides})${perCellStroke && source ? `, stroke: ${stroke}` : ''})[${source}]`;
+					const sides = Object.values(inset).every((v) => v === inset.top)
+						? renderer.length(inset.top)
+						: `(${Object.entries(inset)
+								.map(([side, value]) => `${side}: ${renderer.length(value)}`)
+								.join(', ')})`;
+					return `${this.#element}.cell(breakable: false, ${colSpan > 1 ? `colspan: ${colSpan}, ` : ''}inset: ${sides}${perCellStroke && source ? `, stroke: ${stroke}` : ''})[${source}]`;
 				})
 				.join(',\n');
 		const header = headerRows
 			? `table.header(repeat: true, ${cellSpec(cells.slice(0, headerRows))}),\n`
 			: '';
-		return `#[#set text(dir: ltr)\n#${this.#element}(columns: (${columnSpec.join(', ')},), rows: (${rowSpec.join(', ')},), column-gutter: ${renderer.length(columnGap)}, row-gutter: ${renderer.length(rowGap)}, align: ${align} + left, stroke: ${perCellStroke ? 'none' : stroke},\n${header}${cellSpec(cells.slice(headerRows))}\n)]`;
-	}
-
-	protected async content(): Promise<string> {
-		return this.#native(
-			await this.#nativeRows(),
-			this.#tracks.rows,
-			this.#tracks.headerRows,
+		return wrap(
+			`#[#set text(dir: ltr)\n#${this.#element}(columns: (${columnSpec.join(', ')},), rows: (${rowSpec.join(', ')},), column-gutter: ${renderer.length(columnGap)}, row-gutter: ${renderer.length(rowGap)}, align: ${align} + left, stroke: ${perCellStroke ? 'none' : stroke},\n${header}${cellSpec(cells.slice(headerRows))}\n)]`,
 		);
 	}
 
-	/** Check cell widths, indivisible fragments, and the content height of fixed rows. */
-	async fitProbes(breakable: boolean) {
-		const cells = await this.#nativeRows();
-		const { rows, headerRows } = this.#tracks;
+	/** @internal Measure cell content, not a separate table for each header + row. */
+	fitProbes(measure: (expression: string) => number) {
+		const { cells } = this.#nativeRows();
+		return cells.map((row, i) =>
+			row.map(({ source }, j) =>
+				source
+					? measure(`cell-size(${this.#cellWidths[i][j]}pt, [${source}])`)
+					: undefined,
+			),
+		);
+	}
+
+	/** @internal Each cell spans one row, so its tallest padded paragraph sets the auto height. */
+	checkFit(
+		probes: (number | undefined)[][],
+		sizes: [number, number][],
+		limit: number,
+		breakable: boolean,
+	): Omit<Diagnostic, 'path'> | undefined {
+		const { rows, headerRows, rowGap, cellRows } = this.#tracks;
 		const name = this.#element === 'table' ? 'Table' : 'Grid';
-		const probes: {
-			measure: string;
-			limit?: number;
-			code: 'horizontal-overflow' | 'vertical-overflow';
-			message: string;
-		}[] = [];
-		const height = (
-			cells: NativeCell[][],
-			rows: (number | 'auto')[],
-			headers: number,
-		) =>
-			`measure(block(width: ${this.renderer.length(this.innerWidth)})[${this.#native(cells, rows, headers)}]).height / 1pt`;
-		const outerHeight = this.totalInsetY;
-		for (const [i, row] of cells.entries()) {
-			for (const [j, { source }] of row.entries()) {
-				if (!source) continue;
-				const width = this.#cellWidths[i][j];
-				// Typst clamps an overfull line's measured width to the region.
-				// A slightly wider probe reveals it without rejecting ordinary wraps.
-				probes.push({
-					measure: `measure([${source}], width: ${this.renderer.length(width + 0.05)}).width / 1pt`,
-					limit: width,
-					code: 'horizontal-overflow',
-					message: `${name} row ${i + 1}, cell ${j + 1} content exceeds its available width.`,
-				});
+		const heights: number[] = [];
+		for (const [i, row] of cellRows.entries()) {
+			let height = 0;
+			for (const [j, { inset }] of row.entries()) {
+				const index = probes[i][j];
+				const [h, w] = index === undefined ? [0, 0] : sizes[index];
+				if (w > this.#cellWidths[i][j] + 0.01)
+					return {
+						code: 'horizontal-overflow',
+						message: `${name} row ${i + 1}, cell ${j + 1} content exceeds its available width.`,
+					};
+				height = Math.max(height, h + inset.top + inset.bottom);
 			}
+			heights.push(height);
 		}
 		if (breakable) {
-			const header = cells.slice(0, headerRows);
-			const headerTracks = rows.slice(0, headerRows);
-			if (rows.length === headerRows) {
-				probes.push({
-					measure: `${height(header, headerTracks, headerRows)} + ${outerHeight}`,
+			const tracks = rows.map((row, i) => (row === 'auto' ? heights[i] : row));
+			const header =
+				tracks.slice(0, headerRows).reduce((sum, h) => sum + h, 0) +
+				Math.max(0, headerRows - 1) * rowGap;
+			const available = limit - this.totalInsetY + 0.01;
+			if (rows.length === headerRows && header > available)
+				return {
 					code: 'vertical-overflow',
 					message: 'Table header does not fit in a fresh page body.',
-				});
-			}
+				};
 			for (let i = headerRows; i < rows.length; i++) {
-				probes.push({
-					measure: `${height(
-						[...header, cells[i]],
-						[...headerTracks, rows[i]],
-						headerRows,
-					)} + ${outerHeight}`,
-					code: 'vertical-overflow',
-					message: `${name} row ${i + 1}${headerRows ? ' and its repeated header' : ''} do not fit in a fresh page body.`,
-				});
+				if (header + (headerRows ? rowGap : 0) + tracks[i] > available)
+					return {
+						code: 'vertical-overflow',
+						message: `${name} row ${i + 1}${headerRows ? ' and its repeated header' : ''} do not fit in a fresh page body.`,
+					};
 			}
 		}
 		for (const [i, row] of rows.entries()) {
-			if (row === 'auto') continue;
-			probes.push({
-				measure: height([cells[i]], ['auto'], 0),
-				limit: row,
-				code: 'vertical-overflow',
-				message: `${name} row ${i + 1} content exceeds its track height.`,
-			});
+			if (row !== 'auto' && heights[i] > row + 0.01)
+				return {
+					code: 'vertical-overflow',
+					message: `${name} row ${i + 1} content exceeds its track height.`,
+				};
 		}
-		return probes;
 	}
 }
 

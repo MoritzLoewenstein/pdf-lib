@@ -46,8 +46,18 @@ import {
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import { quoted, typstColor, typstImageAlt } from './delta-to-typst.ts';
-import { Column, flowGap, Node, Page, PageBreak, Row, Text } from './nodes.ts';
-import { GridLayout } from './table.ts';
+import {
+	Column,
+	flowGap,
+	Image,
+	Node,
+	Page,
+	PageBreak,
+	Row,
+	Svg,
+	Text,
+} from './nodes.ts';
+import { cellMeasurement, GridLayout } from './table.ts';
 
 export interface RendererOptions
 	extends SharedRendererOptions,
@@ -381,81 +391,92 @@ export class Renderer {
 		for (const entry of limits) {
 			if (entry.breakable) checkHeight(entry, 0, this.#diagnostics.errors);
 		}
-		const probes = limits.filter(
-			({ node, breakable }) =>
-				!breakable ||
-				node.layoutContent === undefined ||
-				node.settings.width === 'fit-content',
-		);
-		const measurements = await Promise.all(
-			probes.map(async ({ node, parent }) => {
+		// One query per section. Identical expressions share a tuple slot, but
+		// every occurrence still checks its own available space and node path.
+		const expressions = new Map<string, number>();
+		function measure(expression: string) {
+			const index = expressions.get(expression);
+			if (index !== undefined) return index;
+			expressions.set(expression, expressions.size);
+			return expressions.size - 1;
+		}
+		// A Row needs exact track widths. Elsewhere text is capped by its
+		// parent, except for root text with a cap wider than the page body.
+		const probes = limits.flatMap((entry) => {
+			const { node, parent, breakable } = entry;
+			// Native images have explicit dimensions after prepareForRender().
+			if (node.constructor === Image || node.constructor === Svg) {
+				checkHeight(entry, entry.node.height, this.#diagnostics.errors);
+				return [];
+			}
+			const height = !breakable || node.layoutContent === undefined;
+			const width =
+				node.settings.width === 'fit-content' &&
+				(!(node instanceof Text) ||
+					parent instanceof Row ||
+					(!parent && node.maxWidth > this.contentWidth));
+			return height || width ? [{ ...entry, height, width }] : [];
+		});
+		const sources = await Promise.all(
+			probes.map(async ({ node, parent, height, width }) => {
 				const source = await node.toTypst(false, false, undefined, 0, 0, true);
+				const available = this.length(
+					Math.max(0, parent?.innerWidth ?? this.contentWidth),
+				);
 				return `{
-				let size = measure(block(width: ${this.length(Math.max(0, parent?.innerWidth ?? this.contentWidth))})[${source}])
-				let natural-width = ${node.settings.width === 'fit-content' ? `measure([${source}]).width / 1pt` : '0'}
-				(size.height / 1pt, natural-width)
-			},`;
+				let body = [${source}]
+				(${height ? `measure(block(width: ${available}, body)).height / 1pt` : '0'}, ${width ? 'measure(body).width / 1pt' : '0'})
+			}`;
 			}),
 		);
-		const gridProbes = await Promise.all(
-			limits
-				.filter(({ node }) => node instanceof GridLayout)
-				.map(async (entry) => ({
-					...entry,
-					checks: await (entry.node as GridLayout).fitProbes(entry.breakable),
-				})),
+		const indices = sources.map(measure);
+		const grids = limits.flatMap(({ node, path, limit, breakable }) =>
+			node instanceof GridLayout
+				? [{ node, path, limit, breakable, cells: node.fitProbes(measure) }]
+				: [],
 		);
 		const lines = limits.flatMap((entry) => {
 			const source =
 				entry.breakable && entry.node instanceof Text && entry.node.lineProbe();
-			return source ? [{ ...entry, source }] : [];
+			return source
+				? [
+						{
+							...entry,
+							index: measure(`(measure([${source}]).height / 1pt, 0)`),
+						},
+					]
+				: [];
 		});
 		const widths = new Map<Node, number>();
-		if (measurements.length || gridProbes.length || lines.length) {
+		let sizes: [number, number][] = [];
+		if (expressions.size) {
 			const { compile: compiler } = await this.#loadCompiler();
-			const gridMeasurements = gridProbes.map(
-				({ checks }) =>
-					`(${checks.map(({ measure }) => `${measure},`).join('\n')}),`,
-			);
-			const lineMeasurements = lines.map(
-				({ source }) => `measure([${source}]).height / 1pt,`,
-			);
-			const [[sizes, gridSizes, lineHeights]] = await compiler<
-				[[number, number][], number[][], number[]]
-			>(
-				`${prefix}#context [#metadata(((${measurements.join('\n')}), (${gridMeasurements.join('\n')}), (${lineMeasurements.join('\n')}))) <pdf-lib-body-sizes>]`,
-				{ files: await this.#files() },
+			const cellSize = grids.length ? cellMeasurement(this) : '';
+			[sizes] = await compiler<[number, number][]>(
+				`${prefix}${cellSize}#context [#metadata((${[...expressions.keys()].join(',\n')},)) <pdf-lib-body-sizes>]`,
+				{ files: probes.length ? await this.#files() : {} },
 				'<pdf-lib-body-sizes>',
 			);
-			for (const [i, entry] of lines.entries()) {
+			for (const entry of lines) {
 				checkHeight(
 					{ ...entry, breakable: false },
-					lineHeights[i] + entry.node.totalInsetY,
+					sizes[entry.index][0] + entry.node.totalInsetY,
 					this.#diagnostics.errors,
 				);
 			}
 			for (const [i, entry] of probes.entries()) {
 				const { node } = entry;
-				const [height, width] = sizes[i];
+				const [height, width] = sizes[indices[i]];
 				if (node.layoutContent === undefined && height === 0)
 					this.#nativeEmptyNodes.add(node);
-				if (node.settings.width === 'fit-content')
-					widths.set(node, width - 0.01);
+				if (entry.width) widths.set(node, width - 0.01);
 				if (!entry.breakable)
 					checkHeight(entry, height, this.#diagnostics.errors);
 			}
-			for (const [i, { path, limit, checks }] of gridProbes.entries()) {
-				const exceeded = checks.find(
-					(check, j) => gridSizes[i][j] > (check.limit ?? limit) + 0.01,
-				);
-				if (exceeded) {
-					this.#diagnostics.errors.push({
-						code: exceeded.code,
-						path,
-						message: exceeded.message,
-					});
-				}
-			}
+		}
+		for (const { node, path, limit, breakable, cells } of grids) {
+			const error = node.checkFit(cells, sizes, limit, breakable);
+			if (error) this.#diagnostics.errors.push({ ...error, path });
 		}
 		checkWidths(
 			entries,

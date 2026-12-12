@@ -9,6 +9,43 @@ for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],
 ] as const) {
+	it(`${backend} checks actual glyph widths when maxWidth exceeds the page`, async () => {
+		for (const glyph of ['i', 'W']) {
+			const renderer = new engine.Renderer();
+			renderer.addNode(
+				new engine.Text(renderer as never, glyph.repeat(100), {
+					maxWidth: 900,
+				}) as never,
+			);
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			expect(diagnostics.errors.map(({ code }) => code)).toEqual(
+				glyph === 'i' ? [] : ['horizontal-overflow'],
+			);
+			expect(Boolean(pdf)).toBe(glyph === 'i');
+		}
+	});
+
+	it(`${backend} keeps wrapped left-aligned text at the column edge in RTL documents`, async () => {
+		const renderer = new engine.Renderer({ language: 'ar' });
+		const r = renderer as never;
+		const column = new engine.Column(r, { width: 100 });
+		column.addNode(
+			new engine.Text(r, 'Anchor', { width: 100, textAlign: 'left' }) as never,
+		);
+		column.addNode(
+			new engine.Text(r, 'Wrapped words in a narrow column', {
+				textAlign: 'left',
+			}) as never,
+		);
+		renderer.addNode(column as never);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const { pages } = await extractPdfSnapshot(pdf);
+		const items = pages[0].items.filter(({ text }) => text.trim());
+		expect(items.length).toBeGreaterThan(2);
+		expect(items[1].x).toBeCloseTo(items[0].x, 1);
+	});
+
 	it(`${backend} returns a byte view of the same in-flight PDF`, async () => {
 		const renderer = new engine.Renderer();
 		renderer.addNode(new engine.Text(renderer as never, 'Hello') as never);

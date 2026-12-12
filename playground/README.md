@@ -29,8 +29,9 @@ Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version
 - `pnpm run benchmark`
   Runs five offline workloads with both engines: plain text, rich text, tables,
   nested rows and columns, and repeated copies of `images/logo.png`. Typst runs
-  the text workload twice to compare first-use WASM initialization with reuse of
-  the default compiler. All other Typst workloads use that warm compiler.
+  the text workload three times: first use including WASM initialization, changed
+  text with the warm compiler, then an exact repeat. All other Typst workloads
+  use the warm compiler.
   Each run builds a fresh document and reports build time, render time, PDF size,
   and changes in process RSS and used JS heap. Memory changes are not peaks and
   can be negative after garbage collection. PDF.js checks each in-memory PDF for

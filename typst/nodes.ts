@@ -276,12 +276,6 @@ export class Node {
 					? `${this.fixedHeight}pt`
 					: undefined;
 		const fit = s.width === 'fit-content' && !(this instanceof Page);
-		const width =
-			stretchCell && !fit
-				? '100%'
-				: fit
-					? 'fitted-width'
-					: r.length(this.width);
 		const inset = `(${Object.entries(this.insets)
 			.map(([side, value]) => `${side}: ${r.length(value)}`)
 			.join(', ')})`;
@@ -294,9 +288,6 @@ export class Node {
 		const minHeight = !height
 			? Math.max(0, this.minHeight - this.totalInsetY)
 			: 0;
-		const sized = minHeight
-			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${inner}], [#block(width: 0pt, height: ${minHeight}pt)])`
-			: inner;
 		const gap = marginTop ? `#v(${r.length(marginTop)}, weak: true)\n` : '';
 		const rounded = radii.some((radius) => radius > 0);
 		const native = rounded && nativeRounding(borders, radii);
@@ -304,6 +295,28 @@ export class Node {
 		const fill =
 			(!stretchCell || (stretchCell !== 'frame' && rounded)) &&
 			typstColor(s.backgroundColor);
+		// In plain vertical flow the containing block already constrains text.
+		// An RTL language can right-anchor a narrower auto block after wrapping.
+		const natural =
+			fit &&
+			this instanceof Text &&
+			this.canUseNaturalWidth &&
+			!frame &&
+			!fill &&
+			!minHeight &&
+			!height &&
+			!s.link;
+		const fitted = fit && !natural ? '#fitted-body' : inner;
+		const sized = minHeight
+			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${fitted}], [#block(width: 0pt, height: ${minHeight}pt)])`
+			: fitted;
+		const width = fit
+			? natural
+				? 'auto'
+				: 'fitted-width'
+			: stretchCell
+				? '100%'
+				: r.length(this.width);
 		// Keep a full-size matte where Typst's native fill doesn't match the
 		// outer silhouette (square translucent strokes or unequal rounding).
 		const separateFill =
@@ -333,11 +346,11 @@ export class Node {
 			: separateFill
 				? `block(width: ${width}, ${height ? `height: ${height}, ` : ''}${flow}, fill: ${fill}${round})[\n#block(width: ${width}, ${height ? 'height: 100%, ' : ''}inset: ${inset}, breakable: ${!height && this.splittable}, spacing: 0pt${frame ? `, ${frame}` : ''})[\n${sized}\n]\n]`
 				: `block(width: ${width}, ${height ? `height: ${height}, ` : ''}inset: ${inset}, ${flow}, fill: ${fill || 'none'}${frame ? `, ${frame}` : fill ? round : ''})[\n${sized}\n]`;
-		if (!fit) return `${gap}#${block}`;
+		if (!fit || natural) return `${gap}#${block}`;
 		const cap = r.length(
 			Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
 		);
-		return `${gap}#context { let fitted-width = calc.min(${cap}, measure(block(inset: ${inset})[${inner}]).width); ${block} }`;
+		return `${gap}#context { let fitted-body = [${inner}]; let fitted-width = calc.min(${cap}, measure(block(inset: ${inset}, fitted-body)).width); ${block} }`;
 	}
 
 	borderFrame(
@@ -735,6 +748,19 @@ export class Text extends Node {
 	get lines() {
 		return this.text.split(/\r?\n/);
 	}
+	/** @internal */
+	get canUseNaturalWidth() {
+		return (
+			!this.renderer.language &&
+			(!this.parent || this.parent instanceof Column) &&
+			this.settings.textAlign === 'left' &&
+			this.settings.writingMode === 'horizontal-tb' &&
+			!this.settings.headingLevel &&
+			(this.parent
+				? this.maxWidth >= this.parent.innerWidth
+				: this.maxWidth === this.renderer.contentWidth)
+		);
+	}
 	protected get hasBodyContent() {
 		return this.text.length > 0;
 	}
@@ -795,7 +821,11 @@ export class Text extends Node {
 				: s.textAlign === 'center'
 					? 'center'
 					: 'left';
-		const style = `#set text(font: (${quoted(font)}, ${quoted(bundledFontFamily)}), size: ${this.renderer.length(s.fontSize)}, fill: ${typstColor(s.color) ?? 'black'}, weight: ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, style: ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'})`;
+		const family =
+			font === bundledFontFamily
+				? quoted(font)
+				: `(${quoted(font)}, ${quoted(bundledFontFamily)})`;
+		const style = `#set text(font: ${family}, size: ${this.renderer.length(s.fontSize)}, fill: ${typstColor(s.color) ?? 'black'}, weight: ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, style: ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'})`;
 		const paragraph = (body: string) =>
 			`${style}\n${typstParagraphs(body, s.textAlign === 'justify', this.renderer.lineHeightFactor)}`;
 		if (s.writingMode !== 'sideways-lr') {

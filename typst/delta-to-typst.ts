@@ -2,6 +2,7 @@ import type {
 	DeltaHeadings,
 	DeltaOperation,
 	ParsedImageBlock,
+	ParsedLineBlock,
 	QuillDelta,
 } from '../shared/delta.ts';
 import {
@@ -101,13 +102,10 @@ export function deltaToTypst(
 	});
 }
 
-export function deltaSource(
-	blocks: ReturnType<typeof parseDeltaBlocks>,
+export function paragraphStyle(
 	options: DeltaToTypstOptions,
-	image: (block: ParsedImageBlock) => string,
-	outerMargins = false,
 	resolveFont?: (face: FontFaceOptions) => string,
-): string {
+) {
 	const {
 		fontFamily: font = bundledFontFamily,
 		language,
@@ -122,6 +120,67 @@ export function deltaSource(
 			? undefined
 			: points(options.textDecorationThickness);
 	const strokeArgs = thickness === undefined ? '' : `(stroke: ${thickness}pt)`;
+	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, lang: ${quoted(language)}` : ''}${options.color ? `, fill: ${typstColor(options.color) ?? 'black'}` : ''})`;
+	function runs(
+		block: ParsedLineBlock,
+		headingStyle?: ReturnType<typeof resolveHeadingStyle>,
+	) {
+		const baseSize = headingStyle?.fontSize ?? fontSize;
+		return autoLinkSegments(block.segments, options.autoLinkBehavior)
+			.map(({ text, attributes: run, autoLink }) => {
+				const style: string[] = [];
+				const link = parseLink(run.link);
+				const styledLink = link !== null && autoLink !== 'linkUnstyled';
+				const decoration =
+					options.linkStyle?.textDecorationLine ??
+					(autoLink === 'link' ? 'underline' : undefined);
+				const face = runStyle(
+					run,
+					headingStyle,
+					styledLink ? decoration : undefined,
+				);
+				const family = resolveFont?.(face) ?? font;
+				if (family !== font) style.push(`font: ${fonts(family)}`);
+				if (face.fontWeight === 'bold') style.push('weight: "bold"');
+				else if (headingStyle) style.push('weight: "regular"');
+				if (face.fontStyle === 'italic') style.push('style: "italic"');
+				const linkColor =
+					options.linkStyle?.color ??
+					(autoLink === 'link' ? '#1a0dab' : undefined);
+				const color = typstColor(
+					run.color ?? (styledLink ? linkColor : undefined),
+				);
+				if (color) style.push(`fill: ${color}`);
+				const plain = `#text(${[...style, quoted(text.replace(/\r/g, ''))].join(', ')})`;
+				const content = face.strike ? `#strike${strokeArgs}[${plain}]` : plain;
+				if (!face.underline) return withLink(content, link);
+				if (family.toLowerCase() !== bundledFontFamily.toLowerCase()) {
+					// Leave the offset automatic so Typst can use the custom font's metrics.
+					return withLink(`#underline${strokeArgs}[${content}]`, link);
+				}
+				const stroke = thickness ?? baseSize * 0.05;
+				const offset = baseSize * 0.05 + stroke / 2;
+				return withLink(
+					`#underline(stroke: ${stroke}pt, offset: ${offset}pt)[${content}]`,
+					link,
+				);
+			})
+			.join('');
+	}
+	function wrap(body: string) {
+		return `${style}\n${options.lineHeight === undefined ? `#set par(justify: ${justify})\n${body}` : typstParagraphs(body, justify, options.lineHeight)}`;
+	}
+	return { fontSize, runs, wrap };
+}
+
+export function deltaSource(
+	blocks: ReturnType<typeof parseDeltaBlocks>,
+	options: DeltaToTypstOptions,
+	image: (block: ParsedImageBlock) => string,
+	outerMargins = false,
+	resolveFont?: (face: FontFaceOptions) => string,
+): string {
+	const { fontSize, runs, wrap } = paragraphStyle(options, resolveFont);
 	const listStyles = [
 		['list', options.unorderedList],
 		['enum', options.orderedList],
@@ -134,7 +193,6 @@ export function deltaSource(
 				: [],
 		)
 		.join(' ');
-	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, lang: ${quoted(language)}` : ''}${options.color ? `, fill: ${typstColor(options.color) ?? 'black'}` : ''})`;
 	const out = [
 		...listStyles.map(
 			([kind, settings]) =>
@@ -178,47 +236,7 @@ export function deltaSource(
 			heading && !isList
 				? resolveHeadingStyle(heading, fontSize, options.headings?.[heading])
 				: undefined;
-		const baseSize = headingStyle?.fontSize ?? fontSize;
-		const body = autoLinkSegments(block.segments, options.autoLinkBehavior)
-			.map(({ text, attributes: run, autoLink }) => {
-				const style: string[] = [];
-				const link = parseLink(run.link);
-				const styledLink = link !== null && autoLink !== 'linkUnstyled';
-				const decoration =
-					options.linkStyle?.textDecorationLine ??
-					(autoLink === 'link' ? 'underline' : undefined);
-				const face = runStyle(
-					run,
-					headingStyle,
-					styledLink ? decoration : undefined,
-				);
-				const family = resolveFont?.(face) ?? font;
-				if (family !== font) style.push(`font: ${fonts(family)}`);
-				if (face.fontWeight === 'bold') style.push('weight: "bold"');
-				else if (headingStyle) style.push('weight: "regular"');
-				if (face.fontStyle === 'italic') style.push('style: "italic"');
-				const linkColor =
-					options.linkStyle?.color ??
-					(autoLink === 'link' ? '#1a0dab' : undefined);
-				const color = typstColor(
-					run.color ?? (styledLink ? linkColor : undefined),
-				);
-				if (color) style.push(`fill: ${color}`);
-				const plain = `#text(${[...style, quoted(text.replace(/\r/g, ''))].join(', ')})`;
-				const content = face.strike ? `#strike${strokeArgs}[${plain}]` : plain;
-				if (!face.underline) return withLink(content, link);
-				if (family.toLowerCase() !== bundledFontFamily.toLowerCase()) {
-					// Leave the offset automatic so Typst can use the custom font's metrics.
-					return withLink(`#underline${strokeArgs}[${content}]`, link);
-				}
-				const stroke = thickness ?? baseSize * 0.05;
-				const offset = baseSize * 0.05 + stroke / 2;
-				return withLink(
-					`#underline(stroke: ${stroke}pt, offset: ${offset}pt)[${content}]`,
-					link,
-				);
-			})
-			.join('');
+		const body = runs(block, headingStyle);
 
 		if (isList) {
 			gap(trailingMargin);
@@ -275,5 +293,5 @@ export function deltaSource(
 	const body = spacingRules.length
 		? `#context {\n ${spacingRules.join('\n ')}\n [${out.join('\n')}]\n}`
 		: out.join('\n');
-	return `${style}\n${options.lineHeight === undefined ? `#set par(justify: ${justify})\n${body}` : typstParagraphs(body, justify, options.lineHeight)}`;
+	return wrap(body);
 }
