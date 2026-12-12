@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- Typst reuses measured text widths and row heights in fixed-height flex columns, avoiding repeated layout work.
+- Typst shares identical grid and table cells and generates reusable templates for rows and cells that differ only in labels or widths.
+
 ## 3.0.0
 
 Both engines now support flexible layouts, percentage widths, nested rich-text lists and a shared `Cell` for grids and tables. **Check page breaks after upgrading:** default widths and line spacing have changed.
