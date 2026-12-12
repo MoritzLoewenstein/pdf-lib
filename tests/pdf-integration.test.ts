@@ -2618,6 +2618,30 @@ testEngines(
 	},
 );
 
+it('shares Typst flex surplus after measuring a fitted label and a multiline sibling', async () => {
+	const column = new Column(
+		[
+			new Row([new Text('Station')], {
+				flex: 1,
+				paddingTop: 12,
+				alignItems: 'center',
+				backgroundColor: '#ff0000',
+			}),
+			new Text('First\nSecond', {
+				flex: 2,
+				width: 120,
+				backgroundColor: '#ff0000',
+			}),
+		],
+		{ width: 120, height: 120 },
+	);
+	// The first item keeps its padding before the remaining space is split 1:2.
+	expect(await flexBoxes(typst, column)).toEqual([
+		[0, 0, 120, 48],
+		[0, 48, 120, 72],
+	]);
+});
+
 testEngines(
 	'$name shares vertical surplus after bases and gaps',
 	async ({ engine }) => {

@@ -14,9 +14,10 @@ export function distributeHeight(
 	const auto = nodes.filter((n) => n.settings.marginTop === 'auto').length;
 	const shares = grow || auto || Math.max(1, nodes.length - 1);
 	const definitions = nodes.map((node, i) => {
-		const base = Math.max(node.minHeight, node.fixedHeight);
+		const natural = node.flexHeight ?? node.fixedHeight;
+		const base = Math.max(node.minHeight, natural);
 		const height =
-			node.fixedHeight >= 0
+			natural >= 0
 				? `${base}pt`
 				: `calc.max(${base}pt, measure(item${i}(auto), width: size.width).height)`;
 		return `let item${i}(allocated) = [${parts[i]}]\nlet h${i} = ${height}`;

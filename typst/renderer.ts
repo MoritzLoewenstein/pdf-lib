@@ -496,6 +496,29 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 				if (node.layoutContent === undefined && height === 0)
 					this.#nativeEmptyNodes.add(node);
 				if (entry.width) widths.set(node, width - 0.01);
+				// Reuse only complete, nonfragmenting text layouts. A fitted column
+				// can shrink after preflight, changing the available line width.
+				if (entry.height && !entry.breakable && node.fixedHeight < 0) {
+					const parent = entry.parent;
+					if (
+						node instanceof Text &&
+						entry.width &&
+						parent instanceof Row &&
+						node.settings.writingMode === 'horizontal-tb'
+					)
+						node.fittedWidth = width;
+					if (
+						parent instanceof Column &&
+						parent.fixedHeight >= 0 &&
+						parent.settings.width !== 'fit-content' &&
+						node.settings.flexGrow &&
+						(node instanceof Text ||
+							(node instanceof Row &&
+								!node.wraps.length &&
+								node.nodes.every((child) => child instanceof Text)))
+					)
+						node.flexHeight = height;
+				}
 				// A nonbreaking grid cell can stretch, but cannot span pages.
 				if (
 					entry.breakable &&

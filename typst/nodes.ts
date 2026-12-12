@@ -151,6 +151,10 @@ export function typstInset(inset: ReturnType<typeof boxInsets>) {
 }
 
 export class Node extends LayoutNode<Renderer, Node> {
+	/** @internal Natural sizes from this placement's preflight. */
+	flexHeight?: number;
+	/** @internal */
+	fittedWidth?: number;
 	renderedAtHeight: number | null = null;
 	get breakAfter() {
 		return this.settings.breakAfter ?? 'auto';
@@ -360,7 +364,11 @@ export class Node extends LayoutNode<Renderer, Node> {
 		const cap = r.length(
 			Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
 		);
-		return `${gap}#context { let fitted-body = [${inner}]; let fitted-width = calc.min(${cap}, measure(block(inset: ${inset}, fitted-body)).width); ${block} }`;
+		const fittedWidth =
+			this.fittedWidth === undefined
+				? `calc.min(${cap}, measure(block(inset: ${inset}, fitted-body)).width)`
+				: r.length(this.fittedWidth);
+		return `${gap}#context { let fitted-body = [${inner}]; let fitted-width = ${fittedWidth}; ${block} }`;
 	}
 
 	borderFrame(
