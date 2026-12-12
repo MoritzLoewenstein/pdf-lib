@@ -109,6 +109,7 @@ function engineApi(program, entry) {
 	const constructors = new Map();
 
 	for (const exported of exports) {
+		if (exported.name === 'Heading') continue;
 		const symbol = originalSymbol(checker, exported);
 		if (!symbol.valueDeclaration) continue;
 		const type = checker.getTypeOfSymbolAtLocation(
@@ -164,6 +165,14 @@ function engineApi(program, entry) {
 		});
 	}
 	if (entry !== 'index.ts') return { constructors, values: new Map() };
+
+	const headings = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'];
+	constructors.set('H1-H6', {
+		...constructors.get('H1'),
+		text: headings.map((name) => constructors.get(name).text).join('\n'),
+	});
+	for (const name of headings) constructors.delete(name);
+
 	// These shared value types also appear inside constructor parameters or options.
 	const values = new Map(
 		[
