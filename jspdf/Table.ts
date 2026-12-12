@@ -188,6 +188,7 @@ export class GridLayout extends GridFragment {
 				if (!layout) {
 					layout = new CellLayout().attach(renderer);
 					layout.warnings = this.warnings;
+					await layout.prepareCellFonts(cells);
 					await layout.prepareForRender();
 				}
 				bodies.push(

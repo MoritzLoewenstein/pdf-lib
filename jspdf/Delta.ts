@@ -1,4 +1,4 @@
-import { Encodings, Font, FontNames } from '@depup/pdf-lib__standard-fonts';
+import type { FontNames } from '@depup/pdf-lib__standard-fonts';
 import {
 	autoLinkSegments,
 	type DeltaAttributes,
@@ -131,8 +131,6 @@ function graphemes(text: string) {
 	return graphemeSegmenter.segment(text);
 }
 
-const standardFontNames = new Set<string>(Object.values(FontNames));
-
 export class RichTextFlow extends Node {
 	declare settings: Resolved<ReturnType<typeof richTextSettings>>;
 	/** @internal */
@@ -201,16 +199,34 @@ export class RichTextFlow extends Node {
 	): Promise<void> {
 		if (this.#preparedWidth === this.width) return;
 
-		if (
-			!this.settings.fontFamily ||
-			this.settings.fontFamily === bundledFontFamily
-		) {
-			await this.renderer.prepareDefaultFont?.();
-			const family = this.settings.fontFamily ?? this.renderer.defaultFont;
-			if (family) this.renderer.doc.setFont(family, 'normal');
-		}
-
+		if (this.settings.fontFamily)
+			await this.renderer.prepareStandardFonts(this.settings.fontFamily);
 		const blocks = this.blocks;
+		const faces = new Set<DeltaTextStyle['fontStyle']>();
+		const headings = blocks.map((block) => {
+			if (block.type === 'image') return undefined;
+			const list = this.#getListType(block.attributes);
+			const level =
+				!list &&
+				deltaHeadingLevel(
+					block.attributes.header,
+					this.settings.headingStartLevel,
+				);
+			const heading = level
+				? resolveHeadingStyle(level, this.#fontSize, {
+						...this.renderer.headings?.[level],
+						...this.settings.headings?.[level],
+					})
+				: undefined;
+			if (this.renderer.useBundledFonts) {
+				if (list === 'ordered')
+					this.collectFace(faces, runStyle(block.attributes));
+				for (const { attributes } of block.segments)
+					this.collectFace(faces, runStyle(attributes, heading));
+			}
+			return heading;
+		});
+		if (faces.size) await this.renderer.prepareBundledFonts(faces);
 		const units: DeltaRenderUnit[] = [];
 		this.#hyphenate = await loadHyphenation(
 			this.settings.language ?? this.renderer.language,
@@ -265,23 +281,12 @@ export class RichTextFlow extends Node {
 				continue;
 			}
 
-			const level =
-				!this.#getListType(block.attributes) &&
-				deltaHeadingLevel(
-					block.attributes.header,
-					this.settings.headingStartLevel,
-				);
-			const headingStyle = level
-				? resolveHeadingStyle(level, this.#fontSize, {
-						...this.renderer.headings?.[level],
-						...this.settings.headings?.[level],
-					})
-				: undefined;
+			const headingStyle = headings[index];
 			this.#fallbackFont = this.#fallbackOverride;
 			if (!this.#fallbackFont) {
 				const styles = this.#fallbackStyles(block, headingStyle);
 				if (styles)
-					this.#fallbackFont = await this.renderer.prepareDeltaFallback(styles);
+					this.#fallbackFont = await this.renderer.prepareBundledFonts(styles);
 			}
 			const item = listItems[index];
 			let placement:
@@ -352,6 +357,25 @@ export class RichTextFlow extends Node {
 		this.#setPreparedUnits(units);
 	}
 
+	protected collectFace(
+		faces: Set<DeltaTextStyle['fontStyle']>,
+		face: FontFaceOptions,
+		cellText?: string,
+	) {
+		const style = fontFace(face);
+		if (faces.has(style)) return;
+		const family = this.renderer.fontFamily(this.settings.fontFamily, face);
+		if (
+			family === bundledFontFamily ||
+			(cellText &&
+				!canEncode(
+					this.renderer.doc.setFont(family, style).getFont(),
+					cellText,
+				))
+		)
+			faces.add(style);
+	}
+
 	#fallbackStyles(block: ParsedLineBlock, headingStyle?: FontFaceOptions) {
 		const { doc } = this.renderer;
 		const previous = doc.getFont();
@@ -382,7 +406,7 @@ export class RichTextFlow extends Node {
 
 	protected cellLines(content: RichText, width: number, cellOverflow: string) {
 		const block = paragraphBlock(content);
-		// The grid prepares all bundled faces once, before laying out any cells.
+		// The grid prepares the required faces before laying out any cells.
 		this.#fallbackFont = this.#fallbackStyles(block)
 			? bundledFontFamily
 			: undefined;
@@ -1140,10 +1164,12 @@ export class RichTextFlow extends Node {
 		const doc = this.renderer.doc;
 		if (
 			font.encoding === 'WinAnsiEncoding' &&
-			standardFontNames.has(font.postScriptName)
+			font.isStandardFont &&
+			this.renderer.standardFonts
 		) {
 			// WinAnsi text is emitted with Tj, without kerning adjustments.
 			// jsPDF's approximate, kerned widths can make the next span overlap.
+			const { Font, Encodings } = this.renderer.standardFonts;
 			const metrics = Font.load(font.postScriptName as FontNames);
 			let units = 0;
 			for (const char of text) {
@@ -1244,8 +1270,10 @@ export class RichTextFlow extends Node {
 					const font = this.renderer.doc.getFont();
 					// Keep the same underline position and thickness across mixed fonts.
 					if (span === run.spans[0]) {
-						const standard = standardFontNames.has(font.postScriptName)
-							? Font.load(font.postScriptName as FontNames)
+						const standard = font.isStandardFont
+							? this.renderer.standardFonts?.Font.load(
+									font.postScriptName as FontNames,
+								)
 							: undefined;
 						const units = standard ? 1000 : font.metadata.head?.unitsPerEm;
 						const position =
@@ -1398,6 +1426,22 @@ export class RichTextFlow extends Node {
 export class CellLayout extends RichTextFlow {
 	constructor() {
 		super([]);
+	}
+	async prepareCellFonts(cells: readonly { content: RichText }[]) {
+		if (!this.renderer.useBundledFonts) return;
+		const previous = this.renderer.doc.getFont();
+		const faces = new Set<DeltaTextStyle['fontStyle']>();
+		for (const { content } of cells) {
+			if (typeof content === 'string') {
+				if (content) this.collectFace(faces, {}, content);
+			} else {
+				for (const run of content)
+					if (run.text) this.collectFace(faces, run, run.text);
+			}
+			if (faces.size === 4) break;
+		}
+		this.renderer.doc.setFont(previous.fontName, previous.fontStyle);
+		if (faces.size) await this.renderer.prepareBundledFonts(faces);
 	}
 	prepareCell(content: RichText, width: number, overflow: string) {
 		const lines = this.cellLines(

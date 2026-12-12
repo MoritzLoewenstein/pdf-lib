@@ -85,6 +85,14 @@ export class Renderer extends Document<Node> {
 	doc: jsPDF;
 	#families = new FontFamilies();
 	/** @internal */
+	standardFonts?: typeof import('@depup/pdf-lib__standard-fonts');
+	/** @internal */
+	async prepareStandardFonts(family: string) {
+		if (/^(helvetica|times|courier|symbol|zapfdingbats)$/i.test(family)) {
+			this.standardFonts = await import('@depup/pdf-lib__standard-fonts');
+		}
+	}
+	/** @internal */
 	get useBundledFonts() {
 		return this.#fontPreset !== 'none';
 	}
@@ -184,13 +192,8 @@ export class Renderer extends Document<Node> {
 		this.#backgroundImage = backgroundImage;
 	}
 
-	/** @internal Register the bundled default Source Sans 3 faces. */
-	async prepareDefaultFont(): Promise<void> {
-		await this.prepareDeltaFallback(['normal', 'bold', 'italic', 'bolditalic']);
-	}
-
-	/** @internal Register only the bundled Delta fallback faces needed by a line. */
-	async prepareDeltaFallback(
+	/** @internal Register only the requested Source Sans 3 faces. */
+	async prepareBundledFonts(
 		styles: Iterable<ReturnType<typeof fontFace>>,
 	): Promise<string | undefined> {
 		if (this.#fontPreset === 'none') return;

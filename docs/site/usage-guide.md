@@ -292,6 +292,18 @@ const compile = await createTypstRenderer({ wasmUrl });
 const pdf = await compile('= Report\nHello from Typst.');
 ```
 
+### Reduce the browser download
+
+Enable Brotli for `application/wasm` on your server or CDN. Precompress the compiler at build time if your host supports it. Keep the original `.wasm` URL and serve the compressed bytes only when the browser advertises `br` in `Accept-Encoding`. Return these headers for the Brotli response:
+
+```http
+Content-Type: application/wasm
+Content-Encoding: br
+Vary: Accept-Encoding
+```
+
+Keep gzip or uncompressed WASM available for other clients. Check the response headers and transferred bytes in the browser’s Network tab with caching disabled. Compression reduces transfer size, not the amount of WASM the browser compiles.
+
 ### Convert Quill Delta to source
 
 `deltaToTypst(delta, options?)` returns a Typst source string synchronously. It does not fetch assets, load WASM, or return a PDF. Use the string in a Typst template or pass it to the compiler. It shares the conversion logic of the Typst `Delta` node; it does not translate jsPDF layouts.

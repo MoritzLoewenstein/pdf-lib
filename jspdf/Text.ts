@@ -1,4 +1,4 @@
-import { Font, FontNames } from '@depup/pdf-lib__standard-fonts';
+import type { FontNames } from '@depup/pdf-lib__standard-fonts';
 import type { TextOptionsLight } from 'jspdf';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import { fontFace } from '../shared/font-face.ts';
@@ -17,8 +17,6 @@ import { convertColor } from '../shared/util.ts';
 import { canEncode, warnMissingGlyph } from './font.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
-
-const standardFontNames = new Set<string>(Object.values(FontNames));
 
 /**
  * @class Text
@@ -65,10 +63,13 @@ export class Text extends Node {
 	async prepareForRender(): Promise<void> {
 		if (this.#isPageFragment) return;
 		if (
-			!this.settings.fontFamily ||
-			this.settings.fontFamily === bundledFontFamily
+			this.renderer.useBundledFonts &&
+			this.renderer.fontFamily(this.settings.fontFamily, this.settings) ===
+				bundledFontFamily
 		) {
-			await this.renderer.prepareDefaultFont?.();
+			await this.renderer.prepareBundledFonts([fontFace(this.settings)]);
+		} else if (this.settings.fontFamily) {
+			await this.renderer.prepareStandardFonts(this.settings.fontFamily);
 		}
 		this.#hyphenate = await loadHyphenation(
 			this.settings.language ?? this.renderer.language,
@@ -233,8 +234,9 @@ export class Text extends Node {
 
 	#fontMetrics() {
 		const font = this.renderer.doc.getFont();
-		const bounds = standardFontNames.has(font.postScriptName)
-			? Font.load(font.postScriptName as FontNames).FontBBox
+		const bounds = font.isStandardFont
+			? this.renderer.standardFonts?.Font.load(font.postScriptName as FontNames)
+					.FontBBox
 			: undefined;
 		const size = this.#fontSize;
 		const ascent =

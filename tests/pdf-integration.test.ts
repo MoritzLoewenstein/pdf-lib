@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { getDocument, OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { expect, expectTypeOf, it } from 'vitest';
+import { expect, expectTypeOf, it, vi } from 'vitest';
 import {
 	type AutoLinkBehavior,
 	type BorderSettings,
@@ -32,6 +32,7 @@ import * as jspdf from '../jspdf.ts';
 import { Renderer as JsPdfRenderer } from '../jspdf.ts';
 import { textOrientationCase } from '../playground/cases/text-orientation.ts';
 import type { PdfTestEngine } from '../playground/cases/types.ts';
+import { typstFontFaces } from '../shared/font-assets.ts';
 import * as typst from '../typst.ts';
 import { Renderer } from '../typst.ts';
 import {
@@ -666,6 +667,53 @@ it.each([jspdf, typst])(
 	},
 );
 
+it('jsPDF registers only the faces used for measurement, styled cells and headings', async () => {
+	const renderer = new jspdf.Renderer();
+	await renderer.measure(new Text('One'));
+	expect(renderer.doc.getFontList()['Source Sans 3']).toEqual(['normal']);
+	renderer.add(
+		new Table([new Cell([{ text: 'Slanted', fontStyle: 'italic' }])], {
+			gridTemplateColumns: [140],
+		}),
+		new Delta([
+			{ insert: 'Title' },
+			{ insert: '\n', attributes: { header: 1 } },
+		]),
+	);
+	const page = await firstPage(new Uint8Array(await renderPdf(renderer)));
+	expect(page.text).toEqual(['Slanted', 'Title']);
+	expect(renderer.doc.getFontList()['Source Sans 3'].sort()).toEqual([
+		'bold',
+		'italic',
+		'normal',
+	]);
+});
+
+it('Typst loads the italic face only when a later footer needs it', async () => {
+	const renderer = new typst.Renderer({
+		wasmUrl: new URL('../typst/wasm/pkg/compiler_bg.wasm', import.meta.url),
+	});
+	const italic = vi.spyOn(typstFontFaces['latin-greek'], 'italic');
+	try {
+		const text = new Text('Body');
+		await renderer.measure(text);
+		renderer.add(text);
+		await renderPdf(renderer);
+		expect(italic).not.toHaveBeenCalled();
+		renderer.setFooter(() => new Text('Footer', { fontStyle: 'italic' }), {
+			height: 30,
+		});
+		const page = await firstPage(new Uint8Array(await renderPdf(renderer)));
+		expect(italic).toHaveBeenCalledOnce();
+		const body = page.items.find((item) => item.str === 'Body');
+		const footer = page.items.find((item) => item.str === 'Footer');
+		assert(body && footer);
+		expect(footer.fontName).not.toBe(body.fontName);
+	} finally {
+		italic.mockRestore();
+	}
+});
+
 testEngines('$name renders without bundled fonts', async ({ engine }) => {
 	const renderer = new engine.Renderer({ fontPreset: 'none' });
 	await renderer.addFont(
@@ -765,6 +813,9 @@ it('jsPDF allows explicit standard fonts without a bundled fallback', async () =
 	expect(diagnostics.warnings).toMatchObject([{ code: 'missing-glyph' }]);
 	assert(pdf);
 	expect(renderer.doc.getFontList()).not.toHaveProperty('Source Sans 3');
+	const raw = Buffer.from(pdf).toString('latin1');
+	expect(raw.match(/\/BaseFont \/\S+/g)).toEqual(['/BaseFont /Helvetica']);
+	expect(raw).not.toContain('/FontFile');
 });
 
 it.each(['jsPDF', 'Typst'])(

@@ -40,7 +40,7 @@ import {
 	type FooterOptions,
 	type HeaderOptions,
 } from '../shared/types.ts';
-import type { TypstRendererOptions } from './compiler.ts';
+import type { BundledStyles, TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import {
 	listOverflow,
@@ -99,6 +99,7 @@ export class Renderer extends Document<Node> {
 	#fonts: Uint8Array[] = [];
 	#availableFamilies = new Set<string>();
 	#families = new FontFamilies();
+	#styles: BundledStyles = 'none';
 	#compiler?: ReturnType<typeof createCompiler>;
 	#placement?: string[];
 	#pending?: Promise<RenderResult>;
@@ -109,6 +110,8 @@ export class Renderer extends Document<Node> {
 	constructor(options: RendererOptions = {}) {
 		super(
 			{
+				// Custom nodes may emit arbitrary Typst, including emphasis.
+				onCustomNode: () => this.#requireStyle('both'),
 				Node,
 				Column,
 				Row,
@@ -186,6 +189,17 @@ export class Renderer extends Document<Node> {
 	get usesBundledFontsOnly() {
 		return this.useBundledFonts && this.#fonts.length === 0;
 	}
+	#requireStyle(style: Exclude<BundledStyles, 'none'>) {
+		if (
+			this.#styles === style ||
+			this.#styles === 'both' ||
+			!this.useBundledFonts
+		)
+			return;
+		// Compiler font books are immutable. A later page or footer can introduce a new face.
+		this.#styles = this.#styles === 'none' ? style : 'both';
+		this.#compiler = undefined;
+	}
 	/** @internal */
 	fontFamily(
 		name?: string,
@@ -203,6 +217,7 @@ export class Renderer extends Document<Node> {
 				this.#families.requireFamily(name, face, true),
 			);
 		}
+		this.#requireStyle(face?.fontStyle ?? 'normal');
 		const family = name ?? this.#families.defaultName(face ?? {}, warnings);
 		return this.#families.embeddedName(face ?? {}, family);
 	}
@@ -250,7 +265,6 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 	}
 
 	async #measureWidths(items: Node[]) {
-		const { compile } = await this.#loadCompiler();
 		const { expressions, measure } = measurementBatch();
 		const indices = await Promise.all(
 			items.map(async (node) => {
@@ -261,6 +275,7 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 				);
 			}),
 		);
+		const { compile } = await this.#loadCompiler();
 		// A capped label may wrap. Only return a height when it fits naturally.
 		const [sizes] = await compile<(number | [number, number])[]>(
 			`${this.#textDefaults}#let pdf-lib-fit(cap, body) = {
@@ -293,8 +308,8 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 				height: layout.fixedHeight >= 0 ? layout.fixedHeight : layout.height,
 			};
 		}
-		const { compile } = await this.#loadCompiler();
 		const body = await layout.toTypst(false, false, undefined, 0, 0);
+		const { compile } = await this.#loadCompiler();
 		const available = this.length(
 			layout instanceof Page
 				? layout.width
@@ -309,10 +324,18 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 	}
 
 	#asset(source: string) {
-		return cachedImage(this.#assets, source, async () => ({
-			name: `assets/image-${this.#assetId++}`,
-			bytes: await loadImageBytes(source),
-		}));
+		return cachedImage(this.#assets, source, async () => {
+			const name = `assets/image-${this.#assetId++}`;
+			const bytes = await loadImageBytes(source);
+			// SVG text can inherit italic styling from CSS, independent of node settings.
+			if (
+				bytes[0] !== 0x89 &&
+				bytes[0] !== 0xff &&
+				/<(?:[\w.-]+:)?text\b/.test(new TextDecoder().decode(bytes))
+			)
+				this.#requireStyle('both');
+			return { name, bytes };
+		});
 	}
 
 	async getSvgDimensions(
@@ -404,12 +427,16 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 
 	#loadCompiler() {
 		const { wasmUrl, fontPreset } = this.options;
-		if (!wasmUrl && !this.#fonts.length) return getDefaultCompiler(fontPreset);
-		this.#compiler ??= createCompiler({
-			wasmUrl,
-			fontPreset,
-			fonts: this.#fonts,
-		}).catch((error) => {
+		if (!wasmUrl && !this.#fonts.length)
+			return getDefaultCompiler(fontPreset, this.#styles);
+		this.#compiler ??= createCompiler(
+			{
+				wasmUrl,
+				fontPreset,
+				fonts: this.#fonts,
+			},
+			this.#styles,
+		).catch((error) => {
 			this.#compiler = undefined;
 			throw error;
 		});
@@ -508,8 +535,8 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 		const widths = new Map<Node, number>();
 		let sizes: [number, number][] = [];
 		if (expressions.size) {
-			const { compile: compiler } = await this.#loadCompiler();
 			const cellSize = grids.length ? cellMeasurement(this) : '';
+			const { compile: compiler } = await this.#loadCompiler();
 			[sizes] = await compiler<[number, number][]>(
 				`${prefix}${cellSize}#context [#metadata((${[...expressions.keys()].join(',\n')},)) <pdf-lib-body-sizes>]`,
 				{ files: probes.length || grids.length ? await this.#files() : {} },
@@ -608,12 +635,6 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 				node: this.place(this.end.node),
 				background: this.end.background,
 			};
-		const { compile: compiler, overrides } = await this.#loadCompiler();
-		if (this.useBundledFonts)
-			this.#families.warnFallbackOverride(
-				this.#diagnostics.warnings,
-				overrides,
-			);
 		this.#ignoredBodyNodes = new WeakSet();
 		this.#nativeEmptyNodes = new WeakSet();
 		checkGeometry(
@@ -692,6 +713,7 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 				(source) =>
 					`measure(block(width: ${this.length(this.contentWidth)})[${source}]).height / 1pt,`,
 			);
+			const { compile: compiler } = await this.#loadCompiler();
 			const [sizes] = await compiler<number[]>(
 				`${prefix}#context [#metadata((${measures.join('')})) <pdf-lib-decoration>]`,
 				{ files: await this.#files() },
@@ -887,6 +909,7 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 			`${prefix}#let pdf-lib-footers = (${footers.map((footer) => `[${footer}],`).join('')})\n${templates.join('\n')}`;
 		const footers: string[] = [];
 		if (footerFactory) {
+			const { compile: compiler } = await this.#loadCompiler();
 			const pageKeys = await compiler<string>(
 				source([]),
 				{ files: await this.#files() },
@@ -919,6 +942,12 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 			}
 		}
 		if (this.#diagnostics.errors.length) return null;
+		const { compile: compiler, overrides } = await this.#loadCompiler();
+		if (this.useBundledFonts)
+			this.#families.warnFallbackOverride(
+				this.#diagnostics.warnings,
+				overrides,
+			);
 		const pdf: Uint8Array = await compiler(source(footers), {
 			files: await this.#files(),
 		});

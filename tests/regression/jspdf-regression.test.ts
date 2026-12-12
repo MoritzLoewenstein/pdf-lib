@@ -527,7 +527,7 @@ describe('Renderer regression', () => {
 		}) => {
 			const renderer = new Renderer({ marginLeft: 24 });
 			if (missingMetrics) {
-				await renderer.prepareDefaultFont();
+				await renderer.prepareBundledFonts(['normal']);
 				renderer.doc.setFont('Source Sans 3', 'normal');
 				renderer.doc.getFont().metadata.post.underlineThickness = 0;
 			}

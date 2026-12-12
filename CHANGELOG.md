@@ -4,10 +4,13 @@
 
 ### Fonts
 
+- Node layouts now load bundled fonts on demand. A regular paragraph downloads one Source Sans 3 file instead of four with jsPDF or two with Typst. Raw Typst and custom Typst nodes retain both variable fonts.
+- Browser builds with code splitting now load the additional jsPDF standard-font metrics only when a standard family such as Helvetica is selected.
 - Set `fontPreset: 'none'` on either renderer or `createTypstRenderer()` to skip bundled fonts. For node layouts, register each required face with `addFont()` and specify `fontFamily` when several families match. Missing or ambiguous faces stop rendering in this mode.
 
 ### Performance
 
+- The Typst compiler WASM is smaller thanks to whole-program optimization. The compiler API is unchanged.
 - Typst reuses measured text widths and row heights in fixed-height flex columns, avoiding repeated layout work.
 - Typst shares identical grid and table cells and generates reusable templates for rows and cells that differ only in labels or widths.
 - Typst measures label widths and heights together so grid and table cells with the same vertical layout can share a height check even when their labels differ.

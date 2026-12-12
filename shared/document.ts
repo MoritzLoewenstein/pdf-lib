@@ -67,6 +67,7 @@ interface Layout {
 }
 
 type Backend<N extends Layout> = {
+	onCustomNode?: () => void;
 	Node: new (settings: NodeSettings) => N;
 	Text: new (text: string, settings: Text['settings']) => N;
 	Column: new (settings: Column['settings']) => N & { addNode(child: N): void };
@@ -238,6 +239,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			if (node instanceof CustomNode) {
 				if (node.engine !== engine.Node)
 					throw new Error('Custom layout belongs to another engine.');
+				engine.onCustomNode?.();
 				ancestors.push(node);
 				const layout = node.create(build);
 				ancestors.pop();

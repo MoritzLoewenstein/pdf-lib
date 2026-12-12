@@ -42,9 +42,12 @@ function loadWasm(wasmUrl?: string | URL) {
 	return wasm;
 }
 
+export type BundledStyles = 'none' | 'normal' | 'italic' | 'both';
+
 async function compilerFonts(
 	fonts: readonly (string | Uint8Array)[],
 	preset: FontPreset,
+	styles: BundledStyles,
 ) {
 	const supplied = await Promise.all(fonts.map(loadFont));
 	if (preset === 'none')
@@ -64,6 +67,7 @@ async function compilerFonts(
 		['normal', 'bold'],
 		['italic', 'bolditalic'],
 	] as const) {
+		if (styles !== 'both' && styles !== regular) continue;
 		if (!overrides.has(regular) && !overrides.has(bold)) {
 			bundled.push(typstFontFaces[preset][regular]);
 		} else {
@@ -86,14 +90,17 @@ async function compilerFonts(
 	};
 }
 
-export async function createCompiler({
-	wasmUrl,
-	fonts = [],
-	fontPreset = defaultFontPreset,
-}: TypstRendererOptions = {}) {
+export async function createCompiler(
+	{
+		wasmUrl,
+		fonts = [],
+		fontPreset = defaultFontPreset,
+	}: TypstRendererOptions = {},
+	styles: BundledStyles = 'both',
+) {
 	const [{ Compiler }, fontData] = await Promise.all([
 		loadWasm(wasmUrl),
-		compilerFonts(fonts, fontPreset),
+		compilerFonts(fonts, fontPreset, styles),
 	]);
 	const compiler = new Compiler(fontData.bytes);
 	const encoder = new TextEncoder();
@@ -147,19 +154,20 @@ export async function createTypstRenderer(options?: TypstRendererOptions) {
 	): Promise<Uint8Array> => compile(source, document);
 }
 
-const defaultCompilers = new Map<
-	FontPreset,
-	ReturnType<typeof createCompiler>
->();
+const defaultCompilers = new Map<string, ReturnType<typeof createCompiler>>();
 
-export function getDefaultCompiler(fontPreset = defaultFontPreset) {
-	let compiler = defaultCompilers.get(fontPreset);
+export function getDefaultCompiler(
+	fontPreset = defaultFontPreset,
+	styles: BundledStyles = 'both',
+) {
+	const key = `${fontPreset}:${styles}`;
+	let compiler = defaultCompilers.get(key);
 	if (!compiler) {
-		compiler = createCompiler({ fontPreset }).catch((error) => {
-			defaultCompilers.delete(fontPreset);
+		compiler = createCompiler({ fontPreset }, styles).catch((error) => {
+			defaultCompilers.delete(key);
 			throw error;
 		});
-		defaultCompilers.set(fontPreset, compiler);
+		defaultCompilers.set(key, compiler);
 	}
 	return compiler;
 }

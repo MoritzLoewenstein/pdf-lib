@@ -16,7 +16,7 @@ Both renderers accept `title`, `author` and `language`. Set a BCP 47 tag such as
 
 jsPDF loads dictionaries on demand for `ca`, `da`, `de`, `de-1901`, `de-CH-1901`, `en`, `en-GB`, `es`, `fi`, `fr`, `gl`, `it`, `nl`, `pl`, `pt` and `sv`. `en` uses US patterns and `de` uses the 1996 spelling rules. `en-Latn-GB` selects British English; `de-AT` falls back to German. Unsupported languages wrap without dictionary hyphenation, even if the document uses a supported language.
 
-Both bundle Source Sans 3. Typst uses variable faces; jsPDF uses static regular, bold, italic and bold italic faces. A jsPDF `Delta` fallback must be a registered Identity-H TrueType family.
+Both renderers load Source Sans 3 on demand when measuring or rendering nodes. jsPDF loads separate regular, bold, italic and bold italic files. Typst uses one variable file for upright text (including bold) and another for italics. Paragraphs and lists also use the upright face for base metrics. Raw Typst and custom Typst nodes can request either style dynamically, so they keep both files available. A jsPDF `Delta` fallback must be a registered Identity-H TrueType family.
 
 Pass a `Uint8Array` or a URL string to `addFont()` for each file. Both engines read the family, weight and style from the font. Set `fontWeight` and `fontStyle` on the text, not on `addFont()`.
 
@@ -41,6 +41,8 @@ jsPDF requires static TrueType files and `Uint8Array.prototype.toBase64()`. Typs
 ### Skip the bundled fonts
 
 With `fontPreset: 'none'`, neither engine loads Source Sans 3, even as a fallback. You can supply it yourself without an override warning. Image-only documents need no fonts. For text, register each required weight and style before `measure()` or rendering.
+
+jsPDF also accepts `helvetica`, `times`, `courier`, `symbol` and `zapfdingbats` as explicit families. These standard PDF fonts remain available with `'none'`. The PDF references only the ones you use, without embedding font files. pdf-lib loads the additional standard-font metrics only when you select a standard family.
 
 If no face matches, rendering fails with `missing-font-family`. If several families match, `ambiguous-font-family` becomes an error: set `fontFamily` on the node. `measure()` rejects in both cases. Check that your fonts cover the text. jsPDF warns with `missing-glyph` when it detects unsupported characters without a fallback. The Typst compiler does not expose glyph warnings on successful renders.
 
