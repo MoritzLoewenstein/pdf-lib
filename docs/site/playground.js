@@ -14,22 +14,22 @@ const pageNumber = document.querySelector('#page-number');
 code.value = `const { Renderer, Column, Text, Grid, GridCell } = pdf;
 const doc = new Renderer({ margin: 36 });
 
-doc.addNode(new Column(doc, {
+doc.addNode(new Column({
   width: doc.contentWidth,
   padding: 24,
   backgroundColor: '#252d28',
   borderLeft: '5pt solid #a9d4ad',
   borderRadius: 14,
 }).addNodes([
-  new Text(doc, 'LAYOUT LAB / 01', {
+  new Text('LAYOUT LAB / 01', {
     fontSize: 12, color: '#a9d4ad', marginBottom: 10,
   }),
-  new Text(doc, 'Paper, meet the web.', {
+  new Text('Paper, meet the web.', {
     fontSize: 32, fontWeight: 'bold', color: '#ffffff',
   }),
 ]));
 
-doc.addNode(new Grid(doc, [
+doc.addNode(new Grid([
   new GridCell([{ text: '01  /  Flexible track', fontWeight: 'bold', color: '#24583c' }]),
   new GridCell([{ text: '02  /  Fixed track', fontWeight: 'bold', color: '#92452b' }]),
 ], {

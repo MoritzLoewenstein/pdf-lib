@@ -38,7 +38,6 @@ class GridFragment extends Node {
 	protected rows: MeasuredRow[];
 
 	constructor(
-		renderer: Renderer,
 		tracks: Tracks,
 		{
 			marginTop,
@@ -49,7 +48,7 @@ class GridFragment extends Node {
 		endsPage = false,
 	) {
 		const { top, right, bottom, left } = tracks.padding;
-		super(renderer, {
+		super({
 			width,
 			marginTop,
 			marginBottom,
@@ -154,22 +153,15 @@ export class GridLayout extends GridFragment {
 	readonly #table: boolean;
 
 	constructor(
-		renderer: Renderer,
 		cells: readonly GridCell[],
 		settings: TableSettings,
 		table: boolean,
 	) {
-		super(
-			renderer,
-			gridTracks(
-				cells,
-				settings,
-				table,
-				table ? renderer.tableCell : renderer.gridCell,
-			),
-			settings,
-		);
+		super(gridTracks(cells, settings, table), settings);
 		this.#table = table;
+	}
+	protected onAttach(renderer: Renderer) {
+		this.tracks.resolveCells(renderer);
 	}
 	get splittable(): boolean {
 		return true;
@@ -197,7 +189,7 @@ export class GridLayout extends GridFragment {
 				}
 				if (!layout) {
 					await renderer.prepareDefaultFont();
-					layout = new CellLayout(renderer);
+					layout = new CellLayout().attach(renderer);
 				}
 				texts.push(
 					layout.prepareCell(
@@ -283,13 +275,12 @@ export class GridLayout extends GridFragment {
 				if (chunk.length > headerRows) {
 					fragments.push(
 						new GridFragment(
-							renderer,
 							tracks,
 							{ marginTop: fragments.length ? 0 : this.settings.marginTop },
 							this.width,
 							chunk,
 							true,
-						),
+						).attach(renderer),
 					);
 					chunk = [...header];
 				}
@@ -302,32 +293,23 @@ export class GridLayout extends GridFragment {
 		return [
 			...fragments,
 			new GridFragment(
-				renderer,
 				tracks,
 				{ marginBottom: this.settings.marginBottom },
 				this.width,
 				chunk,
-			),
+			).attach(renderer),
 		];
 	}
 }
 
 export class Grid extends GridLayout {
-	constructor(
-		renderer: Renderer,
-		cells: readonly GridCell[],
-		settings: GridSettings,
-	) {
-		super(renderer, cells, settings, false);
+	constructor(cells: readonly GridCell[], settings: GridSettings) {
+		super(cells, settings, false);
 	}
 }
 
 export class Table extends GridLayout {
-	constructor(
-		renderer: Renderer,
-		cells: readonly TableCell[],
-		settings: TableSettings,
-	) {
-		super(renderer, cells, settings, true);
+	constructor(cells: readonly TableCell[], settings: TableSettings) {
+		super(cells, settings, true);
 	}
 }

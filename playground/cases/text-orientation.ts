@@ -1,16 +1,15 @@
-import type { PdfTestCase, PdfTestEngine, Renderer } from './types.ts';
+import type { PdfTestCase, PdfTestEngine } from './types.ts';
 
 const CONTENT_WIDTH = 525;
 const INNER_WIDTH = CONTENT_WIDTH - 2 * (12 + 1);
 const CARD_WIDTH = 160;
 
-function createOrientationCard<R extends Renderer>(
-	{ Column, Text }: PdfTestEngine<R>,
-	renderer: R,
+function createOrientationCard(
+	{ Column, Text }: PdfTestEngine,
 	title: string,
 	textAlign: 'left' | 'center' | 'right',
 ) {
-	const card = new Column(renderer, {
+	const card = new Column({
 		width: CARD_WIDTH,
 		paddingLeft: 8,
 		paddingRight: 8,
@@ -21,7 +20,7 @@ function createOrientationCard<R extends Renderer>(
 	});
 
 	card.addNode(
-		new Text(renderer, title, {
+		new Text(title, {
 			width: CARD_WIDTH - 2 * (8 + 1),
 			fontSize: 9,
 			fontWeight: 'bold',
@@ -31,7 +30,7 @@ function createOrientationCard<R extends Renderer>(
 	);
 
 	card.addNode(
-		new Text(renderer, 'BOTTOM TO TOP', {
+		new Text('BOTTOM TO TOP', {
 			width: CARD_WIDTH - 2 * (8 + 1),
 			minHeight: 120,
 			height: 120,
@@ -56,7 +55,7 @@ export const textOrientationCase: PdfTestCase = {
 		'Bottom-to-top text rendering with alignment and multi-line spacing checks.',
 	build(engine, renderer) {
 		const { Column, Row, Text } = engine;
-		const content = new Column(renderer, {
+		const content = new Column({
 			width: CONTENT_WIDTH,
 			paddingLeft: 12,
 			paddingRight: 12,
@@ -67,7 +66,7 @@ export const textOrientationCase: PdfTestCase = {
 		});
 
 		content.addNode(
-			new Text(renderer, 'Bottom-to-top text: anchors and wrapping', {
+			new Text('Bottom-to-top text: anchors and wrapping', {
 				width: INNER_WIDTH,
 				fontSize: 16,
 				fontWeight: 'bold',
@@ -77,7 +76,6 @@ export const textOrientationCase: PdfTestCase = {
 
 		content.addNode(
 			new Text(
-				renderer,
 				'1. Compare the three anchors: the same label should move from bottom to middle to top.',
 				{
 					width: INNER_WIDTH,
@@ -87,7 +85,7 @@ export const textOrientationCase: PdfTestCase = {
 			),
 		);
 
-		const alignmentRow = new Row(renderer, {
+		const alignmentRow = new Row({
 			width: INNER_WIDTH,
 			justifyContent: 'space-between',
 			alignItems: 'flex-start',
@@ -95,19 +93,14 @@ export const textOrientationCase: PdfTestCase = {
 		});
 
 		alignmentRow
-			.addNode(createOrientationCard(engine, renderer, 'align: left', 'left'))
-			.addNode(
-				createOrientationCard(engine, renderer, 'align: center', 'center'),
-			)
-			.addNode(
-				createOrientationCard(engine, renderer, 'align: right', 'right'),
-			);
+			.addNode(createOrientationCard(engine, 'align: left', 'left'))
+			.addNode(createOrientationCard(engine, 'align: center', 'center'))
+			.addNode(createOrientationCard(engine, 'align: right', 'right'));
 
 		content.addNode(alignmentRow);
 
 		content.addNode(
 			new Text(
-				renderer,
 				'2. A, B, C should read from left to right as three evenly spaced lines with a common bottom anchor.',
 				{
 					width: INNER_WIDTH,
@@ -118,7 +111,7 @@ export const textOrientationCase: PdfTestCase = {
 		);
 
 		content.addNode(
-			new Text(renderer, 'LINE A\nLINE B\nLINE C', {
+			new Text('LINE A\nLINE B\nLINE C', {
 				width: INNER_WIDTH,
 				minHeight: 120,
 				height: 120,
@@ -137,7 +130,6 @@ export const textOrientationCase: PdfTestCase = {
 
 		content.addNode(
 			new Text(
-				renderer,
 				'3. Both labels are 40 pt wide. Only the 140 pt box should wrap; the 220 pt control fits one line.',
 				{
 					width: INNER_WIDTH,
@@ -147,7 +139,7 @@ export const textOrientationCase: PdfTestCase = {
 			),
 		);
 
-		const wrapping = new Row(renderer, {
+		const wrapping = new Row({
 			width: INNER_WIDTH,
 			alignItems: 'flex-start',
 		});
@@ -159,14 +151,14 @@ export const textOrientationCase: PdfTestCase = {
 			[220, '220 pt: same text, still centered, but on one line.'],
 		] as const) {
 			wrapping.addNode(
-				new Row(renderer, {
+				new Row({
 					width: 242,
 					justifyContent: 'flex-start',
 					columnGap: 8,
 					alignItems: 'flex-start',
 				})
 					.addNode(
-						new Text(renderer, 'UBERSICHT UBER DIE ABMESSUNGEN', {
+						new Text('UBERSICHT UBER DIE ABMESSUNGEN', {
 							width: 40,
 							height: height,
 							paddingLeft: 4,
@@ -182,7 +174,7 @@ export const textOrientationCase: PdfTestCase = {
 						}),
 					)
 					.addNode(
-						new Text(renderer, note, {
+						new Text(note, {
 							width: 194,
 							minHeight: height,
 							fontSize: 10,

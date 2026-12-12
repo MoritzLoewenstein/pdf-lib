@@ -39,41 +39,23 @@ export interface Renderer
 }
 
 type NodeConstructor<
-	R,
-	Args extends unknown[],
+	T extends new (
+		...args: never[]
+	) => Node,
 	Result extends Node = Node,
-> = new (renderer: R, ...args: Args) => Result;
+> = new (...args: ConstructorParameters<T>) => Result;
 
 export interface PdfTestEngine<R extends Renderer = Renderer> {
 	Renderer: new (options?: jspdf.RendererOptions) => R;
-	Node: NodeConstructor<R, [settings?: jspdf.NodeSettings]>;
-	PageBreak: NodeConstructor<R, [settings?: jspdf.PageBreakSettings]>;
-	Column: NodeConstructor<R, [settings?: jspdf.ColumnSettings], Container>;
-	Row: NodeConstructor<
-		R,
-		[settings?: ConstructorParameters<typeof jspdf.Row>[1]],
-		Container
-	>;
-	Grid: NodeConstructor<
-		R,
-		[cells: readonly jspdf.GridCell[], settings: jspdf.GridSettings]
-	>;
-	Table: NodeConstructor<
-		R,
-		[cells: readonly jspdf.TableCell[], settings: jspdf.TableSettings]
-	>;
+	Node: NodeConstructor<typeof jspdf.Node>;
+	PageBreak: NodeConstructor<typeof jspdf.PageBreak>;
+	Column: NodeConstructor<typeof jspdf.Column, Container>;
+	Row: NodeConstructor<typeof jspdf.Row, Container>;
+	Grid: NodeConstructor<typeof jspdf.Grid>;
+	Table: NodeConstructor<typeof jspdf.Table>;
 	GridCell: typeof jspdf.GridCell;
 	TableCell: typeof jspdf.TableCell;
-	Text: NodeConstructor<R, [text: string, settings?: jspdf.TextSettings]>;
-	Image: NodeConstructor<
-		R,
-		[source: string, settings?: ConstructorParameters<typeof jspdf.Image>[2]]
-	>;
-	Delta: NodeConstructor<
-		R,
-		[
-			delta: ConstructorParameters<typeof jspdf.Delta>[1],
-			settings?: jspdf.DeltaSettings,
-		]
-	>;
+	Text: NodeConstructor<typeof jspdf.Text>;
+	Image: NodeConstructor<typeof jspdf.Image>;
+	Delta: NodeConstructor<typeof jspdf.Delta>;
 }

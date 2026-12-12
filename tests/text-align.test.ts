@@ -43,8 +43,8 @@ function createRendererMock() {
 describe('Text textAlign', () => {
 	it('positions center-aligned text at center of inner box', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 300 });
-		const node = new Text(renderer, 'Centered', {
+		const parent = new Node({ width: 300 }).attach(renderer);
+		const node = new Text('Centered', {
 			width: 200,
 			paddingLeft: 10,
 			paddingRight: 10,
@@ -52,6 +52,7 @@ describe('Text textAlign', () => {
 		});
 
 		node.setParent(parent);
+		await node.prepareForRender();
 		// innerWidth = 200 - 2 * 10 = 180
 		// textX = x(50) + paddingLeft(10) + innerWidth(180) / 2 = 150
 		await node.render(50, 20);
@@ -67,8 +68,8 @@ describe('Text textAlign', () => {
 
 	it('positions right-aligned text at right edge of inner box', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 300 });
-		const node = new Text(renderer, 'Right', {
+		const parent = new Node({ width: 300 }).attach(renderer);
+		const node = new Text('Right', {
 			width: 200,
 			paddingLeft: 10,
 			paddingRight: 10,
@@ -76,6 +77,7 @@ describe('Text textAlign', () => {
 		});
 
 		node.setParent(parent);
+		await node.prepareForRender();
 		// innerWidth = 200 - 2 * 10 = 180
 		// textX = x(50) + paddingLeft(10) + innerWidth(180) = 240
 		await node.render(50, 20);
@@ -90,8 +92,8 @@ describe('Text textAlign', () => {
 
 	it('positions left-aligned text at left edge of inner box', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 300 });
-		const node = new Text(renderer, 'Left', {
+		const parent = new Node({ width: 300 }).attach(renderer);
+		const node = new Text('Left', {
 			width: 200,
 			paddingLeft: 10,
 			paddingRight: 10,
@@ -99,6 +101,7 @@ describe('Text textAlign', () => {
 		});
 
 		node.setParent(parent);
+		await node.prepareForRender();
 		// textX = x(50) + paddingLeft(10) = 60
 		await node.render(50, 20);
 

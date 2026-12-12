@@ -14,16 +14,17 @@ import {
 } from '../shared/delta.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import {
+	applyTextDefaults,
 	type HeadingLevel,
 	headingStyle,
 	textSettings,
 } from '../shared/headings.ts';
 import { fitImageSize } from '../shared/image-size.ts';
+import { LayoutNode } from '../shared/layout-node.ts';
 import { pointSettings, points } from '../shared/length.ts';
 import { fixedMargin } from '../shared/margins.ts';
 import {
 	imageSettings,
-	nodeSettings,
 	type Resolved,
 	richTextSettings,
 	rowSettings,
@@ -42,7 +43,6 @@ import type {
 	ImageSettings,
 	ListSettings,
 	ListStyle,
-	NodeSettings,
 	PageBreakSettings,
 	PageSettings,
 	ParagraphSettings,
@@ -151,26 +151,8 @@ export function typstInset(inset: ReturnType<typeof boxInsets>) {
 		.join(', ')})`;
 }
 
-export class Node {
-	readonly renderer: Renderer;
-	parent: Node | null = null;
-	fixedHeight: number;
-	minHeight: number;
-	settings: Resolved;
+export class Node extends LayoutNode<Renderer, Node> {
 	renderedAtHeight: number | null = null;
-
-	constructor(renderer: Renderer, input: NodeSettings = {}) {
-		this.renderer = renderer;
-		this.settings = nodeSettings(input);
-		this.fixedHeight =
-			typeof this.settings.height === 'number' ? this.settings.height : -1;
-		this.minHeight = this.settings.minHeight ?? 0;
-	}
-
-	setParent(parent: Node): this {
-		this.parent = parent;
-		return this;
-	}
 	get breakAfter() {
 		return this.settings.breakAfter ?? 'auto';
 	}
@@ -184,14 +166,6 @@ export class Node {
 	get totalInsetY() {
 		const { top, bottom } = this.insets;
 		return top + bottom;
-	}
-	get maxWidth(): number {
-		return this.settings.maxWidth ?? this.renderer.contentWidth;
-	}
-	get width() {
-		return typeof this.settings.width === 'number'
-			? Math.min(this.settings.width, this.maxWidth)
-			: 0;
 	}
 	get innerWidth() {
 		return this.width - this.totalInsetX;
@@ -233,10 +207,6 @@ export class Node {
 	}
 	/** @internal Descendants in the vertical flow, excluding flex items. */
 	get bodyDescendants(): Node[] {
-		return [];
-	}
-	/** @internal Direct children in the authored layout tree. */
-	get layoutChildren(): readonly Node[] {
 		return [];
 	}
 	get hasFlowBreak(): boolean {
@@ -413,11 +383,8 @@ export class Node {
 export class PageBreak extends Node {
 	readonly skipIfEmpty: boolean;
 
-	constructor(
-		renderer: Renderer,
-		{ skipIfEmpty = true }: PageBreakSettings = {},
-	) {
-		super(renderer);
+	constructor({ skipIfEmpty = true }: PageBreakSettings = {}) {
+		super();
 		this.skipIfEmpty = skipIfEmpty;
 	}
 
@@ -445,8 +412,8 @@ export function flowGap(node: Node, previous?: Node) {
 export class Column extends Node {
 	declare settings: Resolved<ColumnSettings>;
 	protected children: Node[] = [];
-	constructor(renderer: Renderer, settings: ColumnSettings = {}) {
-		super(renderer, settings);
+	constructor(settings: ColumnSettings = {}) {
+		super(settings);
 	}
 	get layoutChildren(): readonly Node[] {
 		return this.children;
@@ -581,8 +548,8 @@ export class Column extends Node {
 export class Page extends Column {
 	readonly size: NonNullable<PageSettings['size']>;
 
-	constructor(renderer: Renderer, settings: PageSettings = {}) {
-		super(renderer, settings);
+	constructor(settings: PageSettings = {}) {
+		super(settings);
 		this.size = settings.size ?? 'a4';
 		this.settings.width = pointSettings(settings, 'width').width;
 	}
@@ -605,8 +572,8 @@ export class Row extends Node {
 	declare settings: Resolved<RowSettings, 'columnGap' | 'rowGap'>;
 	nodes: Node[] = [];
 	wraps: Row[] = [];
-	constructor(renderer: Renderer, settings: RowSettings = {}) {
-		super(renderer, rowSettings(settings));
+	constructor(settings: RowSettings = {}) {
+		super(rowSettings(settings));
 	}
 	get layoutChildren(): readonly Node[] {
 		return this.nodes;
@@ -616,13 +583,12 @@ export class Row extends Node {
 			(this.settings.breakInside ?? 'auto') === 'auto' && this.fixedHeight < 0
 		);
 	}
-	addNode(node: Node, dontWrap = false): this {
-		return this.addNodes([node], dontWrap);
+	addNode(node: Node): this {
+		this.nodes.push(node.setParent(this));
+		return this;
 	}
-	addNodes(nodes: Node[] = [], dontWrap = false): this {
-		this.nodes.push(...nodes);
-		for (const node of nodes) node.setParent(this);
-		if (!dontWrap) this.wrap();
+	addNodes(nodes: Node[] = []): this {
+		for (const node of nodes) this.addNode(node);
 		return this;
 	}
 	wrap() {
@@ -635,7 +601,7 @@ export class Row extends Node {
 				!previousRow ||
 				used + this.settings.columnGap + node.width > this.innerWidth
 			) {
-				const row = new Row(this.renderer, {
+				const row = new Row({
 					...this.settings,
 					width: this.innerWidth,
 					height:
@@ -647,7 +613,7 @@ export class Row extends Node {
 					paddingRight: 0,
 					paddingTop: 0,
 					paddingBottom: 0,
-				});
+				}).attach(this.renderer);
 				this.wraps.push(row);
 				used = 0;
 			}
@@ -742,15 +708,20 @@ export class Row extends Node {
 }
 
 export class Text extends Node {
-	declare settings: Resolved<TextSettings, 'fontSize'>;
+	declare settings: Resolved<TextSettings>;
 	private readonly text: string;
 
-	constructor(renderer: Renderer, text: string, settings: TextSettings = {}) {
-		super(
-			renderer,
-			textSettings(settings, renderer.fontSize, renderer.headings),
-		);
+	#inheritBottomMargin: boolean;
+	constructor(text: string, settings: TextSettings = {}) {
+		super(textSettings(settings));
+		this.#inheritBottomMargin = settings.marginBottom === undefined;
 		this.text = text;
+	}
+	protected onAttach(renderer: Renderer) {
+		applyTextDefaults(this.settings, renderer, this.#inheritBottomMargin);
+	}
+	get #fontSize() {
+		return this.settings.fontSize ?? this.renderer.fontSize;
 	}
 	get splittable(): boolean {
 		return (
@@ -785,7 +756,7 @@ export class Text extends Node {
 	calculateTextHeight(text: string | string[]) {
 		return (
 			(Array.isArray(text) ? text : text.split(/\r?\n/)).length *
-			this.renderer.getTextHeight(this.settings.fontSize)
+			this.renderer.getTextHeight(this.#fontSize)
 		);
 	}
 	get height(): number {
@@ -801,7 +772,7 @@ export class Text extends Node {
 			this.parent?.innerWidth ?? Infinity,
 			Math.max(
 				...this.lines.map((line) =>
-					this.renderer.getTextWidth(line, this.settings.fontSize),
+					this.renderer.getTextWidth(line, this.#fontSize),
 				),
 			) + this.totalInsetX,
 		);
@@ -838,7 +809,7 @@ export class Text extends Node {
 			font === bundledFontFamily
 				? quoted(font)
 				: `(${quoted(font)}, ${quoted(bundledFontFamily)})`;
-		const style = `#set text(font: ${family}, size: ${this.renderer.length(s.fontSize)}, fill: ${typstColor(s.color) ?? 'black'}, weight: ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, style: ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'})`;
+		const style = `#set text(font: ${family}, size: ${this.renderer.length(this.#fontSize)}, fill: ${typstColor(s.color) ?? 'black'}, weight: ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, style: ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'})`;
 		const paragraph = (body: string) =>
 			`${style}\n${typstParagraphs(body, s.textAlign === 'justify', this.renderer.lineHeightFactor)}`;
 		if (s.writingMode !== 'sideways-lr') {
@@ -868,26 +839,20 @@ export class Text extends Node {
 }
 
 export class Heading extends Text {
-	constructor(
-		renderer: Renderer,
-		level: HeadingLevel,
-		text: string,
-		settings: TextSettings = {},
-	) {
-		super(renderer, text, { ...settings, headingLevel: level });
+	constructor(level: HeadingLevel, text: string, settings: TextSettings = {}) {
+		super(text, { ...settings, headingLevel: level });
 	}
 }
 
 const heading = (
 	level: HeadingLevel,
 ): (new (
-	renderer: Renderer,
 	text: string,
 	settings?: TextSettings,
 ) => Heading) =>
 	class extends Heading {
-		constructor(renderer: Renderer, text: string, settings?: TextSettings) {
-			super(renderer, level, text, settings);
+		constructor(text: string, settings?: TextSettings) {
+			super(level, text, settings);
 		}
 	};
 
@@ -901,13 +866,9 @@ export class Image extends Node {
 	protected imageHeight: number;
 	#imageWidth?: number;
 
-	constructor(
-		renderer: Renderer,
-		source: string,
-		settings: ImageSettings = {},
-	) {
+	constructor(source: string, settings: ImageSettings = {}) {
 		const { width, height, ...box } = imageSettings(settings);
-		super(renderer, box);
+		super(box);
 		this.source = source;
 		this.settings.width = width;
 		this.settings.height = height;
@@ -948,8 +909,8 @@ export class Image extends Node {
 
 /** SVG is embedded natively; no browser DOM or jsPDF dependency is required. */
 export class Svg extends Image {
-	constructor(renderer: Renderer, source: string, settings: SvgSettings = {}) {
-		super(renderer, svgSource(source), settings);
+	constructor(source: string, settings: SvgSettings = {}) {
+		super(svgSource(source), settings);
 	}
 	protected async dimensions() {
 		return this.renderer.getSvgDimensions(this.source);
@@ -973,18 +934,18 @@ class RichTextFlow extends Node {
 		Image
 	>();
 	constructor(
-		renderer: Renderer,
 		blocks: ReturnType<typeof parseDeltaBlocks>,
 		settings: DeltaSettings = {},
 	) {
-		super(renderer, richTextSettings(settings, renderer.fontSize));
+		super(richTextSettings(settings));
+		if (settings.width === undefined) this.settings.width = undefined;
 		this.blocks = blocks;
 		for (const block of blocks) {
 			if (block.type !== 'image') continue;
 			const a = block.attributes;
 			this.#images.set(
 				block,
-				new Image(renderer, block.source, {
+				new Image(block.source, {
 					width: deltaDimension(a.width) ?? 'auto',
 					height: deltaDimension(a.height) ?? 'auto',
 					maxHeight: settings.image?.maxHeight,
@@ -993,6 +954,12 @@ class RichTextFlow extends Node {
 				}),
 			);
 		}
+	}
+	protected onAttach(renderer: Renderer) {
+		this.settings.fontSize ??= renderer.fontSize;
+	}
+	get #fontSize() {
+		return this.settings.fontSize ?? this.renderer.fontSize;
 	}
 	get layoutChildren(): readonly Node[] {
 		return [...this.#images.values()];
@@ -1028,7 +995,7 @@ class RichTextFlow extends Node {
 			this.settings.headingStartLevel,
 		);
 		if (level)
-			return headingStyle(level, this.settings.fontSize, {
+			return headingStyle(level, this.#fontSize, {
 				...this.renderer.headings?.[level],
 				...this.settings.headings?.[level],
 			});
@@ -1041,7 +1008,7 @@ class RichTextFlow extends Node {
 		const blanks = first < 0 ? this.blocks.length : first;
 		return Math.max(
 			super.flowMarginTop,
-			blanks * this.settings.fontSize +
+			blanks * this.#fontSize +
 				(first < 0 ? 0 : (this.headingAt(first)?.marginTop ?? 0)),
 		);
 	}
@@ -1059,7 +1026,7 @@ class RichTextFlow extends Node {
 			if (block.type === 'image' || block.segments.length) {
 				return (
 					super.flowMarginBottom +
-					(this.blocks.length - 1 - i) * this.settings.fontSize +
+					(this.blocks.length - 1 - i) * this.#fontSize +
 					(this.headingAt(i)?.marginBottom ?? 0)
 				);
 			}
@@ -1125,49 +1092,27 @@ class RichTextFlow extends Node {
 
 export class Delta extends RichTextFlow {
 	constructor(
-		renderer: Renderer,
 		delta: QuillDelta | DeltaOperation[],
 		settings: DeltaSettings = {},
 	) {
-		super(renderer, deltaBlocks(delta), settings);
+		super(deltaBlocks(delta), { ...settings, width: settings.width ?? 525 });
 	}
 }
 
 export class Paragraph extends RichTextFlow {
-	constructor(
-		renderer: Renderer,
-		content: RichText,
-		settings: ParagraphSettings = {},
-	) {
-		super(renderer, [paragraphBlock(content)], {
-			width: renderer.contentWidth,
-			...settings,
-		});
+	constructor(content: RichText, settings: ParagraphSettings = {}) {
+		super([paragraphBlock(content)], settings);
 	}
 }
 
 export class OrderedList extends RichTextFlow {
-	constructor(
-		renderer: Renderer,
-		items: readonly ListItem[],
-		settings: ListSettings = {},
-	) {
-		super(renderer, listBlocks(items, 'ordered'), {
-			width: renderer.contentWidth,
-			...settings,
-		});
+	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
+		super(listBlocks(items, 'ordered'), settings);
 	}
 }
 
 export class UnorderedList extends RichTextFlow {
-	constructor(
-		renderer: Renderer,
-		items: readonly ListItem[],
-		settings: ListSettings = {},
-	) {
-		super(renderer, listBlocks(items, 'unordered'), {
-			width: renderer.contentWidth,
-			...settings,
-		});
+	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
+		super(listBlocks(items, 'unordered'), settings);
 	}
 }

@@ -6,7 +6,6 @@ import {
 import type { RowSettings } from '../shared/types.ts';
 import { layoutRow } from '../yoga/layout.ts';
 import { Node } from './Node.ts';
-import type { Renderer } from './Renderer.ts';
 
 export type { RowSettings } from '../shared/types.ts';
 
@@ -19,8 +18,8 @@ export class Row extends Node {
 	nodes: Node[] = [];
 	wraps: Row[] = [];
 
-	constructor(renderer: Renderer, settings: RowSettings = {}) {
-		super(renderer, rowSettings(settings));
+	constructor(settings: RowSettings = {}) {
+		super(rowSettings(settings));
 	}
 
 	get layoutChildren(): readonly Node[] {
@@ -58,13 +57,13 @@ export class Row extends Node {
 			return groups.map((lines, i) => {
 				const last = i === groups.length - 1;
 				const tall = lines.length === 1 && lines[0].height > fresh;
-				const part = new Row(this.renderer, {
+				const part = new Row({
 					...this.settings,
 					flexWrap: 'nowrap',
 					breakInside: tall ? 'auto' : 'avoid',
 					marginTop: i === 0 ? this.settings.marginTop : 0,
 					marginBottom: last ? this.settings.marginBottom : 0,
-				});
+				}).attach(this.renderer);
 				if (tall) part.addNodes(lines[0].nodes);
 				else part.wraps = lines.map((line) => line.setParent(part));
 				part.endsPage = !last;
@@ -93,35 +92,37 @@ export class Row extends Node {
 		const count = Math.max(0, ...columns.map((parts) => parts.length));
 		if (count <= 1) return [this];
 		return Array.from({ length: count }, (_, i) => {
-			const part = new Row(this.renderer, {
+			const part = new Row({
 				...this.settings,
 				flexWrap: 'nowrap',
 				breakInside: 'avoid',
 				marginTop: i === 0 ? this.settings.marginTop : 0,
-			}).addNodes(
-				columns.map((parts, column) => {
-					if (parts[i]) return parts[i];
-					const source = this.nodes[column];
-					return new Node(this.renderer, {
-						width: source.width,
-						alignSelf: 'stretch',
-						backgroundColor: source.settings.backgroundColor,
-						border: source.settings.border,
-						borderWidth: source.settings.borderWidth,
-						borderColor: source.settings.borderColor,
-						borderStyle: source.settings.borderStyle,
-						borderRadius: source.settings.borderRadius,
-						borderTopLeftRadius: source.settings.borderTopLeftRadius,
-						borderTopRightRadius: source.settings.borderTopRightRadius,
-						borderBottomRightRadius: source.settings.borderBottomRightRadius,
-						borderBottomLeftRadius: source.settings.borderBottomLeftRadius,
-						borderTop: source.settings.borderTop,
-						borderRight: source.settings.borderRight,
-						borderBottom: source.settings.borderBottom,
-						borderLeft: source.settings.borderLeft,
-					});
-				}),
-			);
+			})
+				.attach(this.renderer)
+				.addNodes(
+					columns.map((parts, column) => {
+						if (parts[i]) return parts[i];
+						const source = this.nodes[column];
+						return new Node({
+							width: source.width,
+							alignSelf: 'stretch',
+							backgroundColor: source.settings.backgroundColor,
+							border: source.settings.border,
+							borderWidth: source.settings.borderWidth,
+							borderColor: source.settings.borderColor,
+							borderStyle: source.settings.borderStyle,
+							borderRadius: source.settings.borderRadius,
+							borderTopLeftRadius: source.settings.borderTopLeftRadius,
+							borderTopRightRadius: source.settings.borderTopRightRadius,
+							borderBottomRightRadius: source.settings.borderBottomRightRadius,
+							borderBottomLeftRadius: source.settings.borderBottomLeftRadius,
+							borderTop: source.settings.borderTop,
+							borderRight: source.settings.borderRight,
+							borderBottom: source.settings.borderBottom,
+							borderLeft: source.settings.borderLeft,
+						});
+					}),
+				);
 			part.endsPage = i < count - 1 || this.endsPage;
 			return part;
 		});
@@ -132,10 +133,8 @@ export class Row extends Node {
 	 * @param {Node} node the node to add to the row
 	 * @returns {Row} The row instance
 	 */
-	addNode(node: Node, dontWrap = false): this {
-		this.nodes.push(node);
-		node.setParent(this);
-		if (!dontWrap) this.wrap();
+	addNode(node: Node): this {
+		this.nodes.push(node.setParent(this));
 		return this;
 	}
 
@@ -144,13 +143,8 @@ export class Row extends Node {
 	 * @param {Node} nodes the nodes to add to the row
 	 * @returns {Row} The row instance
 	 */
-	addNodes(nodes: Node[] = [], dontWrap = false): this {
-		if (nodes.length === 0) return this;
-		this.nodes.push(...nodes);
-		nodes.forEach((node) => {
-			node.setParent(this);
-		});
-		if (!dontWrap) this.wrap();
+	addNodes(nodes: Node[] = []): this {
+		for (const node of nodes) this.addNode(node);
 		return this;
 	}
 
@@ -206,13 +200,13 @@ export class Row extends Node {
 		}
 		// Wrap tracks inside a single decorated box, not one box per line.
 		for (const [index, { line }] of lines.entries()) {
-			this.wraps[line] ??= new Row(this.renderer, {
+			this.wraps[line] ??= new Row({
 				width: this.innerWidth,
 				justifyContent: this.settings.justifyContent,
 				columnGap: this.settings.columnGap,
 				alignItems: this.settings.alignItems,
 			}).setParent(this);
-			this.wraps[line].addNode(this.nodes[index], true);
+			this.wraps[line].addNode(this.nodes[index]);
 		}
 	}
 

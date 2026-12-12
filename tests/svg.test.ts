@@ -24,7 +24,8 @@ describe.each([
 		'resolves Image-compatible sizing %j',
 		async (settings, width, height) => {
 			const renderer = new api.Renderer();
-			const node = new api.Svg(renderer as never, source, { ...settings });
+			const node = new api.Svg(source, { ...settings });
+			renderer.addNode(node as never);
 			await node.prepareForRender();
 			expect(node.width).toBe(width);
 			expect(node.height).toBeCloseTo(height);
@@ -110,7 +111,7 @@ describe.each([
 
 it('gives an actionable error for jsPDF Svg rendering in Node', async () => {
 	const renderer = new jspdf.Renderer();
-	renderer.addNode(new jspdf.Svg(renderer, source));
+	renderer.addNode(new jspdf.Svg(source));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	expect(pdf).toBeNull();
 	expect(diagnostics.errors).toMatchObject([
@@ -124,7 +125,7 @@ it('gives an actionable error for jsPDF Svg rendering in Node', async () => {
 it('embeds Typst SVG vectors, node links and alt text without rasterizing', async () => {
 	const renderer = new typst.Renderer();
 	renderer.addNode(
-		new typst.Svg(renderer, source, {
+		new typst.Svg(source, {
 			width: 240,
 			height: 'auto',
 			link: 'https://example.org/node',

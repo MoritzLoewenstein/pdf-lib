@@ -29,7 +29,7 @@ import { writeFile } from 'node:fs/promises';
 import { Renderer, Text } from '@moritzloewenstein/pdf-lib/typst';
 
 const doc = new Renderer();
-doc.addNode(new Text(doc, 'Hello, world!'));
+doc.addNode(new Text('Hello, world!'));
 
 const { pdf, diagnostics } = await doc.toUint8Array();
 if (!pdf) throw new Error(diagnostics.errors[0].message);

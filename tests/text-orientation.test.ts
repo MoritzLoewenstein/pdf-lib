@@ -45,8 +45,8 @@ function createRendererMock() {
 describe('Text writingMode', () => {
 	it('renders bottom-to-top text rotated 90 degrees left', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 220 });
-		const node = new Text(renderer, 'Vertical', {
+		const parent = new Node({ width: 220 }).attach(renderer);
+		const node = new Text('Vertical', {
 			width: 120,
 			paddingLeft: 5,
 			paddingRight: 5,
@@ -56,6 +56,7 @@ describe('Text writingMode', () => {
 		});
 
 		node.setParent(parent);
+		await node.prepareForRender();
 		await node.render(10, 20);
 
 		expect(renderer.doc.text).toHaveBeenCalledTimes(1);
@@ -71,8 +72,8 @@ describe('Text writingMode', () => {
 
 	it('keeps default horizontal text without rotation angle', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 220 });
-		const node = new Text(renderer, 'Horizontal', {
+		const parent = new Node({ width: 220 }).attach(renderer);
+		const node = new Text('Horizontal', {
 			width: 120,
 			paddingLeft: 4,
 			paddingRight: 4,
@@ -81,6 +82,7 @@ describe('Text writingMode', () => {
 		});
 
 		node.setParent(parent);
+		await node.prepareForRender();
 		await node.render(10, 20);
 
 		const [, , , options] = renderer.doc.text.mock.calls[0];
@@ -92,16 +94,19 @@ describe('Text writingMode', () => {
 
 	it('uses available height (not width) to split bottom-to-top text', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 220 });
-		const node = new Text(renderer, 'Very long vertical text '.repeat(10), {
+		const parent = new Node({ width: 220 }).attach(renderer);
+		const node = new Text('Very long vertical text '.repeat(10), {
 			width: 40,
 			writingMode: 'sideways-lr',
 		});
 
 		node.setParent(parent);
+		expect(renderer.doc.splitTextToSize).not.toHaveBeenCalled();
+		await node.prepareForRender();
 		expect(renderer.doc.splitTextToSize.mock.calls[0][1]).toBe(900);
 
 		node.fixedHeight = 180;
+		await node.prepareForRender();
 		await node.render(0, 0);
 
 		const splitCalls = renderer.doc.splitTextToSize.mock.calls;

@@ -24,10 +24,7 @@ Pass a `Uint8Array` or a URL string to `addFont()` for each file. Both engines r
 await renderer.addFont(regularBytes);
 await renderer.addFont(boldBytes);
 renderer.addNode(
-	new Paragraph(renderer, [
-		{ text: 'Total: ' },
-		{ text: '42', fontWeight: 'bold' },
-	]),
+	new Paragraph([{ text: 'Total: ' }, { text: '42', fontWeight: 'bold' }]),
 );
 ```
 

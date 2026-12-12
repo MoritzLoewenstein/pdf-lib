@@ -13,7 +13,7 @@ for (const [backend, engine] of [
 		for (const glyph of ['i', 'W']) {
 			const renderer = new engine.Renderer();
 			renderer.addNode(
-				new engine.Text(renderer as never, glyph.repeat(100), {
+				new engine.Text(glyph.repeat(100), {
 					maxWidth: 900,
 				}) as never,
 			);
@@ -27,13 +27,12 @@ for (const [backend, engine] of [
 
 	it(`${backend} keeps wrapped left-aligned text at the column edge in RTL documents`, async () => {
 		const renderer = new engine.Renderer({ language: 'ar' });
-		const r = renderer as never;
-		const column = new engine.Column(r, { width: 100 });
+		const column = new engine.Column({ width: 100 });
 		column.addNode(
-			new engine.Text(r, 'Anchor', { width: 100, textAlign: 'left' }) as never,
+			new engine.Text('Anchor', { width: 100, textAlign: 'left' }) as never,
 		);
 		column.addNode(
-			new engine.Text(r, 'Wrapped words in a narrow column', {
+			new engine.Text('Wrapped words in a narrow column', {
 				textAlign: 'left',
 			}) as never,
 		);
@@ -48,7 +47,7 @@ for (const [backend, engine] of [
 
 	it(`${backend} returns a byte view of the same in-flight PDF`, async () => {
 		const renderer = new engine.Renderer();
-		renderer.addNode(new engine.Text(renderer as never, 'Hello') as never);
+		renderer.addNode(new engine.Text('Hello') as never);
 		const [bytes, buffer] = await Promise.all([
 			renderer.toUint8Array(),
 			renderer.toArrayBuffer(),
@@ -64,9 +63,8 @@ for (const [backend, engine] of [
 		const lines = Array.from({ length: 85 }, (_, i) => `Line ${i + 1}`);
 		for (const breakInside of [undefined, 'avoid'] as const) {
 			const renderer = new engine.Renderer();
-			const r = renderer as never;
 			renderer.addNode(
-				new engine.Text(r, lines.join('\n'), { breakInside }) as never,
+				new engine.Text(lines.join('\n'), { breakInside }) as never,
 			);
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			if (breakInside === 'avoid') {
@@ -93,14 +91,13 @@ for (const [backend, engine] of [
 			marginLeft: 24,
 			marginRight: 48,
 		});
-		const r = renderer as never;
-		renderer.addNode(new engine.Text(r, 'BEFORE') as never);
+		renderer.addNode(new engine.Text('BEFORE') as never);
 		for (const size of [undefined, 'landscape letter'] as const) {
-			const page = new engine.Page(r, { size, breakInside: 'auto' });
-			const outer = new engine.Column(r, { width: 1000, breakInside: 'avoid' });
-			const inner = new engine.Column(r, { width: 1000 });
+			const page = new engine.Page({ size, breakInside: 'auto' });
+			const outer = new engine.Column({ width: 1000, breakInside: 'avoid' });
+			const inner = new engine.Column({ width: 1000 });
 			inner.addNode(
-				new engine.Text(r, size ?? 'a4', {
+				new engine.Text(size ?? 'a4', {
 					width: 1000,
 					textAlign: 'right',
 				}) as never,
@@ -109,7 +106,7 @@ for (const [backend, engine] of [
 			page.addNode(outer as never);
 			renderer.addNode(page as never);
 		}
-		renderer.addNode(new engine.Text(r, 'AFTER') as never);
+		renderer.addNode(new engine.Text('AFTER') as never);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		assert(pdf, JSON.stringify(diagnostics.errors));
 		const { pages } = await extractPdfSnapshot(pdf);
@@ -144,7 +141,7 @@ for (const [backend, engine] of [
 		}
 		const renderer = new engine.Renderer();
 		expect(() =>
-			renderer.addPage(() => new engine.Node(renderer as never) as never, {
+			renderer.addPage(() => new engine.Node() as never, {
 				size: [100, -5],
 			}),
 		).toThrow(RangeError);
@@ -157,22 +154,21 @@ for (const [backend, engine] of [
 			'invalid-nesting',
 		]) {
 			const renderer = new engine.Renderer();
-			const r = renderer as never;
-			const page = new engine.Page(r, {
+			const page = new engine.Page({
 				size: 'a4 landscape',
 				breakInside: 'auto',
 			});
 			if (reason === 'vertical-overflow') {
 				page.addNodes(
 					['FIRST', 'SECOND'].map(
-						(text) => new engine.Text(r, text, { height: '100mm' }),
+						(text) => new engine.Text(text, { height: '100mm' }),
 					) as never,
 				);
 			} else if (reason === 'invalid-page-break') {
-				page.addNode(new engine.PageBreak(r) as never);
+				page.addNode(new engine.PageBreak() as never);
 			} else {
 				page.addNode(
-					new engine.Column(r).addNode(new engine.Page(r) as never) as never,
+					new engine.Column().addNode(new engine.Page() as never) as never,
 				);
 			}
 			renderer.addNode(page as never);
@@ -186,10 +182,9 @@ for (const [backend, engine] of [
 
 	it(`${backend} wraps both fixed and fit-content text at maxWidth in the resulting PDF`, async () => {
 		const renderer = new engine.Renderer({ marginLeft: 24 });
-		const r = renderer as never;
 		for (const width of [200, 'fit-content'] as const) {
 			renderer.addNode(
-				new engine.Text(r, 'ALPHA BRAVO CHARLIE DELTA', {
+				new engine.Text('ALPHA BRAVO CHARLIE DELTA', {
 					width,
 					maxWidth: 80,
 					paddingLeft: 5,
@@ -214,7 +209,6 @@ for (const [backend, engine] of [
 
 	it(`${backend} respects asymmetric padding on all four sides of a text box`, async () => {
 		const renderer = new engine.Renderer({ marginLeft: 24 });
-		const r = renderer as never;
 		const box = {
 			width: 130,
 			height: 84,
@@ -222,10 +216,10 @@ for (const [backend, engine] of [
 			paddingRight: 23,
 		};
 		renderer.addNode(
-			new engine.Text(r, 'LEFT', { ...box, paddingTop: 9 }) as never,
+			new engine.Text('LEFT', { ...box, paddingTop: 9 }) as never,
 		);
 		renderer.addNode(
-			new engine.Text(r, 'RIGHT', {
+			new engine.Text('RIGHT', {
 				...box,
 				paddingBottom: 27,
 				textAlign: 'right',
@@ -251,20 +245,19 @@ for (const [backend, engine] of [
 
 	it(`${backend} reports row widths including insets, padding and gaps and returns no PDF on overflow`, async () => {
 		const renderer = new engine.Renderer({ marginLeft: 51, marginRight: 29 });
-		const r = renderer as never;
-		const row = new engine.Row(r, {
+		const row = new engine.Row({
 			width: 120,
 			paddingLeft: 7,
 			paddingRight: 7,
 			columnGap: 12,
 		});
 		row.addNodes([
-			new engine.Node(r, { width: 38 }),
-			new engine.Node(r, { width: 57 }),
+			new engine.Node({ width: 38 }),
+			new engine.Node({ width: 57 }),
 		] as never);
 		renderer.addNode(row as never);
 		renderer.addNode(
-			new engine.Row(r, {
+			new engine.Row({
 				width: renderer.contentWidth + 1,
 				maxWidth: renderer.contentWidth + 1,
 				flexWrap: 'wrap',
@@ -288,16 +281,15 @@ for (const [backend, engine] of [
 		] as const) {
 			for (const height of [20, 300]) {
 				const renderer = new engine.Renderer();
-				const r = renderer as never;
-				const inner = new Outer(r, { width: 100 }).addNode(
-					new engine.Text(r, 'Nested', {
+				const inner = new Outer({ width: 100 }).addNode(
+					new engine.Text('Nested', {
 						width: 80,
 						minHeight: `${height}mm`,
 					}) as never,
 				);
-				const middle = new Middle(r, { width: 110 }).addNode(inner as never);
+				const middle = new Middle({ width: 110 }).addNode(inner as never);
 				renderer.addNode(
-					new Outer(r, { width: 120, breakInside: 'avoid' }).addNode(
+					new Outer({ width: 120, breakInside: 'avoid' }).addNode(
 						middle as never,
 					) as never,
 				);
@@ -323,7 +315,7 @@ for (const [backend, engine] of [
 	it(`${backend} rejects an indivisible oversized line in otherwise breakable Text`, async () => {
 		const renderer = new engine.Renderer();
 		renderer.addNode(
-			new engine.Text(renderer as never, 'I', {
+			new engine.Text('I', {
 				width: 300,
 				fontSize: 1000,
 			}) as never,
@@ -335,14 +327,17 @@ for (const [backend, engine] of [
 		]);
 	});
 
-	it(`${backend} diagnoses shared node instances and nodes from a foreign renderer`, async () => {
+	it(`${backend} rejects foreign nodes immediately and diagnoses shared instances during render`, async () => {
 		const renderer = new engine.Renderer();
-		const r = renderer as never;
-		const text = new engine.Text(r, 'Shared');
-		renderer.addNode(new engine.Column(r).addNode(text as never) as never);
-		renderer.addNode(new engine.Column(r).addNode(text as never) as never);
-		renderer.addNode(
-			new engine.Text(new engine.Renderer() as never, 'Foreign') as never,
+		const text = new engine.Text('Shared');
+		const first = new engine.Column().addNode(text as never);
+		const second = new engine.Column().addNode(text as never);
+		renderer.addNode(first as never);
+		renderer.addNode(second as never);
+		const foreign = new engine.Text('Foreign');
+		new engine.Renderer().addNode(foreign as never);
+		expect(() => renderer.addNode(foreign as never)).toThrow(
+			/different renderer/i,
 		);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(pdf).toBeNull();
@@ -351,11 +346,6 @@ for (const [backend, engine] of [
 				code: 'invalid-nesting',
 				path: 'body[1].children[0]',
 				message: expect.stringContaining('body[0].children[0]'),
-			},
-			{
-				code: 'invalid-nesting',
-				path: 'body[2]',
-				message: expect.stringContaining('different renderer'),
 			},
 		]);
 	});
@@ -379,7 +369,7 @@ for (const [backend, engine] of [
 		] as const) {
 			const renderer = new engine.Renderer(options);
 			renderer.addNode(
-				new engine.Column(renderer as never, {
+				new engine.Column({
 					...settings,
 					minHeight: 10,
 				}) as never,
@@ -395,17 +385,16 @@ for (const [backend, engine] of [
 	it(`${backend} auto-reserves space for static decorations and rejects inadequate explicit slots`, async () => {
 		for (const slot of [undefined, 'header', 'footer'] as const) {
 			const renderer = new engine.Renderer();
-			const r = renderer as never;
 			renderer.setHeader(
-				new engine.Text(r, 'HEADER1\nHEADER2', {
+				new engine.Text('HEADER1\nHEADER2', {
 					width: 150,
 					fontSize: 24,
 				}) as never,
 				{ height: slot === 'header' ? 5 : undefined },
 			);
-			if (!slot) renderer.addNode(new engine.Text(r, 'BODY') as never);
+			if (!slot) renderer.addNode(new engine.Text('BODY') as never);
 			renderer.setFooter(
-				new engine.Text(r, 'FOOTER1\nFOOTER2', {
+				new engine.Text('FOOTER1\nFOOTER2', {
 					width: 150,
 					fontSize: 24,
 				}) as never,
@@ -435,16 +424,15 @@ for (const [backend, engine] of [
 
 	it(`${backend} validates the actual footer returned for a later page`, async () => {
 		const renderer = new engine.Renderer();
-		const r = renderer as never;
 		renderer.setFooter(
 			({ pageNumber }: { pageNumber: number }) =>
-				new engine.Text(r, pageNumber === 1 ? 'Short' : 'Longer\nSecond line', {
+				new engine.Text(pageNumber === 1 ? 'Short' : 'Longer\nSecond line', {
 					width: 150,
 				}) as never,
 		);
-		renderer.addNode(new engine.Text(r, 'ONE') as never);
-		renderer.addNode(new engine.PageBreak(r) as never);
-		renderer.addNode(new engine.Text(r, 'TWO') as never);
+		renderer.addNode(new engine.Text('ONE') as never);
+		renderer.addNode(new engine.PageBreak() as never);
+		renderer.addNode(new engine.Text('TWO') as never);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(pdf).toBeNull();
 		expect(diagnostics.errors).toMatchObject([
@@ -455,15 +443,14 @@ for (const [backend, engine] of [
 	it(`${backend} places the document ending on a new page only when needed`, async () => {
 		for (const height of [120, 260]) {
 			const renderer = new engine.Renderer();
-			const r = renderer as never;
 			renderer.addNode(
-				new engine.Text(r, 'BODY', {
+				new engine.Text('BODY', {
 					width: 100,
 					height: `${height}mm`,
 				}) as never,
 			);
 			renderer.setEndOfDocument(
-				new engine.Text(r, 'END', {
+				new engine.Text('END', {
 					width: 100,
 					height: '30mm',
 				}) as never,
@@ -483,20 +470,19 @@ for (const [backend, engine] of [
 	it(`${backend} moves an exact-fit Column intact and rejects one taller than the fresh body`, async () => {
 		for (const extra of [0, 0.2]) {
 			const renderer = new engine.Renderer();
-			const r = renderer as never;
-			renderer.setHeader(new engine.Text(r, 'Header', { width: 75 }) as never, {
+			renderer.setHeader(new engine.Text('Header', { width: 75 }) as never, {
 				height: 30,
 				marginBottom: 11,
 			});
 			const bodyHeight =
 				renderer.doc.internal.pageSize.height - renderer.totalPageMargins;
-			renderer.addNode(new engine.Text(r, 'Previous', { width: 105 }) as never);
-			const card = new engine.Column(r, {
+			renderer.addNode(new engine.Text('Previous', { width: 105 }) as never);
+			const card = new engine.Column({
 				width: 140,
 				breakInside: 'avoid',
 				minHeight: bodyHeight + (extra * 72) / 25.4,
 			});
-			card.addNode(new engine.Text(r, 'Card', { width: 100 }) as never);
+			card.addNode(new engine.Text('Card', { width: 100 }) as never);
 			renderer.addNode(card as never);
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			if (extra) {
@@ -521,19 +507,18 @@ for (const [backend, engine] of [
 
 	it(`${backend} reports child width and content hidden by a fixed box height`, async () => {
 		const renderer = new engine.Renderer();
-		const r = renderer as never;
-		const card = new engine.Column(r, {
+		const card = new engine.Column({
 			width: 130,
 			paddingLeft: 10,
 			paddingRight: 10,
 			height: '30mm',
 		});
 		card.addNodes([
-			new engine.Text(r, 'The line is still inside the physical page.', {
+			new engine.Text('The line is still inside the physical page.', {
 				width: 112,
 				height: '18mm',
 			}),
-			new engine.Text(r, 'The combined height does not fit.', {
+			new engine.Text('The combined height does not fit.', {
 				width: 105,
 				height: '18mm',
 			}),
@@ -557,25 +542,24 @@ for (const [backend, engine] of [
 
 	it(`${backend} fragments an auto Row with a long auto Column and an intact neighboring cell`, async () => {
 		const renderer = new engine.Renderer({ marginTop: 0, marginBottom: 0 });
-		const r = renderer as never;
-		const chapter = new engine.Column(r, {
+		const chapter = new engine.Column({
 			width: 100,
 		}).addNodes([
-			new engine.Text(r, 'First', {
+			new engine.Text('First', {
 				width: 90,
 				height: '160mm',
 			}),
-			new engine.Text(r, 'Second', {
+			new engine.Text('Second', {
 				width: 90,
 				height: '150mm',
 			}),
 		] as never);
-		const row = new engine.Row(r, {
+		const row = new engine.Row({
 			width: 200,
 			alignItems: 'flex-start',
 		}).addNodes([
 			chapter,
-			new engine.Text(r, 'Side', {
+			new engine.Text('Side', {
 				width: 70,
 				height: '100mm',
 			}),
@@ -593,23 +577,22 @@ for (const [backend, engine] of [
 
 	it(`${backend} keeps horizontal wrap independent of page breaks`, async () => {
 		const renderer = new engine.Renderer({ marginTop: 0, marginBottom: 0 });
-		const r = renderer as never;
-		const row = new engine.Row(r, {
+		const row = new engine.Row({
 			width: 110,
 			flexWrap: 'wrap',
 			breakInside: 'auto',
 		});
 		for (const label of ['First', 'Second', 'Third']) {
 			row.addNode(
-				new engine.Text(r, label, {
+				new engine.Text(label, {
 					width: 60,
 					height: '100mm',
 				}) as never,
 			);
 		}
 		renderer.addNode(row as never);
-		renderer.addNode(new engine.PageBreak(r) as never);
-		renderer.addNode(new engine.Text(r, 'After', { width: 85 }) as never);
+		renderer.addNode(new engine.PageBreak() as never);
+		renderer.addNode(new engine.Text('After', { width: 85 }) as never);
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		assert(pdf, JSON.stringify(diagnostics.errors));
 		const { pages } = await extractPdfSnapshot(pdf);
@@ -626,7 +609,7 @@ for (const [backend, engine] of [
 			new URL('../images/logo.png', import.meta.url),
 		);
 		renderer.setHeader(
-			new engine.Image(renderer as never, source, {
+			new engine.Image(source, {
 				width: 'auto',
 				height: 100,
 				maxWidth: renderer.contentWidth + 1,
@@ -643,7 +626,6 @@ for (const [backend, engine] of [
 		const renderer = new engine.Renderer();
 		const image = new URL('../images/logo.png', import.meta.url);
 		const delta = new engine.Delta(
-			renderer as never,
 			[
 				{
 					insert: {

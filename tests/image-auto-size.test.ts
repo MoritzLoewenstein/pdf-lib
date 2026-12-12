@@ -137,13 +137,13 @@ describe('Image loading', () => {
 describe('Image auto sizing', () => {
 	it('resolves height from width when height is auto', async () => {
 		const renderer = createRendererMock([LOGO]);
-		const image = new Image(renderer, LOGO.path, {
+		const image = new Image(LOGO.path, {
 			width: 200,
 			height: 'auto',
 		});
 		const expectedHeight = (200 * LOGO.height) / LOGO.width;
 
-		await image.render(10, 20);
+		await image.attach(renderer).render(10, 20);
 
 		expect(renderer.getImageDimensions).toHaveBeenCalledWith(LOGO.path);
 		const renderImageCall = renderer.renderImage.mock.calls[0];
@@ -158,13 +158,13 @@ describe('Image auto sizing', () => {
 
 	it('resolves width from height when width is auto', async () => {
 		const renderer = createRendererMock([LOGO]);
-		const image = new Image(renderer, LOGO.path, {
+		const image = new Image(LOGO.path, {
 			width: 'auto',
 			height: 120,
 		});
 		const expectedWidth = (120 * LOGO.width) / LOGO.height;
 
-		await image.render(0, 0);
+		await image.attach(renderer).render(0, 0);
 
 		const renderImageCall = renderer.renderImage.mock.calls[0];
 		expect(renderImageCall[0]).toBe(LOGO.path);
@@ -177,12 +177,12 @@ describe('Image auto sizing', () => {
 
 	it('uses intrinsic size when width and height are auto', async () => {
 		const renderer = createRendererMock([TEST_IMAGE]);
-		const image = new Image(renderer, TEST_IMAGE.path, {
+		const image = new Image(TEST_IMAGE.path, {
 			width: 'auto',
 			height: 'auto',
 		});
 
-		await image.render(0, 0);
+		await image.attach(renderer).render(0, 0);
 
 		expect(renderer.renderImage).toHaveBeenCalledWith(
 			TEST_IMAGE.path,
@@ -196,12 +196,12 @@ describe('Image auto sizing', () => {
 
 	it('does not load intrinsic dimensions when both values are numeric', async () => {
 		const renderer = createRendererMock([TEST_IMAGE]);
-		const image = new Image(renderer, TEST_IMAGE.path, {
+		const image = new Image(TEST_IMAGE.path, {
 			width: 111,
 			height: 55,
 		});
 
-		await image.render(0, 0);
+		await image.attach(renderer).render(0, 0);
 
 		expect(renderer.getImageDimensions).not.toHaveBeenCalled();
 		expect(renderer.renderImage).toHaveBeenCalledWith(
@@ -217,12 +217,12 @@ describe('Image auto sizing', () => {
 	it('scales both dimensions at the default body-width limit', async () => {
 		const renderer = createRendererMock([TEST_IMAGE]);
 		renderer.contentWidth = 160;
-		const image = new Image(renderer, TEST_IMAGE.path, {
+		const image = new Image(TEST_IMAGE.path, {
 			width: 240,
 			height: 90,
 		});
 
-		await image.render(0, 0);
+		await image.attach(renderer).render(0, 0);
 
 		expect(renderer.renderImage).toHaveBeenCalledWith(
 			TEST_IMAGE.path,
@@ -236,13 +236,13 @@ describe('Image auto sizing', () => {
 
 	it('fits intrinsic image size into max width and height', async () => {
 		const renderer = createRendererMock([LOGO]);
-		const image = new Image(renderer, LOGO.path, {
+		const image = new Image(LOGO.path, {
 			maxWidth: 140,
 			maxHeight: 50,
 		});
 		const expectedScale = Math.min(140 / LOGO.width, 50 / LOGO.height, 1);
 
-		await image.render(0, 0);
+		await image.attach(renderer).render(0, 0);
 
 		const renderImageCall = renderer.renderImage.mock.calls[0];
 		expect(renderImageCall[4]).toBeCloseTo(LOGO.width * expectedScale, 12);
@@ -253,7 +253,7 @@ describe('Image auto sizing', () => {
 
 	it('scales down resolved auto-size dimensions to max bounds', async () => {
 		const renderer = createRendererMock([LOGO]);
-		const image = new Image(renderer, LOGO.path, {
+		const image = new Image(LOGO.path, {
 			width: 200,
 			height: 'auto',
 			maxWidth: 120,
@@ -262,7 +262,7 @@ describe('Image auto sizing', () => {
 		const autoHeight = (200 * LOGO.height) / LOGO.width;
 		const expectedScale = Math.min(120 / 200, 40 / autoHeight, 1);
 
-		await image.render(0, 0);
+		await image.attach(renderer).render(0, 0);
 
 		const renderImageCall = renderer.renderImage.mock.calls[0];
 		expect(renderImageCall[4]).toBeCloseTo(200 * expectedScale, 12);
@@ -271,14 +271,14 @@ describe('Image auto sizing', () => {
 
 	it('does not upscale when image already fits max bounds', async () => {
 		const renderer = createRendererMock([LOGO]);
-		const image = new Image(renderer, LOGO.path, {
+		const image = new Image(LOGO.path, {
 			width: 90,
 			height: 30,
 			maxWidth: 300,
 			maxHeight: 300,
 		});
 
-		await image.render(0, 0);
+		await image.attach(renderer).render(0, 0);
 
 		expect(renderer.renderImage).toHaveBeenCalledWith(
 			LOGO.path,

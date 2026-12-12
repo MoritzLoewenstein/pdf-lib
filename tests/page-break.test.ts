@@ -65,7 +65,7 @@ for (const [backend, engine] of [
 				let parent: typeof renderer | InstanceType<typeof engine.Column> =
 					renderer;
 				if (depth) {
-					const column = new engine.Column(renderer as never, {
+					const column = new engine.Column({
 						breakInside: 'auto',
 						width: 200,
 					});
@@ -75,11 +75,8 @@ for (const [backend, engine] of [
 				for (const token of scenario.nodes) {
 					const node =
 						typeof token === 'boolean'
-							? new engine.PageBreak(
-									renderer as never,
-									token ? {} : { skipIfEmpty: false },
-								)
-							: new engine.Text(renderer as never, token, {
+							? new engine.PageBreak(token ? {} : { skipIfEmpty: false })
+							: new engine.Text(token, {
 									width: 180,
 									height:
 										token === 'Full'
@@ -88,7 +85,7 @@ for (const [backend, engine] of [
 								});
 					parent.addNode(
 						(depth === 2
-							? new engine.Column(renderer as never, {
+							? new engine.Column({
 									breakInside: 'auto',
 									width: 200,
 								}).addNode(node as never)
@@ -121,7 +118,7 @@ for (const [backend, engine] of [
 
 	it(`${backend} PageBreak resets sibling margins and keeps decorations on intentional blank pages`, async () => {
 		const renderer = new engine.Renderer();
-		renderer.setHeader(new engine.Text(renderer as never, 'Header') as never);
+		renderer.setHeader(new engine.Text('Header') as never);
 		renderer.setFooter(
 			({
 				pageNumber,
@@ -129,25 +126,21 @@ for (const [backend, engine] of [
 			}: {
 				pageNumber: number;
 				totalPages: number;
-			}) =>
-				new engine.Text(
-					renderer as never,
-					`Footer ${pageNumber}/${totalPages}`,
-				) as never,
+			}) => new engine.Text(`Footer ${pageNumber}/${totalPages}`) as never,
 		);
 		renderer.addNode(
-			new engine.Column(renderer as never, {
+			new engine.Column({
 				breakInside: 'auto',
 				width: 220,
 				paddingTop: 7,
 				paddingBottom: 7,
 			}).addNodes([
-				new engine.Text(renderer as never, 'A', { marginBottom: 170 }),
-				new engine.PageBreak(renderer as never),
-				new engine.PageBreak(renderer as never, { skipIfEmpty: false }),
-				new engine.PageBreak(renderer as never, { skipIfEmpty: false }),
-				new engine.Text(renderer as never, 'B', { marginTop: 130 }),
-				new engine.PageBreak(renderer as never),
+				new engine.Text('A', { marginBottom: 170 }),
+				new engine.PageBreak(),
+				new engine.PageBreak({ skipIfEmpty: false }),
+				new engine.PageBreak({ skipIfEmpty: false }),
+				new engine.Text('B', { marginTop: 130 }),
+				new engine.PageBreak(),
 			] as never[]) as never,
 		);
 		const task = getDocument({
@@ -178,11 +171,9 @@ for (const [backend, engine] of [
 
 	it(`${backend} PageBreak separates end-of-document content`, async () => {
 		const renderer = new engine.Renderer();
-		renderer.addNode(new engine.Text(renderer as never, 'Body') as never);
-		renderer.addNode(new engine.PageBreak(renderer as never) as never);
-		renderer.setEndOfDocument(
-			new engine.Text(renderer as never, 'End') as never,
-		);
+		renderer.addNode(new engine.Text('Body') as never);
+		renderer.addNode(new engine.PageBreak() as never);
+		renderer.setEndOfDocument(new engine.Text('End') as never);
 		const task = getDocument({
 			data: new Uint8Array(await renderPdf(renderer)),
 		});
@@ -207,12 +198,12 @@ for (const [backend, engine] of [
 
 	it(`${backend} collapses weak breaks across column boundaries`, async () => {
 		const renderer = new engine.Renderer();
-		renderer.addNode(new engine.Text(renderer as never, 'A') as never);
-		renderer.addNode(new engine.PageBreak(renderer as never) as never);
+		renderer.addNode(new engine.Text('A') as never);
+		renderer.addNode(new engine.PageBreak() as never);
 		renderer.addNode(
-			new engine.Column(renderer as never, { breakInside: 'auto' }).addNodes([
-				new engine.PageBreak(renderer as never, { skipIfEmpty: false }),
-				new engine.Text(renderer as never, 'B'),
+			new engine.Column({ breakInside: 'auto' }).addNodes([
+				new engine.PageBreak({ skipIfEmpty: false }),
+				new engine.Text('B'),
 			] as never[]) as never,
 		);
 		const task = getDocument({
@@ -249,17 +240,14 @@ for (const [backend, engine] of [
 			for (const nested of [false, true]) {
 				const renderer = new engine.Renderer();
 				for (const token of sequence) {
-					if (token === 'p')
-						renderer.addPage(
-							new engine.Text(renderer as never, 'Page') as never,
-						);
+					if (token === 'p') renderer.addPage(new engine.Text('Page') as never);
 					else {
-						const marker = new engine.PageBreak(renderer as never, {
+						const marker = new engine.PageBreak({
 							skipIfEmpty: token === 'w',
 						});
 						renderer.addNode(
 							(nested
-								? new engine.Column(renderer as never, {
+								? new engine.Column({
 										breakInside: 'auto',
 									}).addNode(marker as never)
 								: marker) as never,
@@ -301,9 +289,9 @@ for (const [backend, engine] of [
 	] as const) {
 		it(`${backend} rejects PageBreak inside ${kind}`, async () => {
 			const renderer = new engine.Renderer();
-			renderer.addNode(new engine.Text(renderer as never, 'Body') as never);
-			const marker = new engine.PageBreak(renderer as never);
-			const column = new engine.Column(renderer as never, {
+			renderer.addNode(new engine.Text('Body') as never);
+			const marker = new engine.PageBreak();
+			const column = new engine.Column({
 				breakInside: 'auto',
 				width: 220,
 				height: kind === 'fixed column' ? 80 : undefined,
@@ -316,14 +304,14 @@ for (const [backend, engine] of [
 				renderer.addNode(column as never);
 			} else if (kind === 'opaque ancestor') {
 				renderer.addNode(
-					new engine.Column(renderer as never, {
+					new engine.Column({
 						breakInside: 'avoid',
 					}).addNode(column as never) as never,
 				);
 			} else {
 				const Container = kind === 'Column' ? engine.Column : engine.Row;
 				renderer.addNode(
-					new Container(renderer as never, {
+					new Container({
 						breakInside: kind === 'auto Row' ? 'auto' : 'avoid',
 					}).addNode(marker as never) as never,
 				);

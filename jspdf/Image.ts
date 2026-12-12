@@ -2,7 +2,6 @@ import { fitImageSize } from '../shared/image-size.ts';
 import { imageSettings, type Resolved } from '../shared/node-settings.ts';
 import type { ImageSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
-import type { Renderer } from './Renderer.ts';
 
 export type { ImageSettings } from '../shared/types.ts';
 
@@ -14,9 +13,9 @@ export class Image extends Node {
 	declare settings: Resolved<ImageSettings, 'width' | 'height'>;
 	protected readonly source: string;
 	#size?: { width: number; height: number };
-	constructor(renderer: Renderer, image: string, settings: ImageSettings = {}) {
+	constructor(image: string, settings: ImageSettings = {}) {
 		const { width, height, ...box } = imageSettings(settings);
-		super(renderer, box);
+		super(box);
 		this.source = image;
 		this.settings.width = width;
 		this.settings.height = height;

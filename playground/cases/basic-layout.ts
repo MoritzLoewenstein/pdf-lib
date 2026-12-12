@@ -11,7 +11,7 @@ export const basicLayoutCase: PdfTestCase = {
 	build({ Row, Column, Text }, renderer, context) {
 		const renderedAt = context?.nowIso ?? new Date().toISOString();
 
-		const headerRow = new Row(renderer, {
+		const headerRow = new Row({
 			width: 525,
 			paddingLeft: 8,
 			paddingRight: 8,
@@ -25,20 +25,20 @@ export const basicLayoutCase: PdfTestCase = {
 
 		headerRow
 			.addNode(
-				new Text(renderer, 'BASIC LAYOUT / REPEATING HEADER', {
+				new Text('BASIC LAYOUT / REPEATING HEADER', {
 					width: 250,
 					fontSize: 10,
 					fontWeight: 'bold',
 				}),
 			)
 			.addNode(
-				new Text(renderer, renderedAt, {
+				new Text(renderedAt, {
 					width: 240,
 					fontSize: 10,
 					textAlign: 'right',
 				}),
 			);
-		const card = new Column(renderer, {
+		const card = new Column({
 			breakInside: 'auto',
 			width: 525,
 			paddingLeft: 12,
@@ -51,7 +51,7 @@ export const basicLayoutCase: PdfTestCase = {
 		});
 
 		card.addNode(
-			new Text(renderer, 'Basic layout: alignment and page flow', {
+			new Text('Basic layout: alignment and page flow', {
 				width: 499,
 				fontSize: 24,
 				fontWeight: 'bold',
@@ -60,7 +60,6 @@ export const basicLayoutCase: PdfTestCase = {
 		);
 		card.addNode(
 			new Text(
-				renderer,
 				'1. Row: blue cards share a top edge and sit against opposite sides of the gray frame. Only the narrow card wraps.',
 				{
 					width: 499,
@@ -70,7 +69,7 @@ export const basicLayoutCase: PdfTestCase = {
 			),
 		);
 
-		const metadataRow = new Row(renderer, {
+		const metadataRow = new Row({
 			width: 499,
 			paddingLeft: 8,
 			paddingRight: 8,
@@ -84,7 +83,7 @@ export const basicLayoutCase: PdfTestCase = {
 
 		metadataRow
 			.addNode(
-				new Text(renderer, 'Same words, different line breaks.', {
+				new Text('Same words, different line breaks.', {
 					width: 118,
 					fontSize: 11,
 					paddingLeft: 6,
@@ -95,7 +94,7 @@ export const basicLayoutCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'Same words, different line breaks.', {
+				new Text('Same words, different line breaks.', {
 					width: 230,
 					fontSize: 11,
 					paddingLeft: 6,
@@ -110,7 +109,6 @@ export const basicLayoutCase: PdfTestCase = {
 		card.addNode(metadataRow);
 		card.addNode(
 			new Text(
-				renderer,
 				'2. Follow 01 through 70 without gaps or repeats. The split may differ; each page repeats the header and numbers its footer.',
 				{
 					width: 499,
@@ -120,7 +118,7 @@ export const basicLayoutCase: PdfTestCase = {
 			),
 		);
 		card.addNode(
-			new Text(renderer, longParagraph, {
+			new Text(longParagraph, {
 				width: 499,
 				fontSize: 11,
 				paddingLeft: 6,
@@ -135,7 +133,7 @@ export const basicLayoutCase: PdfTestCase = {
 		renderer.setHeader(headerRow, { marginBottom: 8 });
 		renderer.setFooter(
 			({ pageNumber, totalPages }) => {
-				const footerRow = new Row(renderer, {
+				const footerRow = new Row({
 					width: 525,
 					paddingLeft: 8,
 					paddingRight: 8,
@@ -149,13 +147,13 @@ export const basicLayoutCase: PdfTestCase = {
 
 				footerRow
 					.addNode(
-						new Text(renderer, 'BASIC LAYOUT / REPEATING FOOTER', {
+						new Text('BASIC LAYOUT / REPEATING FOOTER', {
 							width: 250,
 							fontSize: 10,
 						}),
 					)
 					.addNode(
-						new Text(renderer, `Page ${pageNumber} of ${totalPages}`, {
+						new Text(`Page ${pageNumber} of ${totalPages}`, {
 							width: 240,
 							fontSize: 10,
 							textAlign: 'right',

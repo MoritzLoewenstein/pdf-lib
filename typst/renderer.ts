@@ -204,32 +204,32 @@ export class Renderer {
 
 	addNode(node: Node): this {
 		if (node instanceof Page) return this.addPage(node, node);
-		this.#nodes.push(node);
+		this.#nodes.push(node.attach(this));
 		return this;
 	}
 	addPage(content: PageContent, { size }: PageOptions = {}): this {
 		this.#nodes.push({
-			content,
+			content: typeof content === 'function' ? content : content.attach(this),
 			size: size === undefined ? this.#pageSize : pageDimensions(size),
 		});
 		return this;
 	}
 	setHeader(node: Node, options: HeaderOptions = {}): this {
 		this.#header = {
-			node,
+			node: node.attach(this),
 			options: pointSettings(options, 'height', 'marginBottom'),
 		};
 		return this;
 	}
 	setFooter(node: Footer, options: FooterOptions = {}): this {
 		this.#footer = {
-			node,
+			node: typeof node === 'function' ? node : node.attach(this),
 			options: pointSettings(options, 'height', 'marginTop'),
 		};
 		return this;
 	}
 	setEndOfDocument(node: Node, background?: EndOfDocumentBackground): this {
-		this.#end = { node, background };
+		this.#end = { node: node.attach(this), background };
 		return this;
 	}
 
@@ -314,6 +314,7 @@ export class Renderer {
 	}
 
 	async #decoration(node: Node, path: string, prefix: string) {
+		node.attach(this);
 		const entries = this.#inspect(node, path, false, false, true);
 		if (this.#diagnostics.errors.length) return '';
 		await node.prepareForRender();
@@ -681,7 +682,7 @@ export class Renderer {
 				if (typeof entry === 'function') {
 					this.#explicitPageMargins = pageMargins;
 					try {
-						const node = await entry();
+						const node = (await entry()).attach(this);
 						this.#inspect(node, `pageFactory[${index}]`, false, true, true);
 						nodes.push(node);
 					} finally {
@@ -744,10 +745,12 @@ export class Renderer {
 				if (this.#diagnostics.errors.length) return null;
 				const end = await this.#end.node.toTypst();
 				const decorated = this.#end.background
-					? await new Node(this, {
+					? await new Node({
 							width: this.contentWidth,
 							...this.#end.background,
-						}).toTypst(false, false, end)
+						})
+							.attach(this)
+							.toTypst(false, false, end)
 					: end;
 				body += `\n#place(bottom, float: true, clearance: 0pt)[#align(top + left)[${decorated}]]`;
 			}

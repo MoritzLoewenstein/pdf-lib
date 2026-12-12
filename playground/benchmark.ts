@@ -37,21 +37,16 @@ async function benchmark<R extends Renderer>(
 	const start = performance.now();
 	const renderer = new Renderer();
 	for (let page = 1; page <= pages; page++) {
-		if (page > 1) renderer.addNode(new PageBreak(renderer));
-		const sheet = new Column(renderer, { width: renderer.contentWidth });
-		sheet.addNode(
-			new Text(renderer, `Landscape survey ${page}`, { fontSize: 20 }),
-		);
+		if (page > 1) renderer.addNode(new PageBreak());
+		const sheet = new Column({ width: renderer.contentWidth });
+		sheet.addNode(new Text(`Landscape survey ${page}`, { fontSize: 20 }));
 		switch (workload) {
 			case 'text':
-				sheet.addNode(
-					new Text(renderer, `${prose} `.repeat(16), { fontSize: 11 }),
-				);
+				sheet.addNode(new Text(`${prose} `.repeat(16), { fontSize: 11 }));
 				break;
 			case 'rich text':
 				sheet.addNode(
 					new Delta(
-						renderer,
 						Array.from({ length: 10 }, (_, i) => [
 							{ insert: `Sector ${i + 1}: `, attributes: { bold: true } },
 							{ insert: observation },
@@ -68,7 +63,7 @@ async function benchmark<R extends Renderer>(
 					new TableCell(`${page * 20 + i} m`),
 				]).flat();
 				sheet.addNode(
-					new Table(renderer, cells, {
+					new Table(cells, {
 						gridTemplateColumns: ['1fr', '2fr', '1fr'],
 						cell: { padding: 4 },
 					}),
@@ -77,17 +72,15 @@ async function benchmark<R extends Renderer>(
 			}
 			case 'nested layout':
 				for (let i = 0; i < 6; i++) {
-					const row = new Row(renderer, {
+					const row = new Row({
 						width: 510,
 						columnGap: 10,
 						alignItems: 'flex-start',
 					});
 					for (const side of ['North', 'South']) {
-						const card = new Column(renderer, { width: 250, padding: 6 });
-						card.addNode(
-							new Text(renderer, `${side} ${i + 1}`, { fontWeight: 'bold' }),
-						);
-						card.addNode(new Text(renderer, observation, { fontSize: 10 }));
+						const card = new Column({ width: 250, padding: 6 });
+						card.addNode(new Text(`${side} ${i + 1}`, { fontWeight: 'bold' }));
+						card.addNode(new Text(observation, { fontSize: 10 }));
 						row.addNode(card);
 					}
 					sheet.addNode(row);
@@ -96,7 +89,7 @@ async function benchmark<R extends Renderer>(
 			case 'images':
 				for (let i = 0; i < 12; i++) {
 					sheet.addNode(
-						new Image(renderer, logo, {
+						new Image(logo, {
 							width: 304,
 							height: 'auto',
 							type: 'PNG',

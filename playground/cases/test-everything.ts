@@ -34,9 +34,9 @@ export const testEverythingCase: PdfTestCase = {
 		const half = (width - gap) / 2;
 		const text = (
 			content: string,
-			settings?: ConstructorParameters<typeof Text>[2],
+			settings?: ConstructorParameters<typeof Text>[1],
 		) =>
-			new Text(renderer, content, {
+			new Text(content, {
 				width,
 				fontSize: 12,
 				color: midnight,
@@ -44,7 +44,7 @@ export const testEverythingCase: PdfTestCase = {
 			});
 		const label = (
 			content: string,
-			settings?: ConstructorParameters<typeof Text>[2],
+			settings?: ConstructorParameters<typeof Text>[1],
 		) =>
 			text(content, {
 				fontSize: 10,
@@ -65,7 +65,7 @@ export const testEverythingCase: PdfTestCase = {
 			renderer.addNode(node);
 
 		renderer.setHeader(
-			new Row(renderer, { width, alignItems: 'flex-start' })
+			new Row({ width, alignItems: 'flex-start' })
 				.addNode(label('ORBIT AFTER DARK', { width: half, color: midnight }))
 				.addNode(
 					label('PDF-LIB  /  LAYOUT LAB', { width: half, textAlign: 'right' }),
@@ -74,7 +74,7 @@ export const testEverythingCase: PdfTestCase = {
 		);
 		renderer.setFooter(
 			({ pageNumber, totalPages }) =>
-				new Row(renderer, {
+				new Row({
 					width,
 					alignItems: 'flex-start',
 					paddingTop: 9,
@@ -103,7 +103,7 @@ export const testEverythingCase: PdfTestCase = {
 			badge: string,
 			badgeColor: string,
 		) =>
-			new Row(renderer, {
+			new Row({
 				width,
 				minHeight: 180,
 				alignItems: 'flex-start',
@@ -113,7 +113,7 @@ export const testEverythingCase: PdfTestCase = {
 				borderBottomRightRadius: 38,
 			})
 				.addNode(
-					new Column(renderer, { width: width - 143 })
+					new Column({ width: width - 143 })
 						.addNode(
 							label(chapter, {
 								width: width - 143,
@@ -171,9 +171,9 @@ export const testEverythingCase: PdfTestCase = {
 		);
 
 		add(
-			new Row(renderer, { width, columnGap: gap, alignItems: 'flex-start' })
+			new Row({ width, columnGap: gap, alignItems: 'flex-start' })
 				.addNode(
-					new Column(renderer, {
+					new Column({
 						width: half,
 						height: 160,
 						padding: '16px',
@@ -205,7 +205,7 @@ export const testEverythingCase: PdfTestCase = {
 						),
 				)
 				.addNode(
-					new Column(renderer, {
+					new Column({
 						width: half,
 						height: 160,
 						padding: 16,
@@ -249,7 +249,7 @@ export const testEverythingCase: PdfTestCase = {
 			),
 		);
 		const cardWidth = (width - 2 * gap) / 3;
-		const stops = new Row(renderer, {
+		const stops = new Row({
 			width,
 			flexWrap: 'wrap',
 			justifyContent: 'flex-start',
@@ -263,7 +263,7 @@ export const testEverythingCase: PdfTestCase = {
 			['04  Dawn walk', peach],
 		]) {
 			stops.addNode(
-				new Column(renderer, { width: cardWidth, paddingBottom: 7 }).addNode(
+				new Column({ width: cardWidth, paddingBottom: 7 }).addNode(
 					text(stop, {
 						width: cardWidth,
 						height: 54,
@@ -293,7 +293,7 @@ export const testEverythingCase: PdfTestCase = {
 
 		// 02 / Grid for layout, Table for data. Their APIs style the tracks and cells;
 		// the surrounding Column supplies the colored panel and rounded corners.
-		add(new PageBreak(renderer));
+		add(new PageBreak());
 		add(
 			hero(
 				'02  /  GRID + TABLE',
@@ -311,7 +311,7 @@ export const testEverythingCase: PdfTestCase = {
 			),
 		);
 		add(
-			new Column(renderer, {
+			new Column({
 				width,
 				padding: 12,
 				backgroundColor: mint,
@@ -319,7 +319,6 @@ export const testEverythingCase: PdfTestCase = {
 				breakInside: 'avoid',
 			}).addNode(
 				new Grid(
-					renderer,
 					[
 						new GridCell(
 							[
@@ -374,7 +373,7 @@ export const testEverythingCase: PdfTestCase = {
 			),
 		);
 		add(
-			new Column(renderer, {
+			new Column({
 				width,
 				padding: 12,
 				backgroundColor: lilac,
@@ -382,7 +381,6 @@ export const testEverythingCase: PdfTestCase = {
 				breakInside: 'avoid',
 			}).addNode(
 				new Table(
-					renderer,
 					[
 						...['Time', 'Event', 'Meet at'].map(
 							(heading) =>
@@ -414,7 +412,7 @@ export const testEverythingCase: PdfTestCase = {
 		);
 
 		// 03 / Text alignment, intrinsic media sizing and rich-text flow.
-		add(new PageBreak(renderer));
+		add(new PageBreak());
 		add(
 			hero(
 				'03  /  TYPE + MEDIA',
@@ -428,7 +426,7 @@ export const testEverythingCase: PdfTestCase = {
 		add(section('Turn it sideways'));
 		const fieldWidth = width - 62 - gap;
 		add(
-			new Row(renderer, { width, columnGap: gap, alignItems: 'flex-start' })
+			new Row({ width, columnGap: gap, alignItems: 'flex-start' })
 				.addNode(
 					text('LATE NIGHT FIELD NOTES', {
 						width: 62,
@@ -447,7 +445,7 @@ export const testEverythingCase: PdfTestCase = {
 					}),
 				)
 				.addNode(
-					new Column(renderer, {
+					new Column({
 						width: fieldWidth,
 						height: 114,
 						padding: 13,
@@ -468,7 +466,7 @@ export const testEverythingCase: PdfTestCase = {
 							),
 						)
 						.addNode(
-							new Image(renderer, logo, {
+							new Image(logo, {
 								width: 'auto',
 								height: 'auto',
 								maxWidth: 140,
@@ -482,7 +480,6 @@ export const testEverythingCase: PdfTestCase = {
 		add(section('Mix runs and lists'));
 		add(
 			new Delta(
-				renderer,
 				[
 					{ insert: 'Pack light. ', attributes: { bold: true } },
 					{
@@ -525,7 +522,7 @@ export const testEverythingCase: PdfTestCase = {
 		);
 
 		add(section('Choose a reading rhythm'));
-		const comparison = new Row(renderer, {
+		const comparison = new Row({
 			width,
 			columnGap: gap,
 			alignItems: 'flex-start',
@@ -535,7 +532,7 @@ export const testEverythingCase: PdfTestCase = {
 			['JUSTIFIED', 'justify'],
 		] as const) {
 			comparison.addNode(
-				new Column(renderer, {
+				new Column({
 					width: half,
 					padding: 13,
 					backgroundColor: lilac,

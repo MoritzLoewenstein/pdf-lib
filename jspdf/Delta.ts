@@ -191,17 +191,25 @@ class RichTextFlow extends Node {
 	#textLayoutCache = new Map<string, Omit<DeltaTextRun, 'style'>>();
 
 	constructor(
-		renderer: Renderer,
 		blocks: ReturnType<typeof parseDeltaBlocks>,
 		settings: DeltaSettings = {},
 	) {
-		super(renderer, richTextSettings(settings, renderer.fontSize));
+		super(richTextSettings(settings));
+		if (settings.width === undefined) this.settings.width = undefined;
 		this.#usesAvailableWidth =
 			settings.width === undefined && settings.textAlign === 'justify';
 		this.blocks = blocks;
 		this.#fallbackOverride = settings.fallbackFont;
 		this.#fontColor = convertColor(this.settings.color);
 		this.#linkColor = convertColor(this.settings.linkStyle.color);
+	}
+
+	protected onAttach(renderer: Renderer) {
+		this.settings.fontSize ??= renderer.fontSize;
+	}
+
+	get #fontSize() {
+		return this.settings.fontSize ?? this.renderer.fontSize;
 	}
 
 	get splittable(): boolean {
@@ -288,7 +296,7 @@ class RichTextFlow extends Node {
 			const style = this.#styleFromAttributes(
 				block.attributes,
 				true,
-				this.settings.fontSize,
+				this.#fontSize,
 			);
 			const marker = this.#createListMarker(type, `${number}.`, style);
 			group.markerWidth = Math.max(group.markerWidth, marker.width);
@@ -316,7 +324,7 @@ class RichTextFlow extends Node {
 					this.settings.headingStartLevel,
 				);
 			const headingStyle = level
-				? resolveHeadingStyle(level, this.settings.fontSize, {
+				? resolveHeadingStyle(level, this.#fontSize, {
 						...this.renderer.headings?.[level],
 						...this.settings.headings?.[level],
 					})
@@ -377,7 +385,7 @@ class RichTextFlow extends Node {
 			style: this.#styleFromAttributes(
 				attributes,
 				false,
-				this.settings.fontSize,
+				this.#fontSize,
 				headingStyle,
 			),
 		}));
@@ -489,10 +497,8 @@ class RichTextFlow extends Node {
 				marginBottom: isLastChunk ? this.settings.marginBottom : 0,
 				marginTop: index === 0 ? this.settings.marginTop : 0,
 			};
-			const splitNode = new RichTextFlow(
+			const splitNode = new RichTextFlow(this.blocks, splitNodeSettings).attach(
 				this.renderer,
-				this.blocks,
-				splitNodeSettings,
 			);
 			splitNode.endsPage = !isLastChunk;
 			if (this.parent) splitNode.setParent(this.parent);
@@ -578,7 +584,7 @@ class RichTextFlow extends Node {
 			width - textOffset,
 			cellOverflow ? 0 : 1,
 		);
-		const baseFontSize = headingStyle?.fontSize ?? this.settings.fontSize;
+		const baseFontSize = headingStyle?.fontSize ?? this.#fontSize;
 		const tokens = this.#segmentsToTokens(
 			autoLinkSegments(
 				block.segments,
@@ -1036,7 +1042,7 @@ class RichTextFlow extends Node {
 	#styleFromAttributes(
 		attributes: DeltaAttributes,
 		forceNonInteractive = false,
-		baseFontSize = this.settings.fontSize,
+		baseFontSize = this.#fontSize,
 		heading?: FontFaceOptions,
 		unstyledLink = false,
 	): DeltaTextStyle {
@@ -1195,7 +1201,7 @@ class RichTextFlow extends Node {
 					textOptions,
 				);
 			} else {
-				const fontSize = unit.runs[0]?.style.fontSize ?? this.settings.fontSize;
+				const fontSize = unit.runs[0]?.style.fontSize ?? this.#fontSize;
 				// jsPDF's top baseline is (2 - lineHeightFactor) em below y.
 				const center =
 					fontSize * (1.7 - this.renderer.doc.getLineHeightFactor());
@@ -1408,8 +1414,8 @@ class RichTextFlow extends Node {
 
 /** @internal One text layout context per grid, without per-cell node decoration. */
 export class CellLayout extends RichTextFlow {
-	constructor(renderer: Renderer) {
-		super(renderer, []);
+	constructor() {
+		super([]);
 	}
 	prepareCell(content: RichText, width: number, overflow: string) {
 		const lines = this.cellLines(
@@ -1432,52 +1438,31 @@ export class CellLayout extends RichTextFlow {
 /** Adapt an insert-only Quill Delta to the same text, heading and list flow. */
 export class Delta extends RichTextFlow {
 	constructor(
-		renderer: Renderer,
 		delta: QuillDelta | DeltaOperation[],
 		settings: DeltaSettings = {},
 	) {
-		super(renderer, deltaBlocks(delta), settings);
+		super(deltaBlocks(delta), {
+			...settings,
+			width:
+				settings.width ?? (settings.textAlign === 'justify' ? undefined : 525),
+		});
 	}
 }
 
 export class Paragraph extends RichTextFlow {
-	constructor(
-		renderer: Renderer,
-		content: RichText,
-		settings: ParagraphSettings = {},
-	) {
-		super(renderer, [paragraphBlock(content)], {
-			width:
-				settings.textAlign === 'justify' ? undefined : renderer.contentWidth,
-			...settings,
-		});
+	constructor(content: RichText, settings: ParagraphSettings = {}) {
+		super([paragraphBlock(content)], settings);
 	}
 }
 
 export class OrderedList extends RichTextFlow {
-	constructor(
-		renderer: Renderer,
-		items: readonly ListItem[],
-		settings: ListSettings = {},
-	) {
-		super(renderer, listBlocks(items, 'ordered'), {
-			width:
-				settings.textAlign === 'justify' ? undefined : renderer.contentWidth,
-			...settings,
-		});
+	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
+		super(listBlocks(items, 'ordered'), settings);
 	}
 }
 
 export class UnorderedList extends RichTextFlow {
-	constructor(
-		renderer: Renderer,
-		items: readonly ListItem[],
-		settings: ListSettings = {},
-	) {
-		super(renderer, listBlocks(items, 'unordered'), {
-			width:
-				settings.textAlign === 'justify' ? undefined : renderer.contentWidth,
-			...settings,
-		});
+	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
+		super(listBlocks(items, 'unordered'), settings);
 	}
 }

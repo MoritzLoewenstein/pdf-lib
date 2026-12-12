@@ -104,7 +104,6 @@ export function gridTracks(
 	cells: readonly GridCell[],
 	settings: TableSettings,
 	table: boolean,
-	defaults?: PaddingSettings,
 ) {
 	const source = settings.gridTemplateColumns;
 	const incompleteRow =
@@ -186,22 +185,24 @@ export function gridTracks(
 		settings.cellBorderWidth ?? 0.5,
 		'cellBorderWidth',
 	);
-	return {
-		columns,
-		rows,
-		cellRows: cellRows.map((row) =>
+	const local = settings.cell;
+	const resolveCells = (defaults?: PaddingSettings) =>
+		cellRows.map((row) =>
 			row.map(({ content, colSpan, padding }) => ({
 				content,
 				colSpan,
-				inset: resolvePadding(
-					padding,
-					settings.cell,
-					defaults,
-					4,
-					cellBorderWidth,
-				),
+				inset: resolvePadding(padding, local, defaults, 4, cellBorderWidth),
 			})),
-		),
+		);
+	return {
+		columns,
+		rows,
+		cellRows: [] as ReturnType<typeof resolveCells>,
+		resolveCells(renderer: CellDefaults) {
+			this.cellRows = resolveCells(
+				table ? renderer.tableCell : renderer.gridCell,
+			);
+		},
 		headerRows,
 		alignItems,
 		emptyCells,

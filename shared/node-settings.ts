@@ -76,11 +76,9 @@ export function imageSettings(settings: ImageSettings) {
 	);
 }
 
-export function richTextSettings(settings: DeltaSettings, fontSize: number) {
+export function richTextSettings(settings: DeltaSettings) {
 	return {
 		...settings,
-		width: settings.width ?? 525,
-		fontSize: settings.fontSize ?? fontSize,
 		color: settings.color ?? '#000000',
 		linkStyle: {
 			color: settings.linkStyle?.color ?? '#1a0dab',

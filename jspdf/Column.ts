@@ -2,7 +2,6 @@ import type { Resolved } from '../shared/node-settings.ts';
 import type { ColumnSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
 import { PageBreak } from './PageBreak.ts';
-import type { Renderer } from './Renderer.ts';
 import { GridLayout } from './Table.ts';
 
 function hasBreakableGrid(node: Node): boolean {
@@ -20,8 +19,8 @@ function hasBreakableGrid(node: Node): boolean {
 export class Column extends Node {
 	declare settings: Resolved<ColumnSettings>;
 	protected children: Node[] = [];
-	constructor(renderer: Renderer, settings: ColumnSettings = {}) {
-		super(renderer, settings);
+	constructor(settings: ColumnSettings = {}) {
+		super(settings);
 	}
 
 	get layoutChildren(): readonly Node[] {
@@ -69,12 +68,14 @@ export class Column extends Node {
 		let nodes: Node[] = [];
 		const flush = (forced: boolean) => {
 			if (nodes.length) {
-				const part = new Column(this.renderer, {
+				const part = new Column({
 					...this.settings,
 					breakInside: 'avoid',
 					marginTop: splits.length ? 0 : this.settings.marginTop,
 					marginBottom: forced ? 0 : this.settings.marginBottom,
-				}).addNodes(nodes);
+				})
+					.attach(this.renderer)
+					.addNodes(nodes);
 				part.endsPage = forced;
 				splits.push(part);
 			}
@@ -152,8 +153,7 @@ export class Column extends Node {
 	 * @returns {Column} The column instance
 	 */
 	addNode(node: Node): this {
-		this.children.push(node);
-		node.setParent(this);
+		this.children.push(node.setParent(this));
 		return this;
 	}
 
@@ -163,10 +163,7 @@ export class Column extends Node {
 	 * @returns {Column} The column instance
 	 */
 	addNodes(nodes: Node[]): this {
-		this.children.push(...nodes);
-		nodes.forEach((node) => {
-			node.setParent(this);
-		});
+		for (const node of nodes) this.addNode(node);
 		return this;
 	}
 

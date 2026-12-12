@@ -11,7 +11,7 @@ export const deltaNodeCase: PdfTestCase = {
 	description:
 		'Quill Delta rendering coverage for inline styles, lists, links, and images.',
 	build({ Column, Delta, Text }, renderer) {
-		const content = new Column(renderer, {
+		const content = new Column({
 			width: CONTENT_WIDTH,
 			paddingLeft: 12,
 			paddingRight: 12,
@@ -22,7 +22,7 @@ export const deltaNodeCase: PdfTestCase = {
 		});
 
 		content.addNode(
-			new Text(renderer, 'Quill Delta: styles, lists and embeds', {
+			new Text('Quill Delta: styles, lists and embeds', {
 				width: 499,
 				fontSize: 16,
 				fontWeight: 'bold',
@@ -32,7 +32,6 @@ export const deltaNodeCase: PdfTestCase = {
 
 		content.addNode(
 			new Text(
-				renderer,
 				[
 					'1. Styles: marked words share a baseline; underlines should not touch the next line.',
 					'2. Lists: continuation lines align with item text; nested markers are inset.',
@@ -48,7 +47,6 @@ export const deltaNodeCase: PdfTestCase = {
 
 		content.addNode(
 			new Delta(
-				renderer,
 				{
 					ops: [
 						{

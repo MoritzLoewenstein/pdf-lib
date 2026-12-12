@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: Both engines remove the first `renderer` argument from all public node constructors. Use `renderer.addNode(new Text('Hello'))`. There is no renderer-first overload. Nodes start detached; build a fresh tree for each renderer and wait until attachment for renderer-dependent measurements.
+- Breaking: `Row.addNode()` and `Row.addNodes()` no longer take `dontWrap`. Rows and jsPDF text wrap during layout preparation, so adding a child no longer computes line breaks immediately.
 - Breaking: Both renderers drop `save()` and `SaveOptions`. Use `toArrayBuffer()` or the new `toUint8Array()` and let your application write, download or preview the returned PDF.
 - jsPDF now compresses PDF streams by default.
 - jsPDF renders plain text and nested layouts faster by reusing wrapped text dimensions during layout and pagination.

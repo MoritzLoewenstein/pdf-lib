@@ -1,6 +1,7 @@
 import { deltaDimension, deltaHeadingLevel } from './delta.ts';
 import { type Length, pointSettings } from './length.ts';
 import { validateMargins } from './margins.ts';
+import type { Resolved } from './node-settings.ts';
 import type { FontFaceOptions, TextSettings } from './types.ts';
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
@@ -43,34 +44,36 @@ export function headingStyle(
 	};
 }
 
-export function textSettings(
-	settings: TextSettings,
-	bodyFontSize: number,
-	headings?: Headings,
-): TextSettings {
-	const defaults: TextSettings = {
+export function textSettings(settings: TextSettings): TextSettings {
+	return {
 		...settings,
+		headingLevel: deltaHeadingLevel(settings.headingLevel),
 		width: settings.width ?? 'fit-content',
-		fontSize: settings.fontSize ?? bodyFontSize,
-		fontWeight: settings.fontWeight ?? 'normal',
 		color: settings.color ?? '#000000',
 		textAlign: settings.textAlign ?? 'left',
 		writingMode: settings.writingMode ?? 'horizontal-tb',
 	};
-	const level = deltaHeadingLevel(settings.headingLevel);
-	if (level === undefined) return { ...defaults, headingLevel: undefined };
-	const style = headingStyle(level, bodyFontSize, {
+}
+
+export function applyTextDefaults(
+	settings: Resolved<TextSettings>,
+	{ fontSize, headings }: { fontSize: number; headings?: Headings },
+	inheritBottomMargin: boolean,
+) {
+	const level = settings.headingLevel;
+	if (level === undefined) {
+		settings.fontSize ??= fontSize;
+		settings.fontWeight ??= 'normal';
+		return;
+	}
+	const style = headingStyle(level, fontSize, {
 		...headings?.[level],
 		fontSize: settings.fontSize ?? headings?.[level]?.fontSize,
 	});
-	return {
-		...defaults,
-		headingLevel: level,
-		fontSize: style.fontSize,
-		fontWeight: settings.fontWeight ?? style.fontWeight,
-		fontStyle: settings.fontStyle ?? style.fontStyle,
-		marginTop: settings.marginTop ?? style.marginTop,
-		marginBottom: settings.marginBottom ?? style.marginBottom,
-		breakAfter: settings.breakAfter ?? 'avoid',
-	};
+	settings.fontSize = style.fontSize;
+	settings.fontWeight ??= style.fontWeight;
+	settings.fontStyle ??= style.fontStyle;
+	settings.marginTop ??= style.marginTop;
+	if (inheritBottomMargin) settings.marginBottom = style.marginBottom;
+	settings.breakAfter ??= 'avoid';
 }

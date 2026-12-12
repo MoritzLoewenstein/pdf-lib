@@ -1,17 +1,13 @@
 import path from 'node:path';
-import type { PdfTestCase, PdfTestEngine, Renderer } from './types.ts';
+import type { PdfTestCase, PdfTestEngine } from './types.ts';
 
 const CONTENT_WIDTH = 525;
 const MAIN_WIDTH = 505;
 const BLUE = '#5f97bf';
 const LIGHT_BLUE = '#a9c7de';
 
-function createSectionBar<R extends Renderer>(
-	{ Text }: PdfTestEngine<R>,
-	renderer: R,
-	text: string,
-) {
-	return new Text(renderer, text, {
+function createSectionBar({ Text }: PdfTestEngine, text: string) {
+	return new Text(text, {
 		width: MAIN_WIDTH,
 		paddingLeft: 8,
 		paddingRight: 8,
@@ -25,20 +21,19 @@ function createSectionBar<R extends Renderer>(
 	});
 }
 
-function createLabeledField<R extends Renderer>(
-	{ Column, Text }: PdfTestEngine<R>,
-	renderer: R,
+function createLabeledField(
+	{ Column, Text }: PdfTestEngine,
 	label: string,
 	value: string,
 	marginBottom = 9,
 ) {
-	const field = new Column(renderer, {
+	const field = new Column({
 		width: MAIN_WIDTH,
 		marginBottom,
 	});
 
 	field.addNode(
-		new Text(renderer, label, {
+		new Text(label, {
 			width: MAIN_WIDTH,
 			fontSize: 9,
 			fontWeight: 'bold',
@@ -46,7 +41,7 @@ function createLabeledField<R extends Renderer>(
 		}),
 	);
 	field.addNode(
-		new Text(renderer, value, {
+		new Text(value, {
 			width: MAIN_WIDTH,
 			fontSize: 9,
 			paddingLeft: 6,
@@ -59,9 +54,8 @@ function createLabeledField<R extends Renderer>(
 	return field;
 }
 
-function createTableRow<R extends Renderer>(
-	{ Row, Text }: PdfTestEngine<R>,
-	renderer: R,
+function createTableRow(
+	{ Row, Text }: PdfTestEngine,
 	leftLabel: string,
 	leftValue: string,
 	rightLabel: string,
@@ -71,7 +65,7 @@ function createTableRow<R extends Renderer>(
 	const labelBg = isHeader ? '#bfc6cc' : '#dddddd';
 	const valueBg = isHeader ? '#bfc6cc' : '#efefef';
 	const fontWeight = isHeader ? 'bold' : 'normal';
-	const row = new Row(renderer, {
+	const row = new Row({
 		width: MAIN_WIDTH,
 		justifyContent: 'flex-start',
 		alignItems: 'stretch',
@@ -79,7 +73,7 @@ function createTableRow<R extends Renderer>(
 
 	row
 		.addNode(
-			new Text(renderer, leftLabel, {
+			new Text(leftLabel, {
 				width: 120,
 				fontSize: 8,
 				fontWeight,
@@ -92,7 +86,7 @@ function createTableRow<R extends Renderer>(
 			}),
 		)
 		.addNode(
-			new Text(renderer, leftValue, {
+			new Text(leftValue, {
 				width: 132,
 				fontSize: 8,
 				fontWeight,
@@ -105,7 +99,7 @@ function createTableRow<R extends Renderer>(
 			}),
 		)
 		.addNode(
-			new Text(renderer, rightLabel, {
+			new Text(rightLabel, {
 				width: 120,
 				fontSize: 8,
 				fontWeight,
@@ -118,7 +112,7 @@ function createTableRow<R extends Renderer>(
 			}),
 		)
 		.addNode(
-			new Text(renderer, rightValue, {
+			new Text(rightValue, {
 				width: 133,
 				fontSize: 8,
 				fontWeight,
@@ -143,7 +137,7 @@ export const paginatedReportCase: PdfTestCase = {
 		const renderedAt = context?.nowIso ?? new Date().toISOString();
 		const showPageNumbers = true;
 
-		const headerRow = new Row(renderer, {
+		const headerRow = new Row({
 			width: CONTENT_WIDTH,
 			justifyContent: 'space-between',
 			alignItems: 'flex-start',
@@ -151,13 +145,13 @@ export const paginatedReportCase: PdfTestCase = {
 
 		headerRow
 			.addNode(
-				new Node(renderer, {
+				new Node({
 					width: 330,
 					minHeight: '36mm',
 				}),
 			)
 			.addNode(
-				new Column(renderer, {
+				new Column({
 					width: 175,
 					paddingLeft: 6,
 					paddingRight: 6,
@@ -167,7 +161,7 @@ export const paginatedReportCase: PdfTestCase = {
 					backgroundColor: '#f5f5f5',
 				})
 					.addNode(
-						new Text(renderer, 'LOGO PLACEHOLDER', {
+						new Text('LOGO PLACEHOLDER', {
 							width: 161,
 							fontSize: 11,
 							fontWeight: 'bold',
@@ -175,7 +169,7 @@ export const paginatedReportCase: PdfTestCase = {
 						}),
 					)
 					.addNode(
-						new Text(renderer, 'MUSTERBERICHT', {
+						new Text('MUSTERBERICHT', {
 							width: 161,
 							fontSize: 8,
 							textAlign: 'center',
@@ -183,7 +177,7 @@ export const paginatedReportCase: PdfTestCase = {
 					),
 			);
 
-		const firstPage = new Column(renderer, {
+		const firstPage = new Column({
 			width: MAIN_WIDTH + 24,
 			paddingLeft: 12,
 			paddingRight: 12,
@@ -192,7 +186,7 @@ export const paginatedReportCase: PdfTestCase = {
 		});
 
 		firstPage.addNode(
-			new Text(renderer, 'Musterbericht: Medieninventar', {
+			new Text('Musterbericht: Medieninventar', {
 				width: MAIN_WIDTH,
 				fontSize: 20,
 				fontWeight: 'bold',
@@ -201,7 +195,6 @@ export const paginatedReportCase: PdfTestCase = {
 		);
 		firstPage.addNode(
 			new Text(
-				renderer,
 				'Soll: Die blaue Karte steht auf Seite 1. Die Inventarliste beginnt erst auf Seite 2. Kopfmarke und Seitennummer erscheinen auf beiden Seiten.',
 				{
 					width: MAIN_WIDTH,
@@ -211,7 +204,7 @@ export const paginatedReportCase: PdfTestCase = {
 			),
 		);
 
-		const summaryPanel = new Column(renderer, {
+		const summaryPanel = new Column({
 			width: MAIN_WIDTH,
 			paddingLeft: 10,
 			paddingRight: 10,
@@ -223,7 +216,7 @@ export const paginatedReportCase: PdfTestCase = {
 
 		summaryPanel
 			.addNode(
-				new Text(renderer, 'SAMMLUNG: Medienarchiv', {
+				new Text('SAMMLUNG: Medienarchiv', {
 					width: 485,
 					fontSize: 8,
 					fontWeight: 'bold',
@@ -232,7 +225,7 @@ export const paginatedReportCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'INHALT: Bilder, Grafiken und Dokumente', {
+				new Text('INHALT: Bilder, Grafiken und Dokumente', {
 					width: 485,
 					fontSize: 8,
 					color: '#ffffff',
@@ -240,7 +233,7 @@ export const paginatedReportCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'FORMAT: Digital und gedruckt', {
+				new Text('FORMAT: Digital und gedruckt', {
 					width: 485,
 					fontSize: 8,
 					color: '#ffffff',
@@ -248,7 +241,7 @@ export const paginatedReportCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'UMFANG: 240 Einträge', {
+				new Text('UMFANG: 240 Einträge', {
 					width: 485,
 					fontSize: 8,
 					color: '#ffffff',
@@ -256,7 +249,7 @@ export const paginatedReportCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'BEARBEITUNG: Redaktion', {
+				new Text('BEARBEITUNG: Redaktion', {
 					width: 485,
 					fontSize: 8,
 					fontWeight: 'bold',
@@ -265,7 +258,7 @@ export const paginatedReportCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Text(renderer, `ERSTELLUNGSDATUM: ${renderedAt}`, {
+				new Text(`ERSTELLUNGSDATUM: ${renderedAt}`, {
 					width: 485,
 					fontSize: 8,
 					color: '#ffffff',
@@ -274,7 +267,7 @@ export const paginatedReportCase: PdfTestCase = {
 
 		firstPage.addNode(summaryPanel);
 		firstPage.addNode(
-			new Text(renderer, 'Prüfliste', {
+			new Text('Prüfliste', {
 				width: MAIN_WIDTH,
 				fontSize: 10,
 				fontWeight: 'bold',
@@ -283,7 +276,6 @@ export const paginatedReportCase: PdfTestCase = {
 		);
 		firstPage.addNode(
 			new Text(
-				renderer,
 				[
 					'- Bildformate und Auflösung der Vorschauen prüfen.',
 					'- Fehlende Einträge und doppelte Dateinamen in der Sammlung erfassen.',
@@ -297,7 +289,7 @@ export const paginatedReportCase: PdfTestCase = {
 			),
 		);
 		firstPage.addNode(
-			new Text(renderer, 'ENDE SEITE 1 | Umbruch trotz freier Fläche', {
+			new Text('ENDE SEITE 1 | Umbruch trotz freier Fläche', {
 				width: MAIN_WIDTH,
 				fontSize: 9,
 				fontWeight: 'bold',
@@ -309,7 +301,7 @@ export const paginatedReportCase: PdfTestCase = {
 			}),
 		);
 
-		const secondPage = new Column(renderer, {
+		const secondPage = new Column({
 			width: MAIN_WIDTH + 24,
 			paddingLeft: 12,
 			paddingRight: 12,
@@ -317,12 +309,9 @@ export const paginatedReportCase: PdfTestCase = {
 			paddingBottom: 0,
 		});
 
-		secondPage.addNode(
-			createSectionBar(engine, renderer, 'SEITE 2 | INVENTARLISTE'),
-		);
+		secondPage.addNode(createSectionBar(engine, 'SEITE 2 | INVENTARLISTE'));
 		secondPage.addNode(
 			new Text(
-				renderer,
 				'Soll: Die Bildrahmen sind gleich hoch, die Bildunterschriften bleiben darunter. In der Tabellenzeile „Skizzen“ wächst das Raster mit dem mehrzeiligen Feld.',
 				{
 					width: MAIN_WIDTH,
@@ -331,26 +320,23 @@ export const paginatedReportCase: PdfTestCase = {
 				},
 			),
 		);
-		secondPage.addNode(
-			createLabeledField(engine, renderer, 'Sammlung:', 'Medienarchiv'),
-		);
+		secondPage.addNode(createLabeledField(engine, 'Sammlung:', 'Medienarchiv'));
 		secondPage.addNode(
 			createLabeledField(
 				engine,
-				renderer,
 				'Ablage:',
 				'Digitale Sammlung; sortiert nach Dateiformat.',
 			),
 		);
 
-		const imageRow = new Row(renderer, {
+		const imageRow = new Row({
 			width: MAIN_WIDTH,
 			justifyContent: 'space-between',
 			alignItems: 'stretch',
 			marginBottom: 4,
 		});
 
-		const leftImage = new Column(renderer, {
+		const leftImage = new Column({
 			width: 248,
 			paddingLeft: 6,
 			paddingRight: 6,
@@ -362,7 +348,7 @@ export const paginatedReportCase: PdfTestCase = {
 		});
 		leftImage
 			.addNode(
-				new Text(renderer, 'Quadratische Vorschau', {
+				new Text('Quadratische Vorschau', {
 					width: 234,
 					fontSize: 12,
 					fontWeight: 'bold',
@@ -371,13 +357,13 @@ export const paginatedReportCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Image(renderer, path.resolve('images/test.png'), {
+				new Image(path.resolve('images/test.png'), {
 					width: 62,
 					height: 'auto',
 				}),
 			);
 
-		const rightImage = new Column(renderer, {
+		const rightImage = new Column({
 			width: 248,
 			paddingLeft: 6,
 			paddingRight: 6,
@@ -389,7 +375,7 @@ export const paginatedReportCase: PdfTestCase = {
 		});
 		rightImage
 			.addNode(
-				new Text(renderer, 'Breite Vorschau', {
+				new Text('Breite Vorschau', {
 					width: 234,
 					fontSize: 12,
 					fontWeight: 'bold',
@@ -398,7 +384,7 @@ export const paginatedReportCase: PdfTestCase = {
 				}),
 			)
 			.addNode(
-				new Image(renderer, path.resolve('images/logo.png'), {
+				new Image(path.resolve('images/logo.png'), {
 					width: 166,
 					height: 'auto',
 				}),
@@ -407,7 +393,7 @@ export const paginatedReportCase: PdfTestCase = {
 		imageRow.addNode(leftImage).addNode(rightImage);
 		secondPage.addNode(imageRow);
 
-		const imageCaptionRow = new Row(renderer, {
+		const imageCaptionRow = new Row({
 			width: MAIN_WIDTH,
 			justifyContent: 'space-between',
 			alignItems: 'flex-start',
@@ -415,13 +401,13 @@ export const paginatedReportCase: PdfTestCase = {
 		});
 		imageCaptionRow
 			.addNode(
-				new Text(renderer, 'Abb. 1: Quadrat (Beispielbild)', {
+				new Text('Abb. 1: Quadrat (Beispielbild)', {
 					width: 248,
 					fontSize: 7,
 				}),
 			)
 			.addNode(
-				new Text(renderer, 'Abb. 2: Logo (Querformat)', {
+				new Text('Abb. 2: Logo (Querformat)', {
 					width: 248,
 					fontSize: 7,
 					textAlign: 'right',
@@ -432,13 +418,12 @@ export const paginatedReportCase: PdfTestCase = {
 		secondPage.addNode(
 			createLabeledField(
 				engine,
-				renderer,
 				'Beschreibung der Sammlung:',
 				'Die Sammlung enthält Originale und verkleinerte Vorschauen. Die Vorschauen werden für den Katalog nach Dateiformat sortiert und mit Bildunterschriften ergänzt.',
 			),
 		);
 		secondPage.addNode(
-			new Text(renderer, 'Sammlungsdaten:', {
+			new Text('Sammlungsdaten:', {
 				width: MAIN_WIDTH,
 				fontSize: 9,
 				fontWeight: 'bold',
@@ -449,7 +434,6 @@ export const paginatedReportCase: PdfTestCase = {
 		secondPage.addNode(
 			createTableRow(
 				engine,
-				renderer,
 				'Dateien insgesamt',
 				'240',
 				'Katalog vorhanden',
@@ -459,7 +443,6 @@ export const paginatedReportCase: PdfTestCase = {
 		secondPage.addNode(
 			createTableRow(
 				engine,
-				renderer,
 				'Fotografien',
 				'120',
 				'Vorschauen erstellt',
@@ -469,7 +452,6 @@ export const paginatedReportCase: PdfTestCase = {
 		secondPage.addNode(
 			createTableRow(
 				engine,
-				renderer,
 				'Illustrationen',
 				'45',
 				'Vektordateien',
@@ -477,19 +459,11 @@ export const paginatedReportCase: PdfTestCase = {
 			),
 		);
 		secondPage.addNode(
-			createTableRow(
-				engine,
-				renderer,
-				'Dokumente',
-				'30',
-				'Text durchsuchbar',
-				'ja/nein',
-			),
+			createTableRow(engine, 'Dokumente', '30', 'Text durchsuchbar', 'ja/nein'),
 		);
 		secondPage.addNode(
 			createTableRow(
 				engine,
-				renderer,
 				'Skizzen',
 				'20',
 				'Notiz zur Ablage',
@@ -499,7 +473,6 @@ export const paginatedReportCase: PdfTestCase = {
 		secondPage.addNode(
 			createTableRow(
 				engine,
-				renderer,
 				'Vorlagen',
 				'15',
 				'Bearbeitbare Dateien',
@@ -507,42 +480,27 @@ export const paginatedReportCase: PdfTestCase = {
 			),
 		);
 		secondPage.addNode(
-			createTableRow(
-				engine,
-				renderer,
-				'Anhänge',
-				'10',
-				'Sicherung vorhanden',
-				'ja/nein',
-			),
+			createTableRow(engine, 'Anhänge', '10', 'Sicherung vorhanden', 'ja/nein'),
 		);
 		secondPage.addNode(
-			createTableRow(
-				engine,
-				renderer,
-				'Inventar geprüft',
-				'ja / nein',
-				'',
-				'',
-				true,
-			),
+			createTableRow(engine, 'Inventar geprüft', 'ja / nein', '', '', true),
 		);
 
 		renderer.addNode(firstPage);
-		renderer.addNode(new engine.PageBreak(renderer));
+		renderer.addNode(new engine.PageBreak());
 		renderer.addNode(secondPage);
 
 		renderer.setHeader(headerRow, { marginBottom: 8 });
 		renderer.setFooter(
 			({ pageNumber, totalPages }) => {
-				const footer = new Row(renderer, {
+				const footer = new Row({
 					width: CONTENT_WIDTH,
 					justifyContent: 'space-between',
 					alignItems: 'flex-start',
 				});
 				footer
 					.addNode(
-						new Text(renderer, 'MUSTERBERICHT', {
+						new Text('MUSTERBERICHT', {
 							width: 210,
 							fontSize: 7,
 							color: '#7f7f7f',
@@ -550,7 +508,6 @@ export const paginatedReportCase: PdfTestCase = {
 					)
 					.addNode(
 						new Text(
-							renderer,
 							showPageNumbers
 								? `Medieninventar | Seite ${pageNumber} von ${totalPages}`
 								: '',

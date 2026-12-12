@@ -64,9 +64,8 @@ function getRenderedTextCalls(renderer: ReturnType<typeof createRendererMock>) {
 describe('Delta', () => {
 	it('renders bold, italic, underlined text and links', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 320 });
+		const parent = new Node({ width: 320 }).attach(renderer);
 		const node = new Delta(
-			renderer,
 			{
 				ops: [
 					{ insert: 'Bold', attributes: { bold: true } },
@@ -103,9 +102,8 @@ describe('Delta', () => {
 
 	it('renders ordered markers and draws unordered bullets', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 320 });
+		const parent = new Node({ width: 320 }).attach(renderer);
 		const node = new Delta(
-			renderer,
 			{
 				ops: [
 					{ insert: 'First' },
@@ -145,7 +143,6 @@ describe('Delta', () => {
 			{ list: 'ordered' },
 		];
 		const node = new Delta(
-			renderer,
 			{
 				ops: lines.flatMap((attributes, i) => [
 					{ insert: `Item ${i}` },
@@ -154,7 +151,7 @@ describe('Delta', () => {
 			},
 			{ width: 320 },
 		);
-		node.setParent(new Node(renderer, { width: 320 }));
+		node.setParent(new Node({ width: 320 }).attach(renderer));
 		await node.prepareForRender();
 		await node.render(0, 0);
 
@@ -166,9 +163,8 @@ describe('Delta', () => {
 
 	it('wraps at whitespace before splitting a word', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 48 });
+		const parent = new Node({ width: 48 }).attach(renderer);
 		const node = new Delta(
-			renderer,
 			{
 				ops: [{ insert: 'Hello world\n' }],
 			},
@@ -189,9 +185,8 @@ describe('Delta', () => {
 
 	it('renders image embeds using renderer image helpers', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 300 });
+		const parent = new Node({ width: 300 }).attach(renderer);
 		const node = new Delta(
-			renderer,
 			{
 				ops: [{ insert: { image: 'https://cdn.example.com/demo.png' } }],
 			},
@@ -216,9 +211,8 @@ describe('Delta', () => {
 
 	it('does not add a phantom blank line between an image and following text', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 300 });
+		const parent = new Node({ width: 300 }).attach(renderer);
 		const node = new Delta(
-			renderer,
 			{
 				ops: [
 					{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -245,9 +239,8 @@ describe('Delta', () => {
 
 	it('starts small caption text directly below an image when margins are zero', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 300 });
+		const parent = new Node({ width: 300 }).attach(renderer);
 		const node = new Delta(
-			renderer,
 			{
 				ops: [
 					{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -275,9 +268,8 @@ describe('Delta', () => {
 
 	it('starts list content directly below an image without inserting an extra line', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 300 });
+		const parent = new Node({ width: 300 }).attach(renderer);
 		const node = new Delta(
-			renderer,
 			{
 				ops: [
 					{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -308,9 +300,8 @@ describe('Delta', () => {
 
 	it('keeps mixed inline formatting aligned immediately below an image', async () => {
 		const renderer = createRendererMock();
-		const parent = new Node(renderer, { width: 300 });
+		const parent = new Node({ width: 300 }).attach(renderer);
 		const node = new Delta(
-			renderer,
 			{
 				ops: [
 					{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -343,9 +334,8 @@ describe('Delta', () => {
 		'preserves intentional blank lines after images with ops %j',
 		async (...newlines) => {
 			const renderer = createRendererMock();
-			const parent = new Node(renderer, { width: 300 });
+			const parent = new Node({ width: 300 }).attach(renderer);
 			const node = new Delta(
-				renderer,
 				{
 					ops: [
 						{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -374,11 +364,11 @@ describe('Delta', () => {
 	it('splits long delta content across pages', async () => {
 		const renderer = createRendererMock(120);
 		renderer.totalPageMargins = 20;
-		const parent = new Node(renderer, { width: 260 });
+		const parent = new Node({ width: 260 }).attach(renderer);
 		const lines = Array.from({ length: 14 }, (_, index) => ({
 			insert: `Line ${index + 1}\n`,
 		}));
-		const node = new Delta(renderer, { ops: lines }, { width: 260 });
+		const node = new Delta({ ops: lines }, { width: 260 });
 		node.setParent(parent);
 
 		await node.prepareForRender();

@@ -44,16 +44,15 @@ import {
 } from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer({ title: 'Quarterly report', language: 'en' });
-renderer.addNode(new H1(renderer, 'Quarterly report'));
+renderer.addNode(new H1('Quarterly report'));
 renderer.addNode(
-	new Paragraph(renderer, [
+	new Paragraph([
 		{ text: 'Revenue increased ' },
 		{ text: '12%', fontWeight: 'bold' },
 	]),
 );
 renderer.setFooter(
-	({ pageNumber, totalPages }) =>
-		new Text(renderer, `${pageNumber} / ${totalPages}`),
+	({ pageNumber, totalPages }) => new Text(`${pageNumber} / ${totalPages}`),
 );
 
 const { pdf, diagnostics } = await renderer.toArrayBuffer();
@@ -61,6 +60,30 @@ if (pdf === null) console.error(diagnostics.errors);
 ```
 
 For jsPDF, change the import to `@moritzloewenstein/pdf-lib/jspdf`. In browsers, provide the compiler's emitted WASM URL as `new Renderer({ wasmUrl })` when using Typst ([Vite example below](#raw-typst-and-deltatotypst)). Try the node API in the [Playground](./playground.html).
+
+### Build detached components
+
+In both engines, nodes start detached. A component can build a whole tree before you create the renderer. Import all nodes and the renderer from the same engine.
+
+```ts
+import { Column, H1, Renderer, Text } from '@moritzloewenstein/pdf-lib/typst';
+
+function summary(total: string) {
+	return new Column({ gap: 8 }).addNodes([
+		new H1('Summary'),
+		new Text(`Total: ${total}`),
+	]);
+}
+
+const section = summary('$42');
+const renderer = new Renderer();
+renderer.addNode(section);
+section.addNode(new Text('Tax included.'));
+```
+
+`renderer.addNode()`, `renderer.addPage()`, `renderer.setHeader()`, `renderer.setFooter()` and `renderer.setEndOfDocument()` automatically attach the entire tree. Children added later to an attached container also attach automatically. Page and footer factories can return detached trees; the renderer attaches each result when the factory returns.
+
+Reuse the component function, not its result. Make fresh nodes for each position, factory invocation and renderer. In a custom node, use `this.renderer` only after attachment, not in the constructor. Renderer-dependent measurements throw while detached. Adding children does not finalize line breaks: jsPDF wraps text during render preparation, while Typst wraps it during native typesetting.
 
 ## Pages, decorations, and output
 
@@ -105,7 +128,6 @@ Fixed columns do not shrink to fit `width` or `maxWidth`. Use `fr` to share the 
 ```ts
 renderer.addNode(
 	new Table(
-		renderer,
 		[
 			new TableCell('Region'),
 			new TableCell('Total'),

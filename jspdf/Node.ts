@@ -6,9 +6,8 @@ import {
 	resolveBorders,
 	roundedSideArcs,
 } from '../shared/borders.ts';
+import { LayoutNode } from '../shared/layout-node.ts';
 import { fixedMargin } from '../shared/margins.ts';
-import { nodeSettings, type Resolved } from '../shared/node-settings.ts';
-import type { NodeSettings } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -59,42 +58,10 @@ function roundedSides(
  * @class Node
  * @description Base class for all nodes.
  */
-export class Node {
-	fixedHeight = -1;
+export class Node extends LayoutNode<Renderer, Node> {
 	/** @internal Continue a generated layout fragment on a new page. */
 	endsPage = false;
-	#parent: Node | null = null;
 	#renderedAtHeight: number | null = null;
-	minHeight: number;
-	settings: Resolved;
-	renderer: Renderer;
-
-	constructor(renderer: Renderer, input: NodeSettings = {}) {
-		this.renderer = renderer;
-		this.settings = nodeSettings(input);
-		this.fixedHeight =
-			typeof this.settings.height === 'number' ? this.settings.height : -1;
-		this.minHeight = this.settings.minHeight ?? 0;
-	}
-
-	/**
-	 * @description Set the parent of the node.
-	 * @param {Node} parent the parent node
-	 * @returns {Node} The own node instance
-	 */
-	setParent(parent: Node): this {
-		this.#parent = parent;
-		return this;
-	}
-
-	get parent(): Node | null {
-		return this.#parent;
-	}
-
-	/** @internal Direct children in the authored layout tree. */
-	get layoutChildren(): readonly Node[] {
-		return [];
-	}
 
 	protected get insets() {
 		return boxInsets(this.settings);
@@ -165,16 +132,6 @@ export class Node {
 
 	get innerWidth(): number {
 		return this.width - this.totalInsetX;
-	}
-
-	get maxWidth(): number {
-		return this.settings.maxWidth ?? this.renderer.contentWidth;
-	}
-
-	get width(): number {
-		return typeof this.settings.width === 'number'
-			? Math.min(this.settings.width, this.maxWidth)
-			: 0;
 	}
 
 	get isSplittable(): boolean {

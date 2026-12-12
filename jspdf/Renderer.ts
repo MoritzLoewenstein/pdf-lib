@@ -534,7 +534,7 @@ export class Renderer {
 				if (this.#diagnostics.errors.length) return;
 				const node =
 					typeof page.content === 'function'
-						? await page.content()
+						? (await page.content()).attach(this)
 						: page.content;
 				const entries = this.#inspect(
 					node,
@@ -618,11 +618,11 @@ export class Renderer {
 		}
 		if (this.#endOfDocumentNode) {
 			if (this.#endOfDocumentBackground && lastPageIsEmpty) {
-				const backgroundNode = new Node(this, {
+				const backgroundNode = new Node({
 					width: this.contentWidth,
 					height: this.doc.internal.pageSize.height - this.totalPageMargins,
 					...this.#endOfDocumentBackground,
-				});
+				}).attach(this);
 				await backgroundNode.render(this.#margins.marginLeft, this.#bodyTop);
 			}
 			await this.#endOfDocumentNode.render(
@@ -880,7 +880,7 @@ export class Renderer {
 	}
 
 	#getFooter(context: PageRenderContext): Node | null {
-		return this.#footerNodeFactory?.(context) ?? this.#footerNode;
+		return this.#footerNodeFactory?.(context).attach(this) ?? this.#footerNode;
 	}
 
 	#pending?: Promise<RenderResult>;
@@ -919,7 +919,7 @@ export class Renderer {
 	 * @returns {Renderer} The renderer instance
 	 */
 	setHeader(node: Node, options: HeaderOptions = {}): this {
-		this.#headerNode = node;
+		this.#headerNode = node.attach(this);
 		this.#headerHeightExplicit = options.height !== undefined;
 		this.#headerHeight =
 			options.height === undefined
@@ -941,6 +941,7 @@ export class Renderer {
 		options: FooterOptions = {},
 	): this {
 		const isFactory = typeof nodeOrFactory === 'function';
+		if (!isFactory) nodeOrFactory.attach(this);
 		this.#footerHeightExplicit = options.height !== undefined;
 		this.#footerNodeFactory = isFactory ? nodeOrFactory : null;
 		this.#footerNode = isFactory ? null : nodeOrFactory;
@@ -951,7 +952,7 @@ export class Renderer {
 				pageNumber: 1,
 				totalPages: 1,
 			});
-			this.#footerHeight = this.#occupiedHeight(sampleNode);
+			this.#footerHeight = this.#occupiedHeight(sampleNode.attach(this));
 		} else {
 			this.#footerHeight = this.#occupiedHeight(nodeOrFactory as Node);
 		}
@@ -966,7 +967,7 @@ export class Renderer {
 	 * @returns {Renderer} The renderer instance
 	 */
 	setEndOfDocument(node: Node, background?: EndOfDocumentBackground): this {
-		this.#endOfDocumentNode = node;
+		this.#endOfDocumentNode = node.attach(this);
 		this.#endOfDocumentBackground = background;
 		return this;
 	}
@@ -978,14 +979,14 @@ export class Renderer {
 	 */
 	addNode(node: Node): this {
 		if (node instanceof Page) return this.addPage(node, node);
-		this.#nodes.push(node);
+		this.#nodes.push(node.attach(this));
 		return this;
 	}
 
 	/** Add one unsplittable page. A content factory runs with that page's dimensions active. */
 	addPage(content: PageContent, { size }: PageOptions = {}): this {
 		this.#nodes.push({
-			content,
+			content: typeof content === 'function' ? content : content.attach(this),
 			size: size === undefined ? this.#pageSize : pageDimensions(size),
 		});
 		return this;

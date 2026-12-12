@@ -3,7 +3,7 @@ import type { TextOptionsLight } from 'jspdf';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import { fontFace } from '../shared/font-face.ts';
 import type { HeadingLevel } from '../shared/headings.ts';
-import { textSettings } from '../shared/headings.ts';
+import { applyTextDefaults, textSettings } from '../shared/headings.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { points } from '../shared/length.ts';
 import { fixedMargin } from '../shared/margins.ts';
@@ -25,7 +25,7 @@ const standardFontNames = new Set<string>(Object.values(FontNames));
  * @description Text node for rendering text.
  */
 export class Text extends Node {
-	declare settings: Resolved<TextSettings, 'fontSize' | 'color'>;
+	declare settings: Resolved<TextSettings, 'color'>;
 	#text: string;
 	#lines: string[] = [];
 	#dimensions?: { w: number; h: number };
@@ -33,24 +33,32 @@ export class Text extends Node {
 	#isPageFragment = false;
 	#usesAvailableWidth: boolean;
 	#hyphenate?: Awaited<ReturnType<typeof loadHyphenation>>;
-	constructor(renderer: Renderer, text: string, settings: TextSettings = {}) {
-		super(
-			renderer,
-			textSettings(settings, renderer.fontSize, renderer.headings),
-		);
+	#inheritBottomMargin: boolean;
+	constructor(text: string, settings: TextSettings = {}) {
+		super(textSettings(settings));
+		this.#inheritBottomMargin = settings.marginBottom === undefined;
 		this.#usesAvailableWidth =
 			settings.width === undefined && settings.textAlign === 'justify';
 		this.#text = text;
 	}
 
-	/**
-	 * @description Set the parent of the text node.
-	 * @param {Node} parent the parent of the text node
-	 */
+	protected onAttach(renderer: Renderer) {
+		applyTextDefaults(this.settings, renderer, this.#inheritBottomMargin);
+	}
+
+	get #fontSize() {
+		return this.settings.fontSize ?? this.renderer.fontSize;
+	}
+
 	setParent(parent: Node): this {
+		const previous = this.parent;
 		super.setParent(parent);
-		// Pagination can reparent prepared text under a new width constraint.
-		if (!this.#isPageFragment) this.#splitLines(this.#dimensions !== undefined);
+		if (
+			this.#dimensions &&
+			!this.#isPageFragment &&
+			previous?.innerWidth !== parent.innerWidth
+		)
+			this.#splitLines();
 		return this;
 	}
 
@@ -104,8 +112,7 @@ export class Text extends Node {
 		this.#wordSpacing = wordSpacing;
 	}
 
-	// Initial parenting wraps provisionally, before the document fonts are ready.
-	#splitLines(measure = true): void {
+	#splitLines(): void {
 		this.#wordSpacing = undefined;
 		this.#setFont();
 		let splitLimit: number;
@@ -117,8 +124,7 @@ export class Text extends Node {
 			const w = this.#lineWidth(lines);
 			if (w + padding <= height) {
 				this.#lines = lines;
-				if (measure)
-					this.#dimensions = { w, h: w ? this.#lineHeight(lines.length) : 0 };
+				this.#dimensions = { w, h: w ? this.#lineHeight(lines.length) : 0 };
 				return;
 			}
 			splitLimit = Math.max(height - padding, 1);
@@ -131,7 +137,7 @@ export class Text extends Node {
 			splitLimit = width;
 		}
 		this.#lines = this.#wrapText(this.#text, splitLimit);
-		if (measure) this.#dimensions = this.#measureLines();
+		this.#dimensions = this.#measureLines();
 	}
 
 	#wrapText(text: string, width: number): string[] {
@@ -157,7 +163,7 @@ export class Text extends Node {
 				);
 		}
 		return doc.splitTextToSize(text, width, {
-			fontSize: this.settings.fontSize,
+			fontSize: this.#fontSize,
 		});
 	}
 
@@ -230,7 +236,7 @@ export class Text extends Node {
 		const bounds = standardFontNames.has(font.postScriptName)
 			? Font.load(font.postScriptName as FontNames).FontBBox
 			: undefined;
-		const size = this.settings.fontSize;
+		const size = this.#fontSize;
 		const ascent =
 			((bounds?.[3] ?? font.metadata.ascender ?? 800) * size) / 1000;
 		const descent =
@@ -304,7 +310,7 @@ export class Text extends Node {
 		let offset = 0;
 		return parts.map((lines, i) => {
 			const last = i === parts.length - 1;
-			const part = new Text(this.renderer, lines.join('\n'), {
+			const part = new Text(lines.join('\n'), {
 				...this.settings,
 				width: this.width,
 				breakInside: 'avoid',
@@ -312,7 +318,7 @@ export class Text extends Node {
 				marginBottom: last ? this.settings.marginBottom : 0,
 				breakAfter: last ? this.breakAfter : 'auto',
 				fillLastPage: last && this.settings.fillLastPage,
-			});
+			}).attach(this.renderer);
 			part.#lines = lines;
 			part.#dimensions = part.#measureLines();
 			part.#wordSpacing = this.#wordSpacing?.slice(
@@ -381,7 +387,7 @@ export class Text extends Node {
 	 * @private
 	 */
 	#setFont(): void {
-		this.renderer.doc.setFontSize(this.settings.fontSize);
+		this.renderer.doc.setFontSize(this.#fontSize);
 		const family = this.renderer.fontFamily(
 			this.settings.fontFamily,
 			this.settings,
@@ -435,7 +441,7 @@ export class Text extends Node {
 		const textOptions: TextOptionsLight = {
 			align: this.settings.textAlign,
 			baseline: 'alphabetic',
-			lineHeightFactor: lineAdvance / this.settings.fontSize,
+			lineHeightFactor: lineAdvance / this.#fontSize,
 		};
 		let textX =
 			x +
@@ -544,26 +550,20 @@ export class Text extends Node {
 }
 
 export class Heading extends Text {
-	constructor(
-		renderer: Renderer,
-		level: HeadingLevel,
-		text: string,
-		settings: TextSettings = {},
-	) {
-		super(renderer, text, { ...settings, headingLevel: level });
+	constructor(level: HeadingLevel, text: string, settings: TextSettings = {}) {
+		super(text, { ...settings, headingLevel: level });
 	}
 }
 
 const heading = (
 	level: HeadingLevel,
 ): (new (
-	renderer: Renderer,
 	text: string,
 	settings?: TextSettings,
 ) => Heading) =>
 	class extends Heading {
-		constructor(renderer: Renderer, text: string, settings?: TextSettings) {
-			super(renderer, level, text, settings);
+		constructor(text: string, settings?: TextSettings) {
+			super(level, text, settings);
 		}
 	};
 

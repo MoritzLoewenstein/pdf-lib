@@ -25,7 +25,7 @@ export {
 function cellStyle(renderer: Renderer) {
 	const { runs, wrap } = paragraphStyle(
 		{
-			...richTextSettings({}, renderer.fontSize),
+			...richTextSettings({ fontSize: renderer.fontSize }),
 			fontFamily: renderer.fontFamily(),
 			language: renderer.language,
 			autoLinkBehavior: renderer.autoLinkBehavior,
@@ -59,20 +59,13 @@ export class GridLayout extends Node {
 	#rowHeights?: number[];
 
 	constructor(
-		renderer: Renderer,
 		cells: readonly GridCell[],
 		settings: TableSettings,
 		element: 'table' | 'grid',
 	) {
-		const table = element === 'table';
-		const tracks = gridTracks(
-			cells,
-			settings,
-			table,
-			table ? renderer.tableCell : renderer.gridCell,
-		);
+		const tracks = gridTracks(cells, settings, element === 'table');
 		const { top, right, bottom, left } = tracks.padding;
-		super(renderer, {
+		super({
 			marginTop: settings.marginTop,
 			marginBottom: settings.marginBottom,
 			paddingTop: top,
@@ -82,6 +75,10 @@ export class GridLayout extends Node {
 		});
 		this.#tracks = tracks;
 		this.#element = element;
+	}
+
+	protected onAttach(renderer: Renderer) {
+		this.#tracks.resolveCells(renderer);
 	}
 
 	async prepareForRender() {
@@ -239,21 +236,13 @@ export class GridLayout extends Node {
 }
 
 export class Grid extends GridLayout {
-	constructor(
-		renderer: Renderer,
-		cells: readonly GridCell[],
-		settings: GridSettings,
-	) {
-		super(renderer, cells, settings, 'grid');
+	constructor(cells: readonly GridCell[], settings: GridSettings) {
+		super(cells, settings, 'grid');
 	}
 }
 
 export class Table extends GridLayout {
-	constructor(
-		renderer: Renderer,
-		cells: readonly TableCell[],
-		settings: TableSettings,
-	) {
-		super(renderer, cells, settings, 'table');
+	constructor(cells: readonly TableCell[], settings: TableSettings) {
+		super(cells, settings, 'table');
 	}
 }

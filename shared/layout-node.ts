@@ -1,0 +1,72 @@
+import { nodeSettings, type Resolved } from './node-settings.ts';
+import type { NodeSettings } from './types.ts';
+
+/** Shared lifetime of an authored node and its generated page fragments. */
+export abstract class LayoutNode<
+	R extends { contentWidth: number },
+	N extends LayoutNode<R, N>,
+> {
+	#renderer?: R;
+	#parent: N | null = null;
+	fixedHeight: number;
+	minHeight: number;
+	settings: Resolved;
+
+	constructor(input: NodeSettings = {}) {
+		this.settings = nodeSettings(input);
+		this.fixedHeight =
+			typeof this.settings.height === 'number' ? this.settings.height : -1;
+		this.minHeight = this.settings.minHeight ?? 0;
+	}
+
+	get renderer(): R {
+		if (!this.#renderer)
+			throw new Error(
+				'Attach the node to a renderer before measuring or rendering it.',
+			);
+		return this.#renderer;
+	}
+
+	get maxWidth(): number {
+		return this.settings.maxWidth ?? this.renderer.contentWidth;
+	}
+
+	get width(): number {
+		const width = this.settings.width ?? this.renderer.contentWidth;
+		return typeof width === 'number' ? Math.min(width, this.maxWidth) : 0;
+	}
+
+	/** @internal */
+	attach(renderer: R): this {
+		if (this.#renderer === renderer) return this;
+		if (this.#renderer)
+			throw new Error(
+				'This node belongs to a different renderer. Create a fresh node for each document.',
+			);
+		this.#renderer = renderer;
+		this.onAttach(renderer);
+		for (const child of this.layoutChildren) child.attach(renderer);
+		return this;
+	}
+
+	protected onAttach(_renderer: R): void {}
+
+	setParent(parent: N): this {
+		if (parent.#renderer) this.attach(parent.#renderer);
+		else if (this.#renderer)
+			throw new Error(
+				'Cannot move an attached node into a detached container. Create a fresh node for each placement.',
+			);
+		this.#parent = parent;
+		return this;
+	}
+
+	get parent(): N | null {
+		return this.#parent;
+	}
+
+	/** @internal Direct children in the authored layout tree. */
+	get layoutChildren(): readonly N[] {
+		return [];
+	}
+}
