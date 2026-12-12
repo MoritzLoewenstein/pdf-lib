@@ -7,19 +7,22 @@ export const imageMaxFitCase: PdfTestCase = {
 	build(renderer) {
 		addImageComparisons(
 			renderer,
-			'Image max-fit',
-			'The blue frames show the bounds plus a thin inset. Look for the stated free space and check that nothing spills outside the frame.',
+			'Image size limits',
+			'The frames show the limits. Green space shows unused room.',
+			'#00574c',
+			'#bdf3d3',
+			'≤',
 			[
 				{
-					label: 'Width wins / 140 × 68 max',
+					label: 'Fit within 140 × 68',
 					file: 'logo.png',
 					settings: { maxWidth: 140, maxHeight: 68 },
 					frame: [140, 68],
 					expect:
-						'140 × 22.11 pt. The logo reaches the right inset and leaves blue below.',
+						'140 × 22.11 pt. Width wins. The logo reaches the right inset and leaves room below.',
 				},
 				{
-					label: 'Height wins / 240 × 28 max',
+					label: 'Fit within 240 × 28',
 					file: 'logo.png',
 					settings: {
 						width: 260,
@@ -29,23 +32,23 @@ export const imageMaxFitCase: PdfTestCase = {
 					},
 					frame: [240, 28],
 					expect:
-						'177.33 × 28 pt. The 260 pt logo shrinks to the bottom inset and leaves blue at right.',
+						'177.33 × 28 pt. Height wins. The 260 pt logo shrinks to fit, leaving room on the right.',
 				},
 				{
-					label: 'Width only / 180 max',
-					file: 'test.png',
+					label: 'Max width 180',
+					file: 'fold.png',
 					settings: { width: 'auto', height: 'auto', maxWidth: 180 },
 					frame: [180, 180],
 					expect:
 						'180 × 180 pt. There is no height limit; the square itself determines the reference height.',
 				},
 				{
-					label: 'No upscaling / 300 × 80 max',
+					label: 'Fit within 300 × 80',
 					file: 'logo.png',
 					settings: { width: 90, height: 30, maxWidth: 300, maxHeight: 80 },
 					frame: [300, 80],
 					expect:
-						'90 × 30 pt. The explicit 3:1 shape stays small, with blue below and to the right.',
+						'90 × 30 pt. No upscaling. The explicit 3:1 shape stays small even with space to spare.',
 				},
 			],
 		);

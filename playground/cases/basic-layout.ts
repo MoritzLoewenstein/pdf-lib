@@ -1,168 +1,90 @@
 import { Column, Row, Text } from '../../index.ts';
+import { label, masthead, paperlab } from './paperlab.ts';
 import type { PdfTestCase } from './types.ts';
 
-const longParagraph = Array.from({ length: 70 }, (_, index) => {
-	const number = String(index + 1).padStart(2, '0');
-	return `${number}  ${index === 0 ? 'START' : index === 69 ? 'END' : 'Continue in sequence'}`;
-}).join('\n');
+const ink = '#23382c';
+const lime = '#d8fa87';
+const workshops = [
+	'Cut a stencil',
+	'Mix a spot colour',
+	'Set wooden type',
+	'Carve a linocut',
+	'Print a two-colour poster',
+	'Fold a concertina',
+	'Bind a notebook',
+	'Make a slipcase',
+	'Stamp the cover',
+	'Hang the edition',
+];
+const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const programme = days
+	.flatMap((day, d) =>
+		workshops.map((title, i) => {
+			const id = String(d * workshops.length + i + 1).padStart(2, '0');
+			const time = String(9 + i).padStart(2, '0');
+			return `${id}        /        ${day}       ${time}:00 – ${time}:45        +        Studio ${d + 1}        /        ${title}`;
+		}),
+	)
+	.join('\n');
 
 export const basicLayoutCase: PdfTestCase = {
 	name: 'basic-layout',
-	description: 'Header, row layout, and multi-page splittable text.',
-	build(renderer, context) {
-		const renderedAt = context?.nowIso ?? new Date().toISOString();
-
-		const headerRow = new Row({
-			width: 525,
-			paddingLeft: 8,
-			paddingRight: 8,
-			paddingTop: 6,
-			paddingBottom: 6,
-			justifyContent: 'space-between',
-			border: '1pt solid #d0d0d0',
-			backgroundColor: '#fafafa',
-			alignItems: 'flex-start',
-		});
-
-		headerRow
-			.addNode(
-				new Text('BASIC LAYOUT / REPEATING HEADER', {
-					width: 250,
-					fontSize: 10,
-					fontWeight: 'bold',
-				}),
-			)
-			.addNode(
-				new Text(renderedAt, {
-					width: 240,
-					fontSize: 10,
-					textAlign: 'right',
-				}),
-			);
-		const card = new Column({
-			breakInside: 'auto',
-			width: 525,
-			paddingLeft: 12,
-			paddingRight: 12,
-			paddingTop: 12,
-			paddingBottom: 12,
-			marginBottom: 12,
-			backgroundColor: '#f4f4f4',
-			border: '1pt solid #1a1a1a',
-		});
-
-		card.addNode(
-			new Text('Basic layout: alignment and page flow', {
-				width: 499,
-				fontSize: 24,
-				fontWeight: 'bold',
-				marginBottom: 8,
-			}),
-		);
-		card.addNode(
-			new Text(
-				'1. Row: blue cards share a top edge and sit against opposite sides of the gray frame. Only the narrow card wraps.',
-				{
-					width: 499,
-					fontSize: 11,
-					marginBottom: 6,
-				},
+	description:
+		'Row alignment and a single block of text flowing across pages with running headers and footers.',
+	build(renderer) {
+		const width = paperlab(renderer, 'LAYOUT     /     OPEN STUDIO WEEK', ink);
+		renderer.addNode(
+			new Column(
+				[
+					masthead(
+						width,
+						'Rows and page flow',
+						'Compare two widths, then follow one text block across pages.',
+						ink,
+						lime,
+						'70',
+					),
+					label('01    /    TOP ALIGNMENT', { color: ink, marginBottom: 7 }),
+					new Row(
+						[118, 230].map((w) =>
+							label('Same words, different line breaks.', {
+								width: w,
+								fontSize: 13,
+								padding: 10,
+								backgroundColor: lime,
+								color: ink,
+								textAlign: w === 118 ? 'left' : 'right',
+							}),
+						),
+						{
+							width,
+							alignItems: 'flex-start',
+							justifyContent: 'space-between',
+							padding: 12,
+							backgroundColor: '#edf2eb',
+							marginBottom: 6,
+						},
+					),
+					new Text(
+						'Both cards sit against opposite sides of the row. Only the narrow card wraps.',
+						{ fontSize: 12, color: ink, marginBottom: 18 },
+					),
+					label('02    /    THE WORKSHOP PROGRAMME', { color: ink }),
+					new Text(
+						'Follow sessions 01 to 70 without gaps or repeats. Check the header and page numbers on both sheets.',
+						{ fontSize: 12, width, color: ink, marginTop: 4, marginBottom: 10 },
+					),
+					new Text(programme, {
+						width,
+						fontSize: 10,
+						padding: 14,
+						backgroundColor: '#eff6e5',
+						borderLeft: '6pt solid #527844',
+						color: ink,
+					}),
+				],
+				{ width, breakInside: 'auto' },
 			),
-		);
-
-		const metadataRow = new Row({
-			width: 499,
-			paddingLeft: 8,
-			paddingRight: 8,
-			paddingTop: 6,
-			paddingBottom: 6,
-			marginBottom: 10,
-			justifyContent: 'space-between',
-			border: '1pt solid #cccccc',
-			alignItems: 'flex-start',
-		});
-
-		metadataRow
-			.addNode(
-				new Text('Same words, different line breaks.', {
-					width: 118,
-					fontSize: 11,
-					paddingLeft: 6,
-					paddingRight: 6,
-					paddingTop: 4,
-					paddingBottom: 4,
-					backgroundColor: '#ddeafa',
-				}),
-			)
-			.addNode(
-				new Text('Same words, different line breaks.', {
-					width: 230,
-					fontSize: 11,
-					paddingLeft: 6,
-					paddingRight: 6,
-					paddingTop: 4,
-					paddingBottom: 4,
-					backgroundColor: '#ddeafa',
-					textAlign: 'right',
-				}),
-			);
-
-		card.addNode(metadataRow);
-		card.addNode(
-			new Text(
-				'2. Follow 01 through 70 without gaps or repeats. The split may differ; each page repeats the header and numbers its footer.',
-				{
-					width: 499,
-					fontSize: 11,
-					marginBottom: 6,
-				},
-			),
-		);
-		card.addNode(
-			new Text(longParagraph, {
-				width: 499,
-				fontSize: 11,
-				paddingLeft: 6,
-				paddingRight: 6,
-				paddingTop: 6,
-				paddingBottom: 6,
-				border: '1pt solid #9a9a9a',
-			}),
-		);
-
-		renderer.addNode(card);
-		renderer.setHeader(headerRow, { marginBottom: 8 });
-		renderer.setFooter(
-			({ pageNumber, totalPages }) => {
-				const footerRow = new Row({
-					width: 525,
-					paddingLeft: 8,
-					paddingRight: 8,
-					paddingTop: 6,
-					paddingBottom: 6,
-					justifyContent: 'space-between',
-					border: '1pt solid #cccccc',
-					backgroundColor: '#f8f8f8',
-					alignItems: 'flex-start',
-				});
-
-				footerRow
-					.addNode(
-						new Text('BASIC LAYOUT / REPEATING FOOTER', {
-							width: 250,
-							fontSize: 10,
-						}),
-					)
-					.addNode(
-						new Text(`Page ${pageNumber} of ${totalPages}`, {
-							width: 240,
-							fontSize: 10,
-							textAlign: 'right',
-						}),
-					);
-				return footerRow;
-			},
-			{ marginTop: 8 },
 		);
 	},
 };

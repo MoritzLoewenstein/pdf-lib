@@ -18,61 +18,67 @@ const previous = document.querySelector('#previous-page');
 const next = document.querySelector('#next-page');
 const pageNumber = document.querySelector('#page-number');
 
-const example = `const { Renderer, Column, Text, Grid, GridCell } = pdf;
-const doc = new Renderer({ margin: 36 });
+const examples = JSON.parse(document.querySelector('#templates').textContent);
+const picker = document.querySelector('#example');
+const requested = new URLSearchParams(location.search).get('example');
+const detail = examples.find((item) => item.name === requested);
+if (detail) {
+	document.title = `${detail.title} · pdf-lib`;
+	document.querySelector('h1').textContent = detail.title;
+	document.querySelector('#all-examples').hidden = false;
+	document.querySelector('#example-picker').hidden = true;
+} else {
+	for (const { title, name } of examples) picker.add(new Option(title, name));
+}
 
-doc.addNode(new Column({
-  width: doc.contentWidth,
-  padding: 24,
-  backgroundColor: '#252d28',
-  borderLeft: '5pt solid #a9d4ad',
-  borderRadius: 14,
-}).addNodes([
-  new Text('LAYOUT LAB / 01', {
-    fontSize: 12, color: '#a9d4ad', marginBottom: 10,
-  }),
-  new Text('Paper, meet the web.', {
-    fontSize: 32, fontWeight: 'bold', color: '#ffffff',
-  }),
-]));
+function createEditor(example) {
+	return new EditorView({
+		parent: document.querySelector('#code'),
+		state: example.state,
+		doc: example.code,
+		extensions: [
+			minimalSetup,
+			lineNumbers(),
+			javascript(),
+			oneDark,
+			EditorView.lineWrapping,
+			EditorView.contentAttributes.of({
+				'aria-labelledby': 'code-label',
+				'aria-describedby': 'code-help',
+				autocapitalize: 'off',
+			}),
+			EditorView.updateListener.of((update) => {
+				if (update.docChanged) scheduleRender();
+			}),
+		],
+	});
+}
 
-doc.addNode(new Grid([
-  new GridCell([{ text: '01  /  Flexible track', fontWeight: 'bold', color: '#24583c' }]),
-  new GridCell([{ text: '02  /  Fixed track', fontWeight: 'bold', color: '#92452b' }]),
-], {
-  gridTemplateColumns: ['1fr', 140],
-  gap: 12,
-  marginTop: 18,
-  cellBorderWidth: '1px',
-  cell: { padding: 14 },
-}));
-
-return doc;`;
-
-const editor = new EditorView({
-	parent: document.querySelector('#code'),
-	doc: example,
-	extensions: [
-		minimalSetup,
-		lineNumbers(),
-		javascript(),
-		oneDark,
-		EditorView.lineWrapping,
-		EditorView.contentAttributes.of({
-			'aria-labelledby': 'code-label',
-			'aria-describedby': 'code-help',
-			autocapitalize: 'off',
-		}),
-		EditorView.updateListener.of((update) => {
-			if (update.docChanged) scheduleRender();
-		}),
-	],
-});
-
+let active = detail ?? examples[0];
+let editor = createEditor(active);
 let rendered;
 let pending;
 let timer;
 let currentPage = 1;
+
+function releasePreview() {
+	if (!rendered) return;
+	URL.revokeObjectURL(openPdf.href);
+	rendered.task.destroy();
+	rendered = undefined;
+}
+
+picker.addEventListener('change', () => {
+	active.state = editor.state;
+	editor.destroy();
+	active = examples[picker.selectedIndex];
+	editor = createEditor(active);
+	currentPage = 1;
+	releasePreview();
+	canvas.hidden = pagination.hidden = openPdf.hidden = true;
+	canvas.parentElement.scrollTop = 0;
+	render();
+});
 
 function runInSandbox(source, selectedEngine, signal) {
 	return new Promise((resolve, reject) => {
@@ -242,10 +248,7 @@ async function render() {
 		const number = Math.min(currentPage, pdf.numPages);
 		const target = await drawPage(pdf, number);
 		if (signal.aborted) return;
-		if (rendered) {
-			URL.revokeObjectURL(openPdf.href);
-			rendered.task.destroy();
-		}
+		releasePreview();
 		rendered = {
 			task,
 			pdf,

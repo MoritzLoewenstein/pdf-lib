@@ -1,4 +1,6 @@
-const page = location.pathname.replace(/\/$/, '/index.html');
+const page =
+	document.querySelector('#all-examples:not([hidden])')?.pathname ??
+	location.pathname.replace(/\/$/, '/index.html');
 for (const link of document.querySelectorAll('.sidebar nav a')) {
 	if (link.pathname === page) link.setAttribute('aria-current', 'page');
 }

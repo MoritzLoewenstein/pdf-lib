@@ -1,73 +1,68 @@
-import path from 'node:path';
 import { Column, Image, type ImageSettings, Row, Text } from '../../index.ts';
+import { exampleImage } from './example-image.ts';
+import { label, masthead, paperlab } from './paperlab.ts';
 import type { Renderer } from './types.ts';
 
 type ImageSample = {
 	label: string;
-	file: 'logo.png' | 'test.png';
+	file: 'logo.png' | 'fold.png';
 	settings: ImageSettings;
 	frame: [width: number, height: number];
 	expect: string;
 };
 
-// The reference frame has independent dimensions, not the measured image size.
 export function addImageComparisons(
 	renderer: Renderer,
 	title: string,
 	guide: string,
+	accent: `#${string}`,
+	tint: string,
+	mark: string,
 	samples: ImageSample[],
 ) {
-	const width = 525;
-	renderer.addNode(
-		new Text(title, {
-			width,
-			fontSize: 20,
-			fontWeight: 'bold',
-			marginBottom: 5,
-		}),
+	const width = paperlab(
+		renderer,
+		'IMAGE LAB     /     DIMENSIONS IN PT',
+		accent,
 	);
-	renderer.addNode(
-		new Text(guide, {
-			width,
-			fontSize: 11,
-			marginBottom: 14,
-		}),
-	);
-
+	renderer.addNode(masthead(width, title, guide, accent, tint, mark));
 	for (const [index, sample] of samples.entries()) {
-		const [frameWidth, frameHeight] = sample.frame;
-		// Each edge adds two units of padding and one unit of border.
-		const frame = new Column({
-			width: frameWidth + 6,
-			height: frameHeight + 6,
-			minHeight: frameHeight + 6,
-			paddingLeft: 2,
-			paddingRight: 2,
-			paddingTop: 2,
-			paddingBottom: 2,
-			border: '1pt solid #3d699e',
-			backgroundColor: '#ddeafa',
-		}).addNode(new Image(path.resolve('images', sample.file), sample.settings));
-		const notes = new Column({ width: 195 })
-			.addNode(
-				new Text(`${index + 1}. ${sample.label}`, {
-					width: 195,
-					fontSize: 11,
-					fontWeight: 'bold',
-					marginBottom: 4,
+		const [w, h] = sample.frame;
+		// The reference bounds are independent of the measured image. Each edge adds 2 pt inset and 1 pt border.
+		const frame = new Column(
+			[new Image(exampleImage(sample.file), sample.settings)],
+			{
+				width: w + 6,
+				height: h + 6,
+				padding: 2,
+				border: `1pt solid ${accent}`,
+				backgroundColor: tint,
+			},
+		);
+		const notes = new Column(
+			[
+				label(
+					`0${index + 1}    /    ${sample.file === 'logo.png' ? 'WORDMARK' : 'ART PRINT'}`,
+					{ color: accent },
+				),
+				label(sample.label, { fontSize: 16, marginTop: 4, marginBottom: 6 }),
+				new Text(sample.expect, {
+					fontSize: 12,
+					width: width - 342,
+					color: '#3d3954',
 				}),
-			)
-			.addNode(new Text(sample.expect, { width: 195, fontSize: 10 }));
+			],
+			{ width: width - 342 },
+		);
 		renderer.addNode(
-			new Row({
+			new Row([notes, new Column([frame], { width: 322, paddingLeft: 6 })], {
 				width,
-				justifyContent: 'flex-start',
-				columnGap: 12,
 				alignItems: 'flex-start',
-				marginBottom: 14,
-			})
-				.addNode(notes)
-				.addNode(frame),
+				minHeight: 121,
+				paddingTop: 13,
+				paddingBottom: 13,
+				borderTop: '1pt solid #d9dbe6',
+			}),
 		);
 	}
 }

@@ -1,499 +1,174 @@
-import path from 'node:path';
-import { Column, Image, Node, PageBreak, Row, Text } from '../../index.ts';
+import { Column, Image, PageBreak, Row, Text } from '../../index.ts';
+import { exampleImage } from './example-image.ts';
+import { label, masthead, paperlab } from './paperlab.ts';
 import type { PdfTestCase } from './types.ts';
 
-const CONTENT_WIDTH = 525;
-const MAIN_WIDTH = 505;
-const BLUE = '#5f97bf';
-const LIGHT_BLUE = '#a9c7de';
-
-function createSectionBar(text: string) {
-	return new Text(text, {
-		width: MAIN_WIDTH,
-		paddingLeft: 8,
-		paddingRight: 8,
-		paddingTop: 5,
-		paddingBottom: 5,
-		backgroundColor: LIGHT_BLUE,
-		color: '#ffffff',
-		fontWeight: 'bold',
-		fontSize: 9,
-		marginBottom: 10,
-	});
-}
-
-function createLabeledField(label: string, value: string, marginBottom = 9) {
-	const field = new Column({
-		width: MAIN_WIDTH,
-		marginBottom,
-	});
-
-	field.addNode(
-		new Text(label, {
-			width: MAIN_WIDTH,
-			fontSize: 9,
-			fontWeight: 'bold',
-			marginBottom: 2,
-		}),
-	);
-	field.addNode(
-		new Text(value, {
-			width: MAIN_WIDTH,
-			fontSize: 9,
-			paddingLeft: 6,
-			paddingRight: 6,
-			paddingTop: 4,
-			paddingBottom: 4,
-			border: '1pt solid #8c8c8c',
-		}),
-	);
-	return field;
-}
-
-function createTableRow(
-	leftLabel: string,
-	leftValue: string,
-	rightLabel: string,
-	rightValue: string,
-	isHeader = false,
-) {
-	const labelBg = isHeader ? '#bfc6cc' : '#dddddd';
-	const valueBg = isHeader ? '#bfc6cc' : '#efefef';
-	const fontWeight = isHeader ? 'bold' : 'normal';
-	const row = new Row({
-		width: MAIN_WIDTH,
-		justifyContent: 'flex-start',
-		alignItems: 'stretch',
-	});
-
-	row
-		.addNode(
-			new Text(leftLabel, {
-				width: 120,
-				fontSize: 8,
-				fontWeight,
-				paddingLeft: 4,
-				paddingRight: 4,
-				paddingTop: 4,
-				paddingBottom: 4,
-				border: '1pt solid #9b9b9b',
-				backgroundColor: labelBg,
-			}),
-		)
-		.addNode(
-			new Text(leftValue, {
-				width: 132,
-				fontSize: 8,
-				fontWeight,
-				paddingLeft: 4,
-				paddingRight: 4,
-				paddingTop: 4,
-				paddingBottom: 4,
-				border: '1pt solid #9b9b9b',
-				backgroundColor: valueBg,
-			}),
-		)
-		.addNode(
-			new Text(rightLabel, {
-				width: 120,
-				fontSize: 8,
-				fontWeight,
-				paddingLeft: 4,
-				paddingRight: 4,
-				paddingTop: 4,
-				paddingBottom: 4,
-				border: '1pt solid #9b9b9b',
-				backgroundColor: labelBg,
-			}),
-		)
-		.addNode(
-			new Text(rightValue, {
-				width: 133,
-				fontSize: 8,
-				fontWeight,
-				paddingLeft: 4,
-				paddingRight: 4,
-				paddingTop: 4,
-				paddingBottom: 4,
-				border: '1pt solid #9b9b9b',
-				backgroundColor: valueBg,
-			}),
-		);
-
-	return row;
-}
+const navy = '#152753';
+const sky = '#c5e8fc';
+const archive = [
+	['Photography', 120, 'TIFF', 'Contact sheets complete.', '#205ac0'],
+	['Illustrations', 45, 'SVG', 'Outlined type checked.', '#df543c'],
+	['Documents', 30, 'PDF', 'Searchable text verified.', '#04766d'],
+	[
+		'Sketches',
+		20,
+		'PNG',
+		'Only approved sketches appear in the catalogue. Keep the early drafts in the archive for the next edition.',
+		'#8050aa',
+	],
+	['Templates', 15, 'INDD', 'Fonts packaged.', '#ad6211'],
+	['Attachments', 10, 'ZIP', 'Backup verified.', '#5d6b87'],
+] as const;
 
 export const paginatedReportCase: PdfTestCase = {
 	name: 'paginated-report',
 	description:
-		'Two-page sample report with repeating headers and footers, a forced break, paired images, and a wrapping row.',
+		'A manual page break between a summary and inventory, with running headers, paired previews and a wrapping row.',
 	build(renderer, context) {
-		const renderedAt = context?.nowIso ?? new Date().toISOString();
-		const showPageNumbers = true;
-
-		const headerRow = new Row({
-			width: CONTENT_WIDTH,
-			justifyContent: 'space-between',
-			alignItems: 'flex-start',
-		});
-
-		headerRow
-			.addNode(
-				new Node({
-					width: 330,
-					minHeight: '36mm',
-				}),
-			)
-			.addNode(
-				new Column({
-					width: 175,
-					paddingLeft: 6,
-					paddingRight: 6,
-					paddingTop: 6,
-					paddingBottom: 6,
-					border: '1pt solid #b0b0b0',
-					backgroundColor: '#f5f5f5',
-				})
-					.addNode(
-						new Text('LOGO PLACEHOLDER', {
-							width: 161,
-							fontSize: 11,
-							fontWeight: 'bold',
-							textAlign: 'center',
-						}),
-					)
-					.addNode(
-						new Text('MUSTERBERICHT', {
-							width: 161,
-							fontSize: 8,
-							textAlign: 'center',
-						}),
-					),
-			);
-
-		const firstPage = new Column({
-			width: MAIN_WIDTH + 24,
-			paddingLeft: 12,
-			paddingRight: 12,
-			paddingTop: 12,
-			paddingBottom: 0,
-		});
-
-		firstPage.addNode(
-			new Text('Musterbericht: Medieninventar', {
-				width: MAIN_WIDTH,
-				fontSize: 20,
-				fontWeight: 'bold',
-				marginBottom: 6,
-			}),
-		);
-		firstPage.addNode(
-			new Text(
-				'Soll: Die blaue Karte steht auf Seite 1. Die Inventarliste beginnt erst auf Seite 2. Kopfmarke und Seitennummer erscheinen auf beiden Seiten.',
-				{
-					width: MAIN_WIDTH,
-					fontSize: 10,
-					marginBottom: 12,
-				},
+		const width = paperlab(renderer, 'REPORT     /     MEDIA ARCHIVE', navy);
+		const total = archive.reduce((sum, [, count]) => sum + count, 0);
+		const largest = Math.max(...archive.map(([, count]) => count));
+		const half = (width - 14) / 2;
+		const date = (context?.nowIso ?? new Date().toISOString()).slice(0, 10);
+		renderer.addNodes([
+			masthead(
+				width,
+				'Report with a page break',
+				'A collection summary followed by a separate inventory.',
+				navy,
+				sky,
+				'01',
 			),
-		);
-
-		const summaryPanel = new Column({
-			width: MAIN_WIDTH,
-			paddingLeft: 10,
-			paddingRight: 10,
-			paddingTop: 8,
-			paddingBottom: 8,
-			marginBottom: 16,
-			backgroundColor: BLUE,
-		});
-
-		summaryPanel
-			.addNode(
-				new Text('SAMMLUNG: Medienarchiv', {
-					width: 485,
-					fontSize: 8,
-					fontWeight: 'bold',
-					color: '#ffffff',
-					marginBottom: 2,
-				}),
-			)
-			.addNode(
-				new Text('INHALT: Bilder, Grafiken und Dokumente', {
-					width: 485,
-					fontSize: 8,
-					color: '#ffffff',
-					marginBottom: 2,
-				}),
-			)
-			.addNode(
-				new Text('FORMAT: Digital und gedruckt', {
-					width: 485,
-					fontSize: 8,
-					color: '#ffffff',
-					marginBottom: 2,
-				}),
-			)
-			.addNode(
-				new Text('UMFANG: 240 Einträge', {
-					width: 485,
-					fontSize: 8,
-					color: '#ffffff',
-					marginBottom: 2,
-				}),
-			)
-			.addNode(
-				new Text('BEARBEITUNG: Redaktion', {
-					width: 485,
-					fontSize: 8,
-					fontWeight: 'bold',
-					color: '#ffffff',
-					marginBottom: 2,
-				}),
-			)
-			.addNode(
-				new Text(`ERSTELLUNGSDATUM: ${renderedAt}`, {
-					width: 485,
-					fontSize: 8,
-					color: '#ffffff',
-				}),
-			);
-
-		firstPage.addNode(summaryPanel);
-		firstPage.addNode(
-			new Text('Prüfliste', {
-				width: MAIN_WIDTH,
-				fontSize: 10,
-				fontWeight: 'bold',
-				marginBottom: 8,
-			}),
-		);
-		firstPage.addNode(
-			new Text(
+			new Row(
 				[
-					'- Bildformate und Auflösung der Vorschauen prüfen.',
-					'- Fehlende Einträge und doppelte Dateinamen in der Sammlung erfassen.',
-					'- Die Anzahl der Dateien mit der Inventarliste abgleichen.',
-				].join('\n'),
-				{
-					width: MAIN_WIDTH,
-					fontSize: 9,
-					marginBottom: 20,
-				},
+					new Column(
+						[
+							label('MEDIA ARCHIVE     /     COLLECTION SIZE', { color: navy }),
+							label(String(total), { fontSize: 84, color: navy }),
+							label('FILES IN SIX CATEGORIES', { color: navy }),
+						],
+						{
+							width: width - 205,
+							backgroundColor: sky,
+							padding: 21,
+							borderBottomLeftRadius: 42,
+						},
+					),
+					new Image(exampleImage('fold.png'), { width: 190, height: 'auto' }),
+				],
+				{ width, alignItems: 'stretch', marginBottom: 20 },
 			),
-		);
-		firstPage.addNode(
-			new Text('ENDE SEITE 1 | Umbruch trotz freier Fläche', {
-				width: MAIN_WIDTH,
-				fontSize: 9,
-				fontWeight: 'bold',
-				paddingTop: 5,
-				paddingBottom: 5,
-				paddingLeft: 7,
-				paddingRight: 7,
-				border: '1pt solid #5f97bf',
+			label('Collection breakdown', {
+				fontSize: 23,
+				color: navy,
+				marginBottom: 12,
 			}),
-		);
-
-		const secondPage = new Column({
-			width: MAIN_WIDTH + 24,
-			paddingLeft: 12,
-			paddingRight: 12,
-			paddingTop: 8,
-			paddingBottom: 0,
-		});
-
-		secondPage.addNode(createSectionBar('SEITE 2 | INVENTARLISTE'));
-		secondPage.addNode(
-			new Text(
-				'Soll: Die Bildrahmen sind gleich hoch, die Bildunterschriften bleiben darunter. In der Tabellenzeile „Skizzen“ wächst das Raster mit dem mehrzeiligen Feld.',
-				{
-					width: MAIN_WIDTH,
-					fontSize: 10,
-					marginBottom: 10,
-				},
-			),
-		);
-		secondPage.addNode(createLabeledField('Sammlung:', 'Medienarchiv'));
-		secondPage.addNode(
-			createLabeledField(
-				'Ablage:',
-				'Digitale Sammlung; sortiert nach Dateiformat.',
-			),
-		);
-
-		const imageRow = new Row({
-			width: MAIN_WIDTH,
-			justifyContent: 'space-between',
-			alignItems: 'stretch',
-			marginBottom: 4,
-		});
-
-		const leftImage = new Column({
-			width: 248,
-			paddingLeft: 6,
-			paddingRight: 6,
-			paddingTop: 6,
-			paddingBottom: 6,
-			minHeight: 92,
-			border: '1pt solid #8f8f8f',
-			backgroundColor: '#e6eef5',
-		});
-		leftImage
-			.addNode(
-				new Text('Quadratische Vorschau', {
-					width: 234,
-					fontSize: 12,
-					fontWeight: 'bold',
-					textAlign: 'center',
-					marginBottom: 3,
-				}),
-			)
-			.addNode(
-				new Image(path.resolve('images/test.png'), {
-					width: 62,
-					height: 'auto',
-				}),
-			);
-
-		const rightImage = new Column({
-			width: 248,
-			paddingLeft: 6,
-			paddingRight: 6,
-			paddingTop: 6,
-			paddingBottom: 6,
-			minHeight: 92,
-			border: '1pt solid #8f8f8f',
-			backgroundColor: '#e6eef5',
-		});
-		rightImage
-			.addNode(
-				new Text('Breite Vorschau', {
-					width: 234,
-					fontSize: 12,
-					fontWeight: 'bold',
-					textAlign: 'center',
-					marginBottom: 3,
-				}),
-			)
-			.addNode(
-				new Image(path.resolve('images/logo.png'), {
-					width: 166,
-					height: 'auto',
-				}),
-			);
-
-		imageRow.addNode(leftImage).addNode(rightImage);
-		secondPage.addNode(imageRow);
-
-		const imageCaptionRow = new Row({
-			width: MAIN_WIDTH,
-			justifyContent: 'space-between',
-			alignItems: 'flex-start',
-			marginBottom: 10,
-		});
-		imageCaptionRow
-			.addNode(
-				new Text('Abb. 1: Quadrat (Beispielbild)', {
-					width: 248,
-					fontSize: 7,
-				}),
-			)
-			.addNode(
-				new Text('Abb. 2: Logo (Querformat)', {
-					width: 248,
-					fontSize: 7,
-					textAlign: 'right',
-				}),
-			);
-		secondPage.addNode(imageCaptionRow);
-
-		secondPage.addNode(
-			createLabeledField(
-				'Beschreibung der Sammlung:',
-				'Die Sammlung enthält Originale und verkleinerte Vorschauen. Die Vorschauen werden für den Katalog nach Dateiformat sortiert und mit Bildunterschriften ergänzt.',
-			),
-		);
-		secondPage.addNode(
-			new Text('Sammlungsdaten:', {
-				width: MAIN_WIDTH,
-				fontSize: 9,
-				fontWeight: 'bold',
-				marginBottom: 2,
-			}),
-		);
-
-		secondPage.addNode(
-			createTableRow(
-				'Dateien insgesamt',
-				'240',
-				'Katalog vorhanden',
-				'ja/nein',
-			),
-		);
-		secondPage.addNode(
-			createTableRow('Fotografien', '120', 'Vorschauen erstellt', '120'),
-		);
-		secondPage.addNode(
-			createTableRow('Illustrationen', '45', 'Vektordateien', 'ja/nein'),
-		);
-		secondPage.addNode(
-			createTableRow('Dokumente', '30', 'Text durchsuchbar', 'ja/nein'),
-		);
-		secondPage.addNode(
-			createTableRow(
-				'Skizzen',
-				'20',
-				'Notiz zur Ablage',
-				'Nur die fertigen Skizzen sind im Katalog sichtbar; Entwürfe bleiben in der Ablage.',
-			),
-		);
-		secondPage.addNode(
-			createTableRow('Vorlagen', '15', 'Bearbeitbare Dateien', 'ja/nein'),
-		);
-		secondPage.addNode(
-			createTableRow('Anhänge', '10', 'Sicherung vorhanden', 'ja/nein'),
-		);
-		secondPage.addNode(
-			createTableRow('Inventar geprüft', 'ja / nein', '', '', true),
-		);
-
-		renderer.addNode(firstPage);
-		renderer.addNode(new PageBreak());
-		renderer.addNode(secondPage);
-
-		renderer.setHeader(headerRow, { marginBottom: 8 });
-		renderer.setFooter(
-			({ pageNumber, totalPages }) => {
-				const footer = new Row({
-					width: CONTENT_WIDTH,
-					justifyContent: 'space-between',
-					alignItems: 'flex-start',
-				});
-				footer
-					.addNode(
-						new Text('MUSTERBERICHT', {
-							width: 210,
-							fontSize: 7,
-							color: '#7f7f7f',
-						}),
-					)
-					.addNode(
-						new Text(
-							showPageNumbers
-								? `Medieninventar | Seite ${pageNumber} von ${totalPages}`
-								: '',
-							{
-								width: 295,
-								fontSize: 7,
-								color: '#7f7f7f',
+			...archive.map(
+				([name, count, , , color]) =>
+					new Row(
+						[
+							label(name, { width: 110, fontSize: 13 }),
+							new Column(
+								[
+									new Column({
+										width: ((width - 170) * count) / largest,
+										height: 13,
+										backgroundColor: color,
+										borderTopRightRadius: 8,
+									}),
+								],
+								{ width: width - 170, backgroundColor: '#eef2fc' },
+							),
+							label(String(count), {
+								width: 40,
 								textAlign: 'right',
-							},
+								fontSize: 13,
+							}),
+						],
+						{ width, alignItems: 'flex-start', marginBottom: 10 },
+					),
+			),
+			label('PAGE BREAK     /     INVENTORY FOLLOWS', {
+				color: navy,
+				marginTop: 16,
+				paddingTop: 12,
+				borderTop: `1pt solid ${navy}`,
+				width,
+			}),
+			new Text(
+				'The inventory starts on a new sheet even though there is room here. Look for the same running header and a new page number.',
+				{ width, fontSize: 13, color: navy, marginTop: 5 },
+			),
+			new PageBreak(),
+			masthead(
+				width,
+				'Media inventory',
+				`Editorial archive     /     ${date}     /     ${total} files`,
+				navy,
+				sky,
+				'02',
+			),
+			new Row(
+				[
+					new Column(
+						[
+							new Image(exampleImage('fold.png'), {
+								width: 126,
+								height: 'auto',
+							}),
+						],
+						{
+							width: half,
+							padding: 12,
+							paddingLeft: (half - 126) / 2,
+							backgroundColor: '#f2f4fd',
+						},
+					),
+					new Column(
+						[
+							new Image(exampleImage('logo.png'), {
+								width: 208,
+								height: 'auto',
+							}),
+						],
+						{
+							width: half,
+							paddingTop: 58,
+							paddingLeft: (half - 208) / 2,
+							backgroundColor: sky,
+						},
+					),
+				],
+				{ width, alignItems: 'stretch' },
+			),
+			new Row(
+				[
+					label('FIG. 01    /    SQUARE PRINT'),
+					label('FIG. 02    /    WIDE WORDMARK'),
+				],
+				{ width, marginTop: 7, marginBottom: 24 },
+			),
+			...[['Category', 'Files', 'Format', 'Archive notes'], ...archive].map(
+				(row, i) =>
+					new Row(
+						row.slice(0, 4).map(
+							(cell, j) =>
+								new Text(String(cell), {
+									width: [123, 55, 80, width - 258][j],
+									padding: 9,
+									fontSize: 12,
+									fontWeight: i === 0 || j === 0 ? 'bold' : 'normal',
+									color: i === 0 ? '#ffffff' : navy,
+									backgroundColor: i === 0 ? navy : i % 2 ? '#f2f4fd' : sky,
+								}),
 						),
-					);
-				return footer;
-			},
-			{ marginTop: 8 },
-		);
+						{ width, alignItems: 'stretch' },
+					),
+			),
+			new Text(
+				'Compare the two preview frames: their bottom edges should align. In the Sketches row, all four cells grow to match the longer note.',
+				{ width, color: navy, fontSize: 13, marginTop: 18 },
+			),
+		]);
 	},
 };

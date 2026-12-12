@@ -1,15 +1,18 @@
 <parcel:layout src="./layout.html"></parcel:layout>
 <title>Playground · pdf-lib</title>
 <div class="playground">
+<a id="all-examples" href="./examples.html" hidden>← All examples</a>
 <h1>Playground</h1>
 <p class="lede">Edit the JavaScript to update the PDF automatically. Switch engines to compare layouts.</p>
 <form id="playground-form">
 	<div class="tools">
-		<label for="engine">Engine</label>
-		<select id="engine">
-			<option value="jspdf">jsPDF</option>
-			<option value="typst">Typst</option>
-		</select>
+		<label id="example-picker">Example <select id="example"></select></label>
+		<label>Engine
+			<select id="engine">
+				<option value="jspdf">jsPDF</option>
+				<option value="typst">Typst</option>
+			</select>
+		</label>
 		<button id="run" type="submit">Render now</button>
 	</div>
 	<div class="panes">
@@ -48,5 +51,6 @@
 	</div>
 </form>
 <template id="runner"><iframe src="./sandbox.html" sandbox="allow-scripts" title="JavaScript runner" hidden></iframe></template>
+<script type="application/json" id="templates">"{{templates}}"</script>
 <script type="module" src="./playground.js"></script>
 </div>

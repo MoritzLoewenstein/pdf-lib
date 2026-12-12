@@ -1,0 +1,91 @@
+import { Column, Row, Text, type TextSettings } from '../../index.ts';
+import type { Renderer } from './types.ts';
+
+export function label(text: string, settings: TextSettings = {}) {
+	return new Text(text, {
+		fontSize: 11,
+		fontWeight: 'bold',
+		color: '#201a36',
+		...settings,
+	});
+}
+
+export function paperlab(
+	renderer: Renderer,
+	section: string,
+	accent: `#${string}`,
+) {
+	const width = Math.floor(renderer.contentWidth);
+	renderer.setHeader(
+		new Row(
+			[
+				label('PAPERLAB     /     PRINT STUDIES'),
+				label(section, { color: accent }),
+			],
+			{ width, alignItems: 'flex-start' },
+		),
+		{ marginBottom: 13 },
+	);
+	renderer.setFooter(
+		({ pageNumber, totalPages }) =>
+			new Row(
+				[
+					label('PAPERLAB     +     PDF-LIB', { color: accent }),
+					label(`${pageNumber}   /   ${totalPages}`),
+				],
+				{
+					width,
+					paddingTop: 8,
+					borderTop: `1pt solid ${accent}`,
+					alignItems: 'flex-start',
+				},
+			),
+		{ marginTop: 12 },
+	);
+	return width;
+}
+
+export function masthead(
+	width: number,
+	title: string,
+	subtitle: string,
+	color: string,
+	paper: string,
+	mark: string,
+) {
+	return new Row(
+		[
+			new Column(
+				[
+					label(title, { fontSize: 33, color: paper }),
+					new Text(subtitle, {
+						width: width - 150,
+						fontSize: 12,
+						color: paper,
+						marginTop: 5,
+					}),
+				],
+				{ width: width - 105, paddingLeft: 20, paddingTop: 13 },
+			),
+			label(mark, {
+				width: 105,
+				height: 105,
+				fontSize: 44,
+				textAlign: 'center',
+				alignContent: 'center',
+				color,
+				backgroundColor: paper,
+				borderTopLeftRadius: 53,
+				borderBottomRightRadius: 53,
+			}),
+		],
+		{
+			width,
+			height: 105,
+			backgroundColor: color,
+			borderBottomRightRadius: 53,
+			alignItems: 'flex-start',
+			marginBottom: 20,
+		},
+	);
+}

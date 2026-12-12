@@ -7,11 +7,14 @@ export const imageAutoSizeCase: PdfTestCase = {
 	build(renderer) {
 		addImageComparisons(
 			renderer,
-			'Image auto-size',
-			'Compare each image with the blue frame. Only a thin, even inset should remain; no image should be cropped or stretched.',
+			'Automatic image sizing',
+			'Each frame predicts the image size. Look for a thin, even inset.',
+			'#163fac',
+			'#dceaff',
+			'1:1',
 			[
 				{
-					label: 'Logo / width 220, height auto',
+					label: 'Width 220 × auto',
 					file: 'logo.png',
 					settings: { width: 220, height: 'auto' },
 					frame: [220, (220 * 3) / 19],
@@ -19,7 +22,7 @@ export const imageAutoSizeCase: PdfTestCase = {
 						'220 × 34.74 pt. The 19:3 source ratio determines the height.',
 				},
 				{
-					label: 'Logo / width auto, height 36',
+					label: 'Auto × height 36',
 					file: 'logo.png',
 					settings: { width: 'auto', height: 36 },
 					frame: [228, 36],
@@ -27,15 +30,15 @@ export const imageAutoSizeCase: PdfTestCase = {
 						'228 × 36 pt. Slightly wider than the first logo, with the same proportions.',
 				},
 				{
-					label: 'Square / width 180, height auto',
-					file: 'test.png',
+					label: 'Width 180 × auto',
+					file: 'fold.png',
 					settings: { width: 180, height: 'auto' },
 					frame: [180, 180],
 					expect:
-						'180 × 180 pt. All four edges of the square source remain visible.',
+						'180 × 180 pt. All four corner marks should be visible on the square print.',
 				},
 				{
-					label: 'Logo / auto size capped at 304',
+					label: 'Auto × auto, max 304',
 					file: 'logo.png',
 					settings: { width: 'auto', height: 'auto', maxWidth: 304 },
 					frame: [304, 48],

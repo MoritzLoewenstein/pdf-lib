@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url';
 import {
 	Column,
 	Delta,
@@ -12,6 +11,7 @@ import {
 	TableCell,
 	Text,
 } from '../../index.ts';
+import { exampleImage } from './example-image.ts';
 import type { PdfTestCase } from './types.ts';
 
 const midnight = '#181530';
@@ -23,7 +23,7 @@ const mint = '#d4f8e6';
 const peach = '#ffe2d4';
 const yellow = '#ffdd74';
 const white = '#ffffff';
-const logo = fileURLToPath(new URL('../../images/logo.png', import.meta.url));
+const logo = exampleImage('logo.png');
 
 export const testEverythingCase: PdfTestCase = {
 	name: 'test-everything',

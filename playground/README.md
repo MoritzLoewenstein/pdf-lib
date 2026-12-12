@@ -49,6 +49,15 @@ node playground/render-test-pdfs.ts --engine=jspdf test-everything
 node playground/render-test-pdfs.ts --engine=typst test-everything
 ```
 
+## Illustrated field guide: Low Water
+
+The [`low-water` case](cases/low-water.ts) combines asymmetric borders and corners, sideways text, wrapped specimen cards and justified rich text. Check that the field log repeats both header rows on page 4, the comparison grid follows observation 29, and the footer expands to the landscape chart on page 5.
+
+```sh
+node playground/render-test-pdfs.ts low-water
+node playground/render-test-pdfs.ts --engine=typst low-water
+```
+
 ## Add your own case
 
 1. Create a new file in `playground/cases/`.

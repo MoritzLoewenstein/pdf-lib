@@ -52,7 +52,7 @@
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json && node typst/wasm/package.mjs",
 		"build:typst": "sh typst/wasm/build.sh",
-		"docs:build": "parcel build docs/site/index.md --config docs/site/.parcelrc --dist-dir docs/site/dist --public-url ./ --no-source-maps && node docs/site/highlight.mjs",
+		"docs:build": "parcel build docs/site/index.md --config docs/site/.parcelrc --dist-dir docs/site/dist --public-url ./ --no-source-maps && node docs/site/highlight.mjs && node docs/site/examples.mjs",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
 		"typecheck:consumer": "tsc --ignoreConfig --strict --exactOptionalPropertyTypes --noEmit --module nodenext --target esnext tests/consumer/public-api.mts",
 		"biome:check": "biome check",
