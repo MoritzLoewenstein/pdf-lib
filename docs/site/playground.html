@@ -18,8 +18,17 @@
 				<h2 id="code-label">JavaScript</h2>
 				<span id="status" role="status"></span>
 			</div>
-			<div id="code"></div>
-			<p id="diagnostics" class="pane-note" aria-live="polite" hidden></p>
+			<div class="workspace">
+				<div id="code"></div>
+				<section id="diagnostics" aria-labelledby="diagnostics-title">
+					<div class="pane-bar">
+						<h2 id="diagnostics-title">Diagnostics</h2>
+						<span id="counts" role="status" aria-atomic="true"></span>
+					</div>
+					<ul id="issues" hidden></ul>
+					<template id="issue"><li><strong></strong> <span></span><p></p></li></template>
+				</section>
+			</div>
 			<p id="code-help" class="pane-note">Use the <code>pdf</code> namespace and return a <code>Renderer</code>. Code runs in an isolated browser frame.</p>
 		</section>
 		<section class="pane" aria-labelledby="preview-title" id="preview">

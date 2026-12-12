@@ -7,7 +7,9 @@ const form = document.querySelector('#playground-form');
 const engine = document.querySelector('#engine');
 const runButton = document.querySelector('#run');
 const status = document.querySelector('#status');
-const diagnostics = document.querySelector('#diagnostics');
+const counts = document.querySelector('#counts');
+const issues = document.querySelector('#issues');
+const issue = document.querySelector('#issue').content.firstElementChild;
 const preview = document.querySelector('#preview');
 let canvas = document.querySelector('#pdf-page');
 const openPdf = document.querySelector('#open-pdf');
@@ -91,14 +93,7 @@ function runInSandbox(source, selectedEngine, signal) {
 			frame.remove();
 			settle(value);
 		}
-		channel.port1.onmessage = ({ data }) => {
-			if (data?.bytes instanceof ArrayBuffer) finish(resolve, data);
-			else
-				finish(
-					reject,
-					new Error(data?.error ?? 'The runner did not return a PDF.'),
-				);
-		};
+		channel.port1.onmessage = ({ data }) => finish(resolve, data);
 		frame.addEventListener(
 			'load',
 			() => {
@@ -152,19 +147,54 @@ async function turnPage(offset) {
 		if (snapshot !== rendered) return;
 		previous.disabled = currentPage === 1;
 		next.disabled = currentPage === snapshot.pdf.numPages;
-		diagnostics.textContent = `Could not show page: ${error.message}`;
-		diagnostics.hidden = false;
+		showDiagnostics({
+			errors: [{ code: 'Page preview', message: error.message }],
+			warnings: snapshot.diagnostics.warnings,
+		});
 	}
 }
 
 previous.addEventListener('click', () => turnPage(-1));
 next.addEventListener('click', () => turnPage(1));
 
-function setStatus(kind, label, message = '') {
+function showDiagnostics(report) {
+	counts.replaceChildren();
+	issues.replaceChildren();
+	issues.hidden = !report || !(report.errors.length || report.warnings.length);
+	if (issues.hidden) {
+		counts.textContent = report ? 'No issues' : 'Pending…';
+		return;
+	}
+	for (const [kind, entries] of [
+		['error', report.errors],
+		['warning', report.warnings],
+	]) {
+		if (!entries.length) continue;
+		const badge = document.createElement('span');
+		badge.className = kind;
+		badge.textContent = `${entries.length} ${kind}${entries.length === 1 ? '' : 's'}`;
+		counts.append(badge);
+		for (const { code, path, message } of entries) {
+			const item = issue.cloneNode(true);
+			item.className = kind;
+			item.querySelector('strong').textContent = code;
+			item.querySelector('span').textContent = path ?? '';
+			item.querySelector('p').textContent =
+				code === 'empty-body-node'
+					? 'Skipped a node with zero height. Add content or set a minimum height.'
+					: message;
+			issues.append(item);
+		}
+	}
+	issues.scrollTop = 0;
+}
+
+function setStatus(kind, label, report) {
 	status.dataset.kind = kind;
 	if (status.textContent !== label) status.textContent = label;
-	diagnostics.textContent = message;
-	diagnostics.hidden = !message;
+	showDiagnostics(report);
+	openPdf.textContent =
+		kind === 'ready' ? 'Open PDF ↗' : 'Last successful PDF ↗';
 	runButton.disabled = kind === 'rendering';
 	preview.setAttribute('aria-busy', String(runButton.disabled));
 }
@@ -173,7 +203,7 @@ function scheduleRender() {
 	clearTimeout(timer);
 	pending?.abort();
 	if (rendered?.engine === engine.value && editor.state.doc.eq(rendered.doc)) {
-		setStatus('ready', 'Up to date', rendered.warnings);
+		setStatus('ready', 'Up to date', rendered.diagnostics);
 		return;
 	}
 	setStatus('editing', 'Editing…');
@@ -190,11 +220,16 @@ async function render() {
 	setStatus('rendering', 'Rendering…');
 	let task;
 	try {
-		const { bytes, warnings } = await runInSandbox(
+		const { bytes, diagnostics } = await runInSandbox(
 			doc.toString(),
 			selected,
 			signal,
 		);
+		if (signal.aborted) return;
+		if (!bytes) {
+			setStatus('error', 'Render failed', diagnostics);
+			return;
+		}
 		const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist');
 		if (signal.aborted) return;
 		GlobalWorkerOptions.workerSrc = new URL(
@@ -216,14 +251,18 @@ async function render() {
 			pdf,
 			doc,
 			engine: selected,
-			warnings: warnings.join('\n'),
+			diagnostics,
 		};
 		showPage(target, number);
 		openPdf.href = URL.createObjectURL(blob);
 		openPdf.hidden = false;
-		setStatus('ready', 'Up to date', rendered.warnings);
+		setStatus('ready', 'Up to date', diagnostics);
 	} catch (error) {
-		if (!signal.aborted) setStatus('error', 'Render failed', error.message);
+		if (!signal.aborted)
+			setStatus('error', 'Render failed', {
+				errors: [{ code: 'PDF preview', message: error.message }],
+				warnings: [],
+			});
 	} finally {
 		if (task && task !== rendered?.task) await task.destroy();
 	}

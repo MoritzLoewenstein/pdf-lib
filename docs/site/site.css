@@ -465,9 +465,17 @@ button:hover:where(:not(:disabled)) {
 	text-transform: none;
 	letter-spacing: 0;
 }
-#code,
+.workspace,
 .paper {
 	height: clamp(27rem, 60vh, 50rem);
+}
+.workspace {
+	display: flex;
+	flex-direction: column;
+}
+#code {
+	flex: 1;
+	min-height: 0;
 }
 #code .cm-editor {
 	height: 100%;
@@ -546,17 +554,91 @@ button:hover:where(:not(:disabled)) {
 #status[data-kind="error"]::before {
 	background: var(--error);
 }
-#diagnostics {
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	font-family: var(--mono);
-}
-#diagnostics:not([hidden]) + #code-help {
-	display: none;
-}
-#playground-form:has([data-kind="error"]) #diagnostics,
 #status[data-kind="error"] {
 	color: var(--error);
+}
+#diagnostics {
+	background: var(--surface);
+	border-bottom: 1px solid var(--line);
+}
+#diagnostics .pane-bar,
+#preview .pane-bar {
+	flex-wrap: wrap;
+	gap: 0.4rem;
+}
+#counts {
+	display: flex;
+	gap: 0.4rem;
+	color: var(--muted);
+	font: 600 0.78rem / 1.5 system-ui;
+	letter-spacing: normal;
+	text-transform: none;
+}
+#playground-form:has([data-kind="ready"]) #counts:not(:has(span)) {
+	color: var(--accent);
+}
+#playground-form:has([data-kind="ready"]) #counts:not(:has(span))::before {
+	content: "✓";
+}
+#diagnostics .error {
+	--tone: var(--error);
+}
+#diagnostics .warning {
+	--tone: light-dark(#925209, #ffc371);
+}
+#counts span {
+	color: var(--tone);
+	background: color-mix(in srgb, var(--tone) 12%, transparent);
+	border-radius: 1rem;
+	padding: 0.05rem 0.55rem;
+}
+#issues {
+	list-style: none;
+	max-height: min(13rem, 25vh);
+	max-width: none;
+	overflow: auto;
+	margin: 0;
+	padding: 0;
+	font-size: 0.85rem;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+#issues li {
+	position: relative;
+	margin: 0;
+	padding: 0.7rem 0.9rem 0.7rem 2.65rem;
+	border-top: 1px solid var(--line);
+	background: color-mix(in srgb, var(--tone) 5%, var(--panel));
+}
+#issues li::before {
+	content: "!";
+	position: absolute;
+	left: 0.85rem;
+	top: 0.75rem;
+	width: 1.05rem;
+	height: 1.05rem;
+	border-radius: 50%;
+	background: var(--tone);
+	color: var(--panel);
+	text-align: center;
+	font: 750 0.8rem / 1.05rem system-ui;
+}
+#issues .error::before {
+	content: "×";
+}
+#issues strong,
+#issues span {
+	font: 650 0.8rem / 1.5 var(--mono);
+	color: var(--tone);
+}
+#issues span {
+	color: var(--muted);
+	font-weight: 400;
+	margin-left: 0.7rem;
+}
+#issues p {
+	white-space: pre-wrap;
+	margin: 0.25rem 0 0;
 }
 
 @media (max-width: 57rem) {

@@ -19,15 +19,18 @@ window.addEventListener('message', async (event) => {
 			throw new Error('Return a Renderer created with the selected engine.');
 		}
 		const { pdf: bytes, diagnostics } = await renderer.toArrayBuffer();
-		if (!bytes)
-			throw new Error(
-				diagnostics.errors.map(({ message }) => message).join('\n'),
-			);
-		port.postMessage(
-			{ bytes, warnings: diagnostics.warnings.map(({ message }) => message) },
-			[bytes],
-		);
+		port.postMessage({ bytes, diagnostics }, bytes ? [bytes] : []);
 	} catch (error) {
-		port.postMessage({ error: String(error?.message ?? error) });
+		port.postMessage({
+			diagnostics: {
+				errors: [
+					{
+						code: error?.name || 'JavaScript error',
+						message: String(error?.message ?? error),
+					},
+				],
+				warnings: [],
+			},
+		});
 	}
 });
