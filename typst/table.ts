@@ -56,6 +56,7 @@ export class GridLayout extends Node {
 	readonly #tracks: ReturnType<typeof gridTracks>;
 	readonly #element: 'table' | 'grid';
 	#cellWidths: number[][] = [];
+	#rowHeights?: number[];
 
 	constructor(
 		renderer: Renderer,
@@ -90,6 +91,7 @@ export class GridLayout extends Node {
 		);
 		this.settings.width = width;
 		this.#cellWidths = cellWidths;
+		this.#rowHeights = undefined;
 	}
 
 	get splittable(): boolean {
@@ -117,7 +119,6 @@ export class GridLayout extends Node {
 		const {
 			cellRows: cells,
 			columns,
-			rows,
 			headerRows,
 			columnGap,
 			rowGap,
@@ -131,9 +132,18 @@ export class GridLayout extends Node {
 		const columnSpec = columns.map((col) =>
 			typeof col === 'number' ? renderer.length(col) : `${col.fr}fr`,
 		);
-		const rowSpec = rows.some((row) => row !== 'auto')
-			? `rows: (${rows.map((row) => (row === 'auto' ? row : renderer.length(row))).join(', ')},), `
-			: '';
+		// Parent probes can request markup before this grid has been measured.
+		const rows = this.#rowHeights ?? this.#tracks.rows;
+		// Typst repeats the last track for any remaining rows.
+		let count = rows.length;
+		while (count > 1 && rows[count - 2] === rows[count - 1]) count--;
+		const tracks = rows
+			.slice(0, count)
+			.map((row) => (row === 'auto' ? row : renderer.length(row)));
+		const rowSpec =
+			count === 1 && tracks[0] === 'auto'
+				? ''
+				: `rows: (${tracks.join(', ')},), `;
 		const stroke = cellBorderWidth ? renderer.length(cellBorderWidth) : 'none';
 		const perCellStroke = emptyCells === 'hide' && cellBorderWidth > 0;
 		const defaultInset = typstInset(cells[0][0].inset);
@@ -198,8 +208,8 @@ export class GridLayout extends Node {
 			}
 			heights.push(height);
 		}
+		const tracks = rows.map((row, i) => (row === 'auto' ? heights[i] : row));
 		if (breakable) {
-			const tracks = rows.map((row, i) => (row === 'auto' ? heights[i] : row));
 			const header =
 				tracks.slice(0, headerRows).reduce((sum, h) => sum + h, 0) +
 				Math.max(0, headerRows - 1) * rowGap;
@@ -224,6 +234,7 @@ export class GridLayout extends Node {
 					message: `${name} row ${i + 1} content exceeds its track height.`,
 				};
 		}
+		this.#rowHeights = tracks;
 	}
 }
 

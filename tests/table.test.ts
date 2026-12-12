@@ -407,6 +407,29 @@ it.each(engines)('%s uses even widths for equal fractions', async (engine) => {
 	}
 });
 
+it('Typst preserves a fixed header above repeated auto tracks across pages', async () => {
+	const renderer = new TypstRenderer({ size: [200, 100], margin: 0 });
+	const cells = ['Header', 'One', 'Two', 'Three'].map(
+		(text) => new TableCell(text),
+	);
+	renderer.addNode(
+		new TypstTable(renderer, cells, {
+			gridTemplateColumns: [100],
+			gridTemplateRows: [40, 'auto', 'auto', 'auto'],
+			headerRows: 1,
+			rowGap: 3,
+		}),
+	);
+	const pages = await pdfPages(await renderer.toArrayBuffer());
+	expect(pages.map(({ items }) => items.map((item) => item.str))).toEqual([
+		['Header', 'One', 'Two'],
+		['Header', 'Three'],
+	]);
+	for (const { items } of pages) {
+		expect(items[0].transform[5] - items[1].transform[5]).toBeCloseTo(43, 2);
+	}
+});
+
 it.each(engines)(
 	'%s does not orphan a header when the first body row must move',
 	async (engine) => {
