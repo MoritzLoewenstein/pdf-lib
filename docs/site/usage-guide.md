@@ -4,7 +4,7 @@ Start with a `Renderer`, add nodes in reading order, and render. Use this guide 
 
 ## Install and build a document
 
-Use Node.js 26 or newer or a modern browser.
+Use Node.js 26 or newer or a browser with `Uint8Array.fromBase64()` support for decoding embedded assets.
 
 | Import suffix | What it provides                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
@@ -282,7 +282,7 @@ await writeFile('report.pdf', pdf);
 
 `createTypstRenderer({ wasmUrl?, fonts?, fontPreset? })` returns a promise for a reusable compile function with the same `(source, { files? })` signature. Use it for custom fonts (URL strings or font bytes) or to configure the compiler's WASM URL on first initialization. The compiler does not set the font in raw Typst source. To use the bundled family, write `#set text(font: "Source Sans 3")`.
 
-In a Vite browser app, pass the emitted URL. Serve it as `application/wasm` and consider compiling in a Web Worker to avoid blocking the UI.
+In a Vite browser app, pass the emitted URL. Serve the WASM file from the same package version as the JavaScript, with the `application/wasm` MIME type. Consider compiling in a Web Worker to avoid blocking the UI.
 
 ```ts
 import { createTypstRenderer } from '@moritzloewenstein/pdf-lib/typst-util';

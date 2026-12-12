@@ -144,7 +144,11 @@ function roundedBorderPaint(
 }
 
 export function typstInset(inset: ReturnType<typeof boxInsets>) {
-	if (Object.values(inset).every((v) => v === inset.top))
+	if (
+		inset.top === inset.right &&
+		inset.top === inset.bottom &&
+		inset.top === inset.left
+	)
 		return `${inset.top}pt`;
 	return `(${Object.entries(inset)
 		.map(([side, value]) => `${side}: ${value}pt`)
@@ -257,23 +261,30 @@ export class Node extends LayoutNode<Renderer, Node> {
 		marginBottom = this.flowMarginBottom,
 		marginTop = this.flowMarginTop,
 		measureNaturalHeight = false,
-		allocatedHeight?: string,
+		allocation?: string | number,
 	): Promise<string> {
 		const { settings: s, renderer: r } = this;
+		const allocatedHeight =
+			typeof allocation === 'string' ? allocation : undefined;
 		const height =
-			allocatedHeight ??
+			(typeof allocation === 'number' ? r.length(allocation) : allocation) ??
 			(last && s.fillLastPage
 				? '1fr'
 				: this.fixedHeight >= 0 && !measureNaturalHeight
 					? `${this.fixedHeight}pt`
 					: undefined);
 		const fit = s.width === 'fit-content' && !(this instanceof Page);
-		const inset = typstInset(this.insets);
 		const borders = resolveBorders(s);
+		const inset = typstInset(boxInsets(s, borders));
 		const radii = borderRadii(s);
 		const frame =
 			stretchCell === 'frame' ? '' : this.borderFrame(borders, radii);
-		const content = body ?? (await this.content(!!height, allocatedHeight));
+		const content =
+			body ??
+			(await this.content(
+				!!height,
+				allocation === undefined ? undefined : height,
+			));
 		const inner = withLink(content, parseLink(s.link));
 		const minHeight =
 			(!height || allocatedHeight) &&
@@ -296,16 +307,48 @@ export class Node extends LayoutNode<Renderer, Node> {
 			!frame &&
 			!fill &&
 			!minHeight &&
-			(!height || allocatedHeight) &&
+			(!height || allocation !== undefined) &&
 			!s.link;
-		const fitted = fit && !natural ? '#fitted-body' : inner;
+		// An unadorned paragraph or intrinsic stack can use its containing
+		// column or grid track directly, without another layout region.
+		if (
+			!height &&
+			!this.minHeight &&
+			!frame &&
+			!fill &&
+			!s.link &&
+			inset === '0pt' &&
+			this.breakAfter !== 'avoid' &&
+			!marginBottom
+		) {
+			const inColumn =
+				this.parent instanceof Column &&
+				!this.parent.settings.alignItems &&
+				!s.alignSelf;
+			if (
+				this instanceof Text &&
+				this.fontBox !== undefined &&
+				this.splittable &&
+				this.settings.textAlign === 'left' &&
+				(this.settings.alignContent ?? 'start') === 'start' &&
+				((natural && inColumn) ||
+					(stretchCell === true && !fit && this.parent instanceof Row))
+			)
+				return gap + inner;
+			if (inColumn && this instanceof Row && this.stackLabels())
+				return gap + inner;
+		}
+		const measureFit = fit && !natural && this.fittedWidth === undefined;
+		const fitted = measureFit ? '#fitted-body' : inner;
 		const sized = minHeight
 			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${fitted}], [#block(width: 0pt, height: ${minHeight}pt)])`
 			: fitted;
 		const width = fit
 			? natural
 				? 'auto'
-				: 'fitted-width'
+				: this.fittedWidth === undefined
+					? 'fitted-width'
+					: r.length(this.fittedWidth)
 			: stretchCell
 				? '100%'
 				: r.length(this.width);
@@ -361,14 +404,11 @@ export class Node extends LayoutNode<Renderer, Node> {
 			);
 			block = `if ${allocatedHeight} == auto [${flowing}] else [#${block}]`;
 		}
-		if (!fit || natural) return `${gap}#${block}`;
+		if (!measureFit) return `${gap}#${block}`;
 		const cap = r.length(
 			Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
 		);
-		const fittedWidth =
-			this.fittedWidth === undefined
-				? `calc.min(${cap}, measure(block(inset: ${inset}, fitted-body)).width)`
-				: r.length(this.fittedWidth);
+		const fittedWidth = `calc.min(${cap}, measure(block(inset: ${inset}, fitted-body)).width)`;
 		return `${gap}#context { let fitted-body = [${inner}]; let fitted-width = ${fittedWidth}; ${block} }`;
 	}
 
@@ -445,6 +485,7 @@ export function flowGap(node: Node, previous?: Node) {
 
 export class Column extends Node {
 	declare settings: Resolved<ColumnSettings>;
+	templates?: LayoutTemplates;
 	fragmented = false;
 	protected children: Node[] = [];
 	constructor(settings: ColumnSettings = {}) {
@@ -527,7 +568,41 @@ export class Column extends Node {
 			return `#align(${align === 'center' ? 'center' : 'right'})[${body}]`;
 		return body;
 	}
-	protected async content(bounded = false): Promise<string> {
+	// A grid track can provide both the width and padding of a plain text card.
+	cardContent(inset: string) {
+		if (
+			this.constructor !== Column ||
+			!this.splittable ||
+			this.needsHeight ||
+			this.minHeight ||
+			this.flowMarginTop ||
+			this.flowMarginBottom ||
+			this.breakAfter !== 'auto' ||
+			this.settings.backgroundColor ||
+			this.settings.link ||
+			this.borderFrame() ||
+			typstInset(this.insets) !== inset ||
+			!this.children.length ||
+			(this.settings.rowGap ?? this.settings.gap) ||
+			this.settings.alignItems ||
+			!this.children.every(
+				(child): child is Text =>
+					child instanceof Text &&
+					child.plainText &&
+					child.splittable &&
+					child.canUseNaturalWidth &&
+					child.settings.width === 'fit-content' &&
+					!child.settings.alignSelf &&
+					child.fontBox !== undefined,
+			)
+		)
+			return;
+		return `[${this.children.map((child) => child.textLayout()).join('\n')}]`;
+	}
+	protected async content(
+		bounded = false,
+		allocation?: string,
+	): Promise<string> {
 		const nodes = this.children.filter((node) => !node.emptyFlowBox);
 		// A row already constrains each column. Keep the zero spacing that the
 		// individual text blocks would have supplied, local to this column.
@@ -567,18 +642,47 @@ export class Column extends Node {
 		const justify = bounded && !grow && !auto && this.settings.justifyContent;
 		const spacer = '#v(1fr)\n';
 		const gaps = nodes.map((node, i) => this.#gapBefore(node, nodes[i - 1]));
+		// Preflight already knows these bases. Only a parent allocation or an
+		// unknown natural height needs a layout callback in the final document.
+		let extra = 0;
+		if (
+			grow &&
+			bounded &&
+			!allocation &&
+			!this.settings.fillLastPage &&
+			this.fixedHeight >= 0
+		) {
+			let free = this.fixedHeight - this.totalInsetY;
+			for (const [i, node] of nodes.entries()) {
+				const natural = node.flexHeight ?? node.fixedHeight;
+				if (natural < 0) {
+					free = 0;
+					break;
+				}
+				free -= gaps[i] + Math.max(natural, node.minHeight);
+			}
+			if (free > 0) extra = free / grow;
+		}
 		const parts = await Promise.all(
 			nodes.map(async (node, i) => {
 				const flexible = grow && node.settings.flexGrow;
-				const part = await node.toTypst(
+				const height = !flexible
+					? undefined
+					: extra
+						? Math.max(node.flexHeight ?? node.fixedHeight, node.minHeight) +
+							extra * flexible
+						: 'allocated';
+				let part = await node.toTypst(
 					false,
 					false,
 					undefined,
 					0,
-					distribute ? 0 : gaps[i],
+					distribute && !extra ? 0 : gaps[i],
 					false,
-					flexible ? 'allocated' : undefined,
+					height,
 				);
+				if (this.templates && !height && part)
+					part = this.templates.repeat(part);
 				return (
 					((auto && node.settings.marginTop === 'auto') ||
 					(i && justify === 'space-between')
@@ -587,7 +691,7 @@ export class Column extends Node {
 				);
 			}),
 		);
-		if (!distribute)
+		if (!distribute || extra)
 			return (
 				(justify === 'center' || justify === 'end' ? spacer : '') +
 				parts.join('\n') +
@@ -681,6 +785,27 @@ export class Row extends Node {
 	declare settings: Resolved<RowSettings, 'columnGap' | 'rowGap'>;
 	templates?: LayoutTemplates;
 	fragmented = false;
+	// A lone full-width column sets the row's natural height itself. There is
+	// no sibling to stretch against, and no need for a grid to fragment it.
+	private flowsDirectly(node: Node) {
+		return (
+			this.nodes.length === 1 &&
+			this.splittable &&
+			!this.minHeight &&
+			!this.settings.flexGrow &&
+			!this.settings.fillLastPage &&
+			!(this.parent instanceof Row) &&
+			node instanceof Column &&
+			node.constructor === Column &&
+			node.splittable &&
+			(!node.needsHeight || node.fragmented) &&
+			node.settings.width !== 'fit-content' &&
+			node.width === this.innerWidth &&
+			!node.settings.backgroundColor &&
+			!node.borderFrame() &&
+			alignment(this.settings.alignItems, node.settings.alignSelf) === 'stretch'
+		);
+	}
 	needsCellHeight(node: Node) {
 		return (
 			((node instanceof Column && node.needsHeight) || node instanceof Row) &&
@@ -791,11 +916,69 @@ export class Row extends Node {
 			return;
 		return labels;
 	}
+	get fittedLabel() {
+		const [only] = this.nodes;
+		if (
+			this.nodes.length === 1 &&
+			only instanceof Text &&
+			only.plainText &&
+			only.intrinsicSize &&
+			only.fittedWidth === only.intrinsicSize.width &&
+			only.settings.textAlign === 'left' &&
+			!this.minHeight &&
+			this.settings.justifyContent !== 'center' &&
+			this.settings.justifyContent !== 'end'
+		)
+			return only;
+		return undefined;
+	}
+	// Reuse one set of tracks only when every flex line has the same geometry.
+	private cardGrid() {
+		const tracks = this.wraps[0].nodes;
+		if (
+			!(tracks[0] instanceof Column) ||
+			tracks.length < 2 ||
+			!this.splittable ||
+			this.minHeight ||
+			Math.abs(
+				tracks.reduce(
+					(sum, node) => sum + node.width,
+					(tracks.length - 1) * this.settings.columnGap,
+				) - this.innerWidth,
+			) > 1e-8 ||
+			this.wraps.some((line) => line.nodes.length !== tracks.length)
+		)
+			return;
+		const inset = typstInset(boxInsets(tracks[0].settings));
+		const cells: string[] = [];
+		for (const [i, node] of this.nodes.entries()) {
+			if (
+				!(node instanceof Column) ||
+				node.settings.width === 'fit-content' ||
+				node.width !== tracks[i % tracks.length].width
+			)
+				return;
+			const align = alignment(
+				this.settings.alignItems,
+				node.settings.alignSelf,
+			);
+			if (align !== 'stretch' && align !== 'start') return;
+			const cell = node.cardContent(inset);
+			if (!cell) return;
+			cells.push(cell);
+		}
+		const widths = tracks.map((node) => this.renderer.length(node.width));
+		const grid = `#grid(columns: (${widths.join(', ')}), inset: ${inset}, column-gutter: ${this.renderer.length(this.settings.columnGap)}, row-gutter: ${this.renderer.length(this.settings.rowGap)}, ${cells.join(', ')})`;
+		return this.templates?.repeat(grid) ?? grid;
+	}
 	protected async content(
 		bounded = false,
 		allocation?: string,
 	): Promise<string> {
 		if (this.wraps.length) {
+			const cards = !bounded && this.cardGrid();
+			if (cards) return cards;
+			for (const wrap of this.wraps) wrap.templates = this.templates;
 			const lines = await Promise.all(this.wraps.map((wrap) => wrap.content()));
 			return lines.join(
 				this.settings.rowGap
@@ -804,12 +987,33 @@ export class Row extends Node {
 			);
 		}
 		if (!this.nodes.length) return '';
+		if (!bounded && this.flowsDirectly(this.nodes[0]))
+			return this.nodes[0].toTypst(false, true);
+		// A single fitted label has no sibling tracks. The row's own block
+		// supplies the vertical space for alignment when flex allocates a height.
+		const only = this.fittedLabel;
+		if (only) {
+			const align = alignment(
+				this.settings.alignItems,
+				only.settings.alignSelf,
+			);
+			const body = only.textLayout();
+			if (bounded && (align === 'center' || align === 'end'))
+				return `#align(${align === 'center' ? 'horizon' : 'bottom'})[${body}]`;
+			return body;
+		}
 		const labels = !bounded && this.stackLabels();
 		if (labels) {
 			const items = labels.map((label) => label.stackItem());
 			return `#stack(dir: ltr, spacing: ${this.renderer.length(this.settings.columnGap)}, ${items.join(', ')})`;
 		}
-		const spread = this.settings.justifyContent === 'space-between';
+		const spread =
+			this.settings.justifyContent === 'space-between' &&
+			(this.nodes.some((node) => node.settings.width === 'fit-content') ||
+				this.innerWidth -
+					this.nodes.reduce((sum, node) => sum + node.width, 0) -
+					(this.nodes.length - 1) * this.settings.columnGap >
+					1e-8);
 		const tracks: string[] = [];
 		const cells: string[] = [];
 		const intrinsic =
@@ -819,6 +1023,9 @@ export class Row extends Node {
 			this.nodes.every(
 				(node) => node instanceof Text && node.canStack && node.splittable,
 			);
+		const compact =
+			intrinsic &&
+			this.nodes.every((node) => node instanceof Text && node.compactParagraph);
 		const stretchBorder =
 			!this.splittable ||
 			(this.nodes.every((node) => !node.splittable) &&
@@ -881,7 +1088,7 @@ export class Row extends Node {
 				!fillHeight &&
 				node instanceof Text &&
 				(node.intrinsicSize || node.settings.flexGrow)
-					? node.textLayout()
+					? node.textLayout(node.lines, compact ? 'inline' : 'auto')
 					: await node.toTypst(
 							false,
 							overlay ? 'frame' : stretch,
@@ -895,8 +1102,12 @@ export class Row extends Node {
 			const cell = fillHeight
 				? `#layout(size => { let cell-height = if size.height / 1pt < calc.inf { size.height } else { ${natural} }; [${body}] })`
 				: body;
+			const breakable = this.splittable && !stretchBorder && !fillHeight;
+			const background = stretch && !rounded && fill ? `, fill: ${fill}` : '';
 			cells.push(
-				`grid.cell(breakable: ${this.splittable && !stretchBorder && !fillHeight}${vertical}${stretch ? `, fill: ${rounded ? 'none' : (fill ?? 'none')}` : ''})[${overlay}${cell}]`,
+				breakable && !bounded && !vertical && !background
+					? `[${overlay}${cell}]`
+					: `grid.cell(breakable: ${breakable}${vertical}${background})[${overlay}${cell}]`,
 			);
 		}
 		// A flexible spacer track has a gutter on each side.
@@ -932,7 +1143,10 @@ export class Row extends Node {
 			: bounded
 				? 'rows: (100%,), '
 				: '';
-		const grid = `#grid(${rows}columns: (${tracks.join(', ')},), column-gutter: ${spacing}, ${cells.join(', ')})`;
+		const tracksGrid = `#grid(${rows}columns: (${tracks.join(', ')},), column-gutter: ${spacing}, ${cells.join(', ')})`;
+		const grid = compact
+			? `#[#set par(leading: 0pt)\n${tracksGrid}]`
+			: tracksGrid;
 		// Allocated rows refer to a local height binding in the enclosing flex item.
 		if (bounded || !this.templates) return grid;
 		return this.nodes.some((node) => node instanceof Column)
@@ -944,6 +1158,7 @@ export class Row extends Node {
 export class Text extends Node {
 	declare settings: Resolved<TextSettings>;
 	intrinsicSize?: { width: number; height: number };
+	fontBox?: number;
 	private readonly text: string;
 
 	#inheritBottomMargin: boolean;
@@ -1057,8 +1272,43 @@ export class Text extends Node {
 	}
 	stackItem() {
 		if (this.intrinsicSize?.width === this.width)
-			return `[${this.textLayout()}]`;
-		return `[#block(width: ${this.renderer.length(this.width)})[${this.textLayout(this.lines, true)}]]`;
+			return `[${this.textLayout(this.lines, 'inline')}]`;
+		return `[#block(width: ${this.renderer.length(this.width)})[${this.textLayout(this.lines, 'paragraph')}]]`;
+	}
+	get plainLabel() {
+		return /[\r\n\u2028\u2029]/.test(this.text)
+			? undefined
+			: this.plainParagraph;
+	}
+	get plainParagraph() {
+		const s = this.settings;
+		if (
+			s.fontFamily ||
+			s.language ||
+			s.headingLevel ||
+			s.link ||
+			s.writingMode !== 'horizontal-tb' ||
+			typstInset(this.insets) !== '0pt' ||
+			!this.text.trim()
+		)
+			return undefined;
+		// An aligned ancestor positions the natural-width block, not its lines.
+		for (let node: Node = this; node.parent; node = node.parent) {
+			if (node.parent instanceof Column) {
+				const align = alignment(
+					node.parent.settings.alignItems,
+					node.settings.alignSelf,
+				);
+				if (align === 'center' || align === 'end') return undefined;
+			}
+		}
+		return this.text;
+	}
+	fitLabel(size: { width: number; height: number }) {
+		const cap = Math.min(this.maxWidth, this.availableWidth);
+		this.settings.width = Math.min(size.width, cap);
+		this.intrinsicSize = size.width <= cap ? size : undefined;
+		this.fontBox = size.height;
 	}
 	/** @internal Return the fitted width directly instead of laying out the fitted block again. */
 	widthProbe() {
@@ -1078,9 +1328,41 @@ export class Text extends Node {
 		);
 		return `pdf-lib-fit(${cap}, ${box})`;
 	}
-	textLayout(lines = this.lines, explicitParagraph = false) {
+	get compactParagraph() {
+		return (
+			this.fontBox !== undefined &&
+			this.settings.textAlign === 'left' &&
+			this.#fontSize * (this.settings.lineHeight ?? this.renderer.lineHeight) <=
+				this.fontBox
+		);
+	}
+	textLayout(
+		lines = this.lines,
+		mode: 'inline' | 'paragraph' | 'auto' = 'auto',
+	) {
 		const s = this.settings;
 		const text = lines.map((line) => `#${quoted(line)}`).join('#linebreak()');
+		if (
+			this.fontBox !== undefined &&
+			s.textAlign === 'left' &&
+			this.minHeightAlign === 'top'
+		) {
+			const leading = Math.max(
+				0,
+				this.#fontSize * (s.lineHeight ?? this.renderer.lineHeight) -
+					this.fontBox,
+			);
+			const fill =
+				s.color === '#000000'
+					? ''
+					: `, fill: ${typstColor(s.color) ?? 'black'}`;
+			const weight = s.fontWeight === 'bold' ? ', weight: "bold"' : '';
+			const style = s.fontStyle === 'italic' ? ', style: "italic"' : '';
+			const body = `#text(size: ${this.#fontSize}pt${fill}${weight}${style})[${text}]`;
+			return mode === 'inline'
+				? body
+				: `#par(spacing: 0pt, leading: ${leading}pt)[${body}]`;
+		}
 		const font = this.renderer.fontFamily(s.fontFamily, s, this.warnings);
 		const align =
 			s.textAlign === 'right'
@@ -1103,7 +1385,7 @@ export class Text extends Node {
 		if (s.writingMode !== 'sideways-lr') {
 			const cross = this.minHeightAlign;
 			// Stack labels need explicit PDF paragraph tags inside the line-height scope.
-			const body = explicitParagraph ? `#par[${text}]` : text;
+			const body = mode === 'paragraph' ? `#par[${text}]` : text;
 			return paragraph(
 				`#align(${align}${cross === 'top' ? '' : ` + ${cross}`})[${body}]`,
 			);

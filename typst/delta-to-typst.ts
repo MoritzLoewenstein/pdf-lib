@@ -85,6 +85,9 @@ export function typstColor(value: unknown): string | undefined {
 	return `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}${alpha === undefined ? '' : `, ${Math.round(alpha * 255)}`})`;
 }
 
+// Source Sans 3's ascender and descender span 1.424 em in every bundled face.
+export const bundledFontBoxEm = 1.424;
+
 // Typst leading is the gap between font boxes, not the distance between baselines.
 export function typstParagraphs(
 	body: string,
@@ -92,11 +95,10 @@ export function typstParagraphs(
 	factor: number | 'factor',
 	bundledSize?: number | 'size',
 ): string {
-	// Source Sans 3's ascender and descender span 1.424 em in every bundled face.
 	if (bundledSize !== undefined) {
 		const size =
 			typeof bundledSize === 'number' ? `${bundledSize}pt` : bundledSize;
-		const leading = `calc.max(0pt, ${size} * (${factor} - 1.424))`;
+		const leading = `calc.max(0pt, ${size} * (${factor} - ${bundledFontBoxEm}))`;
 		return `#set par(justify: ${justify}, leading: ${leading})\n${body}`;
 	}
 	return `#context {\n let font-box = measure(text("H")).height\n set par(justify: ${justify}, leading: calc.max(0pt, text.size * ${factor} - font-box))\n [${body}]\n}`;

@@ -43,6 +43,7 @@ import {
 import type { BundledStyles, TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import {
+	bundledFontBoxEm,
 	listOverflow,
 	quoted,
 	typstColor,
@@ -62,7 +63,7 @@ import {
 	Svg,
 	Text,
 } from './nodes.ts';
-import { cellMeasurement, GridLayout } from './table.ts';
+import { cellMeasurement, GridLayout, shareable } from './table.ts';
 import { LayoutTemplates } from './templates.ts';
 
 export interface RendererOptions
@@ -73,6 +74,13 @@ export interface RendererOptions
 }
 type Footer = Node | ((context: PageRenderContext) => Node);
 type PageContent = Node | (() => Node | Promise<Node>);
+type LabelProbe = {
+	width: number;
+	node: Node;
+	measuredHeight?: number;
+};
+type HeightProbe = LabelProbe & { source: string };
+type HeightCheck = HeightProbe & { entry: Parameters<typeof checkHeight>[0] };
 
 // Share identical expressions within one query while retaining each placement's index.
 function measurementBatch() {
@@ -269,7 +277,89 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		return this.#widthBatch.ready;
 	}
 
+	async #measureLabels(
+		...[items, mode]: [Node[], 'width' | 'fontBox'] | [LabelProbe[], 'height']
+	) {
+		if (!this.usesBundledFontsOnly || this.language)
+			return mode === 'height' ? [] : items;
+		const remaining: Node[] = [];
+		const groups = new Map<
+			string,
+			{ node: Text; label: string; probe?: LabelProbe }[]
+		>();
+		for (const item of items) {
+			const node = item instanceof Node ? item : item.node;
+			if (
+				mode === 'fontBox' &&
+				node instanceof Text &&
+				node.fontBox !== undefined
+			)
+				continue;
+			const label =
+				node instanceof Text &&
+				(mode === 'fontBox' && !(node.parent instanceof Row)
+					? node.plainParagraph
+					: node.plainLabel);
+			if (!label) {
+				remaining.push(node);
+				continue;
+			}
+			const { fontSize, fontWeight, fontStyle } = node.settings;
+			this.#requireStyle(fontStyle ?? 'normal');
+			if (mode === 'fontBox') {
+				node.fontBox = (fontSize ?? this.fontSize) * bundledFontBoxEm;
+				if (
+					!(node.parent instanceof Row) ||
+					node.settings.width !== 'fit-content'
+				)
+					continue;
+			}
+			const probe = item instanceof Node ? undefined : item;
+			let key = `${fontSize}:${fontWeight}:${fontStyle}`;
+			if (probe) key += `:${probe.width}:${node.settings.lineHeight}`;
+			const group = groups.get(key) ?? [];
+			group.push({ node, label, probe });
+			groups.set(key, group);
+		}
+		if (groups.size) {
+			const { measureLabels } = await this.#loadCompiler();
+			for (const group of groups.values()) {
+				const {
+					fontSize = this.fontSize,
+					fontWeight,
+					fontStyle,
+					lineHeight = this.lineHeight,
+				} = group[0].node.settings;
+				const sizes = measureLabels(
+					new Set(group.map((item) => item.label)),
+					fontSize,
+					fontWeight === 'bold',
+					fontStyle === 'italic',
+					group[0].probe?.width,
+					Math.max(0, fontSize * (lineHeight - bundledFontBoxEm)),
+				);
+				for (const { node, label, probe } of group) {
+					const size = sizes.get(label);
+					if (!size) remaining.push(node);
+					else if (mode === 'width') node.fitLabel(size);
+					else if (probe) probe.measuredHeight = size.height;
+					else if (node.parent instanceof Row) {
+						node.fittedWidth = Math.min(
+							node.maxWidth,
+							node.parent.innerWidth,
+							size.width,
+						);
+						if (node.fittedWidth === size.width) node.intrinsicSize = size;
+					}
+				}
+			}
+		}
+		return remaining;
+	}
+
 	async #measureWidths(items: Node[]) {
+		items = await this.#measureLabels(items, 'width');
+		if (!items.length) return;
 		const { expressions, measure } = measurementBatch();
 		const indices = await Promise.all(
 			items.map(async (node) => {
@@ -470,12 +560,77 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		);
 	}
 
+	// In a fixed column the natural flex bases also give us the content height
+	// for overflow checks. Leave unknown widths and non-text bases to Typst.
+	async #flexHeights(nodes: Node[]) {
+		const heights = new Map<Node, number>();
+		const probes: LabelProbe[] = [];
+		for (const node of nodes) {
+			if (
+				!(node.parent instanceof Column) ||
+				node.parent.fixedHeight < 0 ||
+				node.parent.settings.width === 'fit-content' ||
+				!node.settings.flexGrow ||
+				node.fixedHeight >= 0 ||
+				node.minHeight
+			)
+				continue;
+			if (
+				node instanceof Text &&
+				node.plainText &&
+				node.fontBox !== undefined &&
+				node.settings.textAlign === 'left' &&
+				node.settings.width === 'fit-content' &&
+				node.settings.maxWidth === undefined
+			) {
+				probes.push({ node, width: node.parent.innerWidth });
+			} else if (node instanceof Row) {
+				const size = node.fittedLabel?.intrinsicSize;
+				if (size) heights.set(node, node.totalInsetY + size.height);
+			}
+		}
+		if (!heights.size && !probes.length) return heights;
+		if (probes.length) await this.#measureLabels(probes, 'height');
+		for (const { node, measuredHeight } of probes)
+			if (measuredHeight !== undefined) heights.set(node, measuredHeight);
+		for (const [node, height] of heights) node.flexHeight = height;
+		for (const node of nodes) {
+			if (
+				node instanceof Column &&
+				node.constructor === Column &&
+				node.fixedHeight >= 0 &&
+				!node.minHeight &&
+				node.layoutChildren.length &&
+				node.layoutChildren.every(
+					(child) =>
+						heights.has(child) &&
+						!child.flowMarginTop &&
+						!child.flowMarginBottom,
+				)
+			) {
+				const gap = node.settings.rowGap ?? node.settings.gap ?? 0;
+				heights.set(
+					node,
+					node.layoutChildren.reduce(
+						(sum, child) => sum + (child.flexHeight ?? 0),
+						node.totalInsetY + (node.layoutChildren.length - 1) * gap,
+					),
+				);
+			}
+		}
+		return heights;
+	}
+
 	async #checkLayout(
 		entries: ReturnType<typeof inspectLayout<Node>>,
 		height: number,
 		prefix: string,
+		pending?: HeightCheck[],
 	) {
 		const limits = heightLimits(entries, height);
+		const nodes = limits.map(({ node }) => node);
+		await this.#measureLabels(nodes, 'fontBox');
+		const flexHeights = await this.#flexHeights(nodes);
 		for (const entry of limits) {
 			if (entry.breakable) checkHeight(entry, 0, this.#diagnostics.errors);
 		}
@@ -483,6 +638,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		// Cell probes already measure the full, indivisible subtree. In tree order,
 		// only propagate that coverage through containers whose height follows content.
 		const covered = new Set<Node>();
+		const widths = new Map<Node, number>();
 		// A Row needs exact track widths. Elsewhere text is capped by its
 		// parent, except for root text with a cap wider than the page body.
 		const probes = limits.flatMap((entry) => {
@@ -504,20 +660,80 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				(node instanceof Column || node instanceof Row)
 			)
 				covered.add(node);
+			// Wrapping can only add lines. If explicit lines already exceed the
+			// region, there is no need to lay out the column to decide if it splits.
+			if (
+				breakable &&
+				parent instanceof Row &&
+				node instanceof Column &&
+				parent.needsCellHeight(node)
+			) {
+				for (const child of node.layoutChildren) {
+					if (
+						child instanceof Text &&
+						child.splittable &&
+						child.fontBox !== undefined &&
+						child.lines.filter((line) => line.trim()).length * child.fontBox >
+							entry.limit + 0.01
+					) {
+						node.fragmented = true;
+						break;
+					}
+				}
+			}
 			const height =
 				(!breakable && (!inCell || node.fixedHeight >= 0)) ||
 				node.layoutContent === undefined ||
 				(breakable && parent instanceof Row && parent.needsCellHeight(node));
+			if (node instanceof Text && node.fittedWidth !== undefined) {
+				widths.set(node, node.fittedWidth - 0.01);
+				if (!height) return [];
+				if (
+					node.intrinsicSize &&
+					!breakable &&
+					!node.minHeight &&
+					node.fixedHeight < 0
+				) {
+					checkHeight(
+						entry,
+						node.intrinsicSize.height,
+						this.#diagnostics.errors,
+					);
+					return [];
+				}
+			}
 			const width =
+				node.fittedWidth === undefined &&
 				node.settings.width === 'fit-content' &&
 				(!(node instanceof Text) ||
 					parent instanceof Row ||
 					(!parent && node.maxWidth > this.contentWidth));
+			const known = flexHeights.get(node);
+			if (height && !width && known !== undefined) {
+				if (!breakable) checkHeight(entry, known, this.#diagnostics.errors);
+				return [];
+			}
 			return height || width ? [{ ...entry, height, width }] : [];
 		});
+		// Independent height checks need no result during markup generation.
+		// Keep flex bases, fragmentation, empty boxes and local templates synchronous.
+		const defer =
+			pending &&
+			!limits.some(({ node }) => node instanceof GridLayout) &&
+			probes.every(
+				({ node, width, breakable }) =>
+					!width &&
+					!breakable &&
+					node.layoutContent !== undefined &&
+					!node.settings.flexGrow,
+			);
 		const sources = await Promise.all(
-			probes.map(async ({ node, parent, height, width }) => {
+			probes.map(async (entry) => {
+				const { node, parent, height, width } = entry;
 				const source = await node.toTypst(false, false, undefined, 0, 0, true);
+				if (defer) {
+					return source;
+				}
 				const available = this.length(
 					Math.max(0, parent?.innerWidth ?? this.contentWidth),
 				);
@@ -527,8 +743,34 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			}`;
 			}),
 		);
+		if (defer) {
+			for (const [i, entry] of probes.entries())
+				pending.push({
+					entry,
+					node: entry.node,
+					source: sources[i],
+					width: Math.max(0, entry.parent?.innerWidth ?? this.contentWidth),
+				});
+			checkWidths(
+				entries,
+				this.contentWidth,
+				Row,
+				this.#diagnostics.errors,
+				(node) => widths.get(node) ?? node.width,
+			);
+			return;
+		}
 		const indices = sources.map(measure);
 		const textCells = measurementBatch();
+		const labels = new Set<string>();
+		if (this.usesBundledFontsOnly && !this.language) {
+			for (const { node } of limits)
+				if (node instanceof GridLayout) node.collectLabels(labels);
+		}
+		if (labels.size) this.#requireStyle('normal');
+		const natural = labels.size
+			? (await this.#loadCompiler()).measureLabels(labels, this.fontSize)
+			: undefined;
 		const grids = limits.flatMap(({ node, path, limit, breakable }) =>
 			node instanceof GridLayout
 				? [
@@ -537,12 +779,24 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 							path,
 							limit,
 							breakable,
-							cells: node.fitProbes(measure, textCells.measure),
+							cells: node.fitProbes(measure, textCells.measure, natural),
 						},
 					]
 				: [],
 		);
 		const lines = limits.flatMap((entry) => {
+			if (
+				entry.breakable &&
+				entry.node instanceof Text &&
+				entry.node.fontBox !== undefined
+			) {
+				checkHeight(
+					{ ...entry, breakable: false },
+					entry.node.fontBox,
+					this.#diagnostics.errors,
+				);
+				return [];
+			}
 			const source =
 				entry.breakable && entry.node instanceof Text && entry.node.lineProbe();
 			return source
@@ -554,7 +808,6 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 					]
 				: [];
 		});
-		const widths = new Map<Node, number>();
 		let sizes: [number, number][] = [];
 		let cellSizes: [number, number][] = [];
 		if (expressions.size || textCells.expressions.size) {
@@ -737,10 +990,34 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		const right = this.length(marginRight);
 		const footerFactory =
 			typeof this.#footer?.node === 'function' ? this.#footer.node : undefined;
-		const measureDecorations = async (sources: string[]) => {
-			const measures = sources.map(
-				(source) =>
-					`measure(block(width: ${this.length(this.contentWidth)})[${source}]).height / 1pt,`,
+		// Explicit pages have already been constrained to one unbreakable body.
+		const fixedPages = sections.every((section) => section.explicit);
+		const measureHeights = async (probes: (HeightProbe | undefined)[]) => {
+			const labels = probes.filter((probe): probe is HeightProbe => {
+				if (!probe?.source) return false;
+				const { node } = probe;
+				return (
+					node instanceof Text &&
+					node.constructor === Text &&
+					node.settings.textAlign === 'left' &&
+					node.settings.width === 'fit-content' &&
+					node.fixedHeight < 0 &&
+					!node.minHeight &&
+					!node.flowMarginTop &&
+					!node.flowMarginBottom &&
+					node.settings.maxWidth === undefined &&
+					!node.parent
+				);
+			});
+			await this.#measureLabels(labels, 'height');
+			const known = probes.map((probe) =>
+				probe?.source ? probe.measuredHeight : 0,
+			);
+			if (known.every((h) => h !== undefined)) return known;
+			const measures = probes.map((probe, i) =>
+				probe && known[i] === undefined
+					? `measure(block(width: ${this.length(probe.width)})[${probe.source}]).height / 1pt,`
+					: `${known[i]},`,
 			);
 			const { compile: compiler } = await this.#loadCompiler();
 			const [sizes] = await compiler<number[]>(
@@ -787,7 +1064,18 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 					: '';
 			if (this.#diagnostics.errors.length) return null;
 			const [headHeight, footHeight] =
-				head || foot ? await measureDecorations([head, foot]) : [0, 0];
+				head || foot
+					? await measureHeights([
+							this.#header && {
+								node: this.#header.node,
+								source: head,
+								width: this.contentWidth,
+							},
+							footNode instanceof Node
+								? { node: footNode, source: foot, width: this.contentWidth }
+								: undefined,
+						])
+					: [0, 0];
 			const top = this.#header?.options.height ?? headHeight;
 			const bottom = this.#footer?.options.height ?? footHeight;
 			checkDecorationHeight(headHeight, top, 'header');
@@ -807,6 +1095,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			return value;
 		};
 		const templates: string[] = [];
+		const pending: HeightCheck[] = [];
 		for (const [index, { size, content, explicit }] of sections.entries()) {
 			const key = size.join(',');
 			this.activePageSize = size;
@@ -858,22 +1147,23 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				layout,
 				bodyHeight,
 				prefix + layouts.definitions.join(''),
+				explicit && sections.length > 1 ? pending : undefined,
 			);
 			if (this.#diagnostics.errors.length) return null;
-			for (const { node } of layout) {
+			for (const { node, parent } of layout) {
 				if (
-					node instanceof Row &&
-					node.nodes.every(
+					!parent &&
+					node instanceof Column &&
+					node.layoutChildren.every(
 						(child) =>
-							child.constructor === Text ||
-							(child instanceof Column &&
-								child.layoutChildren.every(
-									(item) => item.constructor === Text,
-								) &&
-								child.constructor === Column),
+							shareable(child) ||
+							child.constructor === RichTextFlow ||
+							(child instanceof GridLayout &&
+								child.layoutChildren.every(shareable)),
 					)
 				)
 					node.templates = layouts;
+				if (node instanceof Row && shareable(node)) node.templates = layouts;
 			}
 			for (const node of descendants) this.#omitEmptyBodyNode(node);
 			const flow = nodes.filter(
@@ -930,52 +1220,58 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				nodes.some((node) => node.hasFlowBreak)
 			)
 				continue;
-			const footerText = footerFactory
-				? `#context { if pdf-lib-footers.len() == 0 { [#metadata(${quoted(key)}) <pdf-lib-page>] } else { pdf-lib-footers.at(here().page() - 1) } }`
-				: foot;
+			const footerText = !footerFactory
+				? foot
+				: fixedPages
+					? `#pdf-lib-footers.at(${index})`
+					: `#context { if pdf-lib-footers.len() == 0 { [#metadata(${quoted(key)}) <pdf-lib-page>] } else { pdf-lib-footers.at(here().page() - 1) } }`;
 			if (explicit) body = `#block(breakable: false)[${body}]`;
 			if (layouts.definitions.length)
 				templates.push(layouts.definitions.join(''));
-			const header = `#block(height: ${this.length(top)}, inset: (top: ${this.length(marginTop)}))[#align(top)[${head}]]`;
-			const footer = `#block(height: ${this.length(bottom)}, inset: (bottom: ${this.length(marginBottom)}))[#align(bottom)[${footerText}]]`;
+			const header =
+				head &&
+				`#block(height: ${this.length(top)}, inset: (top: ${this.length(marginTop)}))[#align(top)[${head}]]`;
+			const footer =
+				footerText &&
+				`#block(height: ${this.length(bottom)}, inset: (bottom: ${this.length(marginBottom)}))[#align(bottom)[${footerText}]]`;
 			templates.push(
 				`#page(width: ${this.length(size[0])}, height: ${this.length(size[1])}, margin: (left: ${left}, right: ${right}, top: ${this.length(top)}, bottom: ${this.length(bottom)}), fill: ${typstColor(this.options.backgroundColor) ?? 'white'}, background: [${background}], header-ascent: 0pt, footer-descent: 0pt, header: [${header}], footer: [${footer}])[\n${body}\n]`,
 			);
+		}
+		if (pending.length) {
+			const heights = await measureHeights(pending);
+			for (const [i, { entry }] of pending.entries())
+				checkHeight(entry, heights[i], this.#diagnostics.errors);
+			if (this.#diagnostics.errors.length) return null;
 		}
 		const source = (footers: string[]) =>
 			`${prefix}#let pdf-lib-footers = (${footers.map((footer) => `[${footer}],`).join('')})\n${templates.join('\n')}`;
 		const footers: string[] = [];
 		if (footerFactory) {
-			const { compile: compiler } = await this.#loadCompiler();
-			const pageKeys = await compiler<string>(
-				source([]),
-				{ files: await this.#files() },
-				'<pdf-lib-page>',
-			);
+			const pageKeys = fixedPages
+				? sections.map(({ size }) => size.join(','))
+				: await (await this.#loadCompiler()).compile<string>(
+						source([]),
+						{ files: await this.#files() },
+						'<pdf-lib-page>',
+					);
+			const probes: HeightProbe[] = [];
 			for (const [i, key] of pageKeys.entries()) {
 				this.activePageSize = decorationFor(key).size;
-				footers.push(
-					await this.#decoration(
-						footerFactory({
-							pageNumber: i + 1,
-							totalPages: pageKeys.length,
-						}),
-						'footer',
-						prefix,
-					),
-				);
+				const node = footerFactory({
+					pageNumber: i + 1,
+					totalPages: pageKeys.length,
+				});
+				const footer = await this.#decoration(node, 'footer', prefix);
+				footers.push(footer);
+				probes.push({ node, source: footer, width: this.contentWidth });
 				if (this.#diagnostics.errors.length) return null;
 			}
-			for (const key of new Set(pageKeys)) {
-				const { size, bottom } = decorationFor(key);
-				this.activePageSize = size;
-				const pages = pageKeys.flatMap((value, i) =>
-					value === key ? [i] : [],
-				);
-				const heights = await measureDecorations(pages.map((i) => footers[i]));
+			const heights = await measureHeights(probes);
+			for (const [page, key] of pageKeys.entries()) {
+				const { bottom } = decorationFor(key);
 				const reserved = bottom - marginBottom - this.#footerGap;
-				for (const [i, page] of pages.entries())
-					checkDecorationHeight(heights[i], reserved, `footer[${page + 1}]`);
+				checkDecorationHeight(heights[page], reserved, `footer[${page + 1}]`);
 			}
 		}
 		if (this.#diagnostics.errors.length) return null;

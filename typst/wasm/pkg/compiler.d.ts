@@ -5,6 +5,15 @@ export default function init(options: {
 
 export class Compiler {
 	constructor(fonts: Uint8Array[]);
+	measure_labels(
+		labels: string[],
+		family: string,
+		size: number,
+		bold: boolean,
+		italic: boolean,
+		width: number | undefined,
+		leading: number,
+	): Float64Array;
 	compile(source: string, files: [string, Uint8Array][]): Uint8Array;
 	compile(
 		source: string,

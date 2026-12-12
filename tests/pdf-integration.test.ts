@@ -2555,6 +2555,78 @@ testEngines(
 	},
 );
 
+it('keeps wrapped Typst cards in reading order and drops the gap at page breaks', async () => {
+	const renderer = new Renderer({ size: [240, 100], margin: 10 });
+	const cards = Array.from(
+		{ length: 8 },
+		(_, i) =>
+			new Column([new Text(`Card ${i}`)], {
+				width: i % 2 ? 120 : 90,
+				padding: 6,
+			}),
+	);
+	renderer.add(
+		new Row(cards, { width: 220, columnGap: 10, rowGap: 13, flexWrap: 'wrap' }),
+	);
+	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+	expect(pages).toHaveLength(2);
+	const rows = pages.map((page) =>
+		page.items.filter((item) => item.text.trim()),
+	);
+	expect(rows.flat().map((item) => item.text)).toEqual(
+		cards.map((_, i) => `Card ${i}`),
+	);
+	for (const items of rows) {
+		expect(items.map((item) => item.x)).toEqual([16, 116, 16, 116]);
+		expect(items[0].y).toEqual(rows[0][0].y);
+		expect(Math.abs(items[2].y - items[0].y)).toBeCloseTo(42.088, 1);
+	}
+});
+
+it('keeps a single stretched Typst column intact unless it exceeds a full page', async () => {
+	for (const count of [5, 18]) {
+		const renderer = new Renderer({ size: [220, 200], margin: 10 });
+		const lines = Array.from({ length: count }, (_, i) => `Reading ${i}`);
+		renderer.add(new Node({ height: 120 }));
+		renderer.add(
+			new Row(
+				[
+					new Column([new Text(lines.join('\n'), { width: 140, flex: 1 })], {
+						flex: 1,
+					}),
+				],
+				{ width: 200 },
+			),
+		);
+		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+		const readings = pages.map((page) =>
+			page.items.map((item) => item.text).filter(Boolean),
+		);
+		expect(readings.flat()).toEqual(lines);
+		expect(readings[0].length > 0).toBe(count === 18);
+	}
+});
+
+it('includes gaps and padding in Typst flex column overflow checks', async () => {
+	for (const height of [49, 50]) {
+		const renderer = new Renderer();
+		renderer.add(
+			new Column(
+				[
+					new Row([new Text('Station')], { flex: 1, alignItems: 'center' }),
+					new Text('Reviewed', { flex: 2 }),
+				],
+				{ height, padding: 5, gap: 5 },
+			),
+		);
+		const { diagnostics } = await renderer.toArrayBuffer();
+		// Two 12 pt Source Sans 3 lines plus 15 pt of spacing need 49.176 pt.
+		expect(diagnostics.errors.map((error) => error.code)).toEqual(
+			height === 49 ? ['vertical-overflow'] : [],
+		);
+	}
+});
+
 testEngines(
 	'$name keeps every line visible when flex content spans pages',
 	async ({ engine }) => {
@@ -2901,6 +2973,30 @@ testEngines(
 		expect(await flexBoxes(engine, row)).toEqual([[5, 125, 190, 20]]);
 	},
 );
+
+it('aligns a single fitted Typst label within the padded height of a flex row', async () => {
+	const renderer = new Renderer({ margin: 0, size: [300, 200] });
+	const label = new Text('Station', { fontSize: 12 });
+	const { height } = await renderer.measure(label);
+	const rows = (['start', 'center', 'end'] as const).map(
+		(alignItems) =>
+			new Row([new Text('Station', { fontSize: 12 })], {
+				flex: 1,
+				paddingTop: 9,
+				paddingBottom: 3,
+				alignItems,
+			}),
+	);
+	renderer.add(new Column(rows, { height: 180 }));
+	const { items } = await firstPage(new Uint8Array(await renderPdf(renderer)));
+	const positions = items
+		.filter((item) => item.str === 'Station')
+		.map((item) => item.transform[5]);
+	expect(positions).toHaveLength(3);
+	// Each 60 pt row leaves 48 pt between its top and bottom padding.
+	expect(positions[0] - positions[1]).toBeCloseTo(60 + (48 - height) / 2, 2);
+	expect(positions[0] - positions[2]).toBeCloseTo(120 + 48 - height, 2);
+});
 
 it('shares Typst flex surplus after measuring a fitted label and a multiline sibling', async () => {
 	const column = new Column(
@@ -3560,6 +3656,58 @@ testEngines(
 		}
 	},
 );
+
+it('checks explicit Typst page bodies against their own widths and heights', async () => {
+	const renderer = new Renderer({ margin: 0 });
+	for (const [width, height] of [
+		[120, 140],
+		[120, 30],
+		[800, 30],
+	])
+		renderer.addPage(new Text('Long body text '.repeat(6)), {
+			size: [width, height],
+		});
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	expect(pdf).toBeNull();
+	expect(diagnostics.errors).toMatchObject([
+		{ code: 'vertical-overflow', path: 'explicitPage[2]' },
+	]);
+});
+
+it('keeps different line heights separate when measuring the same wrapped Typst label', async () => {
+	const renderer = new Renderer({ margin: 0 });
+	// At 12 pt two lines fit in 40 pt with normal leading, but not at double spacing.
+	for (const lineHeight of [1.2, 2, 1.2]) {
+		renderer.addPage(
+			new Text('Station Station', { fontSize: 12, lineHeight }),
+			{
+				size: [50, 40],
+			},
+		);
+	}
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	expect(pdf).toBeNull();
+	expect(diagnostics.errors).toMatchObject([
+		{ code: 'vertical-overflow', path: 'explicitPage[2]' },
+	]);
+});
+
+it('reports dynamic Typst footer overflow only on pages where the text wraps', async () => {
+	const renderer = new Renderer({ marginLeft: 20, marginRight: 20 });
+	renderer.setFooter(
+		({ totalPages }) =>
+			new Text(totalPages === 1 ? 'Sample' : 'Long footer text '.repeat(5)),
+	);
+	for (const width of [180, 800, 180])
+		renderer.addPage(new Text('Body'), { size: [width, 900] });
+
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	expect(pdf).toBeNull();
+	expect(diagnostics.errors).toMatchObject([
+		{ code: 'vertical-overflow', path: 'footer[1]' },
+		{ code: 'vertical-overflow', path: 'footer[3]' },
+	]);
+});
 
 it('sizes a Typst page callback with decorations measured for its exact dimensions', async () => {
 	const renderer = new Renderer({ marginTop: 20, marginBottom: 15 });

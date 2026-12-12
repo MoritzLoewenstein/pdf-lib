@@ -14,13 +14,11 @@
 
 ### Performance
 
-- The Typst compiler WASM is smaller thanks to whole-program optimization. The compiler API is unchanged.
-- Typst reuses measured text widths and row heights in fixed-height flex columns, avoiding repeated layout work.
-- Typst shares identical grid and table cells and generates reusable templates for rows and cells that differ only in labels or widths.
-- Typst measures label widths and heights together so grid and table cells with the same vertical layout can share a height check even when their labels differ.
 - Typst uses known line metrics for bundled Source Sans 3 fonts and still measures custom fonts at render time.
-- Typst reuses identical nested rows and skips redundant text blocks in horizontal label stacks, flexible rows and nested columns.
 - Typst applies shared text styles once per batch of grid and table measurements. Plain text can now appear directly in a tagged table cell without an extra paragraph tag.
+- Typst measures simple labels and table cells directly in WASM, generates less markup for repeated layouts and skips redundant layout passes for flex columns, grids and explicit pages with dynamic footers.
+- The faster Typst compiler adds about 1.22 MB to the gzipped WASM download. If you host the WASM file separately, update it alongside the JavaScript.
+- Browser builds now require `Uint8Array.fromBase64()` to decode embedded assets.
 
 ## 3.0.0
 

@@ -1,5 +1,5 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { assert, describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import {
 	Cell,
 	Column,
@@ -16,7 +16,6 @@ import {
 	type TextSettings,
 } from '../index.ts';
 import { Renderer as JsPdf } from '../jspdf.ts';
-import { GridLayout } from '../typst/table.ts';
 import { Renderer as Typst } from '../typst.ts';
 
 async function pages({ pdf, diagnostics }: RenderResult) {
@@ -81,7 +80,7 @@ describe('Typst grid height groups', () => {
 		);
 	}
 
-	it('measures one representative without repeating its labels or splitting cards', async () => {
+	it('preserves individual labels without splitting equal-height cards', async () => {
 		const renderer = new Typst({
 			size: [200, 80],
 			margin: 0,
@@ -94,20 +93,14 @@ describe('Typst grid height groups', () => {
 				tracks,
 			),
 		);
-		const fit = vi.spyOn(GridLayout.prototype, 'checkFit');
-		try {
-			const result = await pages(await renderer.toArrayBuffer());
-			const probes = fit.mock.calls[0][0].flat();
-			expect(probes).toHaveLength(4);
-			expect(probes[0]).toBeDefined();
-			expect(new Set(probes).size).toBe(1);
-			expect(result.map((page) => page.map((item) => item.text))).toEqual([
-				['Plot', '1', 'Plot', 'Wide'],
-				['Plot', 'Москва', 'Plot', '4'],
-			]);
-		} finally {
-			fit.mockRestore();
-		}
+		const result = await pages(await renderer.toArrayBuffer());
+		expect(result.map((page) => page.map((item) => item.text))).toEqual([
+			['Plot', '1', 'Plot', 'Wide'],
+			['Plot', 'Москва', 'Plot', '4'],
+		]);
+		const { height } = await renderer.measure(new Grid([card('Wide')], tracks));
+		for (const page of result)
+			expect(page[0].y - page[2].y).toBeCloseTo(height);
 	});
 
 	it('keeps per-cell insets and the tallest member of each auto row', async () => {
@@ -190,6 +183,74 @@ describe('Typst grid height groups', () => {
 			'Grid row 2 content exceeds its track height.',
 		]);
 	});
+});
+
+it('fits plain Typst labels and cells like equivalent fully styled content', async () => {
+	async function render(explicit: boolean) {
+		const renderer = new Typst({ margin: 0, size: 500 });
+		const rows = ['office AV', 'Γειά', 'office AV', 'two words to wrap'].map(
+			(text, i) =>
+				new Row(
+					[
+						new Text(text, {
+							fontFamily: explicit ? 'Source Sans 3' : undefined,
+							fontWeight: i % 2 ? 'bold' : 'normal',
+							fontStyle: i >= 2 ? 'italic' : 'normal',
+							fontSize: 11 + i,
+							maxWidth: i === 3 ? 45 : 200,
+						}),
+						new Text('Marker'),
+					],
+					{ width: 'fit-content', gap: 5 },
+				),
+		);
+		const cells = ['Short', 'A much longer cell that must wrap', 'Last'].map(
+			(text) => new Cell(explicit ? [{ text }] : text),
+		);
+		const paragraph = () =>
+			new Text(
+				'Example a wide line of text that will wrap over multiple lines.',
+				{
+					fontFamily: explicit ? 'Source Sans 3' : undefined,
+					lineHeight: 1.8,
+				},
+			);
+		renderer.add(
+			...rows,
+			new Table(cells, { gridTemplateColumns: [80] }),
+			new Column([paragraph(), paragraph()], { width: 160, gap: 7 }),
+			new Column([new Column([paragraph()], { width: 160 })], {
+				alignItems: 'center',
+			}),
+		);
+		return pages(await renderer.toArrayBuffer());
+	}
+	const expected = await render(true);
+	expect(expected.flat().filter((item) => item.text === 'Marker')).toHaveLength(
+		4,
+	);
+	expect(await render(false)).toEqual(expected);
+});
+
+it('distributes the grown height inside a nested Typst column', async () => {
+	const renderer = new Typst({ margin: 0, size: 400 });
+	renderer.add(
+		new Column(
+			[
+				new Column(
+					[
+						new Node({ height: 10, flexGrow: 1 }),
+						new Text('Inside', { height: 30 }),
+					],
+					{ height: 60, flexGrow: 1 },
+				),
+				new Text('Outside', { height: 20 }),
+			],
+			{ height: 200, gap: 7 },
+		),
+	);
+	const [[inside, outside]] = await pages(await renderer.toArrayBuffer());
+	expect(inside.y - outside.y).toBeCloseTo(37);
 });
 
 it('preserves literal labels and distinct widths in repeated Typst layouts', async () => {

@@ -30,6 +30,7 @@ const workloads = [
 	'images',
 	'node grid',
 	'node grid (unique)',
+	'dynamic footers',
 ] as const;
 const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
 const observation =
@@ -44,7 +45,19 @@ async function benchmark(
 	const before = process.memoryUsage();
 	const start = performance.now();
 	const renderer = new Renderer();
+	if (workload === 'dynamic footers') {
+		renderer.setFooter(
+			({ pageNumber, totalPages }) =>
+				new Text(`Survey ${pageNumber} of ${totalPages}`),
+		);
+	}
 	for (let page = 1; page <= pages; page++) {
+		if (workload === 'dynamic footers') {
+			renderer.addPage(new Text(`Station ${page}: ${prose}`), {
+				size: [page % 2 ? 540 : 720, 760],
+			});
+			continue;
+		}
 		if (page > 1) renderer.add(new PageBreak());
 		const sheet = new Column({ width: renderer.contentWidth });
 		sheet.add(new Text(`Landscape survey ${page}`, { fontSize: 20 }));

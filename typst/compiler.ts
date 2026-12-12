@@ -78,11 +78,7 @@ async function compilerFonts(
 		}
 	}
 	const fallback = await Promise.all(
-		bundled.map(async (load) =>
-			Uint8Array.from(atob((await load()).default), (char) =>
-				char.charCodeAt(0),
-			),
-		),
+		bundled.map(async (load) => Uint8Array.fromBase64((await load()).default)),
 	);
 	return {
 		bytes: [...supplied, ...fallback],
@@ -141,6 +137,29 @@ export async function createCompiler(
 	}
 	return {
 		compile,
+		measureLabels(
+			labels: Set<string>,
+			size: number,
+			bold = false,
+			italic = false,
+			width?: number,
+			leading = 0,
+		) {
+			const values = compiler.measure_labels(
+				[...labels],
+				bundledFontFamily,
+				size,
+				bold,
+				italic,
+				width,
+				leading,
+			);
+			const sizes = new Map<string, { width: number; height: number }>();
+			let i = 0;
+			for (const label of labels)
+				sizes.set(label, { width: values[i++], height: values[i++] });
+			return sizes;
+		},
 		overrides: fontData.overrides,
 	};
 }

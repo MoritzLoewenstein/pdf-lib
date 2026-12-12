@@ -29,7 +29,7 @@ interface YogaExports {
 let yoga: YogaExports | undefined;
 
 function instantiateYoga(): YogaExports {
-	const bytes = Uint8Array.from(atob(yogaWasmBase64), (c) => c.charCodeAt(0));
+	const bytes = Uint8Array.fromBase64(yogaWasmBase64);
 	const module = new WebAssembly.Module(bytes);
 	// The standalone Emscripten reactor only uses stdio for diagnostics.
 	const instance = new WebAssembly.Instance(module, {

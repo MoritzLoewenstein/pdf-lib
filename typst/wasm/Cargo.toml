@@ -19,7 +19,21 @@ typst-pdf = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cf
 wasm-bindgen = "=0.2.130"
 
 [profile.release]
-opt-level = "z"
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
+
+# Favor throughput in layout, shaping and PDF export without expanding the entire compiler.
+[profile.release.package.typst-layout]
+opt-level = 3
+[profile.release.package.rustybuzz]
+opt-level = 3
+[profile.release.package.krilla]
+opt-level = 3
+[profile.release.package.typst-pdf]
+opt-level = 3
+[profile.release.package.zlib-rs]
+opt-level = 3
+[profile.release.package.comemo]
+opt-level = 3

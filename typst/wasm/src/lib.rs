@@ -7,15 +7,23 @@ use std::sync::{LazyLock, OnceLock};
 use js_sys::{Array, ArrayTuple, Date, Error, JsString, Uint8Array};
 use typst::comemo::Track;
 use typst::diag::{FileError, FileResult, Severity, SourceDiagnostic};
-use typst::engine::Sink;
-use typst::foundations::{Bytes, Context, Datetime, Duration, LocatableSelector, Scope};
-use typst::introspection::{EmptyIntrospector, Introspector};
+use typst::engine::{Engine, Route, Sink, Traced};
+use typst::foundations::{
+    Bytes, Context, Datetime, Duration, LocatableSelector, Scope, StyleChain, Styles, Target,
+    TargetElem,
+};
+use typst::introspection::{EmptyIntrospector, Introspector, Location, Locator, LocatorLink};
+use typst::layout::{Abs, Axes, Region, Size};
+use typst::model::ParElem;
 use typst::routines::SpanMode;
 use typst::syntax::{
     DiagSpan, FileId, RootedPath, Source, Span, SyntaxMode, VirtualPath, VirtualRoot,
 };
-use typst::text::{Font, FontBook};
-use typst::utils::LazyHash;
+use typst::text::{
+    BottomEdge, BottomEdgeMetric, Font, FontBook, FontFamily, FontList, FontStyle, FontWeight,
+    TextElem, TextSize, TopEdge, TopEdgeMetric,
+};
+use typst::utils::{LazyHash, Protected};
 use typst::{Library, LibraryExt, World, WorldExt};
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
@@ -43,6 +51,84 @@ impl Compiler {
             .collect();
         let book = LazyHash::new(FontBook::from_fonts(&fonts));
         Self { fonts, book }
+    }
+
+    /// Interleaved width and height in points. Without a width, measure natural sizes.
+    pub fn measure_labels(
+        &self,
+        labels: Array<JsString>,
+        family: &str,
+        size: f64,
+        bold: bool,
+        italic: bool,
+        width: Option<f64>,
+        leading: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        let world = Job {
+            compiler: self,
+            files: HashMap::new(),
+            timestamp: Date::now(),
+        };
+        let traced = Traced::default();
+        let mut sink = Sink::new();
+        let mut engine = Engine {
+            world: (&world as &dyn World).track(),
+            library: &LIBRARY,
+            introspector: Protected::new(EmptyIntrospector.track()),
+            traced: traced.track(),
+            sink: sink.track_mut(),
+            route: Route::default(),
+        };
+        let mut props = Styles::new();
+        props.set(TargetElem::target, Target::Paged);
+        props.set(TextElem::font, FontList(vec![FontFamily::new(family)]));
+        props.set(TextElem::size, TextSize(Abs::pt(size).into()));
+        props.set(
+            TextElem::weight,
+            if bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::REGULAR
+            },
+        );
+        props.set(
+            TextElem::style,
+            if italic {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
+        );
+        props.set(TextElem::top_edge, TopEdge::Metric(TopEdgeMetric::Ascender));
+        props.set(
+            TextElem::bottom_edge,
+            BottomEdge::Metric(BottomEdgeMetric::Descender),
+        );
+        let width = match width {
+            Some(width) => {
+                props.set(ParElem::leading, Abs::pt(leading).into());
+                Abs::pt(width)
+            }
+            None => Abs::inf(),
+        };
+        let base = StyleChain::new(&LIBRARY.styles);
+        let styles = base.chain(&props);
+        let region = Region::new(Size::new(width, Abs::inf()), Axes::splat(false));
+        let link = LocatorLink::measure(Location::new(1), Span::detached());
+        let mut sizes = Vec::with_capacity(labels.length() as usize * 2);
+        for label in labels.iter() {
+            let text = TextElem::packed(String::from(label));
+            let frame = typst_layout::layout_frame(
+                &mut engine,
+                &text,
+                Locator::link(&link),
+                styles,
+                region,
+            )
+            .map_err(|errors| world.diagnostics(&errors, &[]))?;
+            sizes.extend([frame.width().to_pt(), frame.height().to_pt()]);
+        }
+        Ok(sizes)
     }
 
     pub fn compile(

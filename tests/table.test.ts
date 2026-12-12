@@ -121,6 +121,18 @@ async function pdfPages(
 	}
 }
 
+it('Typst keeps literal cell text separate from automatic links and line breaks', async () => {
+	const url = 'https://example.org/open';
+	const literal = 'A "quote" #pagebreak() [B]';
+	const [{ items, links }] = await pdfPages(
+		await renderTable('Typst', [row(literal, url, 'First\nSecond')], {
+			gridTemplateColumns: [190, 170, 130],
+		}),
+	);
+	expect(items.map(({ str }) => str)).toEqual([literal, url, 'First Second']);
+	expect(links).toEqual([url]);
+});
+
 it('jsPDF keeps wrapping, fonts and links independent across repeated cells', async () => {
 	const url = 'https://example.org/';
 	const [{ items, links }] = await pdfPages(

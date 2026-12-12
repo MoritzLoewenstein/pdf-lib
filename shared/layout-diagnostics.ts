@@ -114,8 +114,10 @@ export function checkGeometry(
 	values: Record<string, unknown>,
 	path: string,
 	errors: Diagnostic[],
+	keys = Object.keys(values),
 ) {
-	for (const [key, value] of Object.entries(values)) {
+	for (const key of keys) {
+		const value = values[key];
 		if (
 			value === undefined ||
 			((key === 'width' || key === 'maxWidth' || key === 'flexBasis') &&
@@ -187,11 +189,7 @@ export function inspectLayout<N extends LayoutNode<N>>(
 				});
 			}
 		}
-		checkGeometry(
-			Object.fromEntries(geometryKeys.map((key) => [key, settings[key]])),
-			path,
-			diagnostics.errors,
-		);
+		checkGeometry(settings, path, diagnostics.errors, geometryKeys);
 	}
 	function checkLists(
 		blocks: NonNullable<LayoutNode<N>['blocks']>,
@@ -272,7 +270,8 @@ export function checkWidths<N extends LayoutNode<N>>(
 	width = (node: N) => node.width,
 ) {
 	for (const { node, parent, path } of entries) {
-		if (!Number.isFinite(node.innerWidth) || node.innerWidth < 0) {
+		const innerWidth = node.innerWidth;
+		if (!Number.isFinite(innerWidth) || innerWidth < 0) {
 			errors.push({
 				code: 'invalid-geometry',
 				path,
@@ -282,27 +281,28 @@ export function checkWidths<N extends LayoutNode<N>>(
 			continue;
 		}
 		const available = parent?.innerWidth ?? bodyWidth;
-		const lines =
-			node instanceof Row ? (node.wraps.length ? node.wraps : [node]) : [];
-		const tracks = Math.max(
-			0,
-			...lines.map(
-				({ layoutChildren: children }) =>
-					children.reduce((sum, child) => sum + width(child), 0) +
-					Math.max(0, children.length - 1) * (node.settings.columnGap ?? 0),
-			),
-		);
-		if (width(node) - available > 1e-8) {
+		const actual = width(node);
+		if (actual - available > 1e-8) {
 			errors.push({
 				code: 'horizontal-overflow',
 				path,
-				message: `${node.constructor.name} is ${width(node).toFixed(2)} units wide; available width is ${available.toFixed(2)}.`,
+				message: `${node.constructor.name} is ${actual.toFixed(2)} units wide; available width is ${available.toFixed(2)}.`,
 			});
-		} else if (lines.length && tracks - node.innerWidth > 1e-8) {
+			continue;
+		}
+		if (!(node instanceof Row)) continue;
+		let tracks = 0;
+		for (const line of node.wraps.length ? node.wraps : [node]) {
+			const children = line.layoutChildren;
+			const gap = node.settings.columnGap ?? 0;
+			const total = children.reduce((sum, child) => sum + width(child), 0);
+			tracks = Math.max(tracks, total + Math.max(0, children.length - 1) * gap);
+		}
+		if (tracks - innerWidth > 1e-8) {
 			errors.push({
 				code: 'horizontal-overflow',
 				path,
-				message: `Row tracks need ${tracks.toFixed(2)} units; inner width is ${node.innerWidth.toFixed(2)}.${node.settings.flexWrap === 'wrap' ? '' : ' Set flexWrap to "wrap" or reduce the track widths.'}`,
+				message: `Row tracks need ${tracks.toFixed(2)} units; inner width is ${innerWidth.toFixed(2)}.${node.settings.flexWrap === 'wrap' ? '' : ' Set flexWrap to "wrap" or reduce the track widths.'}`,
 			});
 		}
 	}
