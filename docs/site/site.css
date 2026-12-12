@@ -59,7 +59,7 @@
 		button,
 		select,
 		.pane,
-		textarea,
+		#code .cm-editor,
 		.paper,
 		.pane-note,
 		.lede,
@@ -91,8 +91,7 @@ a:hover {
 	outline-offset: 3px;
 }
 button,
-select,
-textarea {
+select {
 	font: inherit;
 }
 .skip-link {
@@ -382,9 +381,11 @@ code {
 
 .tools {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 0.65rem;
 	align-items: center;
-	margin: 1.35rem 0 0.45rem;
+	margin: 1.35rem 0 1rem;
+	max-width: 95rem;
 }
 .tools label {
 	font-weight: 650;
@@ -455,32 +456,45 @@ button:hover:where(:not(:disabled)) {
 	min-height: 2.6rem;
 	padding: 0.55rem 0.85rem;
 }
-.pane-bar h2 {
+.article .pane-bar h2 {
 	font: inherit;
+	letter-spacing: inherit;
 	margin: 0;
 }
 #open-pdf {
 	text-transform: none;
 	letter-spacing: 0;
 }
-textarea {
-	width: 100%;
-	min-height: 27rem;
-	flex: 1;
-	resize: vertical;
-	border: 0;
-	border-radius: 0;
-	padding: 1rem;
+#code,
+.paper {
+	height: clamp(27rem, 60vh, 50rem);
+}
+#code .cm-editor {
+	height: 100%;
 	background: var(--code-bg);
 	color: var(--code-text);
-	font: 0.82rem / 1.6 var(--mono);
-	tab-size: 2;
 }
-textarea:focus-visible {
-	outline-offset: -3px;
+#code .cm-scroller {
+	overflow: auto;
+	font: 0.82rem / 1.6 var(--mono);
+}
+#code .cm-content {
+	padding-block: 0.8rem;
+}
+#code .cm-gutters {
+	background: transparent;
+	color: #89978d;
+	border-right: 1px solid #ffffff1a;
+	padding-inline: 0.3rem;
+}
+#code .cm-line {
+	padding-inline: 0.75rem;
+}
+#code .cm-focused {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
 }
 .paper {
-	height: 27rem;
 	overflow: auto;
 	padding: 0.9rem;
 	background: var(--hover);
@@ -505,12 +519,42 @@ textarea:focus-visible {
 	gap: 0.7rem;
 }
 #status {
+	display: flex;
+	align-items: center;
+	gap: 0.55rem;
 	color: var(--muted);
-	min-height: 1.5em;
-	margin: 0 0 0.75rem;
-	white-space: pre-wrap;
-	font-size: 0.9rem;
+	font:
+		500 0.85rem / 1.4 system-ui,
+		sans-serif;
+	letter-spacing: normal;
+	text-transform: none;
 }
+#status::before {
+	content: "";
+	width: 0.55rem;
+	height: 0.55rem;
+	border-radius: 50%;
+	background: #559be6;
+}
+#status[data-kind="editing"]::before {
+	background: #ef983f;
+}
+#status[data-kind="rendering"]::before {
+	background: #37bd77;
+	box-shadow: 0 0 0 4px #37bd7726;
+}
+#status[data-kind="error"]::before {
+	background: var(--error);
+}
+#diagnostics {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-family: var(--mono);
+}
+#diagnostics:not([hidden]) + #code-help {
+	display: none;
+}
+#playground-form:has([data-kind="error"]) #diagnostics,
 #status[data-kind="error"] {
 	color: var(--error);
 }

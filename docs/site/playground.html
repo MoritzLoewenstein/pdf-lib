@@ -2,7 +2,7 @@
 <title>Playground · pdf-lib</title>
 <div class="playground">
 <h1>Playground</h1>
-<p class="lede">Write a document once. See how each engine lays it out.</p>
+<p class="lede">Edit the JavaScript to update the PDF automatically. Switch engines to compare layouts.</p>
 <form id="playground-form">
 	<div class="tools">
 		<label for="engine">Engine</label>
@@ -10,13 +10,16 @@
 			<option value="jspdf">jsPDF</option>
 			<option value="typst">Typst</option>
 		</select>
-		<button id="run" type="submit">Run code <span aria-hidden="true">↗</span></button>
+		<button id="run" type="submit">Render now</button>
 	</div>
-	<p id="status" role="status" aria-live="polite"></p>
 	<div class="panes">
 		<section class="pane" aria-labelledby="code-label">
-			<div class="pane-bar"><label id="code-label" for="code">JavaScript</label></div>
-			<textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="code-help"></textarea>
+			<div class="pane-bar">
+				<h2 id="code-label">JavaScript</h2>
+				<span id="status" role="status"></span>
+			</div>
+			<div id="code"></div>
+			<p id="diagnostics" class="pane-note" aria-live="polite" hidden></p>
 			<p id="code-help" class="pane-note">Use the <code>pdf</code> namespace and return a <code>Renderer</code>. Code runs in an isolated browser frame.</p>
 		</section>
 		<section class="pane" aria-labelledby="preview-title" id="preview">

@@ -1,17 +1,22 @@
+import { javascript } from '@codemirror/lang-javascript';
+import { oneDark } from '@codemirror/theme-one-dark';
+import { EditorView, lineNumbers } from '@codemirror/view';
+import { minimalSetup } from 'codemirror';
+
 const form = document.querySelector('#playground-form');
 const engine = document.querySelector('#engine');
-const code = document.querySelector('#code');
 const runButton = document.querySelector('#run');
 const status = document.querySelector('#status');
+const diagnostics = document.querySelector('#diagnostics');
 const preview = document.querySelector('#preview');
-const canvas = document.querySelector('#pdf-page');
+let canvas = document.querySelector('#pdf-page');
 const openPdf = document.querySelector('#open-pdf');
 const pagination = document.querySelector('#pagination');
 const previous = document.querySelector('#previous-page');
 const next = document.querySelector('#next-page');
 const pageNumber = document.querySelector('#page-number');
 
-code.value = `const { Renderer, Column, Text, Grid, GridCell } = pdf;
+const example = `const { Renderer, Column, Text, Grid, GridCell } = pdf;
 const doc = new Renderer({ margin: 36 });
 
 doc.addNode(new Column({
@@ -42,12 +47,32 @@ doc.addNode(new Grid([
 
 return doc;`;
 
-let pdfDocument;
-let pdfTask;
-let pdfUrl;
+const editor = new EditorView({
+	parent: document.querySelector('#code'),
+	doc: example,
+	extensions: [
+		minimalSetup,
+		lineNumbers(),
+		javascript(),
+		oneDark,
+		EditorView.lineWrapping,
+		EditorView.contentAttributes.of({
+			'aria-labelledby': 'code-label',
+			'aria-describedby': 'code-help',
+			autocapitalize: 'off',
+		}),
+		EditorView.updateListener.of((update) => {
+			if (update.docChanged) scheduleRender();
+		}),
+	],
+});
+
+let rendered;
+let pending;
+let timer;
 let currentPage = 1;
 
-function runInSandbox(source, selectedEngine) {
+function runInSandbox(source, selectedEngine, signal) {
 	return new Promise((resolve, reject) => {
 		const frame = document
 			.querySelector('#runner')
@@ -57,7 +82,10 @@ function runInSandbox(source, selectedEngine) {
 			() => finish(reject, new Error('Rendering timed out.')),
 			60_000,
 		);
+		const cancel = () => finish(reject, signal.reason);
+		signal.addEventListener('abort', cancel);
 		function finish(settle, value) {
+			signal.removeEventListener('abort', cancel);
 			clearTimeout(timeout);
 			channel.port1.close();
 			frame.remove();
@@ -87,80 +115,123 @@ function runInSandbox(source, selectedEngine) {
 	});
 }
 
-async function showPage(number) {
-	previous.disabled = true;
-	next.disabled = true;
+async function drawPage(pdfDocument, number) {
 	const page = await pdfDocument.getPage(number);
 	const viewport = page.getViewport({ scale: 1.6 });
-	canvas.width = viewport.width;
-	canvas.height = viewport.height;
-	await page.render({ canvas, viewport }).promise;
+	const target = canvas.cloneNode();
+	target.width = viewport.width;
+	target.height = viewport.height;
+	await page.render({ canvas: target, viewport }).promise;
+	return target;
+}
+
+function showPage(target, number) {
+	const { numPages } = rendered.pdf;
+	canvas.replaceWith(target);
+	canvas = target;
 	currentPage = number;
 	canvas.hidden = false;
 	canvas.setAttribute(
 		'aria-label',
-		`Rendered PDF, page ${number} of ${pdfDocument.numPages}`,
+		`Rendered PDF, page ${number} of ${numPages}`,
 	);
-	pageNumber.textContent = `${number} / ${pdfDocument.numPages}`;
-	pagination.hidden = pdfDocument.numPages < 2;
+	pageNumber.textContent = `${number} / ${numPages}`;
+	pagination.hidden = numPages < 2;
 	previous.disabled = number === 1;
-	next.disabled = number === pdfDocument.numPages;
+	next.disabled = number === numPages;
 }
 
 async function turnPage(offset) {
-	if (runButton.disabled || !pdfDocument) return;
-	runButton.disabled = true;
+	const snapshot = rendered;
+	const number = currentPage + offset;
+	previous.disabled = next.disabled = true;
 	try {
-		await showPage(currentPage + offset);
+		const target = await drawPage(snapshot.pdf, number);
+		if (snapshot === rendered) showPage(target, number);
 	} catch (error) {
-		status.textContent = `Could not show page: ${error.message}`;
-	} finally {
-		runButton.disabled = false;
+		if (snapshot !== rendered) return;
+		previous.disabled = currentPage === 1;
+		next.disabled = currentPage === snapshot.pdf.numPages;
+		diagnostics.textContent = `Could not show page: ${error.message}`;
+		diagnostics.hidden = false;
 	}
 }
 
 previous.addEventListener('click', () => turnPage(-1));
 next.addEventListener('click', () => turnPage(1));
 
-form.addEventListener('submit', async (event) => {
-	event.preventDefault();
-	if (runButton.disabled) return;
+function setStatus(kind, label, message = '') {
+	status.dataset.kind = kind;
+	if (status.textContent !== label) status.textContent = label;
+	diagnostics.textContent = message;
+	diagnostics.hidden = !message;
+	runButton.disabled = kind === 'rendering';
+	preview.setAttribute('aria-busy', String(runButton.disabled));
+}
+
+function scheduleRender() {
+	clearTimeout(timer);
+	pending?.abort();
+	if (rendered?.engine === engine.value && editor.state.doc.eq(rendered.doc)) {
+		setStatus('ready', 'Up to date', rendered.warnings);
+		return;
+	}
+	setStatus('editing', 'Editing…');
+	timer = setTimeout(render, 600);
+}
+
+async function render() {
+	clearTimeout(timer);
+	pending?.abort();
+	pending = new AbortController();
+	const { signal } = pending;
+	const { doc } = editor.state;
 	const selected = engine.value;
-	const label = selected === 'typst' ? 'Typst' : 'jsPDF';
-	runButton.disabled = true;
-	preview.setAttribute('aria-busy', 'true');
-	status.dataset.kind = '';
-	status.textContent = `Rendering with ${label}…`;
+	setStatus('rendering', 'Rendering…');
+	let task;
 	try {
-		const { bytes, warnings } = await runInSandbox(code.value, selected);
+		const { bytes, warnings } = await runInSandbox(
+			doc.toString(),
+			selected,
+			signal,
+		);
 		const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist');
+		if (signal.aborted) return;
 		GlobalWorkerOptions.workerSrc = new URL(
 			'npm:pdfjs-dist/build/pdf.worker.min.mjs',
 			import.meta.url,
 		).href;
 		const blob = new Blob([bytes], { type: 'application/pdf' });
-		const task = getDocument({ data: bytes });
-		const document = await task.promise.catch(async (error) => {
-			await task.destroy();
-			throw error;
-		});
-		await pdfTask?.destroy();
-		pdfTask = task;
-		pdfDocument = document;
-		preview.querySelector('.paper').scrollTop = 0;
-		await showPage(1);
-		if (pdfUrl) URL.revokeObjectURL(pdfUrl);
-		pdfUrl = URL.createObjectURL(blob);
-		openPdf.href = pdfUrl;
+		task = getDocument({ data: bytes });
+		const pdf = await task.promise;
+		const number = Math.min(currentPage, pdf.numPages);
+		const target = await drawPage(pdf, number);
+		if (signal.aborted) return;
+		if (rendered) {
+			URL.revokeObjectURL(openPdf.href);
+			rendered.task.destroy();
+		}
+		rendered = {
+			task,
+			pdf,
+			doc,
+			engine: selected,
+			warnings: warnings.join('\n'),
+		};
+		showPage(target, number);
+		openPdf.href = URL.createObjectURL(blob);
 		openPdf.hidden = false;
-		status.textContent = [`Rendered with ${label}.`, ...warnings].join('\n');
+		setStatus('ready', 'Up to date', rendered.warnings);
 	} catch (error) {
-		status.dataset.kind = 'error';
-		status.textContent = `Could not render with ${label}: ${error.message}`;
+		if (!signal.aborted) setStatus('error', 'Render failed', error.message);
 	} finally {
-		preview.removeAttribute('aria-busy');
-		runButton.disabled = false;
+		if (task && task !== rendered?.task) await task.destroy();
 	}
-});
+}
 
-form.requestSubmit();
+form.addEventListener('submit', (event) => {
+	event.preventDefault();
+	render();
+});
+engine.addEventListener('change', render);
+render();
