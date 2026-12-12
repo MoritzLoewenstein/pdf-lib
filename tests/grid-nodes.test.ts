@@ -1,5 +1,5 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { assert, describe, expect, it } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import {
 	Cell,
 	Column,
@@ -13,8 +13,10 @@ import {
 	Row,
 	Table,
 	Text,
+	type TextSettings,
 } from '../index.ts';
 import { Renderer as JsPdf } from '../jspdf.ts';
+import { GridLayout } from '../typst/table.ts';
 import { Renderer as Typst } from '../typst.ts';
 
 async function pages({ pdf, diagnostics }: RenderResult) {
@@ -45,6 +47,150 @@ async function pages({ pdf, diagnostics }: RenderResult) {
 
 const single = { gridTemplateColumns: ['1fr'] } as const;
 const grid = (node: Node) => new Grid([new Cell(node)], single);
+
+describe('Typst grid height groups', () => {
+	const tracks = { ...single, cellBorderWidth: 0, cell: { padding: 0 } };
+	function card(
+		label: string,
+		{
+			text,
+			gap = 4,
+			padding = 6,
+			bar = 6,
+		}: {
+			text?: TextSettings;
+			gap?: number;
+			padding?: number;
+			bar?: number;
+		} = {},
+	) {
+		return new Cell(
+			new Column(
+				[
+					new Row(
+						[
+							new Text('Plot'),
+							new Text(label, { fontWeight: 'bold', ...text }),
+						],
+						{ width: 'fit-content', gap: 4 },
+					),
+					new Node({ width: '35%', height: bar, backgroundColor: '#006357' }),
+				],
+				{ gap, padding },
+			),
+		);
+	}
+
+	it('measures one representative without repeating its labels or splitting cards', async () => {
+		const renderer = new Typst({
+			size: [200, 80],
+			margin: 0,
+			fontPreset: 'latin-cyrillic',
+		});
+		const labels = ['1', 'Wide', 'Москва', '4'];
+		renderer.add(
+			new Grid(
+				labels.map((label) => card(label)),
+				tracks,
+			),
+		);
+		const fit = vi.spyOn(GridLayout.prototype, 'checkFit');
+		try {
+			const result = await pages(await renderer.toArrayBuffer());
+			const probes = fit.mock.calls[0][0].flat();
+			expect(probes).toHaveLength(4);
+			expect(probes[0]).toBeDefined();
+			expect(new Set(probes).size).toBe(1);
+			expect(result.map((page) => page.map((item) => item.text))).toEqual([
+				['Plot', '1', 'Plot', 'Wide'],
+				['Plot', 'Москва', 'Plot', '4'],
+			]);
+		} finally {
+			fit.mockRestore();
+		}
+	});
+
+	it('keeps per-cell insets and the tallest member of each auto row', async () => {
+		const renderer = new Typst({ margin: 0 });
+		const first = card('A');
+		const padded = new Cell(card('B').content, { paddingBottom: 8 });
+		const taller = card('C', { bar: 20 });
+		const { height } = await renderer.measure(new Grid([first], tracks));
+		const grid = new Grid(
+			[first, padded, taller, card('D'), first, card('E')],
+			{
+				...tracks,
+				gridTemplateColumns: [150, 150],
+				rowGap: 3,
+			},
+		);
+		const [items] = await pages(await renderer.add(grid).toArrayBuffer());
+		const labels = items.filter((item) => item.text === 'Plot');
+		expect(labels).toHaveLength(6);
+		expect(labels[0].y - labels[2].y).toBeCloseTo(height + 8 + 3, 2);
+		expect(labels[2].y - labels[4].y).toBeCloseTo(height + 14 + 3, 2);
+	});
+
+	it('repeats only the table header when equal-height body rows paginate', async () => {
+		const renderer = new Typst({ size: [200, 85], margin: 0 });
+		renderer.add(
+			new Table([card('Header'), card('A'), card('B')], {
+				...tracks,
+				headerRows: 1,
+			}),
+		);
+		const result = await pages(await renderer.toArrayBuffer());
+		expect(result.map((page) => page.map((item) => item.text))).toEqual([
+			['Plot', 'Header', 'Plot', 'A'],
+			['Plot', 'Header', 'Plot', 'B'],
+		]);
+	});
+
+	it.each([
+		['larger font', card('B', { text: { fontSize: 20 } })],
+		['capped width', card('two words', { text: { maxWidth: 35 } })],
+		['explicit newline', card('two\nlines')],
+		['fixed width', card('two words', { text: { width: 35 } })],
+		['larger gap', card('B', { gap: 7 })],
+		['larger inset', card('B', { padding: 8 })],
+		['taller box', card('B', { bar: 10 })],
+		['nested grid', new Cell(new Column([grid(new Node({ height: 50 }))]))],
+	] as const)(
+		'reports overflow on the correct row for a %s',
+		async (_, taller) => {
+			const renderer = new Typst();
+			renderer.add(
+				new Grid([card('A'), taller], {
+					...tracks,
+					gridTemplateRows: [40, 40],
+				}),
+			);
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors).toContainEqual(
+				expect.objectContaining({
+					code: 'vertical-overflow',
+					message: 'Grid row 2 content exceeds its track height.',
+				}),
+			);
+		},
+	);
+
+	it('checks each track at the fractional height boundary even for equivalent cards', async () => {
+		const renderer = new Typst();
+		const { height } = await renderer.measure(new Grid([card('A')], tracks));
+		renderer.add(
+			new Grid([card('B'), card('CCC')], {
+				...tracks,
+				gridTemplateRows: [height, height - 0.02],
+			}),
+		);
+		const { diagnostics } = await renderer.toArrayBuffer();
+		expect(diagnostics.errors.map((error) => error.message)).toEqual([
+			'Grid row 2 content exceeds its track height.',
+		]);
+	});
+});
 
 it('preserves literal labels and distinct widths in repeated Typst layouts', async () => {
 	const labels = ['A', 'width: 12pt', '#"arg1"', 'B [#pagebreak()]'];

@@ -242,13 +242,25 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 				);
 			}),
 		);
-		const [widths] = await compile<number[]>(
-			`${this.#textDefaults}#context [#metadata((${[...expressions.keys()].join(',')},)) <pdf-lib-widths>]`,
+		// A capped label may wrap. Only return a height when it fits naturally.
+		const [sizes] = await compile<(number | [number, number])[]>(
+			`${this.#textDefaults}#let pdf-lib-fit(cap, body) = {
+	let size = measure(body)
+	if size.width > cap { cap / 1pt } else { (size.width / 1pt, size.height / 1pt) }
+}
+#context [#metadata((${[...expressions.keys()].join(',')},)) <pdf-lib-widths>]`,
 			{ files: await this.#files() },
 			'<pdf-lib-widths>',
 		);
-		for (const [i, node] of items.entries())
-			node.settings.width = widths[indices[i]];
+		for (const [i, node] of items.entries()) {
+			const size = sizes[indices[i]];
+			node.settings.width = typeof size === 'number' ? size : size[0];
+			if (node instanceof Text)
+				node.intrinsicSize =
+					typeof size === 'number'
+						? undefined
+						: { width: size[0], height: size[1] };
+		}
 	}
 
 	protected async measureBox(layout: Node) {

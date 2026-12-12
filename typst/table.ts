@@ -49,6 +49,52 @@ function shareable(node: Node): boolean {
 	);
 }
 
+// Only natural-width label stacks and fixed boxes have content-independent
+// vertical geometry. Typst still measures one complete cell per group.
+function heightGroup(body: Node, width: number) {
+	const [column] = body.layoutChildren;
+	if (
+		!(column instanceof Column) ||
+		column.constructor !== Column ||
+		column.width !== width ||
+		column.fixedHeight >= 0 ||
+		column.minHeight ||
+		column.flowMarginTop ||
+		column.flowMarginBottom ||
+		column.needsHeight
+	)
+		return;
+	const parts: (number | number[])[] = [
+		width,
+		column.totalInsetY,
+		column.settings.rowGap ?? column.settings.gap ?? 0,
+	];
+	for (const item of column.layoutChildren) {
+		if (item.flowMarginTop || item.flowMarginBottom) return;
+		if (item.constructor === Node && item.fixedHeight > 0) {
+			parts.push(item.fixedHeight);
+			continue;
+		}
+		if (
+			!(item instanceof Row) ||
+			item.constructor !== Row ||
+			item.fixedHeight >= 0
+		)
+			return;
+		const labels = item.stackLabels();
+		if (!labels?.length) return;
+		const heights = [item.totalInsetY];
+		for (const label of labels) {
+			const size = label.intrinsicSize;
+			if (!size || label.width !== size.width || label.constructor !== Text)
+				return;
+			heights.push(size.height);
+		}
+		parts.push(heights);
+	}
+	return JSON.stringify(parts);
+}
+
 /** @internal Shared native rendering and preflight for Grid and Table. */
 export class GridLayout extends Node {
 	readonly #tracks: GridTracks;
@@ -225,15 +271,23 @@ export class GridLayout extends Node {
 	/** @internal Measure cell content, not a separate table for each header + row. */
 	fitProbes(measure: (expression: string) => number) {
 		const { cellBody } = cellStyle(this.renderer, this.warnings);
+		const groups = new Map<string, number>();
 		return this.#tracks.cellRows.map((row, i) =>
 			row.map(({ content, child }, j) => {
-				if (child !== undefined)
-					return measure(
-						`(measure(block(width: ${this.#cellWidths[i][j]}pt)[${this.#sources[child]}]).height / 1pt, 0)`,
+				const width = this.#cellWidths[i][j];
+				if (child !== undefined) {
+					const key = heightGroup(this.#children[child], width);
+					const existing = key === undefined ? undefined : groups.get(key);
+					if (existing !== undefined) return existing;
+					const index = measure(
+						`(measure(block(width: ${width}pt)[${this.#sources[child]}]).height / 1pt, 0)`,
 					);
+					if (key) groups.set(key, index);
+					return index;
+				}
 				const source = cellBody(content);
 				return source
-					? measure(`cell-size(${this.#cellWidths[i][j]}pt, [${source}])`)
+					? measure(`cell-size(${width}pt, [${source}])`)
 					: undefined;
 			}),
 		);

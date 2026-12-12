@@ -738,7 +738,7 @@ export class Row extends Node {
 		this.wrap();
 	}
 	// A horizontal stack cannot split across pages or distribute spare space.
-	#stack() {
+	stackLabels() {
 		if (this.fragmented || this.minHeight || this.settings.flexWrap === 'wrap')
 			return;
 		let container: Row | Column = this;
@@ -768,8 +768,7 @@ export class Row extends Node {
 				new Intl.Locale(language).maximize().script !== 'Latn')
 		)
 			return;
-		const items = labels.map((label) => label.stackItem());
-		return `#stack(dir: ltr, spacing: ${this.renderer.length(this.settings.columnGap)}, ${items.join(', ')})`;
+		return labels;
 	}
 	protected async content(
 		bounded = false,
@@ -784,8 +783,11 @@ export class Row extends Node {
 			);
 		}
 		if (!this.nodes.length) return '';
-		const stack = !bounded && this.#stack();
-		if (stack) return stack;
+		const labels = !bounded && this.stackLabels();
+		if (labels) {
+			const items = labels.map((label) => label.stackItem());
+			return `#stack(dir: ltr, spacing: ${this.renderer.length(this.settings.columnGap)}, ${items.join(', ')})`;
+		}
 		const spread = this.settings.justifyContent === 'space-between';
 		const tracks: string[] = [];
 		const cells: string[] = [];
@@ -903,6 +905,7 @@ export class Row extends Node {
 
 export class Text extends Node {
 	declare settings: Resolved<TextSettings>;
+	intrinsicSize?: { width: number; height: number };
 	private readonly text: string;
 
 	#inheritBottomMargin: boolean;
@@ -1026,7 +1029,7 @@ export class Text extends Node {
 		const cap = this.renderer.length(
 			Math.min(this.maxWidth, this.availableWidth),
 		);
-		return `calc.min(${cap}, measure(${box}).width) / 1pt`;
+		return `pdf-lib-fit(${cap}, ${box})`;
 	}
 	private textLayout(lines = this.lines, explicitParagraph = false) {
 		const s = this.settings;

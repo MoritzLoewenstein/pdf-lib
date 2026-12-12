@@ -6,6 +6,7 @@
 
 - Typst reuses measured text widths and row heights in fixed-height flex columns, avoiding repeated layout work.
 - Typst shares identical grid and table cells and generates reusable templates for rows and cells that differ only in labels or widths.
+- Typst measures label widths and heights together so grid and table cells with the same vertical layout can share a height check even when their labels differ.
 
 ## 3.0.0
 
