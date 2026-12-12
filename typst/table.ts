@@ -11,7 +11,7 @@ import {
 	type TableSettings,
 } from '../shared/table.ts';
 import { paragraphStyle } from './delta-to-typst.ts';
-import { Node } from './nodes.ts';
+import { Node, typstInset } from './nodes.ts';
 import type { Renderer } from './renderer.ts';
 
 export {
@@ -23,7 +23,7 @@ export {
 } from '../shared/table.ts';
 
 function cellStyle(renderer: Renderer) {
-	return paragraphStyle(
+	const { runs, wrap } = paragraphStyle(
 		{
 			...richTextSettings({}, renderer.fontSize),
 			fontFamily: renderer.fontFamily(),
@@ -32,6 +32,11 @@ function cellStyle(renderer: Renderer) {
 		},
 		(face) => renderer.fontFamily(undefined, face),
 	);
+	return {
+		wrap,
+		cellBody: (content: GridCell['content']) =>
+			isEmptyCell(content) ? '' : runs(paragraphBlock(content)),
+	};
 }
 
 // Typst clamps overfull lines. For wrapping content, probe slightly wider
@@ -39,7 +44,7 @@ function cellStyle(renderer: Renderer) {
 export function cellMeasurement(renderer: Renderer) {
 	const { wrap } = cellStyle(renderer);
 	return `#let cell-size(w, content) = {
-		let body = [${wrap('#content')}]
+		let body = [${wrap('#par(content)')}]
 		let size = measure(body)
 		if size.width <= w { (size.height / 1pt, size.width / 1pt) }
 		else { (measure(body, width: w).height / 1pt, measure(body, width: w + 0.05pt).width / 1pt) }
@@ -106,24 +111,11 @@ export class GridLayout extends Node {
 		return `#align(left)[${await super.toTypst(...args)}]`;
 	}
 
-	#nativeRows() {
-		const { runs, wrap } = cellStyle(this.renderer);
-		const cells = this.#tracks.cellRows.map((row) =>
-			row.map(({ content, colSpan, inset }) => ({
-				colSpan,
-				inset,
-				source: isEmptyCell(content)
-					? ''
-					: `#set text(dir: auto)\n#par[${runs(paragraphBlock(content))}]`,
-			})),
-		);
-		return { cells, wrap };
-	}
-
 	protected async content(): Promise<string> {
-		const { cells, wrap } = this.#nativeRows();
 		const { renderer } = this;
+		const { cellBody, wrap } = cellStyle(renderer);
 		const {
+			cellRows: cells,
 			columns,
 			rows,
 			headerRows,
@@ -139,40 +131,46 @@ export class GridLayout extends Node {
 		const columnSpec = columns.map((col) =>
 			typeof col === 'number' ? renderer.length(col) : `${col.fr}fr`,
 		);
-		const rowSpec = rows.map((row) =>
-			row === 'auto' ? row : renderer.length(row),
-		);
+		const rowSpec = rows.some((row) => row !== 'auto')
+			? `rows: (${rows.map((row) => (row === 'auto' ? row : renderer.length(row))).join(', ')},), `
+			: '';
 		const stroke = cellBorderWidth ? renderer.length(cellBorderWidth) : 'none';
 		const perCellStroke = emptyCells === 'hide' && cellBorderWidth > 0;
+		const defaultInset = typstInset(cells[0][0].inset);
+		// Keep column order physical, but let paragraphs follow the document language.
+		const direction = renderer.language ? '#set text(dir: auto)\n' : '';
 		const cellSpec = (rows: typeof cells) =>
 			rows
 				.flat()
-				.map(({ source, colSpan, inset }) => {
-					const sides = Object.values(inset).every((v) => v === inset.top)
-						? renderer.length(inset.top)
-						: `(${Object.entries(inset)
-								.map(([side, value]) => `${side}: ${renderer.length(value)}`)
-								.join(', ')})`;
-					return `${this.#element}.cell(breakable: false, ${colSpan > 1 ? `colspan: ${colSpan}, ` : ''}inset: ${sides}${perCellStroke && source ? `, stroke: ${stroke}` : ''})[${source}]`;
+				.map(({ content, colSpan, inset }) => {
+					const source = cellBody(content);
+					const sides = typstInset(inset);
+					const args = [
+						colSpan > 1 && `colspan: ${colSpan}`,
+						sides !== defaultInset && `inset: ${sides}`,
+						perCellStroke && source && `stroke: ${stroke}`,
+					].filter(Boolean);
+					return `cell${args.length ? `(${args.join(', ')})` : ''}[${source ? `${direction}#par[${source}]` : ''}]`;
 				})
 				.join(',\n');
 		const header = headerRows
 			? `table.header(repeat: true, ${cellSpec(cells.slice(0, headerRows))}),\n`
 			: '';
 		return wrap(
-			`#[#set text(dir: ltr)\n#${this.#element}(columns: (${columnSpec.join(', ')},), rows: (${rowSpec.join(', ')},), column-gutter: ${renderer.length(columnGap)}, row-gutter: ${renderer.length(rowGap)}, align: ${align} + left, stroke: ${perCellStroke ? 'none' : stroke},\n${header}${cellSpec(cells.slice(headerRows))}\n)]`,
+			`#[#let cell = ${this.#element}.cell.with(breakable: false)\n${direction ? '#set text(dir: ltr)\n' : ''}#${this.#element}(columns: (${columnSpec.join(', ')},), ${rowSpec}inset: ${defaultInset}, column-gutter: ${renderer.length(columnGap)}, row-gutter: ${renderer.length(rowGap)}, align: ${align} + left, stroke: ${perCellStroke ? 'none' : stroke},\n${header}${cellSpec(cells.slice(headerRows))}\n)]`,
 		);
 	}
 
 	/** @internal Measure cell content, not a separate table for each header + row. */
 	fitProbes(measure: (expression: string) => number) {
-		const { cells } = this.#nativeRows();
-		return cells.map((row, i) =>
-			row.map(({ source }, j) =>
-				source
+		const { cellBody } = cellStyle(this.renderer);
+		return this.#tracks.cellRows.map((row, i) =>
+			row.map(({ content }, j) => {
+				const source = cellBody(content);
+				return source
 					? measure(`cell-size(${this.#cellWidths[i][j]}pt, [${source}])`)
-					: undefined,
-			),
+					: undefined;
+			}),
 		);
 	}
 

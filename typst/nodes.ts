@@ -143,6 +143,14 @@ function roundedBorderPaint(
 	`;
 }
 
+export function typstInset(inset: ReturnType<typeof boxInsets>) {
+	if (Object.values(inset).every((v) => v === inset.top))
+		return `${inset.top}pt`;
+	return `(${Object.entries(inset)
+		.map(([side, value]) => `${side}: ${value}pt`)
+		.join(', ')})`;
+}
+
 export class Node {
 	readonly renderer: Renderer;
 	parent: Node | null = null;
@@ -276,9 +284,7 @@ export class Node {
 					? `${this.fixedHeight}pt`
 					: undefined;
 		const fit = s.width === 'fit-content' && !(this instanceof Page);
-		const inset = `(${Object.entries(this.insets)
-			.map(([side, value]) => `${side}: ${r.length(value)}`)
-			.join(', ')})`;
+		const inset = typstInset(this.insets);
 		const borders = resolveBorders(s);
 		const radii = borderRadii(s);
 		const frame =
@@ -325,7 +331,16 @@ export class Node {
 			Object.values(borders).some(
 				(edge) => edge && (rounded || edge.opacity < 1),
 			);
-		const flow = `breakable: ${!height && this.splittable}, sticky: ${this.breakAfter === 'avoid'}, above: 0pt, below: ${r.length(marginBottom)}`;
+		// The document sets block spacing to zero; only emit overrides.
+		const flow = [
+			height && `height: ${height}`,
+			(height || !this.splittable) && 'breakable: false',
+			this.breakAfter === 'avoid' && 'sticky: true',
+			marginBottom && `below: ${r.length(marginBottom)}`,
+		]
+			.filter(Boolean)
+			.map((arg) => `, ${arg}`)
+			.join('');
 		const customPaint =
 			(frame || fill) &&
 			rounded &&
@@ -338,14 +353,14 @@ export class Node {
 				let w = ${width}
 				let content = block(width: w, inset: ${inset}, spacing: 0pt, breakable: false${height ? `, height: ${height}` : ''})[\n${sized}\n]
 				let h = ${height ?? 'measure(content).height'}
-				block(width: w, ${height ? `height: ${height}, ` : ''}${flow})[
+				block(width: w${flow})[
 					#{ ${roundedBorderPaint(borders, radii, fill)} }
 					#content
 				]
 			}`
 			: separateFill
-				? `block(width: ${width}, ${height ? `height: ${height}, ` : ''}${flow}, fill: ${fill}${round})[\n#block(width: ${width}, ${height ? 'height: 100%, ' : ''}inset: ${inset}, breakable: ${!height && this.splittable}, spacing: 0pt${frame ? `, ${frame}` : ''})[\n${sized}\n]\n]`
-				: `block(width: ${width}, ${height ? `height: ${height}, ` : ''}inset: ${inset}, ${flow}, fill: ${fill || 'none'}${frame ? `, ${frame}` : fill ? round : ''})[\n${sized}\n]`;
+				? `block(width: ${width}${flow}, fill: ${fill}${round})[\n#block(width: ${width}, ${height ? 'height: 100%, ' : ''}inset: ${inset}, breakable: ${!height && this.splittable}, spacing: 0pt${frame ? `, ${frame}` : ''})[\n${sized}\n]\n]`
+				: `block(width: ${width}${flow}${inset === '0pt' ? '' : `, inset: ${inset}`}${fill ? `, fill: ${fill}` : ''}${frame ? `, ${frame}` : fill ? round : ''})[\n${sized}\n]`;
 		if (!fit || natural) return `${gap}#${block}`;
 		const cap = r.length(
 			Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
@@ -811,9 +826,7 @@ export class Text extends Node {
 	}
 	private textLayout(lines = this.lines) {
 		const s = this.settings;
-		const text = lines
-			.map((line) => `#text(${quoted(line)})`)
-			.join('#linebreak()');
+		const text = lines.map((line) => `#${quoted(line)}`).join('#linebreak()');
 		const font = this.renderer.fontFamily(s.fontFamily, s);
 		const align =
 			s.textAlign === 'right'

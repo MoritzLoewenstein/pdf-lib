@@ -387,6 +387,7 @@ it.each(engines)('%s uses even widths for equal fractions', async (engine) => {
 	expect([left.str, right.str]).toEqual(['Left', 'Right']);
 	expect(right.transform[4] - left.transform[4]).toBeCloseTo(120, 0);
 	if (engine === 'Typst') {
+		const cell = { role: 'TD', children: [{ role: 'P' }] };
 		expect(structure).toMatchObject({
 			role: 'Root',
 			children: [
@@ -395,9 +396,7 @@ it.each(engines)('%s uses even widths for equal fractions', async (engine) => {
 					children: [
 						{
 							role: 'Table',
-							children: [
-								{ role: 'TR', children: [{ role: 'TD' }, { role: 'TD' }] },
-							],
+							children: [{ role: 'TR', children: [cell, cell] }],
 						},
 					],
 				},

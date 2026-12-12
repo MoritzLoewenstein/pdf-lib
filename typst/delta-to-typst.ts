@@ -151,7 +151,10 @@ export function paragraphStyle(
 					run.color ?? (styledLink ? linkColor : undefined),
 				);
 				if (color) style.push(`fill: ${color}`);
-				const plain = `#text(${[...style, quoted(text.replace(/\r/g, ''))].join(', ')})`;
+				const literal = quoted(text.replace(/\r/g, ''));
+				const plain = style.length
+					? `#text(${style.join(', ')}, ${literal})`
+					: `#${literal}`;
 				const content = face.strike ? `#strike${strokeArgs}[${plain}]` : plain;
 				if (!face.underline) return withLink(content, link);
 				if (family.toLowerCase() !== bundledFontFamily.toLowerCase()) {
@@ -181,10 +184,14 @@ export function deltaSource(
 	resolveFont?: (face: FontFaceOptions) => string,
 ): string {
 	const { fontSize, runs, wrap } = paragraphStyle(options, resolveFont);
-	const listStyles = [
-		['list', options.unorderedList],
-		['enum', options.orderedList],
-	] as const;
+	const listStyles = blocks.some(
+		(block) => block.type !== 'image' && block.attributes.list,
+	)
+		? ([
+				['list', options.unorderedList],
+				['enum', options.orderedList],
+			] as const)
+		: [];
 	// Native nested lists start at the parent body's edge, past its marker track.
 	const nestedRules = listStyles
 		.flatMap(([kind, settings]) =>
