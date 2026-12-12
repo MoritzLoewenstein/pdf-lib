@@ -58,6 +58,7 @@ import {
 } from './delta-to-typst.ts';
 import { distributeHeight } from './flex.ts';
 import type { Renderer } from './renderer.ts';
+import type { LayoutTemplates } from './templates.ts';
 
 function typstRadius(radii: readonly number[]): string {
 	const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
@@ -657,6 +658,7 @@ export class Page extends Column {
 
 export class Row extends Node {
 	declare settings: Resolved<RowSettings, 'columnGap' | 'rowGap'>;
+	templates?: LayoutTemplates;
 	fragmented = false;
 	needsCellHeight(node: Node) {
 		return (
@@ -893,7 +895,9 @@ export class Row extends Node {
 			: bounded
 				? 'rows: (100%,), '
 				: '';
-		return `#grid(${rows}columns: (${tracks.join(', ')},), column-gutter: ${spacing}, ${cells.join(', ')})`;
+		const grid = `#grid(${rows}columns: (${tracks.join(', ')},), column-gutter: ${spacing}, ${cells.join(', ')})`;
+		// Allocated rows refer to a local height binding in the enclosing flex item.
+		return !bounded && this.templates ? this.templates.use(grid) : grid;
 	}
 }
 

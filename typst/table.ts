@@ -6,6 +6,7 @@ import { type GridTracks, gridGeometry, isEmptyCell } from '../shared/table.ts';
 import { paragraphStyle } from './delta-to-typst.ts';
 import { Column, Node, Row, Text, typstInset } from './nodes.ts';
 import type { Renderer } from './renderer.ts';
+import type { LayoutTemplates } from './templates.ts';
 
 function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 	const { runs, wrap } = paragraphStyle(
@@ -57,7 +58,7 @@ export class GridLayout extends Node {
 	#cellWidths: number[][] = [];
 	#rowHeights?: number[];
 
-	static shareCells(grids: GridLayout[]) {
+	static shareCells(grids: GridLayout[], templates: LayoutTemplates) {
 		const groups = new Map<string, { grid: GridLayout; index: number }[]>();
 		for (const grid of grids) {
 			for (const [index, source] of grid.#sources.entries()) {
@@ -67,14 +68,16 @@ export class GridLayout extends Node {
 				groups.set(source, group);
 			}
 		}
-		const definitions: string[] = [];
 		for (const [source, cells] of groups) {
-			if (cells.length < 2) continue;
-			const name = `pdf-lib-cell-${definitions.length}`;
-			definitions.push(`#let ${name} = [${source}]\n`);
+			if (cells.length === 1) {
+				const [{ grid, index }] = cells;
+				grid.#sources[index] = templates.use(source);
+				continue;
+			}
+			const name = `pdf-lib-cell-${templates.definitions.length}`;
+			templates.definitions.push(`#let ${name} = [${source}]\n`);
 			for (const { grid, index } of cells) grid.#sources[index] = `#${name}`;
 		}
-		return definitions.join('');
 	}
 
 	constructor(grid: Grid, tracks: GridTracks, children: Node[]) {

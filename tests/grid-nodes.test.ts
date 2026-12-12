@@ -46,6 +46,34 @@ async function pages({ pdf, diagnostics }: RenderResult) {
 const single = { gridTemplateColumns: ['1fr'] } as const;
 const grid = (node: Node) => new Grid([new Cell(node)], single);
 
+it('preserves literal labels and distinct widths in repeated Typst layouts', async () => {
+	const labels = ['A', 'width: 12pt', '#"arg1"', 'B [#pagebreak()]'];
+	const rows = labels.map(
+		(label, i) =>
+			new Row(
+				[
+					new Text(label, { width: 125 + i * 10 }),
+					new Text('X', { width: 30 }),
+				],
+				{ width: 'fit-content', gap: 0, justifyContent: 'start' },
+			),
+	);
+	const renderer = new Typst({ margin: 0 });
+	renderer.add(
+		new Grid(
+			rows.map((row) => new Cell(row)),
+			{ ...single, cellBorderWidth: 0, cell: { padding: 0 } },
+		),
+	);
+	const [items] = await pages(await renderer.toArrayBuffer());
+	expect(
+		items.filter((item) => item.text !== 'X').map((item) => item.text),
+	).toEqual(labels);
+	expect(
+		items.filter((item) => item.text === 'X').map((item) => Math.round(item.x)),
+	).toEqual([125, 135, 145, 155]);
+});
+
 it('keeps repeated Typst grid content local to each explicit page', async () => {
 	const renderer = new Typst();
 	for (const label of ['North', 'South']) {

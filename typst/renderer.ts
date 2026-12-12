@@ -63,6 +63,7 @@ import {
 	Text,
 } from './nodes.ts';
 import { cellMeasurement, GridLayout } from './table.ts';
+import { LayoutTemplates } from './templates.ts';
 
 export interface RendererOptions
 	extends SharedRendererOptions,
@@ -760,13 +761,26 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 			if (this.#diagnostics.errors.length) return null;
 			await Promise.all(nodes.map((node) => node.prepareForRender()));
 			const descendants = nodes.flatMap((node) => node.bodyDescendants);
-			const cells = GridLayout.shareCells(
+			const layouts = new LayoutTemplates();
+			GridLayout.shareCells(
 				layout.flatMap(({ node }) =>
 					node instanceof GridLayout ? [node] : [],
 				),
+				layouts,
 			);
-			await this.#checkLayout(layout, bodyHeight, prefix + cells);
+			await this.#checkLayout(
+				layout,
+				bodyHeight,
+				prefix + layouts.definitions.join(''),
+			);
 			if (this.#diagnostics.errors.length) return null;
+			for (const { node } of layout) {
+				if (
+					node instanceof Row &&
+					node.nodes.every((child) => child.constructor === Text)
+				)
+					node.templates = layouts;
+			}
 			for (const node of descendants) this.#omitEmptyBodyNode(node);
 			const flow = nodes.filter(
 				(node) =>
@@ -826,7 +840,8 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 				? `#context { if pdf-lib-footers.len() == 0 { [#metadata(${quoted(key)}) <pdf-lib-page>] } else { pdf-lib-footers.at(here().page() - 1) } }`
 				: foot;
 			if (explicit) body = `#block(breakable: false)[${body}]`;
-			if (cells) templates.push(cells);
+			if (layouts.definitions.length)
+				templates.push(layouts.definitions.join(''));
 			const header = `#block(height: ${this.length(top)}, inset: (top: ${this.length(marginTop)}))[#align(top)[${head}]]`;
 			const footer = `#block(height: ${this.length(bottom)}, inset: (bottom: ${this.length(marginBottom)}))[#align(bottom)[${footerText}]]`;
 			templates.push(
