@@ -50,7 +50,6 @@
 		.sidebar,
 		.color-modes,
 		a,
-		.mark,
 		.sidebar-label,
 		.sidebar nav a span,
 		pre,
@@ -134,16 +133,6 @@ select {
 .sidebar nav a {
 	text-decoration: none;
 	color: inherit;
-}
-.mark {
-	display: grid;
-	place-items: center;
-	width: 2rem;
-	height: 2rem;
-	border-radius: 0.5rem;
-	background: var(--accent);
-	color: var(--accent-ink);
-	line-height: 1;
 }
 .sidebar-label,
 .pane-bar {
