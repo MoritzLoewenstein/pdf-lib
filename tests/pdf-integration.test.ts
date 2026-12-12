@@ -2002,6 +2002,355 @@ testEngines(
 	},
 );
 
+async function flexBoxes(engine: PdfTestEngine, node: Node) {
+	const renderer = new engine.Renderer({ margin: 0, size: [400, 500] });
+	renderer.addNode(node);
+	const { operations } = await firstPage(
+		new Uint8Array(await renderPdf(renderer)),
+	);
+	return pdfFills(operations)
+		.filter((box) => box.color === '#ff0000')
+		.map(({ bounds: [x, y, right, top] }) =>
+			[x, 500 - top, right - x, top - y].map(Math.round),
+		)
+		.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+}
+
+testEngines(
+	'$name keeps every line visible when flex content spans pages',
+	async ({ engine }) => {
+		const lines = Array.from({ length: 40 }, (_, i) => `line-${i + 1}`);
+		for (const mode of ['grow', 'auto', 'center', 'minimum']) {
+			const renderer = new engine.Renderer({ size: [220, 250], margin: 10 });
+			const column = new Column(
+				[
+					new Text(lines.join('\n'), {
+						width: 140,
+						borderTopLeftRadius: 10,
+						backgroundColor: '#ffeecc',
+						border: '1pt solid #000000',
+						flex: mode === 'grow' || mode === 'minimum' ? 1 : undefined,
+					}),
+					new Text('FOOT', { marginTop: mode === 'auto' ? 'auto' : 0 }),
+				],
+				mode === 'minimum'
+					? { width: 180, minHeight: 60 }
+					: {
+							flex: 1,
+							justifyContent: mode === 'center' ? 'center' : 'flex-start',
+						},
+			);
+			renderer.addNode(
+				mode === 'minimum'
+					? column
+					: new Row([column, new Node({ width: 20, height: 20 })], {
+							width: 180,
+						}),
+			);
+			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+			const items = pages
+				.flatMap((p) => p.items)
+				.filter((item) => item.text.trim());
+			expect(
+				items.map((item) => item.text),
+				mode,
+			).toEqual([...lines, 'FOOT']);
+			expect(
+				items.every((item) => item.y >= 10 && item.y <= 240),
+				mode,
+			).toBe(true);
+		}
+	},
+);
+
+testEngines(
+	'$name measures a nested row before sharing surplus height',
+	async ({ engine }) => {
+		const box = { width: 20, height: 20, backgroundColor: '#ff0000' };
+		const row = new Row([new Node({ ...box, height: 88 })], {
+			flex: 1,
+			alignItems: 'center',
+		});
+		expect(
+			await flexBoxes(
+				engine,
+				new Column([row, new Node({ ...box, flex: 1 })], { height: 140 }),
+			),
+		).toEqual([
+			[0, 8, 20, 88],
+			[0, 104, 20, 36],
+		]);
+		for (const child of [
+			new Row([new Node(box)], { width: 60, alignItems: 'center' }),
+			new Column([new Node(box)], {
+				width: 60,
+				minHeight: 100,
+				justifyContent: 'center',
+			}),
+		]) {
+			const siblingHeight = child instanceof Row ? 120 : 50;
+			expect(
+				await flexBoxes(
+					engine,
+					new Row([child, new Node({ width: 20, height: siblingHeight })], {
+						width: 100,
+					}),
+				),
+			).toEqual([[0, child instanceof Row ? 50 : 40, 20, 20]]);
+		}
+	},
+);
+
+testEngines(
+	'$name distributes minimum height after reserving a column basis',
+	async ({ engine }) => {
+		const box = { width: 20, height: 20, backgroundColor: '#ff0000' };
+		for (const auto of [false, true]) {
+			const column = new Column(
+				[
+					new Node({ ...box, flexBasis: 60 }),
+					new Node({ ...box, marginTop: auto ? 'auto' : 0 }),
+				],
+				{
+					minHeight: 110,
+					gap: 10,
+					justifyContent: auto ? 'flex-start' : 'space-between',
+				},
+			);
+			expect(await flexBoxes(engine, column)).toEqual([
+				[0, 0, 20, 60],
+				[0, 90, 20, 20],
+			]);
+		}
+	},
+);
+
+testEngines(
+	'$name allows a zero-width spacer but rejects collapsed flex text',
+	async ({ engine }) => {
+		const fixed = new Node({
+			width: 180,
+			height: 20,
+			backgroundColor: '#ff0000',
+		});
+		const spacer = new Node({ flex: 1 });
+		expect(
+			await flexBoxes(engine, new Row([fixed, spacer], { width: 180 })),
+		).toEqual([[0, 0, 180, 20]]);
+		const text = new Text('VISIBLE', { flex: 1 });
+		for (const nodes of [
+			[fixed, text],
+			[text, fixed],
+		]) {
+			const renderer = new engine.Renderer();
+			renderer.addNode(new Row(nodes, { width: 180 }));
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors[0].code).toBe('horizontal-overflow');
+		}
+	},
+);
+
+testEngines(
+	'$name positions contained artwork against the final flex box',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ size: [200, 300], margin: 10 });
+		// The 1216 × 192 wordmark fits a 152 pt track at exactly 24 pt high.
+		const image = new Image('images/logo.png', {
+			flex: 1,
+			width: 152,
+			height: 24,
+			objectPosition: 'bottom',
+		});
+		renderer.addNode(
+			new Row([image, new Node({ width: 28, height: 80 })], { width: 180 }),
+		);
+		renderer.addNode(new Column([image], { width: 152, height: 100 }));
+		const {
+			operations: { fnArray, argsArray },
+		} = await firstPage(new Uint8Array(await renderPdf(renderer)));
+		const images = fnArray.flatMap((op, i) =>
+			op === OPS.transform && argsArray[i][0] > 1
+				? [argsArray[i].map(Math.round)]
+				: [],
+		);
+		expect(images).toEqual([
+			[152, 0, 0, 24, 10, 210],
+			[152, 0, 0, 24, 10, 110],
+		]);
+	},
+);
+
+testEngines(
+	'$name reserves intrinsic label widths before growing a sibling',
+	async ({ engine }) => {
+		const label = new Text('WWW iii');
+		const renderer = new engine.Renderer();
+		const { width } = await renderer.measure(label);
+		const row = new Row(
+			[
+				label,
+				new Node({ flex: 1, height: 25, backgroundColor: '#ff0000' }),
+				label,
+			],
+			{ width: 300, gap: 12 },
+		);
+		const [[x, , w]] = await flexBoxes(engine, row);
+		expect(Math.abs(x - width - 12)).toBeLessThan(1);
+		expect(Math.abs(w - (276 - 2 * width))).toBeLessThan(1);
+	},
+);
+
+testEngines(
+	'$name honors minimum heights when centering on either axis',
+	async ({ engine }) => {
+		const child = new Node({
+			height: 20,
+			width: 50,
+			backgroundColor: '#ff0000',
+		});
+		const settings = {
+			width: 150,
+			minHeight: 80,
+			alignItems: 'center',
+			justifyContent: 'center',
+		} as const;
+		for (const node of [
+			new Row([child], settings),
+			new Column([child], settings),
+		]) {
+			expect(await flexBoxes(engine, node)).toEqual([[50, 30, 50, 20]]);
+		}
+	},
+);
+
+testEngines(
+	'$name rejects invalid growth factors and overflowing bases',
+	async ({ engine }) => {
+		for (const [settings, code] of [
+			[{ flexGrow: -1 }, 'invalid-geometry'],
+			[{ flexBasis: 140 }, 'horizontal-overflow'],
+		] as const) {
+			const renderer = new engine.Renderer();
+			renderer.addNode(
+				new Row([new Node({ ...settings, height: 10 })], { width: 100 }),
+			);
+			const { pdf, diagnostics } = await renderer.toUint8Array();
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors[0].code).toBe(code);
+		}
+	},
+);
+
+testEngines(
+	'$name resolves bases, weights, caps and gaps per wrapped line',
+	async ({ engine }) => {
+		const box = (settings: NodeSettings) =>
+			new Node({ backgroundColor: '#ff0000', height: 20, ...settings });
+		const row = new Row(
+			[
+				box({ width: 40 }),
+				box({ flexBasis: '1in', flexGrow: 1 }),
+				box({ flex: 2, flexBasis: 48 }),
+				box({ flex: 1, flexBasis: 160, maxWidth: 170 }),
+				box({ flex: 1, flexBasis: 60 }),
+			],
+			{ width: 300, padding: 10, gap: 10, flexWrap: 'wrap' },
+		);
+		expect(await flexBoxes(engine, row)).toEqual([
+			[10, 10, 40, 20],
+			[60, 10, 105, 20],
+			[175, 10, 115, 20],
+			[10, 40, 170, 20],
+			[190, 40, 100, 20],
+		]);
+	},
+);
+
+testEngines(
+	'$name positions children on both axes inside padded boxes',
+	async ({ engine }) => {
+		const box = { width: 30, height: 20, backgroundColor: '#ff0000' };
+		const row = new Row(
+			[new Node(box), new Node({ ...box, alignSelf: 'flex-end' })],
+			{
+				width: 200,
+				height: 100,
+				gap: 10,
+				padding: 10,
+				justifyContent: 'center',
+				alignItems: 'center',
+			},
+		);
+		expect(await flexBoxes(engine, row)).toEqual([
+			[65, 40, 30, 20],
+			[105, 70, 30, 20],
+		]);
+		const col = new Column(
+			[new Node(box), new Node({ ...box, alignSelf: 'flex-end' })],
+			{
+				width: 200,
+				height: 100,
+				gap: 10,
+				padding: 10,
+				justifyContent: 'flex-end',
+				alignItems: 'center',
+			},
+		);
+		expect(await flexBoxes(engine, col)).toEqual([
+			[85, 40, 30, 20],
+			[160, 70, 30, 20],
+		]);
+	},
+);
+
+testEngines(
+	'$name grows a nested column to a taller sibling and pins its footer',
+	async ({ engine }) => {
+		const card = new Column(
+			[
+				new Node({ height: 20 }),
+				new Column(
+					[
+						new Node({ height: 10 }),
+						new Node({
+							height: 20,
+							marginTop: 'auto',
+							backgroundColor: '#ff0000',
+						}),
+					],
+					{ flex: 1, padding: 5, alignItems: 'stretch' },
+				),
+			],
+			{ flex: 1, gap: 10, alignItems: 'stretch' },
+		);
+		const row = new Row([card, new Node({ width: 80, height: 150 })], {
+			width: 300,
+			gap: 20,
+		});
+		expect(await flexBoxes(engine, row)).toEqual([[5, 125, 190, 20]]);
+	},
+);
+
+testEngines(
+	'$name shares vertical surplus after bases and gaps',
+	async ({ engine }) => {
+		for (const size of [{ height: 180 }, { minHeight: 180 }]) {
+			const col = new Column(
+				[
+					new Node({ flex: 1, flexBasis: 30, backgroundColor: '#ff0000' }),
+					new Node({ flex: 2, backgroundColor: '#ff0000' }),
+				],
+				{ width: 120, ...size, gap: 10, padding: 10 },
+			);
+			expect(await flexBoxes(engine, col)).toEqual([
+				[10, 10, 100, 70],
+				[10, 90, 100, 80],
+			]);
+		}
+	},
+);
+
 testEngines(
 	'$name lets children override row stretching in either direction',
 	async ({ engine }) => {
@@ -2796,6 +3145,7 @@ testEngines(
 	'$name keeps the complete orientation example visible on the page',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({
+			language: 'en',
 			marginTop: 0,
 			marginBottom: 24,
 			marginLeft: 24,
@@ -2812,12 +3162,12 @@ testEngines(
 		expect(anchors[1].y).toBeLessThan(anchors[2].y);
 
 		const labels = page.items.filter(({ text }) =>
-			/^(UBERSICHT|ABMESSUNGEN)/.test(text),
+			/^(A GUIDE|SIZES)/.test(text),
 		);
 		expect(labels.map(({ text }) => text.trim())).toEqual([
-			'UBERSICHT UBER DIE',
-			'ABMESSUNGEN',
-			'UBERSICHT UBER DIE ABMESSUNGEN',
+			'A GUIDE TO PRINTED PAGE',
+			'SIZES',
+			'A GUIDE TO PRINTED PAGE SIZES',
 		]);
 		// With 18 pt of vertical padding, the whole label cannot fit the 140 pt box.
 		expect(labels[2].width).toBeGreaterThan(140 - 18);

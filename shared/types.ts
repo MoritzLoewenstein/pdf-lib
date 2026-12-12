@@ -110,8 +110,14 @@ export interface NodeSettings<Width = Length, Height = Length>
 	/** Explicit height in points. Omit to size to content. */
 	height?: Height;
 	minHeight?: Length;
-	/** Override the parent Row's alignItems. Defaults to auto (inherit). */
-	alignSelf?: 'auto' | 'stretch' | 'flex-start';
+	/** Share remaining space by weight, starting from a zero basis. */
+	flex?: number;
+	/** Growth weight after reserving basis sizes and gaps. Overrides flex. */
+	flexGrow?: number;
+	/** Starting main-axis size before growth. Children never shrink below their content height. */
+	flexBasis?: Length;
+	/** Override the parent container's cross-axis alignment. */
+	alignSelf?: 'auto' | 'stretch' | 'flex-start' | 'center' | 'flex-end';
 	/** Avoid a page break after the box when possible. Defaults to `auto`, or `avoid` for headings. */
 	breakAfter?: 'auto' | 'avoid';
 }
@@ -121,6 +127,10 @@ export interface EndOfDocumentBackground extends BorderSettings {
 }
 
 export interface ColumnSettings extends NodeSettings {
+	/** Main-axis placement. Defaults to flex-start in columns and space-between in rows. */
+	justifyContent?: 'space-between' | 'flex-start' | 'center' | 'flex-end';
+	/** Cross-axis placement. Defaults to flex-start in columns and stretch in rows. */
+	alignItems?: 'stretch' | 'flex-start' | 'center' | 'flex-end';
 	/** Space between children, in addition to adjoining margins. */
 	gap?: Length;
 	/** Overrides gap between children or wrapped row lines. */
@@ -132,12 +142,9 @@ export interface ColumnSettings extends NodeSettings {
 export interface PageSettings extends NodeSettings, PageOptions {}
 
 export interface RowSettings extends ColumnSettings {
-	justifyContent?: 'space-between' | 'flex-start';
 	/** Minimum horizontal space between adjacent columns, in points. */
 	columnGap?: Length;
 	flexWrap?: 'wrap' | 'nowrap';
-	/** Stretch children to the row height (default) or keep their own heights. */
-	alignItems?: 'stretch' | 'flex-start';
 }
 
 export interface TextSettings
@@ -202,10 +209,23 @@ export interface DeltaSettings extends ListSettings {
 	language?: string;
 }
 
+type Horizontal = 'left' | 'center' | 'right';
+type Vertical = 'top' | 'center' | 'bottom';
+type Percentage = `${number}%`;
+
 export interface ImageSettings
 	extends NodeSettings<Length | 'auto', Length | 'auto'> {
 	type?: string;
 	maxHeight?: Length;
+	/** Size the artwork inside the content box. Flex images default to contain. */
+	objectFit?: 'fill' | 'contain' | 'cover' | 'none' | 'scale-down';
+	/** Alignment within the content box, defaulting to center. */
+	objectPosition?:
+		| Horizontal
+		| Vertical
+		| Percentage
+		| `${Horizontal | Percentage} ${Vertical | Percentage}`
+		| `${Vertical} ${Horizontal}`;
 	/** Alternative text for the image in a tagged Typst PDF. */
 	alt?: string;
 }

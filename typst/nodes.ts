@@ -10,22 +10,27 @@ import {
 	deltaHeadingLevel,
 	type parseDeltaBlocks,
 } from '../shared/delta.ts';
+import { applyColumnBasis, prepareColumn, prepareRow } from '../shared/flex.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import {
 	applyTextDefaults,
 	headingStyle,
 	textSettings,
 } from '../shared/headings.ts';
-import { fitImageSize } from '../shared/image-size.ts';
+import {
+	fitImageSize,
+	imagePlacement,
+	positionFractions,
+} from '../shared/image-size.ts';
 import { LayoutNode } from '../shared/layout-node.ts';
 import { pointSettings, points } from '../shared/length.ts';
 import { fixedMargin } from '../shared/margins.ts';
 import {
+	alignment,
 	imageSettings,
 	type Resolved,
 	richTextSettings,
 	rowSettings,
-	stretches,
 } from '../shared/node-settings.ts';
 import { svgSource } from '../shared/svg.ts';
 import type {
@@ -47,6 +52,7 @@ import {
 	typstParagraphs,
 	withLink,
 } from './delta-to-typst.ts';
+import { distributeHeight } from './flex.ts';
 import type { Renderer } from './renderer.ts';
 
 function typstRadius(radii: readonly number[]): string {
@@ -179,7 +185,12 @@ export class Node extends LayoutNode<Renderer, Node> {
 	}
 	/** @internal Undefined when the native content must be measured. */
 	get layoutContent(): boolean | undefined {
-		if (this.settings.alignSelf === 'stretch' || this.settings.fillLastPage)
+		if (
+			this.settings.alignSelf === 'stretch' ||
+			this.settings.fillLastPage ||
+			this.settings.flexGrow ||
+			this.settings.flexBasis
+		)
 			return true;
 		if (this.fixedHeight >= 0) return this.fixedHeight > 0;
 		if (this.minHeight > 0 || this.totalInsetY > 0) return true;
@@ -219,7 +230,10 @@ export class Node extends LayoutNode<Renderer, Node> {
 		await this.renderer.placeNode(this, x, y, lastElementOfDocument);
 	}
 
-	protected async content(): Promise<string> {
+	protected async content(
+		_bounded = false,
+		_allocation?: string,
+	): Promise<string> {
 		return '';
 	}
 	protected get minHeightAlign() {
@@ -234,25 +248,29 @@ export class Node extends LayoutNode<Renderer, Node> {
 		marginBottom = this.flowMarginBottom,
 		marginTop = this.flowMarginTop,
 		measureNaturalHeight = false,
+		allocatedHeight?: string,
 	): Promise<string> {
 		const { settings: s, renderer: r } = this;
 		const height =
-			last && s.fillLastPage
+			allocatedHeight ??
+			(last && s.fillLastPage
 				? '1fr'
 				: this.fixedHeight >= 0 && !measureNaturalHeight
 					? `${this.fixedHeight}pt`
-					: undefined;
+					: undefined);
 		const fit = s.width === 'fit-content' && !(this instanceof Page);
 		const inset = typstInset(this.insets);
 		const borders = resolveBorders(s);
 		const radii = borderRadii(s);
 		const frame =
 			stretchCell === 'frame' ? '' : this.borderFrame(borders, radii);
-		const content = body ?? (await this.content());
+		const content = body ?? (await this.content(!!height, allocatedHeight));
 		const inner = withLink(content, parseLink(s.link));
-		const minHeight = !height
-			? Math.max(0, this.minHeight - this.totalInsetY)
-			: 0;
+		const minHeight =
+			(!height || allocatedHeight) &&
+			!(this instanceof Row && !this.wraps.length && this.nodes.length)
+				? Math.max(0, this.minHeight - this.totalInsetY)
+				: 0;
 		const gap = marginTop ? `#v(${r.length(marginTop)}, weak: true)\n` : '';
 		const rounded = radii.some((radius) => radius > 0);
 		const native = rounded && nativeRounding(borders, radii);
@@ -269,7 +287,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 			!frame &&
 			!fill &&
 			!minHeight &&
-			!height &&
+			(!height || allocatedHeight) &&
 			!s.link;
 		const fitted = fit && !natural ? '#fitted-body' : inner;
 		const sized = minHeight
@@ -293,7 +311,9 @@ export class Node extends LayoutNode<Renderer, Node> {
 		// The document sets block spacing to zero; only emit overrides.
 		const flow = [
 			height && `height: ${height}`,
-			(height || !this.splittable) && 'breakable: false',
+			allocatedHeight && this.splittable
+				? `breakable: ${allocatedHeight} == auto`
+				: (height || !this.splittable) && 'breakable: false',
 			this.breakAfter === 'avoid' && 'sticky: true',
 			marginBottom && `below: ${r.length(marginBottom)}`,
 		]
@@ -307,11 +327,11 @@ export class Node extends LayoutNode<Renderer, Node> {
 			!stretchCell &&
 			height !== '1fr' &&
 			(height || !this.splittable);
-		const block = customPaint
+		let block = customPaint
 			? `context {
 				let w = ${width}
 				let content = block(width: w, inset: ${inset}, spacing: 0pt, breakable: false${height ? `, height: ${height}` : ''})[\n${sized}\n]
-				let h = ${height ?? 'measure(content).height'}
+				let h = ${allocatedHeight ? `if ${allocatedHeight} == auto { measure(content).height } else { ${allocatedHeight} }` : (height ?? 'measure(content).height')}
 				block(width: w${flow})[
 					#{ ${roundedBorderPaint(borders, radii, fill)} }
 					#content
@@ -320,6 +340,18 @@ export class Node extends LayoutNode<Renderer, Node> {
 			: separateFill
 				? `block(width: ${width}${flow}, fill: ${fill}${round})[\n#block(width: ${width}, ${height ? 'height: 100%, ' : ''}inset: ${inset}, breakable: ${!height && this.splittable}, spacing: 0pt${frame ? `, ${frame}` : ''})[\n${sized}\n]\n]`
 				: `block(width: ${width}${flow}${inset === '0pt' ? '' : `, inset: ${inset}`}${fill ? `, fill: ${fill}` : ''}${frame ? `, ${frame}` : fill ? round : ''})[\n${sized}\n]`;
+		// A single painted overlay has no page fragments. Use the normal
+		// breakable frame when a flex child receives no extra height.
+		if (allocatedHeight && this.splittable && (customPaint || separateFill)) {
+			const flowing = await this.toTypst(
+				last,
+				stretchCell,
+				body,
+				marginBottom,
+				0,
+			);
+			block = `if ${allocatedHeight} == auto [${flowing}] else [#${block}]`;
+		}
 		if (!fit || natural) return `${gap}#${block}`;
 		const cap = r.length(
 			Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
@@ -400,6 +432,7 @@ export function flowGap(node: Node, previous?: Node) {
 
 export class Column extends Node {
 	declare settings: Resolved<ColumnSettings>;
+	fragmented = false;
 	protected children: Node[] = [];
 	constructor(settings: ColumnSettings = {}) {
 		super(settings);
@@ -417,6 +450,7 @@ export class Column extends Node {
 	}
 
 	addNode(node: Node): this {
+		applyColumnBasis(node);
 		this.children.push(node.setParent(this));
 		return this;
 	}
@@ -451,25 +485,88 @@ export class Column extends Node {
 		return this.children.flatMap((node) => [node, ...node.bodyDescendants]);
 	}
 	async prepareForRender() {
-		await Promise.all(this.children.map((node) => node.prepareForRender()));
+		await prepareColumn(
+			this.children,
+			this.innerWidth,
+			this.settings.alignItems,
+		);
 	}
-	protected async content(): Promise<string> {
-		return this.group(this.children.filter((node) => !node.emptyFlowBox));
+	protected get minHeightAlign() {
+		return this.settings.justifyContent === 'center'
+			? 'horizon'
+			: this.settings.justifyContent === 'flex-end'
+				? 'bottom'
+				: 'top';
 	}
-	private async group(nodes: Node[]) {
+	get needsHeight() {
 		return (
-			await Promise.all(
-				nodes.map(async (node, i) => {
-					const autoMargin =
-						node.settings.marginTop === 'auto' && this.fixedHeight >= 0;
-					const gap = this.#gapBefore(node, nodes[i - 1]);
-					return (
-						(autoMargin ? '#v(1fr)\n' : '') +
-						(await node.toTypst(false, false, undefined, 0, gap))
-					);
-				}),
+			(this.settings.justifyContent &&
+				this.settings.justifyContent !== 'flex-start') ||
+			this.children.some(
+				(n) => n.settings.flexGrow || n.settings.marginTop === 'auto',
 			)
-		).join('\n');
+		);
+	}
+	#alignChild(node: Node, body: string) {
+		const align = alignment(this.settings.alignItems, node.settings.alignSelf);
+		if (align === 'center' || align === 'flex-end')
+			return `#align(${align === 'center' ? 'center' : 'right'})[${body}]`;
+		return body;
+	}
+	protected async content(bounded = false): Promise<string> {
+		const nodes = this.children.filter((node) => !node.emptyFlowBox);
+		const minimum = Math.max(0, this.minHeight - this.totalInsetY);
+		const grow =
+			bounded || minimum > 0
+				? nodes.reduce((sum, n) => sum + (n.settings.flexGrow ?? 0), 0)
+				: 0;
+		const distribute =
+			grow ||
+			(!bounded &&
+				minimum &&
+				nodes.length &&
+				(this.settings.justifyContent === 'space-between' ||
+					nodes.some((n) => n.settings.marginTop === 'auto')));
+		const auto =
+			bounded && !grow && nodes.some((n) => n.settings.marginTop === 'auto');
+		const justify = bounded && !grow && !auto && this.settings.justifyContent;
+		const spacer = '#v(1fr)\n';
+		const gaps = nodes.map((node, i) => this.#gapBefore(node, nodes[i - 1]));
+		const parts = await Promise.all(
+			nodes.map(async (node, i) => {
+				const flexible = grow && node.settings.flexGrow;
+				const part = await node.toTypst(
+					false,
+					false,
+					undefined,
+					0,
+					distribute ? 0 : gaps[i],
+					false,
+					flexible ? 'allocated' : undefined,
+				);
+				return (
+					((auto && node.settings.marginTop === 'auto') ||
+					(i && justify === 'space-between')
+						? spacer
+						: '') + this.#alignChild(node, part)
+				);
+			}),
+		);
+		if (!distribute)
+			return (
+				(justify === 'center' || justify === 'flex-end' ? spacer : '') +
+				parts.join('\n') +
+				(justify === 'center' ? `\n${spacer}` : '')
+			);
+		return distributeHeight(
+			nodes,
+			parts,
+			gaps,
+			minimum,
+			bounded,
+			grow,
+			this.settings.justifyContent,
+		);
 	}
 	/** Split only at explicitly requested breaks; Typst handles natural page breaks. */
 	async fragments(
@@ -497,7 +594,7 @@ export class Column extends Node {
 				if (chunk instanceof PageBreak) {
 					flush();
 					fragments.push(chunk);
-				} else if (chunk) current.push(chunk);
+				} else if (chunk) current.push(this.#alignChild(node, chunk));
 			}
 			previous = current.length ? node : undefined;
 		}
@@ -547,6 +644,14 @@ export class Page extends Column {
 
 export class Row extends Node {
 	declare settings: Resolved<RowSettings, 'columnGap' | 'rowGap'>;
+	fragmented = false;
+	needsCellHeight(node: Node) {
+		return (
+			((node instanceof Column && node.needsHeight) || node instanceof Row) &&
+			!node.fragmented &&
+			alignment(this.settings.alignItems, node.settings.alignSelf) === 'stretch'
+		);
+	}
 	nodes: Node[] = [];
 	wraps: Row[] = [];
 	constructor(settings: RowSettings = {}) {
@@ -576,11 +681,12 @@ export class Row extends Node {
 			const previousRow = this.wraps.at(-1);
 			if (
 				!previousRow ||
-				used + this.settings.columnGap + node.width > this.innerWidth
+				used + this.settings.columnGap + node.width > this.innerWidth + 1e-8
 			) {
 				const row = new Row({
 					...this.settings,
 					width: this.innerWidth,
+					minHeight: 0,
 					height:
 						typeof this.settings.height === 'number'
 							? this.settings.height
@@ -611,10 +717,19 @@ export class Row extends Node {
 		return this.nodes.some((node) => !node.emptyFlowBox);
 	}
 	async prepareForRender() {
-		await Promise.all(this.nodes.map((node) => node.prepareForRender()));
+		await prepareRow(
+			this.nodes,
+			this.innerWidth,
+			this.settings,
+			Node,
+			(items) => this.renderer.fitRowItems(items),
+		);
 		this.wrap();
 	}
-	protected async content(): Promise<string> {
+	protected async content(
+		bounded = false,
+		allocation?: string,
+	): Promise<string> {
 		if (this.wraps.length) {
 			const lines = await Promise.all(this.wraps.map((wrap) => wrap.content()));
 			return lines.join(
@@ -632,7 +747,8 @@ export class Row extends Node {
 			(this.nodes.every((node) => !node.splittable) &&
 				this.nodes.some(
 					(node) =>
-						stretches(this.settings.alignItems, node.settings.alignSelf) &&
+						alignment(this.settings.alignItems, node.settings.alignSelf) ===
+							'stretch' &&
 						(node.borderFrame() ||
 							(node.settings.backgroundColor &&
 								borderRadii(node.settings).some((radius) => radius > 0))),
@@ -647,10 +763,17 @@ export class Row extends Node {
 					? 'auto'
 					: this.renderer.length(node.width),
 			);
-			const stretch = stretches(
+			const align = alignment(
 				this.settings.alignItems,
 				node.settings.alignSelf,
 			);
+			const stretch = align === 'stretch';
+			const vertical =
+				align === 'center'
+					? ', align: horizon'
+					: align === 'flex-end'
+						? ', align: bottom'
+						: '';
 			const borders = resolveBorders(node.settings);
 			const radii = borderRadii(node.settings);
 			const frame =
@@ -672,15 +795,61 @@ export class Row extends Node {
 					: frame
 						? `#layout(size => place(top + left, rect(width: size.width, height: size.height, ${frame})))\n`
 						: '';
+			const fillHeight =
+				this.needsCellHeight(node) ||
+				(stretch && node instanceof Image && !!node.settings.objectFit);
+			const body = await node.toTypst(
+				false,
+				overlay ? 'frame' : stretch,
+				undefined,
+				node.flowMarginBottom,
+				node.flowMarginTop,
+				false,
+				fillHeight ? 'cell-height' : undefined,
+			);
+			const natural = node.fixedHeight >= 0 ? `${node.fixedHeight}pt` : 'auto';
+			const cell = fillHeight
+				? `#layout(size => { let cell-height = if size.height / 1pt < calc.inf { size.height } else { ${natural} }; [${body}] })`
+				: body;
 			cells.push(
-				`grid.cell(breakable: ${this.splittable && !stretchBorder}${stretch ? `, fill: ${rounded ? 'none' : (fill ?? 'none')}` : ''})[${overlay}${await node.toTypst(false, overlay ? 'frame' : stretch)}]`,
+				`grid.cell(breakable: ${this.splittable && !stretchBorder && !fillHeight}${vertical}${stretch ? `, fill: ${rounded ? 'none' : (fill ?? 'none')}` : ''})[${overlay}${cell}]`,
 			);
 		}
 		// A flexible spacer track has a gutter on each side.
 		const gutter = spread
 			? this.settings.columnGap / 2
 			: this.settings.columnGap;
-		return `#grid(columns: (${tracks.join(', ')},), column-gutter: ${this.renderer.length(gutter)}, ${cells.join(', ')})`;
+		const { justifyContent } = this.settings;
+		const shifted =
+			justifyContent === 'center' || justifyContent === 'flex-end';
+		let spacing = this.renderer.length(gutter);
+		const minimum =
+			bounded && !allocation ? 0 : this.minHeight - this.totalInsetY;
+		if (shifted || minimum > 0) {
+			const gutters = Array(tracks.length - 1).fill(spacing);
+			if (minimum > 0) {
+				tracks.push('0pt');
+				cells.push(`[#block(width: 0pt, height: ${minimum}pt)]`);
+				gutters.push('0pt');
+			}
+			if (shifted) {
+				tracks.unshift('1fr');
+				cells.unshift('[]');
+				gutters.unshift('0pt');
+			}
+			if (justifyContent === 'center') {
+				tracks.push('1fr');
+				cells.push('[]');
+				gutters.push('0pt');
+			}
+			spacing = `(${gutters.join(', ')},)`;
+		}
+		const rows = allocation
+			? `rows: (if ${allocation} == auto { auto } else { 100% },), `
+			: bounded
+				? 'rows: (100%,), '
+				: '';
+		return `#grid(${rows}columns: (${tracks.join(', ')},), column-gutter: ${spacing}, ${cells.join(', ')})`;
 	}
 }
 
@@ -820,7 +989,7 @@ export class Image extends Node {
 	#imageWidth?: number;
 
 	constructor(source: string, settings: ImageSettings = {}) {
-		const { width, height, ...box } = imageSettings(settings);
+		const { width, height, box } = imageSettings(settings);
 		super(box);
 		this.source = source;
 		this.settings.width = width;
@@ -845,18 +1014,52 @@ export class Image extends Node {
 			s.maxHeight ?? Infinity,
 			() => this.dimensions(),
 			{ width: this.totalInsetX, height: this.totalInsetY },
+			s,
 		);
 		this.#imageWidth = width;
 		this.imageHeight = height;
 	}
-	protected async content(): Promise<string> {
-		return this.renderer.image(
+	protected async content(
+		_bounded = false,
+		allocation?: string,
+	): Promise<string> {
+		const r = this.renderer;
+		const width = this.innerWidth;
+		const height = this.height - this.totalInsetY;
+		const { objectFit, objectPosition, maxHeight, alt } = this.settings;
+		// Grid and vertical flex determine the viewport height inside Typst.
+		if (allocation && objectFit) {
+			const { px, py } = positionFractions(objectPosition);
+			const limit =
+				maxHeight === undefined
+					? allocation
+					: `calc.min(${allocation}, ${maxHeight}pt)`;
+			const viewport = `if ${allocation} == auto { ${height}pt } else { ${limit} - ${this.totalInsetY}pt }`;
+			if (objectFit === 'fill')
+				return r.image(this.source, r.length(width), viewport, 'stretch', alt);
+			const natural = await this.dimensions();
+			const ratio = natural.width / natural.height;
+			const fitHeight = {
+				contain: `calc.min(h, ${width / ratio}pt)`,
+				cover: `calc.max(h, ${width / ratio}pt)`,
+				none: `${natural.height}pt`,
+				'scale-down': `calc.min(h, ${Math.min(natural.height, width / ratio)}pt)`,
+			}[objectFit];
+			const image = await r.image(this.source, 'iw', 'ih', 'stretch', alt);
+			return `#{let h = ${viewport}; let ih = ${fitHeight}; let iw = ih * ${ratio}; block(width: ${width}pt, height: h, clip: true)[#place(top + left, dx: (${width}pt - iw) * ${px}, dy: (h - ih) * ${py})[${image}]]}`;
+		}
+		const art = await imagePlacement(this.settings, width, height, () =>
+			this.dimensions(),
+		);
+		const image = await r.image(
 			this.source,
-			this.renderer.length(this.innerWidth),
-			this.renderer.length(this.imageHeight - this.totalInsetY),
-			'stretch',
+			r.length(art.width),
+			r.length(art.height),
+			this instanceof Svg && !this.settings.objectFit ? 'contain' : 'stretch',
 			this.settings.alt,
 		);
+		if (art.width === width && art.height === height) return image;
+		return `#block(width: ${r.length(width)}, height: ${r.length(height)}, clip: ${art.clip})[#place(top + left, dx: ${r.length(art.x)}, dy: ${r.length(art.y)})[${image}]]`;
 	}
 }
 
@@ -864,18 +1067,10 @@ export class Image extends Node {
 export class Svg extends Image {
 	constructor(source: string, settings: SvgSettings = {}) {
 		super(svgSource(source), settings);
+		if (settings.objectPosition) this.settings.objectFit ??= 'contain';
 	}
 	protected async dimensions() {
 		return this.renderer.getSvgDimensions(this.source);
-	}
-	protected async content(): Promise<string> {
-		return this.renderer.image(
-			this.source,
-			this.renderer.length(this.innerWidth),
-			this.renderer.length(this.imageHeight - this.totalInsetY),
-			'contain',
-			this.settings.alt,
-		);
 	}
 }
 

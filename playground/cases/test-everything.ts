@@ -32,13 +32,11 @@ export const testEverythingCase: PdfTestCase = {
 	build(renderer) {
 		const width = Math.floor(renderer.contentWidth);
 		const gap = 14;
-		const half = (width - gap) / 2;
 		const text = (
 			content: string,
 			settings?: ConstructorParameters<typeof Text>[1],
 		) =>
 			new Text(content, {
-				width,
 				fontSize: 12,
 				color: midnight,
 				...settings,
@@ -55,20 +53,21 @@ export const testEverythingCase: PdfTestCase = {
 			});
 		const section = (title: string) =>
 			text(title, {
+				width,
 				headingLevel: 2,
 				fontSize: 22,
 				marginTop: 24,
 				marginBottom: 7,
 			});
 		const description = (content: string) =>
-			text(content, { color: slate, marginBottom: 12 });
+			text(content, { width, color: slate, marginBottom: 12 });
 		const add = (node: Node) => renderer.addNode(node);
 
 		renderer.setHeader(
-			new Row({ width, alignItems: 'flex-start' })
-				.addNode(label('ORBIT AFTER DARK', { width: half, color: midnight }))
+			new Row({ width, gap, alignItems: 'flex-start' })
+				.addNode(label('ORBIT AFTER DARK', { flex: 1, color: midnight }))
 				.addNode(
-					label('PDF-LIB  /  LAYOUT LAB', { width: half, textAlign: 'right' }),
+					label('PDF-LIB  /  LAYOUT LAB', { flex: 1, textAlign: 'right' }),
 				),
 			{ marginBottom: 15 },
 		);
@@ -106,6 +105,7 @@ export const testEverythingCase: PdfTestCase = {
 			new Row({
 				width,
 				minHeight: 180,
+				gap: 19,
 				alignItems: 'flex-start',
 				padding: 22,
 				backgroundColor: color,
@@ -113,17 +113,15 @@ export const testEverythingCase: PdfTestCase = {
 				borderBottomRightRadius: 38,
 			})
 				.addNode(
-					new Column({ width: width - 143 })
+					new Column({ flex: 1, alignItems: 'stretch' })
 						.addNode(
 							label(chapter, {
-								width: width - 143,
 								color: badgeColor,
 								marginBottom: 8,
 							}),
 						)
 						.addNode(
 							text(title, {
-								width: width - 143,
 								headingLevel: 1,
 								fontSize: 43,
 								color: white,
@@ -133,7 +131,6 @@ export const testEverythingCase: PdfTestCase = {
 						)
 						.addNode(
 							text(subtitle, {
-								width: width - 143,
 								color: white,
 								fontSize: 13,
 							}),
@@ -174,7 +171,7 @@ export const testEverythingCase: PdfTestCase = {
 			new Row({ width, columnGap: gap, alignItems: 'flex-start' })
 				.addNode(
 					new Column({
-						width: half,
+						flex: 1,
 						height: 160,
 						padding: '16px',
 						paddingLeft: 18,
@@ -206,7 +203,7 @@ export const testEverythingCase: PdfTestCase = {
 				)
 				.addNode(
 					new Column({
-						width: half,
+						flex: 1,
 						height: 160,
 						padding: 16,
 						paddingTop: 20,
@@ -282,6 +279,7 @@ export const testEverythingCase: PdfTestCase = {
 			label(
 				'BOX-SIZING: BORDER-BOX  /  PADDING AND BORDERS FIT INSIDE THE SET WIDTH',
 				{
+					width,
 					marginTop: 19,
 					backgroundColor: midnight,
 					color: white,
@@ -424,7 +422,6 @@ export const testEverythingCase: PdfTestCase = {
 			),
 		);
 		add(section('Turn it sideways'));
-		const fieldWidth = width - 62 - gap;
 		add(
 			new Row({ width, columnGap: gap, alignItems: 'flex-start' })
 				.addNode(
@@ -446,7 +443,8 @@ export const testEverythingCase: PdfTestCase = {
 				)
 				.addNode(
 					new Column({
-						width: fieldWidth,
+						flex: 1,
+						alignItems: 'stretch',
 						height: 114,
 						padding: 13,
 						backgroundColor: peach,
@@ -455,18 +453,18 @@ export const testEverythingCase: PdfTestCase = {
 					})
 						.addNode(
 							label('FIELD KIT  /  INTRINSIC IMAGE SIZING', {
-								width: fieldWidth - 26,
 								marginBottom: 5,
 							}),
 						)
 						.addNode(
 							text(
 								'Two upward lines. One logo scaled to fit 140 × 19 pt without stretching.',
-								{ width: fieldWidth - 26, marginBottom: 7 },
+								{ marginBottom: 7 },
 							),
 						)
 						.addNode(
 							new Image(logo, {
+								alignSelf: 'flex-start',
 								width: 'auto',
 								height: 'auto',
 								maxWidth: 140,
@@ -533,16 +531,17 @@ export const testEverythingCase: PdfTestCase = {
 		] as const) {
 			comparison.addNode(
 				new Column({
-					width: half,
+					flex: 1,
+					alignItems: 'stretch',
 					padding: 13,
 					backgroundColor: lilac,
 					borderRadius: 14,
 				})
-					.addNode(label(caption, { width: half - 26, marginBottom: 6 }))
+					.addNode(label(caption, { marginBottom: 6 }))
 					.addNode(
 						text(
 							'At the edge of the lawn, the city lights fade. Give your eyes a minute and the faint stars will start to show up, one by one, over the trees.',
-							{ width: half - 26, textAlign },
+							{ textAlign },
 						),
 					),
 			);

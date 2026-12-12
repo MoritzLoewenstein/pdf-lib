@@ -30,6 +30,10 @@ export function nodeSettings(
 ) {
 	const s = pointSettings(input, ...nodeLengthKeys);
 	validateMargins(fixedMargin(s.marginTop), s.marginBottom);
+	if (s.flex !== undefined) {
+		s.flexGrow ??= s.flex;
+		s.flexBasis ??= 0;
+	} else if (s.flexGrow && s.width === undefined) s.flexBasis ??= 0;
 	return {
 		...s,
 		width: s.width ?? 100,
@@ -52,29 +56,40 @@ export function rowSettings(settings: RowSettings) {
 	};
 }
 
-export function stretches(
+export function alignment(
 	alignItems: RowSettings['alignItems'],
 	alignSelf: NodeSettings['alignSelf'],
 ) {
-	return !alignSelf || alignSelf === 'auto'
-		? alignItems === 'stretch'
-		: alignSelf === 'stretch';
+	return !alignSelf || alignSelf === 'auto' ? alignItems : alignSelf;
 }
 
 export function imageSettings(settings: ImageSettings) {
+	const flex =
+		!!(settings.flexGrow ?? settings.flex) || settings.flexBasis !== undefined;
 	const fallback =
 		settings.maxWidth !== undefined || settings.maxHeight !== undefined
 			? 'auto'
 			: 100;
-	return pointSettings(
+	const { width, height, ...box } = pointSettings(
 		{
 			...settings,
+			objectFit: settings.objectFit ?? (flex ? 'contain' : undefined),
 			width: settings.width ?? fallback,
 			height: settings.height ?? fallback,
 		} satisfies ImageSettings,
 		'width',
 		'height',
 	);
+	// Only an explicit numeric width contributes a basis for flexGrow.
+	return {
+		width,
+		height,
+		box: {
+			...box,
+			width:
+				settings.width !== undefined && width !== 'auto' ? width : undefined,
+		},
+	};
 }
 
 export function richTextSettings(settings: DeltaSettings): DeltaSettings &

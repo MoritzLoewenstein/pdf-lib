@@ -59,13 +59,13 @@ export function masthead(
 				[
 					label(title, { fontSize: 33, color: paper }),
 					new Text(subtitle, {
-						width: width - 150,
 						fontSize: 12,
 						color: paper,
 						marginTop: 5,
+						paddingRight: 25,
 					}),
 				],
-				{ width: width - 105, paddingLeft: 20, paddingTop: 13 },
+				{ flex: 1, alignItems: 'stretch', paddingLeft: 20, paddingTop: 13 },
 			),
 			label(mark, {
 				width: 105,

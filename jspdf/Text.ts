@@ -356,6 +356,7 @@ export class Text extends Node {
 
 	get width(): number {
 		if (
+			this.settings.width === 'fit-content' &&
 			this.#usesAvailableWidth &&
 			this.settings.writingMode === 'horizontal-tb'
 		) {

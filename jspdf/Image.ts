@@ -1,4 +1,4 @@
-import { fitImageSize } from '../shared/image-size.ts';
+import { fitImageSize, imagePlacement } from '../shared/image-size.ts';
 import { imageSettings, type Resolved } from '../shared/node-settings.ts';
 import type { ImageSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
@@ -14,7 +14,7 @@ export class Image extends Node {
 	protected readonly source: string;
 	#size?: { width: number; height: number };
 	constructor(image: string, settings: ImageSettings = {}) {
-		const { width, height, ...box } = imageSettings(settings);
+		const { width, height, box } = imageSettings(settings);
 		super(box);
 		this.source = image;
 		this.settings.width = width;
@@ -25,7 +25,7 @@ export class Image extends Node {
 		const height =
 			this.#size?.height ??
 			(typeof this.settings.height === 'number' ? this.settings.height : 0);
-		return height;
+		return Math.max(this.minHeight, height);
 	}
 
 	get width(): number {
@@ -60,6 +60,7 @@ export class Image extends Node {
 			this.settings.maxHeight ?? Infinity,
 			() => this.dimensions(),
 			{ width: this.totalInsetX, height: this.totalInsetY },
+			this.settings,
 		);
 	}
 
@@ -75,14 +76,29 @@ export class Image extends Node {
 		y: number,
 		lastElementOfDocument = false,
 	): Promise<void> {
-		await this.prepareForRender();
+		if (!this.#size) await this.prepareForRender();
 		await super.render(x, y, lastElementOfDocument);
 		const { left, top } = this.insets;
-		await this.draw(
-			x + left,
-			y + top,
-			this.innerWidth,
-			this.height - this.totalInsetY,
+		x += left;
+		y += top;
+		const width = this.innerWidth;
+		const height =
+			(this.settings.objectFit
+				? Math.min(
+						this.renderedAtHeight ?? this.height,
+						this.settings.maxHeight ?? Infinity,
+					)
+				: this.height) - this.totalInsetY;
+		const art = await imagePlacement(this.settings, width, height, () =>
+			this.dimensions(),
 		);
+		const { doc } = this.renderer;
+		if (art.clip) doc.saveGraphicsState();
+		try {
+			if (art.clip) doc.rect(x, y, width, height, null).clip().discardPath();
+			await this.draw(x + art.x, y + art.y, art.width, art.height);
+		} finally {
+			if (art.clip) doc.restoreGraphicsState();
+		}
 	}
 }

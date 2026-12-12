@@ -35,7 +35,7 @@ const label = (text: string, settings: TextSettings = {}) =>
 		color: ink,
 		...settings,
 	});
-const art = (file: string, alt: string, maxWidth: number) =>
+const art = (file: string, alt: string, maxWidth?: number) =>
 	new Image(exampleImage(`low-water/${file}.png`), {
 		maxWidth,
 		height: 'auto',
@@ -120,7 +120,7 @@ function cover(width: number) {
 						),
 					],
 					{
-						width: width - 54,
+						flex: 1,
 						height: 193,
 						padding: '6mm',
 						backgroundColor: sand,
@@ -135,7 +135,7 @@ function cover(width: number) {
 					},
 				),
 			],
-			{ width, marginTop: 14 },
+			{ width, gap: 12, marginTop: 14 },
 		),
 		new Row(
 			[
@@ -184,7 +184,6 @@ const plates = [
 ];
 
 function specimens(width: number) {
-	const card = (width - 15) / 2;
 	return new Column(
 		[
 			label('PLATE A    /    IDENTIFICATION', { color: rust }),
@@ -194,7 +193,7 @@ function specimens(width: number) {
 					([file, name, latin, lead, note, habitat], i) =>
 						new Column(
 							[
-								art(file, name, card),
+								art(file, name),
 								new Column(
 									[
 										label(`${number(i + 1)}    ${name}`, { fontSize: 19 }),
@@ -213,8 +212,7 @@ function specimens(width: number) {
 										label(habitat, { marginTop: 'auto', color: teal }),
 									],
 									{
-										width: card,
-										height: 161,
+										flex: 1,
 										padding: 12,
 										backgroundColor: paper,
 										borderBottom: `${i + 2}pt solid #145963`,
@@ -222,10 +220,10 @@ function specimens(width: number) {
 									},
 								),
 							],
-							{ width: card },
+							{ flex: 1, flexBasis: 220, alignItems: 'stretch' },
 						),
 				),
-				{ width, flexWrap: 'wrap', gap: 15, alignItems: 'flex-start' },
+				{ width, flexWrap: 'wrap', gap: 15, alignItems: 'stretch' },
 			),
 			new Paragraph(
 				[
@@ -374,14 +372,12 @@ function foldout(width: number) {
 	const heights = [
 		4.8, 4.5, 3.8, 2.8, 1.8, 1.1, 0.8, 1.1, 1.8, 2.8, 3.8, 4.5, 4.8,
 	];
-	const track = (width - 12 * 6) / 13;
 	const chart = new Row(
 		heights.map(
 			(level, i) =>
 				new Column(
 					[
 						label(level.toFixed(1), {
-							width: track,
 							height: level * 27 + 21,
 							marginTop: 'auto',
 							alignContent: 'start',
@@ -393,17 +389,15 @@ function foldout(width: number) {
 							borderTopRightRadius: 3,
 						}),
 						label(`${number(i + 6)}:00`, {
-							width: track,
 							textAlign: 'center',
 							marginTop: 6,
 						}),
 					],
-					{ width: track, height: 182 },
+					{ flex: 1, alignItems: 'stretch', height: 182 },
 				),
 		),
 		{ width, columnGap: 6, alignItems: 'flex-start' },
 	);
-	const half = (width - 16) / 2;
 	return new Page([
 		label('FOLDOUT    /    WATER LEVEL IN METRES    +    LOCAL TIME', {
 			color: rust,
@@ -436,7 +430,7 @@ function foldout(width: number) {
 						),
 					],
 					{
-						width: half,
+						flex: 1,
 						padding: 16,
 						backgroundColor: sand,
 						borderLeft: '6pt solid #ed5639',
@@ -474,7 +468,7 @@ function foldout(width: number) {
 						),
 					],
 					{
-						width: half,
+						flex: 1,
 						padding: 16,
 						backgroundColor: ink,
 						borderTopRightRadius: 26,
@@ -482,7 +476,7 @@ function foldout(width: number) {
 					},
 				),
 			],
-			{ width, marginTop: 18 },
+			{ width, gap: 16, marginTop: 18 },
 		),
 		new Paragraph(
 			[

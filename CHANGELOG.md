@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Share remaining row width or column height with `flex`, `flexGrow` and `flexBasis`. Wrapped rows distribute space independently on each line.
+- Center or end-align children with `justifyContent`, `alignItems` and `alignSelf` in both engines. Columns also support `space-between` and horizontal stretching.
+- Size and position artwork inside `Image` and `Svg` with `objectFit` and `objectPosition`. Flex images default to `contain` and keep their allocated row width when `maxHeight` caps the drawing.
+- Oversized flex content can span pages. A row that leaves no width for content reports `horizontal-overflow` instead of clipping it.
+- Playground examples now set `language: 'en'` for English hyphenation. The renderer default is unchanged.
+
 ## 2.0.0
 
 Build a document once and render it with jsPDF or Typst. Built-in nodes no longer take a renderer, and your application decides where to save the PDF.

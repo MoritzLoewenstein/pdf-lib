@@ -3,7 +3,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import * as jspdf from '#jspdf';
 import * as typst from '#typst';
-import { pdfTestCases } from './cases/index.ts';
+import { exampleOptions, pdfTestCases } from './cases/index.ts';
 import type {
 	PdfTestCase,
 	PdfTestContext,
@@ -92,10 +92,7 @@ async function render(
 
 	for (const testCase of cases) {
 		const renderer = new engine.Renderer({
-			marginBottom: 24,
-			marginLeft: 24,
-			marginRight: 24,
-			marginTop: 24,
+			...exampleOptions,
 			backgroundColor: [255, 255, 255],
 		});
 

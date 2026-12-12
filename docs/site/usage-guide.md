@@ -107,15 +107,34 @@ Use one renderer per document. Each jsPDF render rebuilds the pages, so put cust
 
 **Page flow.** `Row`, `Column`, and horizontal `Text` default to `breakInside: 'auto'`. Use `'avoid'` to keep a box and its descendants together. Fixed-height boxes and rotated text stay intact. Use `breakAfter: 'avoid'` to keep a node with the next one when possible, or `'auto'` to allow a break. These settings do not implement full CSS fragmentation or widow/orphan control. If a box still cannot fit on a fresh page or overflows its parent, rendering reports an error rather than silently shrinking it.
 
-**Row alignment.** `alignItems: 'stretch'` (default) stretches shorter children to the row height. Use `'flex-start'` to keep their own heights. A child's `alignSelf` overrides the row with either value; `'auto'` inherits the row setting.
-
-**Vertical space.** Set `marginTop: 'auto'` on the last child of a fixed-height `Column` to push it to the bottom inset. Multiple auto margins share the remaining space equally. Outside a fixed-height column they count as zero. `fillLastPage` lets the final body node expand into the remaining page body.
+**Vertical space.** `fillLastPage` lets the final body node expand into the remaining page body. To pin a footer inside a card, set `marginTop: 'auto'` on its last child. Auto margins share any space left after flexible children grow.
 
 ## Choose a node
 
 ### Layout: Row, Column, Grid, and Table
 
-Use `Column` for vertical flow and `Row` for side-by-side boxes. Both expose `addNode(node)` and `addNodes(nodes)`. In a `Row`, `justifyContent: 'space-between'` (default) distributes extra space, while `'flex-start'` uses just the gap. `flexWrap: 'wrap'` enables horizontal wrapping. Children do not shrink to fit; with the default `'nowrap'`, an overfull line fails.
+Use `Column` for vertical flow and `Row` for side-by-side boxes. Both expose `addNode(node)` and `addNodes(nodes)`.
+
+**Flexible sizes.** Use `flex: 1` for equal shares or give a child `flex: 2` for twice the share. This example reserves 80 pt for a badge and two 12 pt gaps, then divides the remaining 396 pt into 132 pt and 264 pt:
+
+```ts
+new Row(
+	[
+		new Text('Name', { flex: 1 }),
+		new Text('Description', { flex: 2 }),
+		new Text('In stock', { width: 80 }),
+	],
+	{ width: 500, gap: 12 },
+);
+```
+
+`flex` sets a growth weight and a zero starting size. `flexGrow` and `flexBasis` override those values individually. With `flexGrow` alone a row uses the child's numeric width as its basis. `maxWidth` caps growth. With `flexWrap: 'wrap'`, each line forms from the starting sizes and gaps, then distributes space independently. Give cards a nonzero `flexBasis` to make them wrap. Children never shrink to fit; an overfull line with the default `'nowrap'` fails.
+
+In a `Column`, a positive `flexBasis` replaces `height` as the starting size. Children keep at least their content height and basis. A fixed height, `minHeight` or a taller sibling in a stretching row can give the column extra height to distribute. A content-sized column doesn't expand to fill the page. Oversized, breakable content flows onto the next page.
+
+Use `new Node({ flex: 1 })` for a spacer that can collapse to zero. If a row leaves no width for a flexible text, image or container, rendering fails with `horizontal-overflow`.
+
+**Alignment.** `justifyContent` positions children along the direction of flow. Choose `'flex-start'` (column default), `'center'`, `'flex-end'` or `'space-between'` (row default). `alignItems` works across the flow: `'flex-start'` (column default), `'center'`, `'flex-end'` or `'stretch'` (row default). Override it per child with `alignSelf`; `'auto'` inherits the container setting. Set both axes to `'center'` to center a logo in a box without calculating padding.
 
 Use `gap` on `Column`, `Row`, `Grid` or `Table` to set spacing between items. `columnGap` overrides the horizontal gap and `rowGap` overrides the vertical gap, including between wrapped lines. In a `Column`, the gap adds to the larger of the two adjoining margins. Gaps do not add space at page boundaries.
 
@@ -155,6 +174,27 @@ Heading sizes scale from H1 to H6 by 1.6, 1.4, 1.25, 1.15, 1.05 and 1 times the 
 ### Images and vector SVG
 
 Use `Image` for raster assets and `Svg` for vector assets. By default the viewport is 100 × 100 pt; use `'auto'` for a dimension to preserve the intrinsic aspect ratio. With an explicit `maxWidth` or `maxHeight`, an omitted dimension defaults to `'auto'`. Bounds scale down, not up. For an SVG, inline XML is accepted; auto sizing needs usable intrinsic dimensions or a `viewBox`. Pass `alt` to describe the image in Typst's PDF structure without a visible caption. Check [engine differences](./engines.md) for source formats, SVG runtime requirements, and tagging.
+
+`objectFit` controls the artwork inside the box, after padding and borders. `'fill'` stretches it to both dimensions. `'contain'` shows the whole image, while `'cover'` fills the box and crops any overflow. Both preserve proportions. `'none'` keeps the intrinsic size and clips overflow. `'scale-down'` works like `'contain'` but never enlarges the image.
+
+`objectPosition` defaults to `'center'`. Use a side (`'top'`), a corner (`'bottom right'` or `'right bottom'`), or percentages (`'25% 75%'` aligns that point of the image with the same point in the box). A single percentage sets horizontal alignment and centers vertically.
+
+```ts
+new Image(photo, {
+	width: 160,
+	height: 90,
+	objectFit: 'cover',
+	objectPosition: '50% 25%',
+});
+new Svg(logo, {
+	width: 60,
+	flexGrow: 1,
+	maxHeight: 36,
+	objectPosition: 'left',
+});
+```
+
+Flex images default to `'contain'`. In a row, the logo above starts at 60 pt and shares the remaining space. Its box keeps the allocated width even when `maxHeight` limits the artwork. Without flex or an explicit fit, raster images stretch and SVGs retain their native viewport behavior.
 
 ## Raw Typst and deltaToTypst
 

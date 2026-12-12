@@ -1,7 +1,8 @@
+import { offset, prepareRow } from '../shared/flex.ts';
 import {
+	alignment,
 	type Resolved,
 	rowSettings,
-	stretches,
 } from '../shared/node-settings.ts';
 import type { RowSettings } from '../shared/types.ts';
 import { layoutRow } from '../yoga/layout.ts';
@@ -149,7 +150,7 @@ export class Row extends Node {
 	}
 
 	async prepareForRender(): Promise<void> {
-		await Promise.all(this.nodes.map((node) => node.prepareForRender()));
+		await prepareRow(this.nodes, this.innerWidth, this.settings, Node);
 		this.wrap();
 	}
 
@@ -242,13 +243,27 @@ export class Row extends Node {
 			this.nodes.map((node) => node.width),
 		);
 		const childY = y + this.insets.top;
+		const last = positions.at(-1);
+		const shift = last
+			? offset(
+					this.settings.justifyContent,
+					this.innerWidth - last.left - this.nodes[positions.length - 1].width,
+				)
+			: 0;
 		for (const [i, { left }] of positions.entries()) {
 			const node = this.nodes[i];
 			const fixedHeight = node.fixedHeight;
-			if (stretches(this.settings.alignItems, node.settings.alignSelf))
-				node.fixedHeight = height;
+			const align = alignment(
+				this.settings.alignItems,
+				node.settings.alignSelf,
+			);
+			if (align === 'stretch') node.fixedHeight = height;
+			const top =
+				align === 'center' || align === 'flex-end'
+					? offset(align, height - node.flowHeight)
+					: 0;
 			try {
-				await node.render(x + (this.insets.left + left), childY);
+				await node.render(x + (this.insets.left + left) + shift, childY + top);
 			} finally {
 				node.fixedHeight = fixedHeight;
 			}

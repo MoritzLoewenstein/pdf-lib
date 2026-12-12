@@ -191,6 +191,9 @@ export function inspectLayout<N extends LayoutNode<N>>(
 		checkGeometry(
 			Object.fromEntries(
 				[
+					'flex',
+					'flexGrow',
+					'flexBasis',
 					'width',
 					'maxWidth',
 					'height',

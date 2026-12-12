@@ -21,6 +21,10 @@ const workloads = [
 	'rich text',
 	'tables',
 	'nested layout',
+	'intrinsic flex',
+	'vertical flex',
+	'wrapped cards',
+	'flex pagination',
 	'images',
 ] as const;
 const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
@@ -78,13 +82,77 @@ async function benchmark(
 						alignItems: 'flex-start',
 					});
 					for (const side of ['North', 'South']) {
-						const card = new Column({ width: 250, padding: 6 });
+						const card = new Column({ flex: 1, padding: 6 });
 						card.addNode(new Text(`${side} ${i + 1}`, { fontWeight: 'bold' }));
 						card.addNode(new Text(observation, { fontSize: 10 }));
 						row.addNode(card);
 					}
 					sheet.addNode(row);
 				}
+				break;
+			case 'intrinsic flex':
+				for (let i = 0; i < 10; i++)
+					sheet.addNode(
+						new Row(
+							[
+								new Text(`Sector ${page}.${i}`),
+								new Text(observation, { flex: 1, fontSize: 10 }),
+							],
+							{ width: 510, gap: 10 },
+						),
+					);
+				break;
+			case 'vertical flex':
+				for (let i = 0; i < 6; i++)
+					sheet.addNode(
+						new Column(
+							[
+								new Row([new Text(`Station ${i}`)], {
+									flex: 1,
+									alignItems: 'center',
+								}),
+								new Text('Reviewed', { flex: 2 }),
+							],
+							{ height: 100 },
+						),
+					);
+				break;
+			case 'wrapped cards':
+				sheet.addNode(
+					new Row(
+						Array.from(
+							{ length: 24 },
+							(_, i) =>
+								new Column([new Text(`Card ${i}`)], {
+									flex: 1,
+									flexBasis: 135,
+									maxWidth: i % 3 ? 190 : 145,
+									padding: 10,
+								}),
+						),
+						{ width: 510, gap: 10, flexWrap: 'wrap' },
+					),
+				);
+				break;
+			case 'flex pagination':
+				sheet.addNode(
+					new Row(
+						[
+							new Column(
+								[
+									new Text(
+										Array.from({ length: 70 }, (_, i) => `Reading ${i}`).join(
+											'\n',
+										),
+										{ width: 300, fontSize: 12, flex: 1 },
+									),
+								],
+								{ flex: 1 },
+							),
+						],
+						{ width: 510 },
+					),
+				);
 				break;
 			case 'images':
 				for (let i = 0; i < 12; i++) {
@@ -106,13 +174,18 @@ async function benchmark(
 	assert(pdf, JSON.stringify(diagnostics.errors));
 	const bytes = pdf.byteLength;
 	const task = getDocument({ data: new Uint8Array(pdf) });
+	const expectedPages = workload === 'flex pagination' ? pages * 2 : pages;
 	try {
-		assert.equal((await task.promise).numPages, pages, `${name} ${workload}`);
+		assert.equal(
+			(await task.promise).numPages,
+			expectedPages,
+			`${name} ${workload}`,
+		);
 	} finally {
 		await task.destroy();
 	}
 	console.log(
-		`${name} / ${workload}: ${pages} pages, ${bytes} bytes, ${(built - start).toFixed(1)} ms build, ${(end - built).toFixed(1)} ms render, RSS change ${((after.rss - before.rss) / 2 ** 20).toFixed(1)} MiB, heap change ${((after.heapUsed - before.heapUsed) / 2 ** 20).toFixed(1)} MiB`,
+		`${name} / ${workload}: ${expectedPages} pages, ${bytes} bytes, ${(built - start).toFixed(1)} ms build, ${(end - built).toFixed(1)} ms render, RSS change ${((after.rss - before.rss) / 2 ** 20).toFixed(1)} MiB, heap change ${((after.heapUsed - before.heapUsed) / 2 ** 20).toFixed(1)} MiB`,
 	);
 }
 

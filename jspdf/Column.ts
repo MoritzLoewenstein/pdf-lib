@@ -1,4 +1,5 @@
-import type { Resolved } from '../shared/node-settings.ts';
+import { applyColumnBasis, offset, prepareColumn } from '../shared/flex.ts';
+import { alignment, type Resolved } from '../shared/node-settings.ts';
 import type { ColumnSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
 import { PageBreak } from './PageBreak.ts';
@@ -153,6 +154,7 @@ export class Column extends Node {
 	 * @returns {Column} The column instance
 	 */
 	addNode(node: Node): this {
+		applyColumnBasis(node);
 		this.children.push(node.setParent(this));
 		return this;
 	}
@@ -168,7 +170,11 @@ export class Column extends Node {
 	}
 
 	async prepareForRender(): Promise<void> {
-		await Promise.all(this.children.map((node) => node.prepareForRender()));
+		await prepareColumn(
+			this.children,
+			this.innerWidth,
+			this.settings.alignItems,
+		);
 		for (const node of this.children) this.renderer.omitEmptyBodyNode(node);
 	}
 
@@ -201,20 +207,39 @@ export class Column extends Node {
 		await super.render(x, y, lastElementOfDocument, atPageStart);
 		let currentY = y + this.insets.top;
 		const nodes = this.children.filter((node) => !node.emptyFlowBox);
-		const autoCount =
-			this.fixedHeight >= 0
-				? nodes.filter((node) => node.settings.marginTop === 'auto').length
+		const { justifyContent, alignItems } = this.settings;
+		const free =
+			this.fixedHeight >= 0 || this.minHeight || this.settings.fillLastPage
+				? Math.max(0, (this.renderedAtHeight ?? 0) - this.#contentHeight(nodes))
 				: 0;
-		const autoMargin = autoCount
-			? Math.max(0, this.fixedHeight - this.#contentHeight(nodes)) / autoCount
-			: 0;
+		const grow =
+			free && nodes.reduce((sum, n) => sum + (n.settings.flexGrow ?? 0), 0);
+		const autoCount =
+			free && !grow
+				? nodes.filter((n) => n.settings.marginTop === 'auto').length
+				: 0;
+		const extra = grow || autoCount ? 0 : free;
+		currentY += offset(justifyContent, extra);
 		for (const [i, node] of nodes.entries()) {
 			const previous = nodes[i - 1];
-			if (node.settings.marginTop === 'auto') currentY += autoMargin;
+			if (autoCount && node.settings.marginTop === 'auto')
+				currentY += free / autoCount;
+			if (i && justifyContent === 'space-between')
+				currentY += extra / (nodes.length - 1);
 			currentY += this.#gapBefore(node, previous);
 			const nodeY = currentY - (previous ? node.flowMarginTop : 0);
-			await node.render(x + this.insets.left, nodeY, false, i === 0);
-			currentY += node.flowHeight;
+			const align = alignment(alignItems, node.settings.alignSelf);
+			const left = align ? offset(align, this.innerWidth - node.width) : 0;
+			const fixed = node.fixedHeight;
+			if (grow && node.settings.flexGrow)
+				node.fixedHeight =
+					node.flowHeight + (free * node.settings.flexGrow) / grow;
+			try {
+				await node.render(x + this.insets.left + left, nodeY, false, i === 0);
+				currentY += node.flowHeight;
+			} finally {
+				node.fixedHeight = fixed;
+			}
 		}
 	}
 }

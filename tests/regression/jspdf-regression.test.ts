@@ -11,7 +11,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { Column, Delta, Text } from '../../index.ts';
 import { Renderer } from '../../jspdf.ts';
-import { pdfTestCases } from '../../playground/cases/index.ts';
+import { exampleOptions, pdfTestCases } from '../../playground/cases/index.ts';
 import { renderPdf } from '../render-pdf.ts';
 import { extractPdfSnapshot } from './extract-pdf-snapshot.ts';
 
@@ -34,9 +34,7 @@ describe('PDF regression', () => {
 	for (const testCase of pdfTestCases) {
 		it(`${testCase.name} should match snapshot`, async () => {
 			const renderer = new Renderer({
-				marginBottom: 24,
-				marginLeft: 24,
-				marginRight: 24,
+				...exampleOptions,
 				marginTop: 0,
 				backgroundColor: [255, 255, 255],
 			});

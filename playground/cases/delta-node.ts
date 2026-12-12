@@ -108,7 +108,7 @@ export const deltaNodeCase: PdfTestCase = {
 								},
 							),
 						],
-						{ width: width - 279 },
+						{ flex: 1, alignItems: 'stretch' },
 					),
 					new Column(
 						[
@@ -149,7 +149,7 @@ export const deltaNodeCase: PdfTestCase = {
 						},
 					),
 				],
-				{ width, alignItems: 'flex-start' },
+				{ width, gap: 30, alignItems: 'flex-start' },
 			),
 			new Text(
 				'Proof check: wrapped lines start under the first word, not the marker. The linked logo sits above the print, and the caption comes last.',

@@ -8,6 +8,8 @@ import { testEverythingCase } from './test-everything.ts';
 import { textOrientationCase } from './text-orientation.ts';
 import type { PdfTestCase } from './types.ts';
 
+export const exampleOptions = { margin: 24, language: 'en' };
+
 export const pdfTestCases: PdfTestCase[] = [
 	basicLayoutCase,
 	deltaNodeCase,

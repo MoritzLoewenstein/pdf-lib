@@ -25,6 +25,7 @@ export function points(value: number | string): number {
 }
 
 export const nodeLengthKeys = [
+	'flexBasis',
 	'width',
 	'height',
 	'minHeight',

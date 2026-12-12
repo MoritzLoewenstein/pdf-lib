@@ -12,7 +12,6 @@ export const textOrientationCase: PdfTestCase = {
 		'Bottom-to-top alignment, line spacing and wrapping in rotated labels.',
 	build(renderer) {
 		const width = paperlab(renderer, 'TYPE     /     SIDEWAYS-LR', plum);
-		const track = (width - 24) / 3;
 		const anchors = ['left', 'center', 'right'] as const;
 		renderer.addNodes([
 			masthead(
@@ -33,7 +32,6 @@ export const textOrientationCase: PdfTestCase = {
 									textAlign,
 									fontSize: 19,
 									height: 200,
-									width: track,
 									padding: 14,
 									color: plum,
 									backgroundColor: [pink, gold, '#e4d7ff'][i],
@@ -43,21 +41,20 @@ export const textOrientationCase: PdfTestCase = {
 									`${textAlign}    /    ${['bottom', 'middle', 'top'][i]}`,
 									{
 										fontSize: 14,
-										width: track,
 										textAlign: 'center',
 										marginTop: 6,
 									},
 								),
 							],
-							{ width: track },
+							{ flex: 1, alignItems: 'stretch' },
 						),
 				),
-				{ width, marginBottom: 22 },
+				{ width, gap: 12, marginBottom: 22 },
 			),
 			new Row(
 				[
 					label('LINE A\nLINE B\nLINE C', {
-						width: track,
+						flex: 1,
 						height: 100,
 						writingMode: 'sideways-lr',
 						textAlign: 'left',
@@ -77,17 +74,17 @@ export const textOrientationCase: PdfTestCase = {
 								{ fontSize: 13, color: plum },
 							),
 						],
-						{ width: width - track - 22 },
+						{ flex: 2, alignItems: 'stretch' },
 					),
 				],
-				{ width, alignItems: 'flex-start', marginBottom: 20 },
+				{ width, gap: 24, alignItems: 'flex-start', marginBottom: 20 },
 			),
 			new Row(
 				[140, 220].map(
 					(height) =>
 						new Row(
 							[
-								label('UBERSICHT UBER DIE ABMESSUNGEN', {
+								label('A GUIDE TO PRINTED PAGE SIZES', {
 									width: 40,
 									height,
 									paddingLeft: 4,
@@ -115,13 +112,13 @@ export const textOrientationCase: PdfTestCase = {
 											{ fontSize: 13, color: plum },
 										),
 									],
-									{ width: (width - 14) / 2 - 56, paddingTop: 8 },
+									{ flex: 1, alignItems: 'stretch', paddingTop: 8 },
 								),
 							],
-							{ width: (width - 14) / 2, alignItems: 'flex-start' },
+							{ flex: 1, gap: 16, alignItems: 'flex-start' },
 						),
 				),
-				{ width, alignItems: 'flex-start' },
+				{ width, gap: 14, alignItems: 'flex-start' },
 			),
 		]);
 	},

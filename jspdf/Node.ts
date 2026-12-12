@@ -104,6 +104,8 @@ export class Node extends LayoutNode<Renderer, Node> {
 	get emptyFlowBox(): boolean {
 		return (
 			!this.settings.fillLastPage &&
+			!this.settings.flexGrow &&
+			!this.settings.flexBasis &&
 			this.settings.alignSelf !== 'stretch' &&
 			this.flowHeight === 0
 		);

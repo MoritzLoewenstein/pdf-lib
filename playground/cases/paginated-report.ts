@@ -28,7 +28,6 @@ export const paginatedReportCase: PdfTestCase = {
 		const width = paperlab(renderer, 'REPORT     /     MEDIA ARCHIVE', navy);
 		const total = archive.reduce((sum, [, count]) => sum + count, 0);
 		const largest = Math.max(...archive.map(([, count]) => count));
-		const half = (width - 14) / 2;
 		const date = (context?.nowIso ?? new Date().toISOString()).slice(0, 10);
 		renderer.addNodes([
 			masthead(
@@ -48,7 +47,7 @@ export const paginatedReportCase: PdfTestCase = {
 							label('FILES IN SIX CATEGORIES', { color: navy }),
 						],
 						{
-							width: width - 205,
+							flex: 1,
 							backgroundColor: sky,
 							padding: 21,
 							borderBottomLeftRadius: 42,
@@ -56,7 +55,7 @@ export const paginatedReportCase: PdfTestCase = {
 					),
 					new Image(exampleImage('fold.png'), { width: 190, height: 'auto' }),
 				],
-				{ width, alignItems: 'stretch', marginBottom: 20 },
+				{ width, gap: 15, alignItems: 'stretch', marginBottom: 20 },
 			),
 			label('Collection breakdown', {
 				fontSize: 23,
@@ -118,9 +117,10 @@ export const paginatedReportCase: PdfTestCase = {
 							}),
 						],
 						{
-							width: half,
+							flex: 1,
 							padding: 12,
-							paddingLeft: (half - 126) / 2,
+							alignItems: 'center',
+							justifyContent: 'center',
 							backgroundColor: '#f2f4fd',
 						},
 					),
@@ -132,14 +132,15 @@ export const paginatedReportCase: PdfTestCase = {
 							}),
 						],
 						{
-							width: half,
-							paddingTop: 58,
-							paddingLeft: (half - 208) / 2,
+							flex: 1,
+							padding: 12,
+							alignItems: 'center',
+							justifyContent: 'center',
 							backgroundColor: sky,
 						},
 					),
 				],
-				{ width, alignItems: 'stretch' },
+				{ width, gap: 14, alignItems: 'stretch' },
 			),
 			new Row(
 				[
@@ -154,7 +155,7 @@ export const paginatedReportCase: PdfTestCase = {
 						row.slice(0, 4).map(
 							(cell, j) =>
 								new Text(String(cell), {
-									width: [123, 55, 80, width - 258][j],
+									...(j === 3 ? { flex: 1 } : { width: [123, 55, 80][j] }),
 									padding: 9,
 									fontSize: 12,
 									fontWeight: i === 0 || j === 0 ? 'bold' : 'normal',

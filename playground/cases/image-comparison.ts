@@ -45,24 +45,51 @@ export function addImageComparisons(
 					`0${index + 1}    /    ${sample.file === 'logo.png' ? 'WORDMARK' : 'ART PRINT'}`,
 					{ color: accent },
 				),
-				label(sample.label, { fontSize: 16, marginTop: 4, marginBottom: 6 }),
+				label(sample.label, { fontSize: 15, marginTop: 2, marginBottom: 3 }),
 				new Text(sample.expect, {
-					fontSize: 12,
-					width: width - 342,
+					fontSize: 11,
 					color: '#3d3954',
 				}),
 			],
-			{ width: width - 342 },
+			{ flex: 1, alignItems: 'stretch' },
 		);
 		renderer.addNode(
 			new Row([notes, new Column([frame], { width: 322, paddingLeft: 6 })], {
 				width,
+				gap: 20,
 				alignItems: 'flex-start',
-				minHeight: 121,
-				paddingTop: 13,
-				paddingBottom: 13,
+				minHeight: 92,
+				paddingTop: 5,
+				paddingBottom: 5,
 				borderTop: '1pt solid #d9dbe6',
 			}),
 		);
 	}
+	const fits = [
+		['fill', 'center'],
+		['contain', 'right'],
+		['cover', '50% 35%'],
+		['none', 'center'],
+		['scale-down', 'left'],
+	] as const;
+	renderer.addNode(
+		new Row(
+			fits.map(
+				([objectFit, objectPosition]) =>
+					new Column(
+						[
+							label(objectFit, { color: accent, marginBottom: 4 }),
+							new Image(exampleImage('fold.png'), {
+								height: 36,
+								objectFit,
+								objectPosition,
+								backgroundColor: tint,
+							}),
+						],
+						{ flex: 1, alignItems: 'stretch' },
+					),
+			),
+			{ width, gap: 8, paddingTop: 8, borderTop: `1pt solid ${accent}` },
+		),
+	);
 }

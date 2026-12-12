@@ -2,7 +2,7 @@ import { cp, readFile, writeFile } from 'node:fs/promises';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import ts from 'typescript-docs';
 import { Renderer } from '../../jspdf.ts';
-import { pdfTestCases } from '../../playground/cases/index.ts';
+import { exampleOptions, pdfTestCases } from '../../playground/cases/index.ts';
 
 const dist = new URL('./dist/', import.meta.url);
 const titles = {
@@ -19,7 +19,9 @@ const titles = {
 // Flatten the case and its helpers into the function body used by the editor.
 async function editorSource(name) {
 	const nodes = new Set();
-	const lines = ['const renderer = new pdf.Renderer({ margin: 24 });'];
+	const lines = [
+		`const renderer = new pdf.Renderer(${JSON.stringify(exampleOptions)});`,
+	];
 	async function include(file) {
 		const url = new URL(`../../playground/cases/${file}`, import.meta.url);
 		const source = ts.createSourceFile(
@@ -75,7 +77,7 @@ const cards = [];
 const templates = [];
 for (const [name, title] of Object.entries(titles)) {
 	const example = pdfTestCases.find((item) => item.name === name);
-	const renderer = new Renderer({ margin: 24 });
+	const renderer = new Renderer(exampleOptions);
 	await example.build(renderer);
 	const { pdf, diagnostics } = await renderer.toUint8Array();
 	if (!pdf) throw new Error(`${name}: ${JSON.stringify(diagnostics.errors)}`);

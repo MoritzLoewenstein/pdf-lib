@@ -187,6 +187,35 @@ export class Renderer extends Document<Node> {
 		return `#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, lang: ${quoted(this.language)}` : ''})\n#set block(spacing: 0pt)\n`;
 	}
 
+	#widthBatch?: { items: Node[]; ready: Promise<void> };
+
+	/** @internal Independent rows share one query. Nested rows join the next batch once their parent has a width. */
+	fitRowItems(items: Node[]) {
+		if (!this.#widthBatch) {
+			const batch: Node[] = [];
+			const ready = Promise.resolve().then(() => {
+				this.#widthBatch = undefined;
+				return this.#measureWidths(batch);
+			});
+			this.#widthBatch = { items: batch, ready };
+		}
+		this.#widthBatch.items.push(...items);
+		return this.#widthBatch.ready;
+	}
+
+	async #measureWidths(items: Node[]) {
+		const { compile } = await this.#loadCompiler();
+		const bodies = await Promise.all(
+			items.map((node) => node.toTypst(false, false, undefined, 0, 0)),
+		);
+		const [widths] = await compile<number[]>(
+			`${this.#textDefaults}#context [#metadata((${bodies.map((body) => `measure([${body}]).width / 1pt`).join(',')},)) <pdf-lib-widths>]`,
+			{ files: await this.#files() },
+			'<pdf-lib-widths>',
+		);
+		for (const [i, node] of items.entries()) node.settings.width = widths[i];
+	}
+
 	protected async measureBox(layout: Node) {
 		if (
 			layout instanceof Image ||
@@ -375,7 +404,10 @@ export class Renderer extends Document<Node> {
 				checkHeight(entry, entry.node.height, this.#diagnostics.errors);
 				return [];
 			}
-			const height = !breakable || node.layoutContent === undefined;
+			const height =
+				!breakable ||
+				node.layoutContent === undefined ||
+				(parent instanceof Row && parent.needsCellHeight(node));
 			const width =
 				node.settings.width === 'fit-content' &&
 				(!(node instanceof Text) ||
@@ -436,6 +468,13 @@ export class Renderer extends Document<Node> {
 				if (node.layoutContent === undefined && height === 0)
 					this.#nativeEmptyNodes.add(node);
 				if (entry.width) widths.set(node, width - 0.01);
+				// A nonbreaking grid cell can stretch, but cannot span pages.
+				if (
+					entry.breakable &&
+					height > entry.limit &&
+					(node instanceof Column || node instanceof Row)
+				)
+					node.fragmented = true;
 				if (!entry.breakable)
 					checkHeight(entry, height, this.#diagnostics.errors);
 			}
