@@ -144,6 +144,36 @@ async function pdfPages(
 	}
 }
 
+it('jsPDF keeps wrapping, fonts and links independent across repeated cells', async () => {
+	const url = 'https://example.org/';
+	const [{ items, links }] = await pdfPages(
+		await renderTable(
+			'jsPDF',
+			[
+				row(
+					[
+						{ text: 'Hello', fontWeight: 'bold', link: url },
+						{ text: ' world' },
+					],
+					'Hello world',
+					'Hello world',
+				),
+			],
+			{ gridTemplateColumns: [120, 40, 120], padding: 0 },
+		),
+	);
+	expect(links).toEqual([url]);
+	const [first, second, wide] = items.slice(-3);
+	expect([first.str.trim(), second.str.trim(), wide.str]).toEqual([
+		'Hello',
+		'world',
+		'Hello world',
+	]);
+	expect(first.transform[5]).toBeGreaterThan(second.transform[5]);
+	expect(wide.fontName).toBe(first.fontName);
+	expect(items[0].fontName).not.toBe(first.fontName);
+});
+
 it.each(engines)(
 	'%s resolves asymmetric cell padding separately from the outer box',
 	async (engine) => {

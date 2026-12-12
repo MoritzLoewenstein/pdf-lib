@@ -323,32 +323,9 @@ class RichTextFlow extends Node {
 				: undefined;
 			this.#fallbackFont = this.#fallbackOverride;
 			if (!this.#fallbackFont) {
-				const { doc } = this.renderer;
-				const previous = doc.getFont();
-				const segments = block.segments.map(({ text, attributes }) => ({
-					text: text.replace(/\r/g, ''),
-					style: this.#styleFromAttributes(
-						attributes,
-						false,
-						this.settings.fontSize,
-						headingStyle,
-					),
-				}));
-				const needsFallback = segments.some(
-					({ text, style }) =>
-						text.length > 0 &&
-						!canEncode(
-							doc.setFont(style.font, style.fontStyle).getFont(),
-							text,
-						),
-				);
-				doc.setFont(previous.fontName, previous.fontStyle);
-				if (needsFallback) {
-					// A grapheme can start in one styled segment and end in another.
-					this.#fallbackFont = await this.renderer.prepareDeltaFallback(
-						new Set(segments.map(({ style }) => style.fontStyle)),
-					);
-				}
+				const styles = this.#fallbackStyles(block, headingStyle);
+				if (styles)
+					this.#fallbackFont = await this.renderer.prepareDeltaFallback(styles);
 			}
 			const item = listItems[index];
 			let placement:
@@ -379,18 +356,52 @@ class RichTextFlow extends Node {
 					gap: number > 1 ? points(list?.gap ?? defaults?.gap ?? 0) : 0,
 				};
 			}
-			const lineUnits = this.#createLineUnits(
-				block,
+			const lineUnits = this.#createLineUnits(block, {
 				headingStyle,
-				placement,
+				item: placement,
 				paragraphLayout,
 				cellOverflow,
-			);
+			});
 			units.push(...lineUnits);
 		}
 
 		this.#textLayoutCache.clear();
 		this.#setPreparedUnits(units);
+	}
+
+	#fallbackStyles(block: ParsedLineBlock, headingStyle?: FontFaceOptions) {
+		const { doc } = this.renderer;
+		const previous = doc.getFont();
+		const segments = block.segments.map(({ text, attributes }) => ({
+			text: text.replace(/\r/g, ''),
+			style: this.#styleFromAttributes(
+				attributes,
+				false,
+				this.settings.fontSize,
+				headingStyle,
+			),
+		}));
+		const needsFallback = segments.some(
+			({ text, style }) =>
+				text.length > 0 &&
+				!canEncode(doc.setFont(style.font, style.fontStyle).getFont(), text),
+		);
+		doc.setFont(previous.fontName, previous.fontStyle);
+		if (needsFallback) {
+			// A grapheme can start in one styled segment and end in another.
+			return new Set(segments.map(({ style }) => style.fontStyle));
+		}
+	}
+
+	protected cellLines(content: RichText, width: number, cellOverflow: string) {
+		const block = paragraphBlock(content);
+		// The grid prepares all bundled faces once, before laying out any cells.
+		this.#fallbackFont = this.#fallbackStyles(block)
+			? bundledFontFamily
+			: undefined;
+		const lines = this.#createLineUnits(block, { cellOverflow, width });
+		this.#textLayoutCache.clear();
+		return lines;
 	}
 
 	split(startingY: number, extraMargin = 0, atPageStart = false): Node[] {
@@ -511,7 +522,7 @@ class RichTextFlow extends Node {
 			if (unit.type === 'line') {
 				if (pageStart && unit.blank) continue;
 				const top = pageStart ? 0 : unit.marginTop;
-				this.#renderLineUnit(unit, contentX, currentY + top);
+				this.renderLineUnit(unit, contentX, currentY + top);
 				currentY += unit.height - unit.marginTop + top;
 				pageStart = false;
 				continue;
@@ -548,18 +559,23 @@ class RichTextFlow extends Node {
 
 	#createLineUnits(
 		block: ParsedLineBlock,
-		headingStyle: ReturnType<typeof resolveHeadingStyle> | undefined,
-		item:
-			| { marker: DeltaListMarker; textOffset: number; gap: number }
-			| undefined,
-		paragraphLayout:
-			| Awaited<ReturnType<typeof loadParagraphLayout>>
-			| undefined,
-		cellOverflow?: string,
+		{
+			headingStyle,
+			item,
+			paragraphLayout,
+			cellOverflow,
+			width = this.innerWidth,
+		}: {
+			headingStyle?: ReturnType<typeof resolveHeadingStyle>;
+			item?: { marker: DeltaListMarker; textOffset: number; gap: number };
+			paragraphLayout?: Awaited<ReturnType<typeof loadParagraphLayout>>;
+			cellOverflow?: string;
+			width?: number;
+		},
 	): DeltaLineUnit[] {
 		const textOffset = item?.textOffset ?? 0;
 		const availableTextWidth = Math.max(
-			this.innerWidth - textOffset,
+			width - textOffset,
 			cellOverflow ? 0 : 1,
 		);
 		const baseFontSize = headingStyle?.fontSize ?? this.settings.fontSize;
@@ -1163,7 +1179,7 @@ class RichTextFlow extends Node {
 		);
 	}
 
-	#renderLineUnit(unit: DeltaLineUnit, x: number, y: number): void {
+	protected renderLineUnit(unit: DeltaLineUnit, x: number, y: number): void {
 		const textOptions = {
 			baseline: 'top' as const,
 		};
@@ -1387,6 +1403,29 @@ class RichTextFlow extends Node {
 		return attributes.list === 'ordered' || attributes.list === 'bullet'
 			? attributes.list
 			: null;
+	}
+}
+
+/** @internal One text layout context per grid, without per-cell node decoration. */
+export class CellLayout extends RichTextFlow {
+	constructor(renderer: Renderer) {
+		super(renderer, []);
+	}
+	prepareCell(content: RichText, width: number, overflow: string) {
+		const lines = this.cellLines(
+			content,
+			Math.min(width, this.maxWidth),
+			overflow,
+		);
+		return {
+			height: lines.reduce((sum, line) => sum + line.height, 0),
+			render: (x: number, y: number) => {
+				for (const line of lines) {
+					this.renderLineUnit(line, x, y);
+					y += line.height;
+				}
+			},
+		};
 	}
 }
 

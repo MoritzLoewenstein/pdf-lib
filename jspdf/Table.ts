@@ -9,7 +9,7 @@ import {
 	type TableSettings,
 } from '../shared/table.ts';
 import { layoutGrid } from '../yoga/layout.ts';
-import { Paragraph } from './Delta.ts';
+import { CellLayout } from './Delta.ts';
 import { Node } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -22,9 +22,10 @@ export {
 } from '../shared/table.ts';
 
 type Tracks = ReturnType<typeof gridTracks>;
+type CellText = ReturnType<CellLayout['prepareCell']>;
 type MeasuredRow = {
 	cells: {
-		text?: Paragraph;
+		text?: CellText;
 		left: number;
 		width: number;
 		inset: Pick<Tracks['padding'], 'top' | 'bottom' | 'left'>;
@@ -141,10 +142,7 @@ class GridFragment extends Node {
 					0,
 					row.height - inset.top - inset.bottom - text.height,
 				);
-				await text.render(
-					x + left + inset.left,
-					y + inset.top + alignment * free,
-				);
+				text.render(x + left + inset.left, y + inset.top + alignment * free);
 			}
 			y += row.height + gap;
 		}
@@ -189,20 +187,27 @@ export class GridLayout extends GridFragment {
 		if (this.rows.length && this.settings.width === width) return;
 		const cells = cellRows.flat();
 		const name = this.#table ? 'Table' : 'Grid';
-		const texts = await Promise.all(
-			cellRows.flatMap((row, i) =>
-				row.map(async ({ content }, j) => {
-					if (isEmptyCell(content)) return;
-					const text = new Paragraph(renderer, content, {
-						width: cellWidths[i][j],
-					});
-					await text.prepareForRender(
+		const texts: (CellText | undefined)[] = [];
+		let layout: CellLayout | undefined;
+		for (const [i, row] of cellRows.entries()) {
+			for (const [j, { content }] of row.entries()) {
+				if (isEmptyCell(content)) {
+					texts.push(undefined);
+					continue;
+				}
+				if (!layout) {
+					await renderer.prepareDefaultFont();
+					layout = new CellLayout(renderer);
+				}
+				texts.push(
+					layout.prepareCell(
+						content,
+						cellWidths[i][j],
 						`${name} row ${i + 1}, cell ${j + 1} content exceeds its available width.`,
-					);
-					return text;
-				}),
-			),
-		);
+					),
+				);
+			}
+		}
 		const heights = texts.map(
 			(text, i) =>
 				(text?.height ?? 0) + cells[i].inset.top + cells[i].inset.bottom,

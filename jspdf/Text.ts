@@ -28,6 +28,7 @@ export class Text extends Node {
 	declare settings: Resolved<TextSettings, 'fontSize' | 'color'>;
 	#text: string;
 	#lines: string[] = [];
+	#dimensions?: { w: number; h: number };
 	#wordSpacing?: number[];
 	#isPageFragment = false;
 	#usesAvailableWidth: boolean;
@@ -48,8 +49,8 @@ export class Text extends Node {
 	 */
 	setParent(parent: Node): this {
 		super.setParent(parent);
-		//splitlines needs to be called after the parent is set, because the parent is being used to calculate the width
-		if (!this.#isPageFragment) this.#splitLines();
+		// Pagination can reparent prepared text under a new width constraint.
+		if (!this.#isPageFragment) this.#splitLines(this.#dimensions !== undefined);
 		return this;
 	}
 
@@ -69,6 +70,7 @@ export class Text extends Node {
 			this.innerWidth > 0
 		) {
 			await this.#justifyParagraphs();
+			this.#dimensions = this.#measureLines();
 		} else {
 			this.#splitLines();
 		}
@@ -102,11 +104,8 @@ export class Text extends Node {
 		this.#wordSpacing = wordSpacing;
 	}
 
-	/**
-	 * @description Split the text into lines
-	 * @private
-	 */
-	#splitLines(): void {
+	// Initial parenting wraps provisionally, before the document fonts are ready.
+	#splitLines(measure = true): void {
 		this.#wordSpacing = undefined;
 		this.#setFont();
 		let splitLimit: number;
@@ -115,8 +114,11 @@ export class Text extends Node {
 			const padding = this.totalInsetY;
 			const height = this.#getVerticalAvailableHeight();
 			// Use the same padded measurement as the natural height before asking jsPDF to wrap.
-			if (this.#textDimensions(lines).w + padding <= height) {
+			const w = this.#lineWidth(lines);
+			if (w + padding <= height) {
 				this.#lines = lines;
+				if (measure)
+					this.#dimensions = { w, h: w ? this.#lineHeight(lines.length) : 0 };
 				return;
 			}
 			splitLimit = Math.max(height - padding, 1);
@@ -129,6 +131,7 @@ export class Text extends Node {
 			splitLimit = width;
 		}
 		this.#lines = this.#wrapText(this.#text, splitLimit);
+		if (measure) this.#dimensions = this.#measureLines();
 	}
 
 	#wrapText(text: string, width: number): string[] {
@@ -180,27 +183,46 @@ export class Text extends Node {
 	 */
 	calculateTextHeight(text: string | string[]): number {
 		this.#setFont();
-		return this.#textDimensions(text).h;
+		const lines = Array.isArray(text) ? text : [text];
+		return lines.some((line) => this.#hasAdvance(line))
+			? this.#lineHeight(lines.length)
+			: 0;
 	}
 
-	#textDimensions(text: string | string[]) {
+	#hasAdvance(line: string) {
+		// Blank lines count only when at least one glyph occupies space. Most
+		// lines need just the first character, even for very long paragraphs.
+		if (!line) return false;
+		const { doc } = this.renderer;
+		return (
+			doc.getTextDimensions(line[0]).w > 0 ||
+			(line.length > 1 && doc.getTextDimensions(line).w > 0)
+		);
+	}
+
+	#lineHeight(count: number, metrics = this.#fontMetrics()) {
+		const { ascent, descent, lineAdvance } = metrics;
+		return ascent + descent + (count - 1) * lineAdvance;
+	}
+
+	#lineWidth(text: string[]) {
 		// jsPDF accepts arrays of lines at runtime but declares only strings.
 		const doc = this.renderer.doc;
-		const { w } = (
-			doc.getTextDimensions as (value: string | string[]) => {
-				w: number;
-				h: number;
-			}
-		)(text);
-		if (!w) return { w, h: 0 };
-		const { ascent, descent, lineAdvance } = this.#fontMetrics();
-		return {
-			w,
-			h:
-				ascent +
-				descent +
-				(Array.isArray(text) ? text.length - 1 : 0) * lineAdvance,
-		};
+		return (
+			doc.getTextDimensions as (value: string | string[]) => { w: number }
+		)(text).w;
+	}
+
+	#measureLines(lines = this.#lines) {
+		if (
+			this.settings.writingMode === 'horizontal-tb' &&
+			(this.#usesAvailableWidth || this.settings.width !== 'fit-content')
+		) {
+			return { w: 0, h: this.calculateTextHeight(lines) };
+		}
+		this.#setFont();
+		const w = this.#lineWidth(lines);
+		return { w, h: w ? this.#lineHeight(lines.length) : 0 };
 	}
 
 	#fontMetrics() {
@@ -231,6 +253,8 @@ export class Text extends Node {
 	/** @internal Height of the smallest nonempty fragment. */
 	get minimumFragmentHeight(): number {
 		const line = this.lines.find((line) => line.trim());
+		if (line && this.lines.length === 1 && this.#dimensions)
+			return Math.max(this.minHeight, this.#dimensions.h + this.totalInsetY);
 		return Math.max(
 			this.minHeight,
 			(line ? this.calculateTextHeight(line) : 0) + this.totalInsetY,
@@ -249,19 +273,28 @@ export class Text extends Node {
 	split(startingY: number, extraMargin = 0, atPageStart = false): Text[] {
 		if (!this.splittable || !this.lines.length) return [this];
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
+		let y = startingY + (atPageStart ? 0 : this.flowMarginTop);
+		if (y + this.height <= pageHeight + 1e-8) return [this];
 		const freshY = this.renderer.totalPageMargins + extraMargin;
 		const padding = this.totalInsetY;
-		const height = (lines: string[]) =>
-			Math.max(this.minHeight, this.calculateTextHeight(lines) + padding);
-		let y = startingY + (atPageStart ? 0 : this.flowMarginTop);
+		this.#setFont();
+		const metrics = this.#fontMetrics();
+		const height = (count: number, hasAdvance: boolean) =>
+			Math.max(
+				this.minHeight,
+				(hasAdvance ? this.#lineHeight(count, metrics) : 0) + padding,
+			);
 		const parts: string[][] = [];
 		let current: string[] = [];
+		let hasAdvance = false;
 		for (const line of this.lines) {
-			if (y + height([...current, line]) > pageHeight + 1e-8) {
+			hasAdvance ||= this.#hasAdvance(line);
+			if (y + height(current.length + 1, hasAdvance) > pageHeight + 1e-8) {
 				if (current.length) parts.push(current);
 				current = [];
 				y = freshY;
-				if (y + height([line]) > pageHeight + 1e-8)
+				hasAdvance = this.#hasAdvance(line);
+				if (y + height(1, hasAdvance) > pageHeight + 1e-8)
 					throw new LayoutFitError('A text line does not fit in a page body.');
 			}
 			current.push(line);
@@ -281,6 +314,7 @@ export class Text extends Node {
 				fillLastPage: last && this.settings.fillLastPage,
 			});
 			part.#lines = lines;
+			part.#dimensions = part.#measureLines();
 			part.#wordSpacing = this.#wordSpacing?.slice(
 				offset,
 				offset + lines.length,
@@ -307,8 +341,7 @@ export class Text extends Node {
 	}
 
 	get height(): number {
-		this.#setFont();
-		const textDimensions = this.#textDimensions(this.#lines);
+		const textDimensions = this.#dimensions ?? this.#measureLines();
 		const textHeight =
 			this.settings.writingMode === 'sideways-lr'
 				? textDimensions.w
@@ -327,10 +360,9 @@ export class Text extends Node {
 			);
 		}
 		if (this.settings.width === 'fit-content') {
-			this.#setFont();
-			const textDimensions = this.#textDimensions(
-				this.#lines.length > 0 ? this.#lines : this.#text,
-			);
+			const textDimensions =
+				this.#dimensions ??
+				this.#measureLines(this.#lines.length ? this.#lines : [this.#text]);
 			const visualWidth =
 				this.settings.writingMode === 'sideways-lr'
 					? textDimensions.h
@@ -390,6 +422,7 @@ export class Text extends Node {
 			// Rewrap when the render supplies a height, not when the text itself sized the box.
 			this.#splitLines();
 		}
+		const dimensions = this.#dimensions ?? this.#measureLines();
 		this.#setFont();
 		const fontColor = convertColor(this.settings.color) as [
 			number,
@@ -425,9 +458,7 @@ export class Text extends Node {
 		if (rotated) {
 			const innerLeft = x + this.insets.left;
 			const innerWidth = this.innerWidth;
-			const { w: advance, h: rotatedTextWidth } = this.#textDimensions(
-				this.#lines,
-			);
+			const { w: advance, h: rotatedTextWidth } = dimensions;
 			const freeSpace = Math.max(innerWidth - rotatedTextWidth, 0);
 			textX = innerLeft + freeSpace * crossAxisFactor;
 			textOptions.align = 'left';
@@ -442,9 +473,7 @@ export class Text extends Node {
 			}
 			if (crossAxisFactor) {
 				const innerHeight = renderedHeight - this.totalInsetY;
-				textY +=
-					Math.max(innerHeight - this.calculateTextHeight(this.#lines), 0) *
-					crossAxisFactor;
+				textY += Math.max(innerHeight - dimensions.h, 0) * crossAxisFactor;
 			}
 		}
 		// The baseline offset follows the text's cross axis, not the page's Y axis.
@@ -479,7 +508,7 @@ export class Text extends Node {
 					: this.settings.textAlign === 'right'
 						? 1
 						: 0;
-			const advance = this.#textDimensions(this.#lines).w;
+			const advance = dimensions.w;
 			const innerHeight = renderedHeight - this.totalInsetY;
 			for (const [i, line] of this.#lines.entries()) {
 				const lineX = textX + i * lineAdvance;

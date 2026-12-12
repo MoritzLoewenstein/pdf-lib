@@ -136,6 +136,35 @@ it.each(['Text', 'Delta', 'Paragraph'] as const)(
 	},
 );
 
+it('keeps blank lines in jsPDF text height only when a glyph advances', async () => {
+	const renderer = new jspdf.Renderer();
+	for (const width of [90, 'fit-content'] as const) {
+		const blank = new jspdf.Text(renderer, '\n\u200b\n', { width });
+		const mixed = new jspdf.Text(renderer, '\n\u200bA\n', { width });
+		await blank.prepareForRender();
+		await mixed.prepareForRender();
+		expect(blank.height).toBe(0);
+		expect(mixed.height).toBeCloseTo(
+			mixed.calculateTextHeight(['A', 'A', 'A']),
+			3,
+		);
+	}
+});
+
+it('reflows prepared jsPDF text when a new parent changes the available width', async () => {
+	const renderer = new jspdf.Renderer();
+	const text = new jspdf.Text(renderer, 'A paragraph with several words');
+	text.setParent(new jspdf.Column(renderer, { width: 300 }));
+	await text.prepareForRender();
+	const { height, width } = text;
+	text.setParent(new jspdf.Column(renderer, { width: 70 }));
+	expect(text.height).toBeGreaterThan(height);
+	expect(text.width).toBeLessThanOrEqual(70);
+	text.setParent(new jspdf.Column(renderer, { width: 300 }));
+	expect(text.height).toBe(height);
+	expect(text.width).toBe(width);
+});
+
 it.each(['left', 'right', 'center'] as const)(
 	'hyphenates %s-aligned Text at dictionary breaks with natural spacing',
 	async (textAlign) => {
