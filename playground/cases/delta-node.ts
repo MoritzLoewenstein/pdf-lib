@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { Column, Delta, Text } from '../../index.ts';
 import type { PdfTestCase } from './types.ts';
 
 const CONTENT_WIDTH = 525;
@@ -10,7 +11,7 @@ export const deltaNodeCase: PdfTestCase = {
 	name: 'delta-node',
 	description:
 		'Quill Delta rendering coverage for inline styles, lists, links, and images.',
-	build({ Column, Delta, Text }, renderer) {
+	build(renderer) {
 		const content = new Column({
 			width: CONTENT_WIDTH,
 			paddingLeft: 12,

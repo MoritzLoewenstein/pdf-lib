@@ -1,3 +1,4 @@
+import { Document } from '../shared/document.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import { FontFamilies, loadFontFace } from '../shared/font-face.ts';
 import {
@@ -23,11 +24,7 @@ import {
 	pointSettings,
 	points,
 } from '../shared/length.ts';
-import {
-	type PageDimensions,
-	type PageOptions,
-	pageDimensions,
-} from '../shared/page-size.ts';
+import type { PageDimensions } from '../shared/page-size.ts';
 import {
 	type PageRenderContext,
 	pageMargins,
@@ -53,6 +50,7 @@ import {
 	Node,
 	Page,
 	PageBreak,
+	RichTextFlow,
 	Row,
 	Svg,
 	Text,
@@ -65,11 +63,9 @@ export interface RendererOptions
 type Footer = Node | ((context: PageRenderContext) => Node);
 type PageContent = Node | (() => Node | Promise<Node>);
 
-export class Renderer {
+export class Renderer extends Document<Node> {
 	private readonly options: RendererOptions;
 	readonly #margins: ReturnType<typeof pageMargins>;
-	readonly #pageSize: PageDimensions;
-	#nodes: (Node | { content: PageContent; size: PageDimensions })[] = [];
 	#header?: {
 		node: Node;
 		options: PointSettings<HeaderOptions, keyof HeaderOptions>;
@@ -100,12 +96,27 @@ export class Renderer {
 	};
 
 	constructor(options: RendererOptions = {}) {
+		super(
+			{
+				Node,
+				Column,
+				Row,
+				Page,
+				PageBreak,
+				Text,
+				Image,
+				Svg,
+				RichTextFlow,
+				GridLayout,
+				justifyDeltaToParent: false,
+			},
+			options.size,
+		);
 		this.options = options;
 		this.#fonts = [...(options.fonts ?? [])];
 		this.fontSize = points(options.fontSize ?? DEFAULT_FONT_SIZE);
 		this.#margins = pageMargins(options);
-		this.#pageSize = pageDimensions(options.size);
-		this.#setPageSize(this.#pageSize);
+		this.#setPageSize(this.pageSize);
 	}
 
 	get language() {
@@ -151,16 +162,10 @@ export class Renderer {
 	get totalPageMargins() {
 		if (this.#explicitPageMargins !== undefined)
 			return this.#explicitPageMargins;
-		const header = this.#header;
-		const footer = this.#footer;
 		return (
 			this.#margins.marginTop +
 			this.#margins.marginBottom +
-			this.#headerGap +
-			this.#footerGap +
-			(header?.options.height ?? header?.node.totalHeight ?? 0) +
-			(footer?.options.height ??
-				(footer?.node instanceof Node ? footer.node.totalHeight : 0))
+			this.decorationEstimate
 		);
 	}
 
@@ -202,37 +207,37 @@ export class Renderer {
 		this.#compiler = undefined;
 	}
 
-	addNode(node: Node): this {
-		if (node instanceof Page) return this.addPage(node, node);
-		this.#nodes.push(node.attach(this));
-		return this;
-	}
-	addPage(content: PageContent, { size }: PageOptions = {}): this {
-		this.#nodes.push({
-			content: typeof content === 'function' ? content : content.attach(this),
-			size: size === undefined ? this.#pageSize : pageDimensions(size),
-		});
-		return this;
-	}
-	setHeader(node: Node, options: HeaderOptions = {}): this {
-		this.#header = {
-			node: node.attach(this),
-			options: pointSettings(options, 'height', 'marginBottom'),
-		};
-		return this;
-	}
-	setFooter(node: Footer, options: FooterOptions = {}): this {
-		this.#footer = {
-			node: typeof node === 'function' ? node : node.attach(this),
-			options: pointSettings(options, 'height', 'marginTop'),
-		};
-		return this;
-	}
-	setEndOfDocument(node: Node, background?: EndOfDocumentBackground): this {
-		this.#end = { node: node.attach(this), background };
-		return this;
+	protected attach(layout: Node) {
+		return layout.attach(this);
 	}
 
+	get #textDefaults() {
+		return `#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, lang: ${quoted(this.language)}` : ''})\n#set block(spacing: 0pt)\n`;
+	}
+
+	protected async measureBox(layout: Node) {
+		if (
+			layout instanceof Image ||
+			layout.hasFlowBreak ||
+			(layout.fixedHeight >= 0 && layout.settings.width !== 'fit-content')
+		) {
+			return {
+				width: layout.width,
+				height: layout.fixedHeight >= 0 ? layout.fixedHeight : layout.height,
+			};
+		}
+		const { compile } = await this.#loadCompiler();
+		const body = await layout.toTypst(false, false, undefined, 0, 0);
+		const available = this.length(
+			layout.parent?.innerWidth ?? this.contentWidth,
+		);
+		const [[width, height]] = await compile<[number, number]>(
+			`${this.#textDefaults}#context {let size = measure([${body}], width: ${available}); [#metadata((size.width / 1pt, size.height / 1pt)) <pdf-lib-size>]}`,
+			{ files: await this.#files() },
+			'<pdf-lib-size>',
+		);
+		return { width, height };
+	}
 	#setPageSize([width, height]: PageDimensions) {
 		const { pageSize } = this.doc.internal;
 		pageSize.width = width;
@@ -314,8 +319,7 @@ export class Renderer {
 	}
 
 	async #decoration(node: Node, path: string, prefix: string) {
-		node.attach(this);
-		const entries = this.#inspect(node, path, false, false, true);
+		const entries = this.#inspect(node, path, false);
 		if (this.#diagnostics.errors.length) return '';
 		await node.prepareForRender();
 		checkWidths(
@@ -363,14 +367,7 @@ export class Renderer {
 
 	#ignoredBodyNodes = new WeakSet<Node>();
 	#nativeEmptyNodes = new WeakSet<Node>();
-	#owners = new Map<Node, string>();
-	#inspect(
-		node: Node,
-		path: string,
-		flow: boolean,
-		singlePage = false,
-		claim = false,
-	) {
+	#inspect(node: Node, path: string, flow: boolean, singlePage = false) {
 		return inspectLayout(
 			node,
 			path,
@@ -379,7 +376,6 @@ export class Renderer {
 			this.#diagnostics,
 			this,
 			singlePage,
-			claim ? this.#owners : undefined,
 		);
 	}
 
@@ -504,6 +500,23 @@ export class Renderer {
 	}
 
 	async #render(): Promise<ArrayBuffer | null> {
+		const entries = this.placeBody();
+		if (this.header)
+			this.#header = {
+				node: this.place(this.header.node),
+				options: pointSettings(this.header.options, 'height', 'marginBottom'),
+			};
+		const footer = this.placeFooter();
+		if (footer && this.footer)
+			this.#footer = {
+				node: footer,
+				options: pointSettings(this.footer.options, 'height', 'marginTop'),
+			};
+		if (this.end)
+			this.#end = {
+				node: this.place(this.end.node),
+				background: this.end.background,
+			};
 		const {
 			compile: compiler,
 			families,
@@ -514,7 +527,6 @@ export class Renderer {
 		this.#families.warnFallbackOverride(this.#diagnostics.warnings, overrides);
 		this.#ignoredBodyNodes = new WeakSet();
 		this.#nativeEmptyNodes = new WeakSet();
-		this.#owners.clear();
 		checkGeometry(
 			{
 				...this.#margins,
@@ -526,24 +538,15 @@ export class Renderer {
 			'renderer',
 			this.#diagnostics.errors,
 		);
-		for (const [i, entry] of this.#nodes.entries()) {
-			if (entry instanceof Node)
-				this.#inspect(entry, `body[${i}]`, true, false, true);
+		for (const [i, entry] of entries.entries()) {
+			if (entry instanceof Node) this.#inspect(entry, `body[${i}]`, true);
 			else if (entry.content instanceof Node)
-				this.#inspect(
-					entry.content,
-					`explicitPage[${i + 1}]`,
-					false,
-					true,
-					true,
-				);
+				this.#inspect(entry.content, `explicitPage[${i + 1}]`, false, true);
 		}
-		if (this.#header)
-			this.#inspect(this.#header.node, 'header', false, false, true);
+		if (this.#header) this.#inspect(this.#header.node, 'header', false);
 		if (this.#footer?.node instanceof Node)
-			this.#inspect(this.#footer.node, 'footer', false, false, true);
-		if (this.#end)
-			this.#inspect(this.#end.node, 'endOfDocument', false, false, true);
+			this.#inspect(this.#footer.node, 'footer', false);
+		if (this.#end) this.#inspect(this.#end.node, 'endOfDocument', false);
 		if (this.#diagnostics.errors.length) return null;
 		const background = this.options.backgroundImage
 			? await this.image(this.options.backgroundImage, '100%', '100%')
@@ -554,14 +557,14 @@ export class Renderer {
 			explicit: boolean;
 		}[] = [];
 		let flow: Node[] = [];
-		for (const entry of this.#nodes) {
+		for (const entry of entries) {
 			if (entry instanceof Node) {
 				flow.push(entry);
 				continue;
 			}
 			if (flow.length)
 				sections.push({
-					size: this.#pageSize,
+					size: this.pageSize,
 					content: flow,
 					explicit: false,
 				});
@@ -578,7 +581,7 @@ export class Renderer {
 			(this.#end && sections.at(-1)?.explicit)
 		) {
 			sections.push({
-				size: this.#pageSize,
+				size: this.pageSize,
 				content: flow,
 				explicit: false,
 			});
@@ -589,7 +592,7 @@ export class Renderer {
 			title === undefined ? '' : `title: text(${quoted(title)})`,
 			author === undefined ? '' : `author: ${quoted(author)}`,
 		].filter(Boolean);
-		const prefix = `${metadata.length ? `#set document(${metadata.join(', ')})\n` : ''}#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, lang: ${quoted(this.language)}` : ''})\n#set block(spacing: 0pt)\n`;
+		const prefix = `${metadata.length ? `#set document(${metadata.join(', ')})\n` : ''}${this.#textDefaults}`;
 		const { marginTop, marginRight, marginBottom, marginLeft } = this.#margins;
 		const left = this.length(marginLeft);
 		const right = this.length(marginRight);
@@ -682,8 +685,8 @@ export class Renderer {
 				if (typeof entry === 'function') {
 					this.#explicitPageMargins = pageMargins;
 					try {
-						const node = (await entry()).attach(this);
-						this.#inspect(node, `pageFactory[${index}]`, false, true, true);
+						const node = await entry();
+						this.#inspect(node, `pageFactory[${index}]`, false, true);
 						nodes.push(node);
 					} finally {
 						this.#explicitPageMargins = undefined;
@@ -815,7 +818,7 @@ export class Renderer {
 
 	toArrayBuffer(): Promise<RenderResult> {
 		this.#pending ??= this.#renderResult().finally(() => {
-			this.#setPageSize(this.#pageSize);
+			this.#setPageSize(this.pageSize);
 			this.#pending = undefined;
 		});
 		return this.#pending;

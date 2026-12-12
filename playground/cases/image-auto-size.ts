@@ -4,9 +4,8 @@ import type { PdfTestCase } from './types.ts';
 export const imageAutoSizeCase: PdfTestCase = {
 	name: 'image-auto-size',
 	description: 'Auto-sized images against frames of their expected dimensions.',
-	build(engine, renderer) {
+	build(renderer) {
 		addImageComparisons(
-			engine,
 			renderer,
 			'Image auto-size',
 			'Compare each image with the blue frame. Only a thin, even inset should remain; no image should be cropped or stretched.',

@@ -1,27 +1,15 @@
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
+import { type Grid, Table } from '../shared/nodes.ts';
 import {
-	type GridCell,
 	type GridSettings,
 	gridGeometry,
-	gridTracks,
 	isEmptyCell,
-	type TableCell,
-	type TableSettings,
+	type GridTracks as Tracks,
 } from '../shared/table.ts';
 import { layoutGrid } from '../yoga/layout.ts';
 import { CellLayout } from './Delta.ts';
 import { Node } from './Node.ts';
-import type { Renderer } from './Renderer.ts';
 
-export {
-	GridCell,
-	type GridCellSettings,
-	type GridSettings,
-	TableCell,
-	type TableSettings,
-} from '../shared/table.ts';
-
-type Tracks = ReturnType<typeof gridTracks>;
 type CellText = ReturnType<CellLayout['prepareCell']>;
 type MeasuredRow = {
 	cells: {
@@ -152,16 +140,9 @@ class GridFragment extends Node {
 export class GridLayout extends GridFragment {
 	readonly #table: boolean;
 
-	constructor(
-		cells: readonly GridCell[],
-		settings: TableSettings,
-		table: boolean,
-	) {
-		super(gridTracks(cells, settings, table), settings);
-		this.#table = table;
-	}
-	protected onAttach(renderer: Renderer) {
-		this.tracks.resolveCells(renderer);
+	constructor(grid: Grid, tracks: Tracks) {
+		super(tracks, grid.settings);
+		this.#table = grid instanceof Table;
 	}
 	get splittable(): boolean {
 		return true;
@@ -299,17 +280,5 @@ export class GridLayout extends GridFragment {
 				chunk,
 			).attach(renderer),
 		];
-	}
-}
-
-export class Grid extends GridLayout {
-	constructor(cells: readonly GridCell[], settings: GridSettings) {
-		super(cells, settings, false);
-	}
-}
-
-export class Table extends GridLayout {
-	constructor(cells: readonly TableCell[], settings: TableSettings) {
-		super(cells, settings, true);
 	}
 }

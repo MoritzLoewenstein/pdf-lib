@@ -1,7 +1,7 @@
 import { nodeSettings, type Resolved } from './node-settings.ts';
 import type { NodeSettings } from './types.ts';
 
-/** Shared lifetime of an authored node and its generated page fragments. */
+/** Mutable state for one placement or page fragment. */
 export abstract class LayoutNode<
 	R extends { contentWidth: number },
 	N extends LayoutNode<R, N>,
@@ -31,8 +31,13 @@ export abstract class LayoutNode<
 		return this.settings.maxWidth ?? this.renderer.contentWidth;
 	}
 
+	abstract get innerWidth(): number;
+
 	get width(): number {
-		const width = this.settings.width ?? this.renderer.contentWidth;
+		const width =
+			this.settings.width ??
+			this.parent?.innerWidth ??
+			this.renderer.contentWidth;
 		return typeof width === 'number' ? Math.min(width, this.maxWidth) : 0;
 	}
 

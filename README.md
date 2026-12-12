@@ -16,7 +16,8 @@ Save as `report.mjs` and run `node report.mjs` to create `report.pdf`:
 
 ```js
 import { writeFile } from 'node:fs/promises';
-import { H1, Paragraph, Renderer } from '@moritzloewenstein/pdf-lib/typst';
+import { H1, Paragraph } from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const report = new Renderer({ title: 'Monthly report', language: 'en' });
 report.addNode(new H1('Monthly report'));
@@ -27,17 +28,18 @@ if (!pdf) throw new Error(diagnostics.errors[0].message);
 await writeFile('report.pdf', pdf);
 ```
 
-With either engine, construct nodes without a renderer. You can [build a detached component tree](docs/site/usage-guide.md#build-detached-components) and attach it with one `report.addNode()` call. Create fresh nodes for each document.
+Both engines accept the [same reusable nodes](docs/site/usage-guide.md#reuse-components). To switch engines, change only the `Renderer` import.
 
 Both engines support `toUint8Array()` and `toArrayBuffer()` in Node.js and browsers. A render error returns `pdf: null`. Warnings alone do not prevent output.
 
 ## Choose an import
 
-| Package suffix        | Use it for                                                                                                                           |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `/typst`              | Document nodes with the bundled Typst compiler. In browsers, [pass the WASM URL](docs/site/usage-guide.md#compile-a-typst-document). |
-| `/jspdf` or no suffix | Document nodes with jsPDF and Yoga. Install the peers below.                                                                         |
-| `/typst-util`         | Compile trusted Typst source or convert Quill Delta to source without loading WASM for the conversion.                               |
+| Package suffix | Use it for                                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| No suffix      | Shared nodes, settings, types and `points()` without loading either renderer.                                                  |
+| `/typst`       | Renderer with the bundled Typst compiler. In browsers, [pass the WASM URL](docs/site/usage-guide.md#compile-a-typst-document). |
+| `/jspdf`       | Renderer with jsPDF and Yoga. Install the peers below.                                                                         |
+| `/typst-util`  | Compile trusted Typst source or convert Quill Delta to source without loading WASM for the conversion.                         |
 
 For jsPDF, install these additional packages:
 

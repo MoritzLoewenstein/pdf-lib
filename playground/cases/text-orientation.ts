@@ -1,11 +1,11 @@
-import type { PdfTestCase, PdfTestEngine } from './types.ts';
+import { Column, Row, Text } from '../../index.ts';
+import type { PdfTestCase } from './types.ts';
 
 const CONTENT_WIDTH = 525;
 const INNER_WIDTH = CONTENT_WIDTH - 2 * (12 + 1);
 const CARD_WIDTH = 160;
 
 function createOrientationCard(
-	{ Column, Text }: PdfTestEngine,
 	title: string,
 	textAlign: 'left' | 'center' | 'right',
 ) {
@@ -53,8 +53,7 @@ export const textOrientationCase: PdfTestCase = {
 	name: 'text-orientation',
 	description:
 		'Bottom-to-top text rendering with alignment and multi-line spacing checks.',
-	build(engine, renderer) {
-		const { Column, Row, Text } = engine;
+	build(renderer) {
 		const content = new Column({
 			width: CONTENT_WIDTH,
 			paddingLeft: 12,
@@ -93,9 +92,9 @@ export const textOrientationCase: PdfTestCase = {
 		});
 
 		alignmentRow
-			.addNode(createOrientationCard(engine, 'align: left', 'left'))
-			.addNode(createOrientationCard(engine, 'align: center', 'center'))
-			.addNode(createOrientationCard(engine, 'align: right', 'right'));
+			.addNode(createOrientationCard('align: left', 'left'))
+			.addNode(createOrientationCard('align: center', 'center'))
+			.addNode(createOrientationCard('align: right', 'right'));
 
 		content.addNode(alignmentRow);
 

@@ -1,9 +1,7 @@
 import { getDocument, OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { assert, expect, it } from 'vitest';
-import { Column as JsPdfColumn } from '../jspdf/Column.ts';
-import { Node as JsPdfNode } from '../jspdf/Node.ts';
-import { Renderer as JsPdfRenderer } from '../jspdf/Renderer.ts';
-import { Grid as JsPdfGrid, Table as JsPdfTable } from '../jspdf/Table.ts';
+import { Column, Grid, Node, Table } from '../index.ts';
+import { Renderer as JsPdfRenderer } from '../jspdf.ts';
 import type { RenderResult } from '../shared/layout-diagnostics.ts';
 import type { RichText } from '../shared/rich-text.ts';
 import {
@@ -13,9 +11,7 @@ import {
 	type TableSettings,
 } from '../shared/table.ts';
 import type { ColumnSettings } from '../shared/types.ts';
-import { Column as TypstColumn, Node as TypstNode } from '../typst/nodes.ts';
-import { Renderer as TypstRenderer } from '../typst/renderer.ts';
-import { Grid as TypstGrid, Table as TypstTable } from '../typst/table.ts';
+import { Renderer as TypstRenderer } from '../typst.ts';
 
 const row = (...cells: RichText[]) => cells;
 
@@ -56,24 +52,12 @@ function renderCells(
 	} = {},
 ) {
 	const options = { marginTop: 0, marginBottom: 0, language, ...cellDefaults };
-	if (engine === 'jsPDF') {
-		const renderer = new JsPdfRenderer(options);
-		const Layout = grid ? JsPdfGrid : JsPdfTable;
-		if (filler) renderer.addNode(new JsPdfNode({ minHeight: filler }));
-		const node = columns.reduce<JsPdfNode>(
-			(child, column) => new JsPdfColumn(column).addNode(child),
-			new Layout(cells, settings),
-		);
-		if (decoration === 'header') renderer.setHeader(node, { height: 50 });
-		else if (decoration === 'footer') renderer.setFooter(node, { height: 50 });
-		else renderer.addNode(node);
-		return renderer.toArrayBuffer();
-	}
-	const renderer = new TypstRenderer(options);
-	const Layout = grid ? TypstGrid : TypstTable;
-	if (filler) renderer.addNode(new TypstNode({ minHeight: filler }));
-	const node = columns.reduce<TypstNode>(
-		(child, column) => new TypstColumn(column).addNode(child),
+	const Renderer = engine === 'jsPDF' ? JsPdfRenderer : TypstRenderer;
+	const renderer = new Renderer(options);
+	const Layout = grid ? Grid : Table;
+	if (filler) renderer.addNode(new Node({ minHeight: filler }));
+	const node = columns.reduce<Node>(
+		(child, column) => new Column(column).addNode(child),
 		new Layout(cells, settings),
 	);
 	if (decoration === 'header') renderer.setHeader(node, { height: 50 });
@@ -265,27 +249,16 @@ it.each(engines)(
 					{ gridTemplateColumns: [100], gridTemplateRows: rows, ...settings },
 				] as const;
 			const filler = { minHeight: 460, marginBottom: 13 };
-			if (engine === 'jsPDF') {
-				const renderer = new JsPdfRenderer(options);
-				const Layout = grid ? JsPdfGrid : JsPdfTable;
-				await render(
-					(node) => renderer.addNode(node),
-					() => renderer.toArrayBuffer(),
-					new JsPdfNode(filler),
-					(rows, settings) => new Layout(...args(rows, settings)),
-					grid,
-				);
-			} else {
-				const renderer = new TypstRenderer(options);
-				const Layout = grid ? TypstGrid : TypstTable;
-				await render(
-					(node) => renderer.addNode(node),
-					() => renderer.toArrayBuffer(),
-					new TypstNode(filler),
-					(rows, settings) => new Layout(...args(rows, settings)),
-					grid,
-				);
-			}
+			const Renderer = engine === 'jsPDF' ? JsPdfRenderer : TypstRenderer;
+			const renderer = new Renderer(options);
+			const Layout = grid ? Grid : Table;
+			await render(
+				(node) => renderer.addNode(node),
+				() => renderer.toArrayBuffer(),
+				new Node(filler),
+				(rows, settings) => new Layout(...args(rows, settings)),
+				grid,
+			);
 		}
 	},
 );
@@ -442,7 +415,7 @@ it('Typst preserves a fixed header above repeated auto tracks across pages', asy
 		(text) => new TableCell(text),
 	);
 	renderer.addNode(
-		new TypstTable(cells, {
+		new Table(cells, {
 			gridTemplateColumns: [100],
 			gridTemplateRows: [40, 'auto', 'auto', 'auto'],
 			headerRows: 1,
@@ -523,29 +496,29 @@ it('validates complete rows, track counts, and Table-only headers', () => {
 	const cells = [new TableCell('Name'), new TableCell('Value')];
 	expect(
 		() =>
-			new JsPdfTable([...cells, new TableCell('Missing cell')], {
+			new Table([...cells, new TableCell('Missing cell')], {
 				gridTemplateColumns: [100, 100],
 			}),
 	).toThrow(/complete rows/);
 	expect(
 		() =>
-			new JsPdfTable(cells, {
+			new Table(cells, {
 				gridTemplateColumns: [100, 100],
 				gridTemplateRows: [24, 24],
 			}),
 	).toThrow(/gridTemplateRows/);
 	const invalid = { gridTemplateColumns: [100, 100], headerRows: 2 };
-	expect(() => new JsPdfTable(cells, invalid)).toThrow(/headerRows/);
-	expect(() => new JsPdfGrid(cells, invalid)).toThrow(
+	expect(() => new Table(cells, invalid)).toThrow(/headerRows/);
+	expect(() => new Grid(cells, invalid)).toThrow(
 		/Grid does not support headerRows/,
 	);
 	const settings = { gridTemplateColumns: [100, 100] };
 	expect(
-		() => new JsPdfGrid([new GridCell('Invalid', { colSpan: 1.5 })], settings),
+		() => new Grid([new GridCell('Invalid', { colSpan: 1.5 })], settings),
 	).toThrow(/positive integer/);
 	expect(
 		() =>
-			new JsPdfTable(
+			new Table(
 				[cells[0], new TableCell('Crosses', { colSpan: 2 }), cells[1]],
 				settings,
 			),
@@ -1064,18 +1037,10 @@ it.each(engines)(
 			{ code: 'horizontal-overflow' },
 		]);
 		const landscape = { size: 'a4 landscape' } as const;
-		let result: RenderResult;
-		if (engine === 'jsPDF') {
-			const renderer = new JsPdfRenderer();
-			result = await renderer
-				.addPage(new JsPdfGrid(cells, settings), landscape)
-				.toArrayBuffer();
-		} else {
-			const renderer = new TypstRenderer();
-			result = await renderer
-				.addPage(new TypstGrid(cells, settings), landscape)
-				.toArrayBuffer();
-		}
+		const Renderer = engine === 'jsPDF' ? JsPdfRenderer : TypstRenderer;
+		const result = await new Renderer()
+			.addPage(new Grid(cells, settings), landscape)
+			.toArrayBuffer();
 		const [
 			{
 				items: [start, end],

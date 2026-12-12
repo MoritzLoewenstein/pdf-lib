@@ -1,5 +1,18 @@
 import { fileURLToPath } from 'node:url';
-import type { PdfTestCase, PdfTestEngine } from './types.ts';
+import {
+	Column,
+	Delta,
+	Grid,
+	GridCell,
+	Image,
+	type Node,
+	PageBreak,
+	Row,
+	Table,
+	TableCell,
+	Text,
+} from '../../index.ts';
+import type { PdfTestCase } from './types.ts';
 
 const midnight = '#181530';
 const slate = '#494563';
@@ -16,19 +29,7 @@ export const testEverythingCase: PdfTestCase = {
 	name: 'test-everything',
 	description:
 		'A three-page night-sky festival zine: CSS-style boxes, Grid and Table, and typography with rich text and media.',
-	build(engine, renderer) {
-		const {
-			Column,
-			Delta,
-			Grid,
-			GridCell,
-			Image,
-			PageBreak,
-			Row,
-			Table,
-			TableCell,
-			Text,
-		} = engine;
+	build(renderer) {
 		const width = Math.floor(renderer.contentWidth);
 		const gap = 14;
 		const half = (width - gap) / 2;
@@ -61,8 +62,7 @@ export const testEverythingCase: PdfTestCase = {
 			});
 		const description = (content: string) =>
 			text(content, { color: slate, marginBottom: 12 });
-		const add = (node: InstanceType<PdfTestEngine['Node']>) =>
-			renderer.addNode(node);
+		const add = (node: Node) => renderer.addNode(node);
 
 		renderer.setHeader(
 			new Row({ width, alignItems: 'flex-start' })

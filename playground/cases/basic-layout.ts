@@ -1,3 +1,4 @@
+import { Column, Row, Text } from '../../index.ts';
 import type { PdfTestCase } from './types.ts';
 
 const longParagraph = Array.from({ length: 70 }, (_, index) => {
@@ -8,7 +9,7 @@ const longParagraph = Array.from({ length: 70 }, (_, index) => {
 export const basicLayoutCase: PdfTestCase = {
 	name: 'basic-layout',
 	description: 'Header, row layout, and multi-page splittable text.',
-	build({ Row, Column, Text }, renderer, context) {
+	build(renderer, context) {
 		const renderedAt = context?.nowIso ?? new Date().toISOString();
 
 		const headerRow = new Row({

@@ -194,15 +194,9 @@ export function gridTracks(
 				inset: resolvePadding(padding, local, defaults, 4, cellBorderWidth),
 			})),
 		);
-	return {
+	const tracks = {
 		columns,
 		rows,
-		cellRows: [] as ReturnType<typeof resolveCells>,
-		resolveCells(renderer: CellDefaults) {
-			this.cellRows = resolveCells(
-				table ? renderer.tableCell : renderer.gridCell,
-			);
-		},
 		headerRows,
 		alignItems,
 		emptyCells,
@@ -220,12 +214,15 @@ export function gridTracks(
 		padding: resolvePadding(settings),
 		cellBorderWidth,
 	};
+	return (defaults: CellDefaults) => ({
+		...tracks,
+		cellRows: resolveCells(table ? defaults.tableCell : defaults.gridCell),
+	});
 }
 
-export function gridGeometry(
-	tracks: ReturnType<typeof gridTracks>,
-	available: number,
-) {
+export type GridTracks = ReturnType<ReturnType<typeof gridTracks>>;
+
+export function gridGeometry(tracks: GridTracks, available: number) {
 	const { columns, cellRows, columnGap, fractionSum, padding } = tracks;
 	const insetX = padding.left + padding.right;
 	const budget =

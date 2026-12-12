@@ -22,8 +22,9 @@ const {
 } = ts;
 
 const engines = [
-	['jsPDF', 'index.ts'],
+	['jsPDF', 'jspdf.ts'],
 	['Typst', 'typst.ts'],
+	['Shared', 'index.ts'],
 ];
 
 function originalSymbol(checker, symbol) {
@@ -108,7 +109,6 @@ function engineApi(program, entry) {
 	const constructors = new Map();
 
 	for (const exported of exports) {
-		if (exported.name === 'Node') continue;
 		const symbol = originalSymbol(checker, exported);
 		if (!symbol.valueDeclaration) continue;
 		const type = checker.getTypeOfSymbolAtLocation(
@@ -161,6 +161,7 @@ function engineApi(program, entry) {
 			options: [...options],
 		});
 	}
+	if (entry !== 'index.ts') return { constructors, values: new Map() };
 	// These shared value types also appear inside constructor parameters or options.
 	const values = new Map(
 		[
@@ -193,9 +194,10 @@ function renderEntries(collections, render, key) {
 	].sort();
 	return names.map((name) => {
 		const entries = collections.map((map) => map.get(name));
-		const [first, second] = entries;
-		const details =
-			first && second && key(first) === key(second)
+		const [first, second, shared] = entries;
+		const details = shared
+			? render(shared)
+			: first && second && key(first) === key(second)
 				? render(first)
 				: entries
 						.flatMap((entry, i) =>
@@ -258,6 +260,7 @@ export function apiReference() {
 		(text) => text,
 	);
 	const layoutNames = [
+		'Node',
 		'Column',
 		'Row',
 		'PageBreak',
@@ -265,6 +268,7 @@ export function apiReference() {
 		'Grid',
 		'GridCell',
 	];
+	const renderingNames = ['Renderer', 'CustomNode', 'LayoutNode'];
 	const layout = layoutNames.flatMap((name) =>
 		constructors.filter((entry) => entry.name === name),
 	);
@@ -274,20 +278,21 @@ export function apiReference() {
 			'<nav class="api-contents" aria-label="API contents">',
 			contentsGroup(
 				'Rendering',
-				constructors.filter(({ name }) => name === 'Renderer'),
+				constructors.filter(({ name }) => renderingNames.includes(name)),
 			),
 			contentsGroup('Layout', layout),
 			contentsGroup(
 				'Content elements',
 				constructors.filter(
-					({ name }) => name !== 'Renderer' && !layoutNames.includes(name),
+					({ name }) =>
+						!renderingNames.includes(name) && !layoutNames.includes(name),
 				),
 			),
 			contentsGroup('Shared settings and types', values),
 			'</nav>',
 		].join('\n'),
 		'## API constructors',
-		'Signatures and options, including inherited options, are generated from the public entry points. Unless labeled by engine, they apply to both.',
+		'Import nodes and shared types from `@moritzloewenstein/pdf-lib`. Import `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode` from `/jspdf` or `/typst`. Signatures and options are generated from these entry points.',
 		...constructors.map(({ markdown }) => markdown),
 		'## Shared value types',
 		...values.map(({ markdown }) => markdown),

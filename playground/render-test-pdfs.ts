@@ -8,7 +8,6 @@ import type {
 	PdfTestCase,
 	PdfTestContext,
 	PdfTestEngine,
-	Renderer,
 } from './cases/types.ts';
 
 function printCaseList(): void {
@@ -76,8 +75,8 @@ async function main(): Promise<void> {
 		: render(jspdf, cases, '');
 }
 
-async function render<R extends Renderer>(
-	engine: PdfTestEngine<R>,
+async function render(
+	engine: PdfTestEngine,
 	cases: PdfTestCase[],
 	subdir: string,
 ) {
@@ -100,7 +99,7 @@ async function render<R extends Renderer>(
 			backgroundColor: [255, 255, 255],
 		});
 
-		await testCase.build(engine, renderer, context);
+		await testCase.build(renderer, context);
 		const { pdf, diagnostics } = await renderer.toUint8Array();
 		if (!pdf) throw new Error(JSON.stringify(diagnostics.errors));
 		for (const warning of diagnostics.warnings) console.warn(warning.message);

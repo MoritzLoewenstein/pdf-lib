@@ -4,9 +4,8 @@ import type { PdfTestCase } from './types.ts';
 export const imageMaxFitCase: PdfTestCase = {
 	name: 'image-max-fit',
 	description: 'Width, height, and no-upscaling limits against visible bounds.',
-	build(engine, renderer) {
+	build(renderer) {
 		addImageComparisons(
-			engine,
 			renderer,
 			'Image max-fit',
 			'The blue frames show the bounds plus a thin inset. Look for the stated free space and check that nothing spills outside the frame.',

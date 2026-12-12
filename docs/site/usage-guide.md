@@ -4,13 +4,14 @@ Start with a `Renderer`, add nodes in reading order, and render. Use this guide 
 
 ## Install and build a document
 
-Use Node.js 26 or newer or a modern browser. Choose one of three imports:
+Use Node.js 26 or newer or a modern browser.
 
-| Import suffix                   | What it provides                                                                                       |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `/typst`                        | Document nodes and a Typst-backed `Renderer`.                                                          |
-| `/jspdf` (also the root import) | Document nodes and a jsPDF-backed `Renderer`.                                                          |
-| `/typst-util`                   | [Raw Typst compilation and Quill Delta conversion](#raw-typst-and-deltatotypst), without the node API. |
+| Import suffix | What it provides                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| No suffix     | Shared nodes, settings, types and `points()` without loading either renderer.                          |
+| `/typst`      | Typst's `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode`.                                  |
+| `/jspdf`      | jsPDF's `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode`.                                  |
+| `/typst-util` | [Raw Typst compilation and Quill Delta conversion](#raw-typst-and-deltatotypst), without the node API. |
 
 ### Install for Typst
 
@@ -36,12 +37,8 @@ npm install svg2pdf.js@^2.9.0
 ### Build a document
 
 ```ts
-import {
-	H1,
-	Paragraph,
-	Renderer,
-	Text,
-} from '@moritzloewenstein/pdf-lib/typst';
+import { H1, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer({ title: 'Quarterly report', language: 'en' });
 renderer.addNode(new H1('Quarterly report'));
@@ -59,31 +56,30 @@ const { pdf, diagnostics } = await renderer.toArrayBuffer();
 if (pdf === null) console.error(diagnostics.errors);
 ```
 
-For jsPDF, change the import to `@moritzloewenstein/pdf-lib/jspdf`. In browsers, provide the compiler's emitted WASM URL as `new Renderer({ wasmUrl })` when using Typst ([Vite example below](#raw-typst-and-deltatotypst)). Try the node API in the [Playground](./playground.html).
+For jsPDF, change only the `Renderer` import to `@moritzloewenstein/pdf-lib/jspdf`. In browsers, provide the compiler's emitted WASM URL as `new Renderer({ wasmUrl })` when using Typst ([Vite example below](#raw-typst-and-deltatotypst)). The [Playground](./playground.html) combines the shared exports and selected engine in its `pdf` namespace.
 
-### Build detached components
+### Reuse components
 
-In both engines, nodes start detached. A component can build a whole tree before you create the renderer. Import all nodes and the renderer from the same engine.
+Each placement gets its own layout, so one paragraph can wrap at different widths in the same document. You can also render the same tree with both engines concurrently.
 
 ```ts
-import { Column, H1, Renderer, Text } from '@moritzloewenstein/pdf-lib/typst';
+import { Column, Paragraph } from '@moritzloewenstein/pdf-lib';
+import { Renderer as JsPDF } from '@moritzloewenstein/pdf-lib/jspdf';
+import { Renderer as Typst } from '@moritzloewenstein/pdf-lib/typst';
 
-function summary(total: string) {
-	return new Column({ gap: 8 }).addNodes([
-		new H1('Summary'),
-		new Text(`Total: ${total}`),
-	]);
-}
-
-const section = summary('$42');
-const renderer = new Renderer();
-renderer.addNode(section);
-section.addNode(new Text('Tax included.'));
+const note = new Paragraph('All prices include tax and shipping.');
+const section = new Column({ width: 300 }).addNodes([
+	new Column({ width: 100 }).addNode(note),
+	note,
+]);
+const a = new JsPDF().addNode(section);
+const b = new Typst().addNode(section);
+const results = await Promise.all([a.toUint8Array(), b.toUint8Array()]);
 ```
 
-`renderer.addNode()`, `renderer.addPage()`, `renderer.setHeader()`, `renderer.setFooter()` and `renderer.setEndOfDocument()` automatically attach the entire tree. Children added later to an attached container also attach automatically. Page and footer factories can return detached trees; the renderer attaches each result when the factory returns.
+You can reuse nodes in headers, footers, page factories and document endings. Each render reads the current tree, including children added since the previous render. A container cannot contain itself, even indirectly.
 
-Reuse the component function, not its result. Make fresh nodes for each position, factory invocation and renderer. In a custom node, use `this.renderer` only after attachment, not in the constructor. Renderer-dependent measurements throw while detached. Adding children does not finalize line breaks: jsPDF wraps text during render preparation, while Typst wraps it during native typesetting.
+Use `await a.measure(note, { width: 100 })` to measure a separate placement before pagination. The optional `width` sets the available parent width. The result includes `width`, `height` and `totalHeight` (including vertical margins) in points. For `Text`, `lines` includes jsPDF's wrapped lines or Typst's explicit line breaks. Typst uses the compiler to measure auto-sized text and estimates the height of containers with explicit page breaks.
 
 ## Pages, decorations, and output
 
@@ -95,11 +91,11 @@ Reuse the component function, not its result. Make fresh nodes for each position
 - **`setEndOfDocument(node, background?)`** sets a separate closing node. Its optional background takes `backgroundColor` and border settings.
 - **`toUint8Array()`** and **`toArrayBuffer()`** return `{ pdf, diagnostics }` in Node.js and browsers. Pass the `Uint8Array` directly to Node's `writeFile()`. In browsers, either format works with `new Blob([pdf], { type: 'application/pdf' })`. An error produces `pdf: null`. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
 
-Use one renderer per document and create a separate node for each position in the tree. Cycles, reused nodes and nodes from a different renderer produce errors. Each new jsPDF render rebuilds the pages from the current nodes. Put custom drawing in a node's `render()` method so it runs on every render.
+Use one renderer per document. Each jsPDF render rebuilds the pages, so put custom drawing in a [custom layout](./engines.md#custom-nodes) to run it on every render.
 
 ## Common box settings
 
-**Lengths.** Numeric inputs, layout measurements and drawing coordinates use PDF points (72 pt per inch). `Length` also accepts `pt`, `px`, `mm`, `cm`, `in`, `pc`, and `q`; `1px` is 0.75 pt. For calculations, import `points` from the same entry point as `Renderer`, for example `renderer.contentWidth - points('10mm')`. `lineHeight` is a unitless multiplier.
+**Lengths.** Numeric inputs, layout measurements and drawing coordinates use PDF points (72 pt per inch). `Length` also accepts `pt`, `px`, `mm`, `cm`, `in`, `pc`, and `q`; `1px` is 0.75 pt. For calculations, import `points` from `@moritzloewenstein/pdf-lib`, for example `renderer.contentWidth - points('10mm')`. `lineHeight` is a unitless multiplier.
 
 **Size and spacing.** `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
 
@@ -123,7 +119,7 @@ Use `Grid` for visual layout and `Table` for data. Supply a flat array of `GridC
 
 Box padding on the `Grid` or `Table` surrounds the tracks. For padding **inside cells**, the per-cell option wins over the node's `cell` default, then the renderer's `gridCell` or `tableCell` default, then 4 pt. Within any one object a side-specific value wins over `padding`. `cellBorderWidth: 0` removes cell borders; `emptyCells: 'hide'` suppresses empty-cell borders without changing layout. Only `Table` accepts `headerRows` for repeated column headers. Rows stay intact; a row and any repeated headers must fit on a fresh page.
 
-Fixed columns do not shrink to fit `width` or `maxWidth`. Use `fr` to share the space left after fixed columns, padding and gaps. `alignItems` positions content vertically (`'start'`, `'center'` or `'end'`). For example, import `Table` and `TableCell` from the same engine as `renderer`:
+Fixed columns do not shrink to fit `width` or `maxWidth`. Use `fr` to share the space left after fixed columns, padding and gaps. `alignItems` positions content vertically (`'start'`, `'center'` or `'end'`). For example:
 
 ```ts
 renderer.addNode(

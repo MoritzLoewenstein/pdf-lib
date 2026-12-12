@@ -1,12 +1,13 @@
 import path from 'node:path';
-import type { PdfTestCase, PdfTestEngine } from './types.ts';
+import { Column, Image, Node, PageBreak, Row, Text } from '../../index.ts';
+import type { PdfTestCase } from './types.ts';
 
 const CONTENT_WIDTH = 525;
 const MAIN_WIDTH = 505;
 const BLUE = '#5f97bf';
 const LIGHT_BLUE = '#a9c7de';
 
-function createSectionBar({ Text }: PdfTestEngine, text: string) {
+function createSectionBar(text: string) {
 	return new Text(text, {
 		width: MAIN_WIDTH,
 		paddingLeft: 8,
@@ -21,12 +22,7 @@ function createSectionBar({ Text }: PdfTestEngine, text: string) {
 	});
 }
 
-function createLabeledField(
-	{ Column, Text }: PdfTestEngine,
-	label: string,
-	value: string,
-	marginBottom = 9,
-) {
+function createLabeledField(label: string, value: string, marginBottom = 9) {
 	const field = new Column({
 		width: MAIN_WIDTH,
 		marginBottom,
@@ -55,7 +51,6 @@ function createLabeledField(
 }
 
 function createTableRow(
-	{ Row, Text }: PdfTestEngine,
 	leftLabel: string,
 	leftValue: string,
 	rightLabel: string,
@@ -132,8 +127,7 @@ export const paginatedReportCase: PdfTestCase = {
 	name: 'paginated-report',
 	description:
 		'Two-page sample report with repeating headers and footers, a forced break, paired images, and a wrapping row.',
-	build(engine, renderer, context) {
-		const { Column, Image, Node, Row, Text } = engine;
+	build(renderer, context) {
 		const renderedAt = context?.nowIso ?? new Date().toISOString();
 		const showPageNumbers = true;
 
@@ -309,7 +303,7 @@ export const paginatedReportCase: PdfTestCase = {
 			paddingBottom: 0,
 		});
 
-		secondPage.addNode(createSectionBar(engine, 'SEITE 2 | INVENTARLISTE'));
+		secondPage.addNode(createSectionBar('SEITE 2 | INVENTARLISTE'));
 		secondPage.addNode(
 			new Text(
 				'Soll: Die Bildrahmen sind gleich hoch, die Bildunterschriften bleiben darunter. In der Tabellenzeile „Skizzen“ wächst das Raster mit dem mehrzeiligen Feld.',
@@ -320,10 +314,9 @@ export const paginatedReportCase: PdfTestCase = {
 				},
 			),
 		);
-		secondPage.addNode(createLabeledField(engine, 'Sammlung:', 'Medienarchiv'));
+		secondPage.addNode(createLabeledField('Sammlung:', 'Medienarchiv'));
 		secondPage.addNode(
 			createLabeledField(
-				engine,
 				'Ablage:',
 				'Digitale Sammlung; sortiert nach Dateiformat.',
 			),
@@ -417,7 +410,6 @@ export const paginatedReportCase: PdfTestCase = {
 
 		secondPage.addNode(
 			createLabeledField(
-				engine,
 				'Beschreibung der Sammlung:',
 				'Die Sammlung enthält Originale und verkleinerte Vorschauen. Die Vorschauen werden für den Katalog nach Dateiformat sortiert und mit Bildunterschriften ergänzt.',
 			),
@@ -433,7 +425,6 @@ export const paginatedReportCase: PdfTestCase = {
 
 		secondPage.addNode(
 			createTableRow(
-				engine,
 				'Dateien insgesamt',
 				'240',
 				'Katalog vorhanden',
@@ -441,29 +432,16 @@ export const paginatedReportCase: PdfTestCase = {
 			),
 		);
 		secondPage.addNode(
-			createTableRow(
-				engine,
-				'Fotografien',
-				'120',
-				'Vorschauen erstellt',
-				'120',
-			),
+			createTableRow('Fotografien', '120', 'Vorschauen erstellt', '120'),
+		);
+		secondPage.addNode(
+			createTableRow('Illustrationen', '45', 'Vektordateien', 'ja/nein'),
+		);
+		secondPage.addNode(
+			createTableRow('Dokumente', '30', 'Text durchsuchbar', 'ja/nein'),
 		);
 		secondPage.addNode(
 			createTableRow(
-				engine,
-				'Illustrationen',
-				'45',
-				'Vektordateien',
-				'ja/nein',
-			),
-		);
-		secondPage.addNode(
-			createTableRow(engine, 'Dokumente', '30', 'Text durchsuchbar', 'ja/nein'),
-		);
-		secondPage.addNode(
-			createTableRow(
-				engine,
 				'Skizzen',
 				'20',
 				'Notiz zur Ablage',
@@ -471,23 +449,17 @@ export const paginatedReportCase: PdfTestCase = {
 			),
 		);
 		secondPage.addNode(
-			createTableRow(
-				engine,
-				'Vorlagen',
-				'15',
-				'Bearbeitbare Dateien',
-				'ja/nein',
-			),
+			createTableRow('Vorlagen', '15', 'Bearbeitbare Dateien', 'ja/nein'),
 		);
 		secondPage.addNode(
-			createTableRow(engine, 'Anhänge', '10', 'Sicherung vorhanden', 'ja/nein'),
+			createTableRow('Anhänge', '10', 'Sicherung vorhanden', 'ja/nein'),
 		);
 		secondPage.addNode(
-			createTableRow(engine, 'Inventar geprüft', 'ja / nein', '', '', true),
+			createTableRow('Inventar geprüft', 'ja / nein', '', '', true),
 		);
 
 		renderer.addNode(firstPage);
-		renderer.addNode(new engine.PageBreak());
+		renderer.addNode(new PageBreak());
 		renderer.addNode(secondPage);
 
 		renderer.setHeader(headerRow, { marginBottom: 8 });

@@ -2,15 +2,12 @@ import { Encodings, Font, FontNames } from '@depup/pdf-lib__standard-fonts';
 import {
 	autoLinkSegments,
 	type DeltaAttributes,
-	type DeltaOperation,
-	deltaBlocks,
 	deltaDimension,
 	deltaHeadingLevel,
 	type ParsedImageBlock,
 	type ParsedLineBlock,
 	type parseDeltaBlocks,
 	parseDeltaColor,
-	type QuillDelta,
 	runStyle,
 } from '../shared/delta.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
@@ -25,17 +22,11 @@ import {
 	loadParagraphLayout,
 	wrapHyphenatedText,
 } from '../shared/paragraph-layout.ts';
-import {
-	type ListItem,
-	listBlocks,
-	paragraphBlock,
-	type RichText,
-} from '../shared/rich-text.ts';
+import { paragraphBlock, type RichText } from '../shared/rich-text.ts';
 import type {
 	DeltaSettings,
 	FontFaceOptions,
 	ListSettings,
-	ParagraphSettings,
 } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
 import { Node } from './Node.ts';
@@ -176,13 +167,12 @@ function canEncode(font: PdfFont, text: string): boolean {
 	return /^[\x20-\x7E]+$/.test(text);
 }
 
-class RichTextFlow extends Node {
+export class RichTextFlow extends Node {
 	declare settings: Resolved<ReturnType<typeof richTextSettings>>;
 	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
 	#units: DeltaRenderUnit[] = [];
 	#contentHeight = 0;
 	#preparedWidth?: number;
-	#usesAvailableWidth: boolean;
 	#hyphenate?: Awaited<ReturnType<typeof loadHyphenation>>;
 	#fallbackOverride?: string;
 	#fallbackFont?: string;
@@ -196,8 +186,6 @@ class RichTextFlow extends Node {
 	) {
 		super(richTextSettings(settings));
 		if (settings.width === undefined) this.settings.width = undefined;
-		this.#usesAvailableWidth =
-			settings.width === undefined && settings.textAlign === 'justify';
 		this.blocks = blocks;
 		this.#fallbackOverride = settings.fallbackFont;
 		this.#fontColor = convertColor(this.settings.color);
@@ -214,15 +202,6 @@ class RichTextFlow extends Node {
 
 	get splittable(): boolean {
 		return true;
-	}
-
-	get width(): number {
-		return this.#usesAvailableWidth
-			? Math.min(
-					this.maxWidth,
-					this.parent?.innerWidth ?? this.renderer.contentWidth,
-				)
-			: super.width;
 	}
 
 	get height(): number {
@@ -1432,37 +1411,5 @@ export class CellLayout extends RichTextFlow {
 				}
 			},
 		};
-	}
-}
-
-/** Adapt an insert-only Quill Delta to the same text, heading and list flow. */
-export class Delta extends RichTextFlow {
-	constructor(
-		delta: QuillDelta | DeltaOperation[],
-		settings: DeltaSettings = {},
-	) {
-		super(deltaBlocks(delta), {
-			...settings,
-			width:
-				settings.width ?? (settings.textAlign === 'justify' ? undefined : 525),
-		});
-	}
-}
-
-export class Paragraph extends RichTextFlow {
-	constructor(content: RichText, settings: ParagraphSettings = {}) {
-		super([paragraphBlock(content)], settings);
-	}
-}
-
-export class OrderedList extends RichTextFlow {
-	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
-		super(listBlocks(items, 'ordered'), settings);
-	}
-}
-
-export class UnorderedList extends RichTextFlow {
-	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
-		super(listBlocks(items, 'unordered'), settings);
 	}
 }

@@ -2,29 +2,31 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { getDocument, OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { expect, expectTypeOf, it } from 'vitest';
-import type { DeltaHeadingStyle, DeltaOperation } from '../index.ts';
-import * as jspdf from '../index.ts';
 import {
-	Delta as JsPdfDeltaNode,
-	Renderer as JsPdfRenderer,
-} from '../index.ts';
-import { textOrientationCase } from '../playground/cases/text-orientation.ts';
-import type {
-	PdfTestEngine,
-	Renderer as SharedRenderer,
-} from '../playground/cases/types.ts';
-import type { RenderResult } from '../shared/layout-diagnostics.ts';
-import * as typst from '../typst.ts';
-import {
+	type AutoLinkBehavior,
+	type BorderSettings,
 	Column,
 	Delta,
+	type DeltaHeadingStyle,
+	type DeltaOperation,
 	Image,
 	Node,
+	type NodeSettings,
 	PageBreak,
-	Renderer,
+	Paragraph,
+	points,
+	type RichText,
 	Row,
+	type RowSettings,
 	Text,
-} from '../typst.ts';
+	type TextSettings,
+} from '../index.ts';
+import * as jspdf from '../jspdf.ts';
+import { Renderer as JsPdfRenderer } from '../jspdf.ts';
+import { textOrientationCase } from '../playground/cases/text-orientation.ts';
+import type { PdfTestEngine } from '../playground/cases/types.ts';
+import * as typst from '../typst.ts';
+import { Renderer } from '../typst.ts';
 import {
 	createTypstRenderer,
 	deltaToTypst,
@@ -92,9 +94,9 @@ it.each(['Text', 'Delta', 'Paragraph'] as const)(
 				};
 				const node =
 					kind === 'Text'
-						? new jspdf.Text(text.repeat(12).trim(), settings)
+						? new Text(text.repeat(12).trim(), settings)
 						: kind === 'Delta'
-							? new jspdf.Delta(
+							? new Delta(
 									[
 										{ insert: text.slice(0, 30), attributes: { bold: true } },
 										{
@@ -105,10 +107,10 @@ it.each(['Text', 'Delta', 'Paragraph'] as const)(
 									],
 									settings,
 								)
-							: new jspdf.Paragraph(text.repeat(12).trim(), settings);
+							: new Paragraph(text.repeat(12).trim(), settings);
 				renderer.addNode(
 					parentWidth
-						? new jspdf.Column({
+						? new Column({
 								width: parentWidth,
 								paddingLeft: 11,
 								paddingRight: 19,
@@ -116,7 +118,13 @@ it.each(['Text', 'Delta', 'Paragraph'] as const)(
 						: node,
 				);
 				const snapshot = await extractPdfSnapshot(await renderPdf(renderer));
-				expect(node.width).toBe(expectedWidth);
+				expect(
+					(
+						await renderer.measure(node, {
+							width: parentWidth ? parentWidth - 30 : undefined,
+						})
+					).width,
+				).toBe(expectedWidth);
 				return snapshot;
 			}
 			const automatic = await render(false);
@@ -138,14 +146,12 @@ it.each(['Text', 'Delta', 'Paragraph'] as const)(
 it('keeps blank lines in jsPDF text height only when a glyph advances', async () => {
 	const renderer = new jspdf.Renderer();
 	for (const width of [90, 'fit-content'] as const) {
-		const blank = new jspdf.Text('\n\u200b\n', { width });
-		const mixed = new jspdf.Text('\n\u200bA\n', { width });
-		renderer.addNode(blank).addNode(mixed);
-		await blank.prepareForRender();
-		await mixed.prepareForRender();
-		expect(blank.height).toBe(0);
-		expect(mixed.height).toBeCloseTo(
-			mixed.calculateTextHeight(['A', 'A', 'A']),
+		const blank = new Text('\n\u200b\n', { width });
+		const mixed = new Text('\n\u200bA\n', { width });
+		expect((await renderer.measure(blank)).height).toBe(0);
+		const reference = await renderer.measure(new Text('A\nA\nA', { width }));
+		expect((await renderer.measure(mixed)).height).toBeCloseTo(
+			reference.height,
 			3,
 		);
 	}
@@ -153,19 +159,12 @@ it('keeps blank lines in jsPDF text height only when a glyph advances', async ()
 
 it('reflows prepared jsPDF text when a new parent changes the available width', async () => {
 	const renderer = new jspdf.Renderer();
-	const text = new jspdf.Text('A paragraph with several words');
-	const wide = new jspdf.Column({ width: 300 });
-	const narrow = new jspdf.Column({ width: 70 });
-	renderer.addNode(wide).addNode(narrow);
-	text.setParent(wide);
-	await text.prepareForRender();
-	const { height, width } = text;
-	text.setParent(narrow);
-	expect(text.height).toBeGreaterThan(height);
-	expect(text.width).toBeLessThanOrEqual(70);
-	text.setParent(wide);
-	expect(text.height).toBe(height);
-	expect(text.width).toBe(width);
+	const text = new Text('A paragraph with several words');
+	const wide = await renderer.measure(text, { width: 300 });
+	const narrow = await renderer.measure(text, { width: 70 });
+	expect(narrow.height).toBeGreaterThan(wide.height);
+	expect(narrow.width).toBeLessThanOrEqual(70);
+	expect(await renderer.measure(text, { width: 300 })).toEqual(wide);
 });
 
 it.each(['left', 'right', 'center'] as const)(
@@ -180,7 +179,7 @@ it.each(['left', 'right', 'center'] as const)(
 				marginTop: 18,
 				marginBottom: 22,
 			});
-			const node = new jspdf.Text('AB Klimawandelanpassung\r\n\r\nEnde.', {
+			const node = new Text('AB Klimawandelanpassung\r\n\r\nEnde.', {
 				width,
 				maxWidth: 105,
 				paddingLeft: 7,
@@ -192,7 +191,8 @@ it.each(['left', 'right', 'center'] as const)(
 			renderer.addNode(node);
 			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
 			expect(pages.length).toBeGreaterThan(1);
-			expect(node.lines).toEqual([
+			const measured = await renderer.measure(node);
+			expect(measured.lines).toEqual([
 				'AB Klima-',
 				'wandelan-',
 				'passung',
@@ -200,9 +200,9 @@ it.each(['left', 'right', 'center'] as const)(
 				'Ende.',
 			]);
 			if (width === 'fit-content') {
-				expect(node.width).toBeGreaterThanOrEqual(84.8);
-				expect(node.width).toBeLessThan(86);
-			} else expect(node.width).toBe(105);
+				expect(measured.width).toBeGreaterThanOrEqual(84.8);
+				expect(measured.width).toBeLessThan(86);
+			} else expect(measured.width).toBe(105);
 			const items = pages.flatMap((page) => {
 				const rows = new Map<number, (typeof page.items)[number][]>();
 				for (const item of page.items) {
@@ -228,7 +228,7 @@ it.each(['left', 'right', 'center'] as const)(
 			for (const item of items) {
 				// Courier advances 7.2 pt per character; alignment must not stretch spaces.
 				const naturalWidth = item.text.length * 7.2;
-				const slack = node.width - 20 - naturalWidth;
+				const slack = measured.width - 20 - naturalWidth;
 				const offset =
 					textAlign === 'right'
 						? slack
@@ -245,18 +245,18 @@ it.each(['left', 'right', 'center'] as const)(
 it('keeps leading whitespace and unhyphenatable words within narrow Text widths', async () => {
 	for (const text of ['  Klimawandelanpassung', '       ', 'XXXXXXXXXXXX']) {
 		const renderer = new jspdf.Renderer({ language: 'de-DE' });
-		const node = new jspdf.Text(text, {
+		const node = new Text(text, {
 			width: 17,
 			fontFamily: 'courier',
 			fontSize: 12,
 		});
 		renderer.addNode(node);
 		await renderPdf(renderer);
-		expect(node.lines.join('').replace(/[-\s]/gu, '')).toBe(
+		const { lines = [] } = await renderer.measure(node);
+		expect(lines.join('').replace(/[-\s]/gu, '')).toBe(
 			text.replace(/\s/gu, ''),
 		);
-		for (const line of node.lines)
-			expect(line.length * 7.2).toBeLessThanOrEqual(17);
+		for (const line of lines) expect(line.length * 7.2).toBeLessThanOrEqual(17);
 	}
 });
 
@@ -267,7 +267,7 @@ it('measures styled Delta hyphens in their actual fonts and preserves links', as
 	] as const) {
 		const renderer = new jspdf.Renderer({ language: 'de-DE', marginLeft: 24 });
 		renderer.addNode(
-			new jspdf.Delta(
+			new Delta(
 				[
 					{
 						insert: 'Klima',
@@ -305,7 +305,7 @@ it('preserves justified German text lines and spacing across page fragments', as
 			marginTop: 20,
 			marginBottom: 20,
 		});
-		const node = new jspdf.Text(text, {
+		const node = new Text(text, {
 			width: (54 * 72) / 25.4 + 14,
 			paddingLeft: 7,
 			paddingRight: 7,
@@ -326,12 +326,12 @@ it('preserves justified German text lines and spacing across page fragments', as
 				width: Math.max(...row.map((item) => item.x + item.width)) - row[0].x,
 			}));
 		});
-		return { node, snapshot, lines };
+		return { node: await renderer.measure(node), snapshot, lines };
 	}
 	const whole = await render(800);
 	const split = await render(90);
 	expect(whole.node.lines).toContain('Die Stadt plant neue Maß-');
-	expect(whole.node.lines.slice(-3)).toEqual([
+	expect(whole.node.lines?.slice(-3)).toEqual([
 		'nutzbar bleiben.',
 		'',
 		'Schluss.',
@@ -356,7 +356,7 @@ it.each([
 	'selects hyphenation from document locale %s',
 	async (language, word, expected) => {
 		const renderer = new jspdf.Renderer({ language: language as string });
-		const node = new jspdf.Text(word as string, {
+		const node = new Text(word as string, {
 			width: '15mm',
 			textAlign: 'justify',
 		});
@@ -409,11 +409,11 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 				data = await compile(deltaToTypst(input, options));
 			} else if (backend === 'typst') {
 				const renderer = new typst.Renderer({ fonts });
-				renderer.addNode(new typst.Delta(input, options));
+				renderer.addNode(new Delta(input, options));
 				data = await renderPdf(renderer);
 			} else {
 				const renderer = new jspdf.Renderer();
-				renderer.addNode(new jspdf.Delta(input, options));
+				renderer.addNode(new Delta(input, options));
 				data = await renderPdf(renderer);
 			}
 			return firstPage(new Uint8Array(data));
@@ -466,11 +466,11 @@ it.each(['jsPDF', 'Typst'])(
 			let data: ArrayBuffer;
 			if (engine === 'jsPDF') {
 				const renderer = new jspdf.Renderer({ fontPreset });
-				renderer.addNode(new jspdf.Delta(ops));
+				renderer.addNode(new Delta(ops));
 				data = await renderPdf(renderer);
 			} else {
 				const renderer = new typst.Renderer({ fontPreset });
-				renderer.addNode(new typst.Delta(ops));
+				renderer.addNode(new Delta(ops));
 				data = await renderPdf(renderer);
 			}
 			const { text } = await firstPage(new Uint8Array(data));
@@ -527,7 +527,7 @@ function alignmentFixture(engine: string, lineHeightFactor?: number) {
 		renderer.doc.setLineHeightFactor(lineHeightFactor);
 	let boxCount = 0;
 	return {
-		row(settings: jspdf.TextSettings[], text = 'LABEL') {
+		row(settings: TextSettings[], text = 'LABEL') {
 			const cells = settings.map((s) => ({
 				width: 90,
 				fontSize: 14,
@@ -538,24 +538,14 @@ function alignmentFixture(engine: string, lineHeightFactor?: number) {
 				backgroundColor: '#c6e4ff',
 				...s,
 			}));
-			const row: jspdf.RowSettings = {
+			const row: RowSettings = {
 				width: 300,
 				alignItems: 'flex-start',
 				marginBottom: 8,
 			};
-			if (renderer instanceof jspdf.Renderer) {
-				renderer.addNode(
-					new jspdf.Row(row).addNodes(
-						cells.map((s) => new jspdf.Text(text, s)),
-					),
-				);
-			} else {
-				renderer.addNode(
-					new typst.Row(row).addNodes(
-						cells.map((s) => new typst.Text(text, s)),
-					),
-				);
-			}
+			renderer.addNode(
+				new Row(row).addNodes(cells.map((s) => new Text(text, s))),
+			);
 			boxCount += settings.length;
 		},
 		async boxes() {
@@ -941,9 +931,7 @@ it.each(['jspdf', 'typst'])(
 		let data: ArrayBuffer;
 		if (backend === 'jspdf') {
 			const renderer = new JsPdfRenderer();
-			data = await renderPdf(
-				renderer.addNode(new JsPdfDeltaNode(ops, { width: 125 })),
-			);
+			data = await renderPdf(renderer.addNode(new Delta(ops, { width: 125 })));
 		} else {
 			const renderer = new Renderer();
 			data = await renderPdf(renderer.addNode(new Delta(ops, { width: 125 })));
@@ -962,51 +950,31 @@ it.each(['jspdf', 'typst'])(
 it.each(['jsPDF', 'Typst'])(
 	'writes annotations only for parseable explicit links in %s',
 	async (engine) => {
-		async function render<
-			R extends {
-				addNode(node: T | D): unknown;
-				toArrayBuffer(): Promise<RenderResult>;
-			},
-			T,
-			D,
-		>({
-			Renderer,
-			Text,
-			Delta,
-		}: {
-			Renderer: new () => R;
-			Text: new (text: string, options?: { link: string }) => T;
-			Delta: new (delta: {
-				ops: { insert: string; attributes: { link: string } }[];
-			}) => D;
-		}) {
-			const renderer = new Renderer();
-			renderer.addNode(new Text('https://example.org/plain'));
-			renderer.addNode(
-				new Text('FTP node', {
-					link: ' ftp://example.org/node ',
-				}),
-			);
-			renderer.addNode(new Text('Invalid node link', { link: '/relative' }));
-			renderer.addNode(
-				new Delta({
-					ops: [
-						{
-							insert: 'FTP Delta\n',
-							attributes: { link: 'ftp://example.org/delta' },
-						},
-						{
-							insert: 'Invalid Delta link\n',
-							attributes: { link: 'https://[' },
-						},
-					],
-				}),
-			);
-			return firstPage(new Uint8Array(await renderPdf(renderer)));
-		}
-		const { links } = await (engine === 'jsPDF'
-			? render(jspdf)
-			: render(typst));
+		const renderer = engine === 'jsPDF' ? new JsPdfRenderer() : new Renderer();
+		renderer.addNode(new Text('https://example.org/plain'));
+		renderer.addNode(
+			new Text('FTP node', {
+				link: ' ftp://example.org/node ',
+			}),
+		);
+		renderer.addNode(new Text('Invalid node link', { link: '/relative' }));
+		renderer.addNode(
+			new Delta({
+				ops: [
+					{
+						insert: 'FTP Delta\n',
+						attributes: { link: 'ftp://example.org/delta' },
+					},
+					{
+						insert: 'Invalid Delta link\n',
+						attributes: { link: 'https://[' },
+					},
+				],
+			}),
+		);
+		const { links } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
 		expect(links.sort()).toEqual([
 			'ftp://example.org/delta',
 			'ftp://example.org/node',
@@ -1140,14 +1108,18 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 			height: 'auto',
 		}),
 	]);
-	const renderHeader = header.render.bind(header);
-	header.render = (x, y, last) =>
-		renderHeader(
-			x + renderer.doc.internal.pageSize.width - (210 * 72) / 25.4,
-			y,
-			last,
-		);
-	renderer.setHeader(header, { marginBottom: 10 });
+	const custom = new typst.CustomNode((layout) => {
+		const placed = layout(header);
+		const renderHeader = placed.render.bind(placed);
+		placed.render = (x, y, last) =>
+			renderHeader(
+				x + renderer.doc.internal.pageSize.width - (210 * 72) / 25.4,
+				y,
+				last,
+			);
+		return placed;
+	});
+	renderer.setHeader(custom, { marginBottom: 10 });
 	renderer.setFooter(
 		({ pageNumber, totalPages }) =>
 			new Text(`Seite ${pageNumber} von ${totalPages}`),
@@ -1249,33 +1221,9 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 	}
 });
 
-type SharedNode = Parameters<SharedRenderer['addNode']>[0];
-
-interface IntegrationRenderer extends SharedRenderer {
-	addFont: JsPdfRenderer['addFont'];
-	doc: { internal: { pageSize: { width: number; height: number } } };
-	readonly totalPageMargins: number;
-	addPage(
-		node: SharedNode | (() => SharedNode | Promise<SharedNode>),
-		options?: jspdf.PageOptions,
-	): void;
-	setEndOfDocument(node: SharedNode): void;
-}
-
-interface IntegrationEngine<R extends IntegrationRenderer>
-	extends PdfTestEngine<R> {
-	Paragraph: new (
-		content: jspdf.RichText,
-		settings?: jspdf.ParagraphSettings,
-	) => SharedNode;
-}
-
 function testEngines(
 	title: string,
-	run: <R extends IntegrationRenderer>(entry: {
-		name: string;
-		engine: IntegrationEngine<R>;
-	}) => Promise<void>,
+	run: (entry: { name: string; engine: PdfTestEngine }) => Promise<void>,
 ) {
 	it(title.replace('$name', 'jsPDF'), () =>
 		run({ name: 'jsPDF', engine: jspdf }),
@@ -1291,16 +1239,16 @@ testEngines(
 		const url =
 			'https://example.org/first-part/second-part/third-part/final-part';
 		const explicit = 'https://example.net/explicit';
-		async function render(autoLinkBehavior?: jspdf.AutoLinkBehavior) {
+		async function render(autoLinkBehavior?: AutoLinkBehavior) {
 			const renderer = new engine.Renderer({ autoLinkBehavior });
 			renderer.addNode(
-				new engine.Delta([{ insert: `(${url}).` }], {
+				new Delta([{ insert: `(${url}).` }], {
 					width: 125,
 					linkStyle: { color: '#ff00ff' },
 				}),
 			);
 			renderer.addNode(
-				new engine.Paragraph(
+				new Paragraph(
 					[
 						{ text: 'https://example.org/disabled ' },
 						{ text: 'https://example.org/label', link: explicit },
@@ -1352,14 +1300,14 @@ testEngines(
 			[105, 'space-between', 'wrap', 0],
 		] as const) {
 			const renderer = new engine.Renderer();
-			const row = new engine.Row({
+			const row = new Row({
 				width,
 				justifyContent,
 				flexWrap,
 				columnGap: 22,
 			});
-			row.addNode(new engine.Text('LEFT', { width: 38 }));
-			row.addNode(new engine.Text('RIGHT', { width: 46 }));
+			row.addNode(new Text('LEFT', { width: 38 }));
+			row.addNode(new Text('RIGHT', { width: 46 }));
 			renderer.addNode(row);
 			const { items } = await firstPage(
 				new Uint8Array(await renderPdf(renderer)),
@@ -1390,7 +1338,7 @@ testEngines(
 			[180, 40],
 		]) {
 			renderer.addNode(
-				new engine.Delta(
+				new Delta(
 					[
 						{
 							insert: { image: source },
@@ -1437,14 +1385,14 @@ testEngines(
 		async function render(margin?: number) {
 			const renderer = new engine.Renderer({ marginLeft: 47, marginRight: 29 });
 			const width = renderer.contentWidth;
-			renderer.setHeader(new engine.Text('HEADER', { width }), {
+			renderer.setHeader(new Text('HEADER', { width }), {
 				marginBottom: margin,
 			});
-			renderer.setFooter(new engine.Text('FOOTER', { width }), {
+			renderer.setFooter(new Text('FOOTER', { width }), {
 				marginTop: margin,
 			});
-			renderer.addNode(new engine.Text('LEFT', { width }));
-			renderer.addNode(new engine.Text('RIGHT', { width, textAlign: 'right' }));
+			renderer.addNode(new Text('LEFT', { width }));
+			renderer.addNode(new Text('RIGHT', { width, textAlign: 'right' }));
 			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
 			expect(pages).toHaveLength(1);
 			return {
@@ -1482,7 +1430,7 @@ testEngines(
 		expect(renderer.contentWidth).toBe(288);
 		expect(renderer.totalPageMargins).toBe(33);
 		renderer.addNode(
-			new engine.Node({
+			new Node({
 				width: 90,
 				height: 25,
 				backgroundColor: '#ff0000',
@@ -1505,17 +1453,15 @@ testEngines(
 		for (const fontStyle of ['normal', 'italic'] as const) {
 			for (const fontWeight of ['normal', 'bold'] as const) {
 				const label = `${fontStyle}-${fontWeight}`;
-				renderer.addNode(new engine.Text(label, { fontWeight, fontStyle }));
+				renderer.addNode(new Text(label, { fontWeight, fontStyle }));
 				renderer.addNode(
-					new engine.Paragraph([
-						{ text: `rich-${label}`, fontWeight, fontStyle },
-					]),
+					new Paragraph([{ text: `rich-${label}`, fontWeight, fontStyle }]),
 				);
 			}
 		}
-		renderer.addNode(new engine.Text('Title', { headingLevel: 1 }));
+		renderer.addNode(new Text('Title', { headingLevel: 1 }));
 		renderer.addNode(
-			new engine.Delta([
+			new Delta([
 				{ insert: 'Delta' },
 				{ insert: '\n', attributes: { header: 1 } },
 			]),
@@ -1548,7 +1494,7 @@ testEngines(
 		const renderer = new engine.Renderer();
 		const link = 'https://example.com/';
 		renderer.addNode(
-			new engine.Paragraph(
+			new Paragraph(
 				[
 					{ text: 'aaaa', link },
 					{ text: 'bbbb', link, textDecorationLine: 'none' },
@@ -1584,7 +1530,7 @@ testEngines(
 		const renderer = new engine.Renderer();
 		for (const textDecorationThickness of [undefined, 2]) {
 			renderer.addNode(
-				new engine.Delta(
+				new Delta(
 					[
 						{
 							insert: 'aaaa',
@@ -1657,9 +1603,8 @@ function pdfFills({
 }
 
 it('restricts node settings to declared keys in both engines', () => {
-	expectTypeOf<string>().not.toExtend<keyof jspdf.NodeSettings>();
-	expectTypeOf<string>().not.toExtend<keyof typst.NodeSettings>();
-	expectTypeOf<string>().not.toExtend<jspdf.TextSettings['fontWeight']>();
+	expectTypeOf<string>().not.toExtend<keyof NodeSettings>();
+	expectTypeOf<string>().not.toExtend<TextSettings['fontWeight']>();
 	expectTypeOf<jspdf.Renderer['toArrayBuffer']>().toEqualTypeOf<
 		typst.Renderer['toArrayBuffer']
 	>();
@@ -1669,8 +1614,8 @@ it('restricts node settings to declared keys in both engines', () => {
 });
 
 it('converts absolute lengths without creating a renderer', () => {
-	expect(jspdf.points('25.4mm')).toBeCloseTo(72);
-	expect(typst.points('96px')).toBe(72);
+	expect(points('25.4mm')).toBeCloseTo(72);
+	expect(points('96px')).toBe(72);
 });
 
 it('rejects variable fonts in jsPDF before registering any face', async () => {
@@ -1710,7 +1655,7 @@ it('accepts variable fonts in Typst only without face overrides', async () => {
 		renderer.fontFamily('Report', { fontStyle: 'italic', fontWeight: 'bold' }),
 	).toBe(name);
 	renderer.addNode(
-		new typst.Text('Variable', {
+		new Text('Variable', {
 			fontFamily: 'Report',
 			fontStyle: 'italic',
 		}),
@@ -1732,9 +1677,9 @@ it.each(['addFont', 'constructor'])(
 		});
 		if (source === 'addFont') await renderer.addFont(bytes);
 		const options = { fontFamily: 'Source Sans 3' };
-		renderer.addNode(new typst.Text('MЖ', options));
+		renderer.addNode(new Text('MЖ', options));
 		renderer.addNode(
-			new typst.Paragraph(
+			new Paragraph(
 				[{ text: 'MЖ' }, { text: 'M', fontWeight: 'bold' }],
 				options,
 			),
@@ -1769,8 +1714,8 @@ testEngines(
 			new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href,
 			options,
 		);
-		renderer.addNode(new engine.Text('M', options));
-		renderer.addNode(new engine.Text('M', { ...options, fontWeight: 'bold' }));
+		renderer.addNode(new Text('M', options));
+		renderer.addNode(new Text('M', { ...options, fontWeight: 'bold' }));
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		assert(pdf);
 		expect(diagnostics.warnings.map((w) => w.code)).toEqual([
@@ -1795,7 +1740,7 @@ it('registers separate font faces from bytes and an explicit URL', async () => {
 	});
 	expect(renderer.doc.getFontList().Report).toEqual(['normal', 'bold']);
 	renderer.addNode(
-		new jspdf.Text('Custom face', {
+		new Text('Custom face', {
 			fontFamily: 'Report',
 			fontWeight: 'bold',
 		}),
@@ -1818,14 +1763,14 @@ testEngines(
 			{ text: 'Italic ', fontStyle: 'italic' },
 			{ text: 'Bold ', fontWeight: 'bold' },
 			{ text: 'Bold Italic', fontWeight: 'bold', fontStyle: 'italic' },
-		] satisfies jspdf.RichText;
+		] satisfies RichText;
 		const files = faces.map(
 			([file]) => new URL(`./fixtures/${file}.ttf`, import.meta.url).href,
 		);
 		const renderer = new engine.Renderer({ fontSize: 24 });
 		// Register out of order so insertion order cannot stand in for face matching.
 		for (const index of [2, 0, 3, 1]) await renderer.addFont(files[index]);
-		renderer.addNode(new engine.Paragraph(runs));
+		renderer.addNode(new Paragraph(runs));
 		const task = getDocument({
 			data: new Uint8Array(await renderPdf(renderer)),
 			fontExtraProperties: true,
@@ -1848,7 +1793,7 @@ testEngines(
 				);
 				const single = new engine.Renderer({ fontSize: 24 });
 				await single.addFont(files[i]);
-				single.addNode(new engine.Text(runs[i].text.trim(), runs[i]));
+				single.addNode(new Text(runs[i].text.trim(), runs[i]));
 				const reference = await firstPage(
 					new Uint8Array(await renderPdf(single)),
 				);
@@ -1871,12 +1816,10 @@ testEngines(
 			await readFile(new URL('./fixtures/DejaVuSans.ttf', import.meta.url)),
 			{ fontFamily: 'Brand' },
 		);
-		renderer.addNode(new engine.Text('M'));
-		renderer.addNode(new engine.Paragraph('M'));
-		renderer.addNode(new engine.Text('M', { fontFamily: 'Brand' }));
-		renderer.addNode(
-			new engine.Delta([{ insert: 'M' }], { fontFamily: 'Brand' }),
-		);
+		renderer.addNode(new Text('M'));
+		renderer.addNode(new Paragraph('M'));
+		renderer.addNode(new Text('M', { fontFamily: 'Brand' }));
+		renderer.addNode(new Delta([{ insert: 'M' }], { fontFamily: 'Brand' }));
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(diagnostics.errors).toEqual([]);
 		expect(diagnostics.warnings).toEqual([
@@ -1901,7 +1844,7 @@ testEngines(
 	'$name selects Source Sans 3 explicitly without warning about unused ambiguous faces',
 	async ({ engine }) => {
 		const reference = new engine.Renderer();
-		reference.addNode(new engine.Text('Measure'));
+		reference.addNode(new Text('Measure'));
 		const expected = await firstPage(
 			new Uint8Array(await renderPdf(reference)),
 		);
@@ -1912,8 +1855,8 @@ testEngines(
 			);
 		}
 		const options = { fontFamily: 'Source Sans 3' };
-		renderer.addNode(new engine.Text('Measure', options));
-		renderer.addNode(new engine.Paragraph('Measure', options));
+		renderer.addNode(new Text('Measure', options));
+		renderer.addNode(new Paragraph('Measure', options));
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(diagnostics).toEqual({ errors: [], warnings: [] });
 		assert(pdf);
@@ -1932,17 +1875,15 @@ testEngines(
 		await renderer.addFont(
 			new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href,
 		);
-		renderer.addNode(new engine.Text('Measure', { fontFamily: 'Absent' }));
-		renderer.addNode(new engine.Paragraph('Measure', { fontFamily: 'Typo' }));
+		renderer.addNode(new Text('Measure', { fontFamily: 'Absent' }));
+		renderer.addNode(new Paragraph('Measure', { fontFamily: 'Typo' }));
 		renderer.addNode(
-			new engine.Delta([{ insert: 'Measure' }], {
+			new Delta([{ insert: 'Measure' }], {
 				fallbackFont: 'Missing fallback',
 			}),
 		);
-		renderer.addNode(
-			new engine.Text('Measure', { fontFamily: 'Source Sans 3' }),
-		);
-		renderer.addNode(new engine.Text('Measure', { fontFamily: 'DejaVu Sans' }));
+		renderer.addNode(new Text('Measure', { fontFamily: 'Source Sans 3' }));
+		renderer.addNode(new Text('Measure', { fontFamily: 'DejaVu Sans' }));
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		expect(pdf).toBeNull();
 		expect(diagnostics.warnings).toEqual([]);
@@ -1960,8 +1901,8 @@ it('recognizes Typst constructor fonts without making them automatic matches', a
 	const renderer = new typst.Renderer({
 		fonts: [new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href],
 	});
-	renderer.addNode(new typst.Text('Measure', { fontFamily: 'dejavu sans' }));
-	renderer.addNode(new typst.Text('Measure'));
+	renderer.addNode(new Text('Measure', { fontFamily: 'dejavu sans' }));
+	renderer.addNode(new Text('Measure'));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	assert(pdf);
 	expect(diagnostics.warnings).toEqual([]);
@@ -1972,7 +1913,7 @@ it('recognizes Typst constructor fonts without making them automatic matches', a
 
 it('accepts built-in jsPDF fonts without a missing family error', async () => {
 	const renderer = new JsPdfRenderer();
-	renderer.addNode(new jspdf.Text('Hello', { fontFamily: 'Helvetica' }));
+	renderer.addNode(new Text('Hello', { fontFamily: 'Helvetica' }));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	assert(pdf);
 	expect(diagnostics.warnings).toEqual([]);
@@ -1997,7 +1938,7 @@ testEngines(
 		expect(pageSize.height).toBeCloseTo(360, 5);
 		expect(renderer.contentWidth).toBeCloseTo(234, 5);
 		expect(renderer.totalPageMargins).toBeCloseTo(36, 5);
-		const mixed = new engine.Text('Mixed', {
+		const mixed = new Text('Mixed', {
 			width: '50.8mm',
 			height: '96px',
 			paddingLeft: '1pc',
@@ -2005,7 +1946,7 @@ testEngines(
 		});
 		renderer.addNode(mixed);
 		renderer.addNode(
-			new engine.Text('Points', {
+			new Text('Points', {
 				width: 144,
 				height: 72,
 				paddingLeft: 12,
@@ -2013,8 +1954,9 @@ testEngines(
 			}),
 		);
 		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
-		expect(mixed.width).toBeCloseTo(144, 5);
-		expect(mixed.totalHeight).toBeCloseTo(72, 5);
+		const measured = await renderer.measure(mixed);
+		expect(measured.width).toBeCloseTo(144, 5);
+		expect(measured.totalHeight).toBeCloseTo(72, 5);
 		expect(pages).toHaveLength(1);
 		expect(pages[0]).toMatchObject({ width: 288, height: 360 });
 		const labels = pages[0].items.filter(({ text }) => text.trim());
@@ -2031,10 +1973,10 @@ testEngines(
 	async ({ engine }) => {
 		const renderer = new engine.Renderer();
 		for (const alignItems of [undefined, 'flex-start'] as const) {
-			const row = new engine.Row({ width: 160, alignItems });
+			const row = new Row({ width: 160, alignItems });
 			for (const alignSelf of ['auto', 'flex-start', 'stretch'] as const) {
 				row.addNode(
-					new engine.Node({
+					new Node({
 						width: 40,
 						height: 14,
 						alignSelf,
@@ -2042,7 +1984,7 @@ testEngines(
 					}),
 				);
 			}
-			row.addNode(new engine.Node({ width: 40, height: 50 }));
+			row.addNode(new Node({ width: 40, height: 50 }));
 			renderer.addNode(row);
 		}
 		const { operations } = await firstPage(
@@ -2062,7 +2004,7 @@ testEngines(
 	async ({ engine }) => {
 		const renderer = new engine.Renderer();
 		for (const height of [140, undefined]) {
-			const column = new engine.Column({
+			const column = new Column({
 				width: 100,
 				height,
 				paddingTop: 8,
@@ -2070,7 +2012,7 @@ testEngines(
 			});
 			for (const marginTop of [0, 'auto', 'auto'] as const) {
 				column.addNode(
-					new engine.Node({
+					new Node({
 						width: 40,
 						height: 20,
 						marginTop,
@@ -2100,14 +2042,14 @@ testEngines(
 			marginTop: '12px',
 		});
 		renderer.addNode(
-			new engine.Node({
+			new Node({
 				width: '2in',
 				minHeight: 45,
 				backgroundColor: '#ff0000',
 			}),
 		);
 		renderer.addNode(
-			new engine.Node({
+			new Node({
 				width: 144,
 				height: '60px',
 				backgroundColor: '#ff0000',
@@ -2171,7 +2113,7 @@ testEngines(
 	'$name rounds the fill and borders without shifting the box',
 	async ({ engine, name }) => {
 		const renderer = new engine.Renderer({ marginLeft: 30, marginTop: 20 });
-		const corners: jspdf.NodeSettings[] = [
+		const corners: NodeSettings[] = [
 			{},
 			{ borderRadius: '24px' },
 			{
@@ -2197,7 +2139,7 @@ testEngines(
 		];
 		for (const settings of corners) {
 			renderer.addNode(
-				new engine.Node({
+				new Node({
 					width: 100,
 					height: 46,
 					backgroundColor: '#00ffff',
@@ -2207,13 +2149,13 @@ testEngines(
 				}),
 			);
 		}
-		const row = new engine.Row({
+		const row = new Row({
 			width: 200,
 			breakInside: 'avoid',
 			alignItems: 'stretch',
 		});
 		row.addNode(
-			new engine.Node({
+			new Node({
 				...corners[5],
 				width: 100,
 				height: 30,
@@ -2221,25 +2163,25 @@ testEngines(
 				backgroundColor: '#00ffff',
 			}),
 		);
-		row.addNode(new engine.Node({ width: 90, height: 46 }));
+		row.addNode(new Node({ width: 90, height: 46 }));
 		renderer.addNode(row);
-		const uniformBorder: jspdf.NodeSettings = {
+		const uniformBorder: NodeSettings = {
 			width: 100,
 			borderRadius: 30,
 			border: '6pt solid #ff000080',
 			backgroundColor: '#00ffff',
 		};
-		renderer.addNode(new engine.Node({ ...uniformBorder, height: 40 }));
-		const uniformRow = new engine.Row({
+		renderer.addNode(new Node({ ...uniformBorder, height: 40 }));
+		const uniformRow = new Row({
 			width: 200,
 			breakInside: 'avoid',
 			alignItems: 'stretch',
 		});
-		uniformRow.addNode(new engine.Node({ ...uniformBorder, height: 20 }));
-		uniformRow.addNode(new engine.Node({ width: 90, height: 44 }));
+		uniformRow.addNode(new Node({ ...uniformBorder, height: 20 }));
+		uniformRow.addNode(new Node({ width: 90, height: 44 }));
 		renderer.addNode(uniformRow);
-		renderer.addNode(new engine.PageBreak());
-		const fragmentBorder: jspdf.NodeSettings = {
+		renderer.addNode(new PageBreak());
+		const fragmentBorder: NodeSettings = {
 			width: 100,
 			borderRadius: 15,
 			border: '3pt solid #00f',
@@ -2247,17 +2189,15 @@ testEngines(
 			borderRight: 'none',
 			backgroundColor: '#00ffff',
 		};
-		const column = new engine.Column({
+		const column = new Column({
 			...fragmentBorder,
 			breakInside: 'auto',
 		});
 		for (const label of ['FIRST', 'SECOND', 'THIRD'])
-			column.addNode(new engine.Text(label, { width: 80, height: 300 }));
+			column.addNode(new Text(label, { width: 80, height: 300 }));
 		renderer.addNode(column);
-		renderer.addNode(new engine.PageBreak());
-		renderer.addNode(
-			new engine.Node({ ...fragmentBorder, fillLastPage: true }),
-		);
+		renderer.addNode(new PageBreak());
+		renderer.addNode(new Node({ ...fragmentBorder, fillLastPage: true }));
 		const task = getDocument({
 			data: new Uint8Array(await renderPdf(renderer)),
 		});
@@ -2347,12 +2287,12 @@ testEngines(
 	'$name draws solid borders with independent sides and shared width units',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({ marginLeft: 32, marginTop: 24 });
-		const row = new engine.Row({
+		const row = new Row({
 			width: 440,
 			columnGap: 28,
 			justifyContent: 'flex-start',
 		});
-		const options: jspdf.BorderSettings[] = [
+		const options: BorderSettings[] = [
 			{ borderWidth: 7, borderColor: '#f00' },
 			{ borderStyle: 'solid' },
 			{ border: 'none', borderBottom: '5.5pt solid #0f0' },
@@ -2367,7 +2307,7 @@ testEngines(
 		];
 		for (const border of options) {
 			row.addNode(
-				new engine.Node({
+				new Node({
 					width: 88,
 					height: 46,
 					backgroundColor: '#eeeeee',
@@ -2424,9 +2364,9 @@ testEngines(
 				marginLeft: 32,
 			});
 			const pageHeight = renderer.doc.internal.pageSize.height;
-			renderer.addNode(new engine.Node({ height: pageHeight - 56 }));
+			renderer.addNode(new Node({ height: pageHeight - 56 }));
 			renderer.addNode(
-				new engine.Column({
+				new Column({
 					width: 180,
 					breakInside: 'avoid',
 					paddingLeft: 5,
@@ -2434,7 +2374,7 @@ testEngines(
 					marginTop: 3,
 					borderLeft: border ? '11pt solid #00f' : 'none',
 					borderBottom: border ? '14pt solid #0f0' : 'none',
-				}).addNode(new engine.Text('MARKER', { width: 100, height: 45 })),
+				}).addNode(new Text('MARKER', { width: 100, height: 45 })),
 			);
 			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
 			expect(pages).toHaveLength(border ? 2 : 1);
@@ -2447,9 +2387,9 @@ testEngines(
 
 it('draws one jsPDF border per wrapped row fragment, not per line', async () => {
 	const renderer = new jspdf.Renderer({ marginTop: 0, marginBottom: 0 });
-	renderer.addNode(new jspdf.Node({ height: 40 }));
+	renderer.addNode(new Node({ height: 40 }));
 	renderer.addNode(
-		new jspdf.Row({
+		new Row({
 			width: 180,
 			flexWrap: 'wrap',
 			borderTop: '18pt solid #f00',
@@ -2458,7 +2398,7 @@ it('draws one jsPDF border per wrapped row fragment, not per line', async () => 
 			Array.from(
 				{ length: 8 },
 				(_, index) =>
-					new jspdf.Text(`ITEM ${index}`, {
+					new Text(`ITEM ${index}`, {
 						width: 120,
 						height: 110,
 					}),
@@ -2482,7 +2422,7 @@ it('draws one jsPDF border per wrapped row fragment, not per line', async () => 
 
 testEngines('$name reports invalid border shorthand', async ({ engine }) => {
 	const renderer = new engine.Renderer();
-	renderer.addNode(new engine.Node({ height: 20, border: '2pt solid #xyz' }));
+	renderer.addNode(new Node({ height: 20, border: '2pt solid #xyz' }));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	expect(pdf).toBeNull();
 	expect(diagnostics.errors).toMatchObject([
@@ -2543,23 +2483,21 @@ for (const delta of [false, true])
 		async ({ engine }) => {
 			const renderer = new engine.Renderer();
 			renderer.addNode(
-				new engine.Column({ width: 200 }).addNode(
-					new engine.Text('FIRST', { width: 200 }),
-				),
+				new Column({ width: 200 }).addNode(new Text('FIRST', { width: 200 })),
 			);
-			renderer.addNode(new engine.PageBreak());
+			renderer.addNode(new PageBreak());
 			if (delta) {
 				renderer.addNode(
-					new engine.Delta({ ops: [{ insert: 'SECOND\n' }] }, { width: 200 }),
+					new Delta({ ops: [{ insert: 'SECOND\n' }] }, { width: 200 }),
 				);
 			} else {
 				renderer.addNode(
-					new engine.Column({
+					new Column({
 						width: 200,
-					}).addNode(new engine.Text('SECOND', { width: 200 })),
+					}).addNode(new Text('SECOND', { width: 200 })),
 				);
 			}
-			renderer.addNode(new engine.PageBreak());
+			renderer.addNode(new PageBreak());
 			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
 			expect(pages.map((page) => page.items.map((item) => item.text))).toEqual([
 				['FIRST'],
@@ -2578,24 +2516,24 @@ testEngines(
 			marginLeft: 24,
 			marginRight: 24,
 		});
-		renderer.setHeader(new engine.Text('HEADER', { width: 180 }), {
+		renderer.setHeader(new Text('HEADER', { width: 180 }), {
 			marginBottom: 8,
 		});
 		renderer.setFooter(
 			({ pageNumber, totalPages }) =>
-				new engine.Text(`Page ${pageNumber}/${totalPages}`, {
+				new Text(`Page ${pageNumber}/${totalPages}`, {
 					width: 180,
 				}),
 			{ marginTop: 8 },
 		);
 		renderer.addNode(
-			new engine.Text('BEFORE', {
+			new Text('BEFORE', {
 				width: 180,
 			}),
 		);
 		renderer.addPage(
 			async () =>
-				new engine.Text('PLAN', {
+				new Text('PLAN', {
 					width: renderer.contentWidth,
 					textAlign: 'right',
 				}),
@@ -2603,11 +2541,11 @@ testEngines(
 		);
 		for (const label of ['AFTER', 'CONTINUED', 'OVERFLOW']) {
 			renderer.addNode(
-				new engine.Column({
+				new Column({
 					width: 180,
 					minHeight: '110mm',
 					breakInside: 'avoid',
-				}).addNode(new engine.Text(label, { width: 180 })),
+				}).addNode(new Text(label, { width: 180 })),
 			);
 		}
 
@@ -2694,11 +2632,11 @@ testEngines(
 	'$name uses a custom first page and inherits the renderer size when addPage omits it',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({ size: 'legal landscape' });
-		renderer.addPage(new engine.Text('COVER', { width: 180 }), {
+		renderer.addPage(new Text('COVER', { width: 180 }), {
 			size: ['5in', 540],
 		});
-		renderer.addPage(new engine.Text('PLAN', { width: 180 }));
-		renderer.setEndOfDocument(new engine.Text('END', { width: 180 }));
+		renderer.addPage(new Text('PLAN', { width: 180 }));
+		renderer.setEndOfDocument(new Text('END', { width: 180 }));
 
 		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
 		expect(
@@ -2719,10 +2657,10 @@ testEngines(
 	'$name rejects content that fits in portrait but not on the explicit landscape page with its footer',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer();
-		renderer.setFooter(new engine.Text('FOOTER', { width: 180 }), {
+		renderer.setFooter(new Text('FOOTER', { width: 180 }), {
 			height: 40,
 		});
-		renderer.addPage(new engine.Column({ width: 180, minHeight: '200mm' }), {
+		renderer.addPage(new Column({ width: 180, minHeight: '200mm' }), {
 			size: 'a4 landscape',
 		});
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
@@ -2737,7 +2675,7 @@ testEngines(
 	'$name rejects oversized content on a single explicit page',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer();
-		renderer.addPage(new engine.Node({ height: 624 }), {
+		renderer.addPage(new Node({ height: 624 }), {
 			size: 'a4 landscape',
 		});
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
@@ -2756,11 +2694,11 @@ for (const width of [200, 'fit-content'] as const)
 				marginBottom: 24,
 				marginLeft: 24,
 			});
-			renderer.setHeader(new engine.Text('HEADER', { width }), {
+			renderer.setHeader(new Text('HEADER', { width }), {
 				marginBottom: 8,
 			});
-			renderer.addNode(new engine.Text('BODY', { width }));
-			renderer.setFooter(new engine.Text('FOOTER', { width }), {
+			renderer.addNode(new Text('BODY', { width }));
+			renderer.setFooter(new Text('FOOTER', { width }), {
 				marginTop: 8,
 			});
 			const { pageCount, pages } = await extractPdfSnapshot(
@@ -2784,14 +2722,14 @@ testEngines(
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({ marginBottom: 24, marginLeft: 24 });
 		const text = 'UBERSICHT UBER DIE ABMESSUNGEN';
-		const row = new engine.Row({
+		const row = new Row({
 			width: 501,
 			justifyContent: 'flex-start',
 			columnGap: 8,
 			alignItems: 'stretch',
 		});
 		row.addNode(
-			new engine.Text(text, {
+			new Text(text, {
 				width: 40,
 				paddingLeft: 4,
 				paddingRight: 4,
@@ -2805,7 +2743,7 @@ testEngines(
 			}),
 		);
 		row.addNode(
-			new engine.Node({
+			new Node({
 				width: 453,
 				minHeight: 140,
 			}),
@@ -2831,7 +2769,7 @@ testEngines(
 			marginBottom: 24,
 			marginLeft: 24,
 		});
-		await textOrientationCase.build(engine, renderer);
+		await textOrientationCase.build(renderer);
 		const { pageCount, pages } = await extractPdfSnapshot(
 			await renderPdf(renderer),
 		);
@@ -2922,7 +2860,7 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 				return new Uint8Array(
 					await renderPdf(
 						renderer.addNode(
-							new JsPdfDeltaNode(ops, {
+							new Delta(ops, {
 								width: 128,
 								orderedList: { gap },
 							}),
@@ -3004,7 +2942,7 @@ testEngines(
 				},
 			]);
 			renderer.addNode(
-				new engine.Delta(ops, custom ? { orderedList: { gap: 3 } } : {}),
+				new Delta(ops, custom ? { orderedList: { gap: 3 } } : {}),
 			);
 			const { annotations } = await firstPage(
 				new Uint8Array(await renderPdf(renderer)),
@@ -3060,7 +2998,7 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 			if (backend === 'jspdf') {
 				const renderer = new JsPdfRenderer(rendererOptions);
 				renderer.addNode(
-					new JsPdfDeltaNode(ops, {
+					new Delta(ops, {
 						...options,
 						fontFamily: 'helvetica',
 						width: 420,
@@ -3137,7 +3075,7 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 		let bytes: Uint8Array;
 		if (backend === 'jspdf') {
 			const renderer = new JsPdfRenderer();
-			renderer.addNode(new JsPdfDeltaNode(ops, options));
+			renderer.addNode(new Delta(ops, options));
 			bytes = new Uint8Array(await renderPdf(renderer));
 		} else if (backend === 'typst') {
 			const renderer = new Renderer();
@@ -3165,7 +3103,7 @@ it.each(['jspdf', 'typst'])(
 			{ insert: '\n', attributes: { header: 2 } },
 			{ insert: 'Delta body\n' },
 		];
-		const textHeadings: [string, jspdf.TextSettings][] = [
+		const textHeadings: [string, TextSettings][] = [
 			['Default heading', { headingLevel: 1 }],
 			['Global heading', { headingLevel: 2 }],
 			[
@@ -3194,17 +3132,10 @@ it.each(['jspdf', 'typst'])(
 				backend === 'jspdf'
 					? new jspdf.Renderer(options)
 					: new typst.Renderer(options);
-			if (renderer instanceof jspdf.Renderer) {
-				for (const [text, options] of textHeadings)
-					renderer.addNode(new jspdf.Text(text, { ...options, width: 320 }));
-				renderer.addNode(new jspdf.Delta(delta, deltaSettings));
-				renderer.addNode(new jspdf.Text('Plain body', { width: 320 }));
-			} else {
-				for (const [text, options] of textHeadings)
-					renderer.addNode(new typst.Text(text, { ...options, width: 320 }));
-				renderer.addNode(new typst.Delta(delta, deltaSettings));
-				renderer.addNode(new typst.Text('Plain body', { width: 320 }));
-			}
+			for (const [text, options] of textHeadings)
+				renderer.addNode(new Text(text, { ...options, width: 320 }));
+			renderer.addNode(new Delta(delta, deltaSettings));
+			renderer.addNode(new Text('Plain body', { width: 320 }));
 			return firstPage(new Uint8Array(await renderPdf(renderer)));
 		}
 		const { items, structure } = await render(9, 13);
@@ -3264,23 +3195,18 @@ it.each(['jspdf', 'typst'])(
 			[{ headingLevel: 2, breakAfter: 'auto' }, false],
 			[{ breakAfter: 'avoid' }, true],
 			[{}, false],
-		] satisfies [jspdf.TextSettings, boolean][]) {
+		] satisfies [TextSettings, boolean][]) {
 			const renderer =
 				backend === 'jspdf'
 					? new jspdf.Renderer({ marginTop: 0, marginBottom: 0 })
 					: new typst.Renderer({ marginTop: 0, marginBottom: 0 });
-			const nodes: [string, jspdf.TextSettings][] = [
+			const nodes: [string, TextSettings][] = [
 				['Page filler', { minHeight: 815 }],
 				['Label', { marginTop: 0, marginBottom: 0, ...settings }],
 				['Next paragraph', { minHeight: 24 }],
 			];
-			if (renderer instanceof jspdf.Renderer) {
-				for (const [text, settings] of nodes)
-					renderer.addNode(new jspdf.Text(text, { width: 320, ...settings }));
-			} else {
-				for (const [text, settings] of nodes)
-					renderer.addNode(new typst.Text(text, { width: 320, ...settings }));
-			}
+			for (const [text, settings] of nodes)
+				renderer.addNode(new Text(text, { width: 320, ...settings }));
 			const task = getDocument({
 				data: new Uint8Array(await renderPdf(renderer)),
 				standardFontDataUrl: new URL(
@@ -3320,12 +3246,12 @@ it.each([
 	async (_, engine, nested) => {
 		const renderer = new engine.Renderer({ marginTop: 0, marginBottom: 0 });
 		const parent = nested
-			? new engine.Column({
+			? new Column({
 					breakInside: 'auto',
 					width: 220,
 				})
 			: renderer;
-		if (parent !== renderer) renderer.addNode(parent as never);
+		if (parent instanceof Column) renderer.addNode(parent);
 		const add = (
 			label: string,
 			fixedHeight: number,
@@ -3340,13 +3266,13 @@ it.each([
 				marginBottom,
 				backgroundColor: '#c6e4ff',
 			};
-			parent.addNode(new engine.Text(label, settings) as never);
+			parent.addNode(new Text(label, settings));
 		};
 		add('First', 20, 40, 8);
 		add('Second', 260, 12, 80);
 		// The third box would fit without the adjoining gap, but not with it.
 		add('Automatic', 10, 32, 16);
-		parent.addNode(new engine.PageBreak() as never);
+		parent.addNode(new PageBreak());
 		add('Explicit', 20, 44, 0);
 		const task = getDocument({
 			data: new Uint8Array(await renderPdf(renderer)),
@@ -3442,13 +3368,8 @@ it.each(['jspdf', 'typst'])(
 					},
 				},
 			};
-			if (renderer instanceof jspdf.Renderer) {
-				renderer.addNode(new jspdf.Text('Filler', filler));
-				renderer.addNode(new jspdf.Delta(ops, settings));
-			} else {
-				renderer.addNode(new typst.Text('Filler', filler));
-				renderer.addNode(new typst.Delta(ops, settings));
-			}
+			renderer.addNode(new Text('Filler', filler));
+			renderer.addNode(new Delta(ops, settings));
 			const task = getDocument({
 				data: new Uint8Array(await renderPdf(renderer)),
 				standardFontDataUrl: new URL(
@@ -3496,15 +3417,9 @@ it.each(['jspdf', 'typst'])(
 			const settings = { width: 320, fontSize: 12 };
 			// Leave room for Before but not After on page one in both engines.
 			const filler = { width: 320, height: 806 };
-			if (renderer instanceof jspdf.Renderer) {
-				renderer.addNode(new jspdf.Delta(first, settings));
-				renderer.addNode(new jspdf.Text('Filler', filler));
-				renderer.addNode(new jspdf.Delta(continued, settings));
-			} else {
-				renderer.addNode(new typst.Delta(first, settings));
-				renderer.addNode(new typst.Text('Filler', filler));
-				renderer.addNode(new typst.Delta(continued, settings));
-			}
+			renderer.addNode(new Delta(first, settings));
+			renderer.addNode(new Text('Filler', filler));
+			renderer.addNode(new Delta(continued, settings));
 			const task = getDocument({
 				data: new Uint8Array(await renderPdf(renderer)),
 				standardFontDataUrl: new URL(
@@ -3576,29 +3491,24 @@ it.each([
 	async (_, engine, nested) => {
 		const renderer = new engine.Renderer({ marginTop: 0, marginBottom: 0 });
 		const parent = nested
-			? new engine.Column({
+			? new Column({
 					breakInside: 'auto',
 					width: 200,
 				})
 			: renderer;
-		if (parent !== renderer) renderer.addNode(parent as never);
-		const add = (node: InstanceType<typeof engine.Node>) =>
-			parent.addNode(node as never);
-		const start = (
-			label: string,
-			height: number,
-			settings: jspdf.TextSettings,
-		) =>
-			new engine.Text(label, {
+		if (parent instanceof Column) renderer.addNode(parent);
+		const add = (node: Node) => parent.addNode(node);
+		const start = (label: string, height: number, settings: TextSettings) =>
+			new Text(label, {
 				width: 180,
 				height: height,
 				...settings,
 			});
-		const empty = new engine.Node({
+		const empty = new Node({
 			marginTop: 200,
 			marginBottom: 200,
 		});
-		const marker = new engine.PageBreak();
+		const marker = new PageBreak();
 		add(start('First', 390, { marginTop: 60, marginBottom: 8 }));
 		add(empty);
 		add(
@@ -3634,15 +3544,13 @@ it.each([
 	},
 );
 
-it.each([jspdf, typst])('rejects negative body margins', (engine) => {
-	expect(() => new engine.Node({ marginTop: -1 })).toThrow(RangeError);
-	expect(() => new engine.Text('Text', { marginBottom: -1 })).toThrow(
-		RangeError,
-	);
+it('rejects negative body margins', () => {
+	expect(() => new Node({ marginTop: -1 })).toThrow(RangeError);
+	expect(() => new Text('Text', { marginBottom: -1 })).toThrow(RangeError);
 });
 
 it('measures a custom Typst box before letting its margins participate in body flow', async () => {
-	class EmptyNativeBox extends Node {
+	class EmptyNativeBox extends typst.LayoutNode {
 		protected async content() {
 			return '#block(height: 0pt)[]';
 		}
@@ -3650,7 +3558,11 @@ it('measures a custom Typst box before letting its margins participate in body f
 	const renderer = new Renderer();
 	const column = new Column({ width: 200 });
 	column.addNode(new Text('Before', { marginBottom: 16 }));
-	column.addNode(new EmptyNativeBox({ marginTop: 140, marginBottom: 160 }));
+	column.addNode(
+		new typst.CustomNode(
+			() => new EmptyNativeBox({ marginTop: 140, marginBottom: 160 }),
+		),
+	);
 	column.addNode(new Text('After'));
 	renderer.addNode(column);
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();

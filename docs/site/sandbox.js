@@ -1,3 +1,5 @@
+import * as nodes from '../../index.ts';
+
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 
 window.addEventListener('message', async (event) => {
@@ -5,10 +7,11 @@ window.addEventListener('message', async (event) => {
 	if (event.source !== parent || !port || event.data?.type !== 'render') return;
 	try {
 		const { engine, code } = event.data;
-		const pdf =
+		const backend =
 			engine === 'typst'
 				? await import('../../typst.ts')
-				: await import('../../index.ts');
+				: await import('../../jspdf.ts');
+		const pdf = { ...nodes, ...backend };
 		const renderer = await new AsyncFunction('pdf', `"use strict";\n${code}`)(
 			pdf,
 		);

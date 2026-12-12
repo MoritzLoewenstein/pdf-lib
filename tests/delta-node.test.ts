@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Delta, type DeltaAttributes } from '../jspdf/Delta.ts';
+import { Delta, type DeltaAttributes } from '../index.ts';
+import { RichTextFlow } from '../jspdf/Delta.ts';
 import { Node } from '../jspdf/Node.ts';
 import type { Renderer } from '../jspdf/Renderer.ts';
+
+function deltaLayout(...args: ConstructorParameters<typeof Delta>) {
+	const node = new Delta(...args);
+	return new RichTextFlow(node.blocks, node.settings);
+}
 
 function createRendererMock(pageHeight = 1000) {
 	let fontSize = 12;
@@ -65,7 +71,7 @@ describe('Delta', () => {
 	it('renders bold, italic, underlined text and links', async () => {
 		const renderer = createRendererMock();
 		const parent = new Node({ width: 320 }).attach(renderer);
-		const node = new Delta(
+		const node = deltaLayout(
 			{
 				ops: [
 					{ insert: 'Bold', attributes: { bold: true } },
@@ -103,7 +109,7 @@ describe('Delta', () => {
 	it('renders ordered markers and draws unordered bullets', async () => {
 		const renderer = createRendererMock();
 		const parent = new Node({ width: 320 }).attach(renderer);
-		const node = new Delta(
+		const node = deltaLayout(
 			{
 				ops: [
 					{ insert: 'First' },
@@ -142,7 +148,7 @@ describe('Delta', () => {
 			{},
 			{ list: 'ordered' },
 		];
-		const node = new Delta(
+		const node = deltaLayout(
 			{
 				ops: lines.flatMap((attributes, i) => [
 					{ insert: `Item ${i}` },
@@ -164,7 +170,7 @@ describe('Delta', () => {
 	it('wraps at whitespace before splitting a word', async () => {
 		const renderer = createRendererMock();
 		const parent = new Node({ width: 48 }).attach(renderer);
-		const node = new Delta(
+		const node = deltaLayout(
 			{
 				ops: [{ insert: 'Hello world\n' }],
 			},
@@ -186,7 +192,7 @@ describe('Delta', () => {
 	it('renders image embeds using renderer image helpers', async () => {
 		const renderer = createRendererMock();
 		const parent = new Node({ width: 300 }).attach(renderer);
-		const node = new Delta(
+		const node = deltaLayout(
 			{
 				ops: [{ insert: { image: 'https://cdn.example.com/demo.png' } }],
 			},
@@ -212,7 +218,7 @@ describe('Delta', () => {
 	it('does not add a phantom blank line between an image and following text', async () => {
 		const renderer = createRendererMock();
 		const parent = new Node({ width: 300 }).attach(renderer);
-		const node = new Delta(
+		const node = deltaLayout(
 			{
 				ops: [
 					{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -240,7 +246,7 @@ describe('Delta', () => {
 	it('starts small caption text directly below an image when margins are zero', async () => {
 		const renderer = createRendererMock();
 		const parent = new Node({ width: 300 }).attach(renderer);
-		const node = new Delta(
+		const node = deltaLayout(
 			{
 				ops: [
 					{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -269,7 +275,7 @@ describe('Delta', () => {
 	it('starts list content directly below an image without inserting an extra line', async () => {
 		const renderer = createRendererMock();
 		const parent = new Node({ width: 300 }).attach(renderer);
-		const node = new Delta(
+		const node = deltaLayout(
 			{
 				ops: [
 					{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -301,7 +307,7 @@ describe('Delta', () => {
 	it('keeps mixed inline formatting aligned immediately below an image', async () => {
 		const renderer = createRendererMock();
 		const parent = new Node({ width: 300 }).attach(renderer);
-		const node = new Delta(
+		const node = deltaLayout(
 			{
 				ops: [
 					{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -335,7 +341,7 @@ describe('Delta', () => {
 		async (...newlines) => {
 			const renderer = createRendererMock();
 			const parent = new Node({ width: 300 }).attach(renderer);
-			const node = new Delta(
+			const node = deltaLayout(
 				{
 					ops: [
 						{ insert: { image: 'https://cdn.example.com/demo.png' } },
@@ -368,7 +374,7 @@ describe('Delta', () => {
 		const lines = Array.from({ length: 14 }, (_, index) => ({
 			insert: `Line ${index + 1}\n`,
 		}));
-		const node = new Delta({ ops: lines }, { width: 260 });
+		const node = deltaLayout({ ops: lines }, { width: 260 });
 		node.setParent(parent);
 
 		await node.prepareForRender();

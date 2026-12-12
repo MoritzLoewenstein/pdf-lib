@@ -26,7 +26,8 @@ With [Node.js set up](./usage-guide.md#install-and-build-a-document), save this 
 
 ```js
 import { writeFile } from 'node:fs/promises';
-import { Renderer, Text } from '@moritzloewenstein/pdf-lib/typst';
+import { Text } from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const doc = new Renderer();
 doc.addNode(new Text('Hello, world!'));

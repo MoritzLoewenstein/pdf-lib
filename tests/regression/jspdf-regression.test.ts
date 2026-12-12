@@ -9,8 +9,8 @@ import {
 	VerbosityLevel,
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it, vi } from 'vitest';
-import * as jspdf from '../../index.ts';
-import { Column, Delta, Renderer, Text } from '../../index.ts';
+import { Column, Delta, Text } from '../../index.ts';
+import { Renderer } from '../../jspdf.ts';
 import { pdfTestCases } from '../../playground/cases/index.ts';
 import { renderPdf } from '../render-pdf.ts';
 import { extractPdfSnapshot } from './extract-pdf-snapshot.ts';
@@ -41,7 +41,7 @@ describe('PDF regression', () => {
 				backgroundColor: [255, 255, 255],
 			});
 
-			await testCase.build(jspdf, renderer, {
+			await testCase.build(renderer, {
 				now: FIXED_NOW,
 				nowIso: FIXED_NOW_ISO,
 				deterministic: true,
@@ -784,7 +784,8 @@ describe('Renderer regression', () => {
 					'--input-type=module',
 					'--eval',
 					`
-			import { Renderer, Node, Delta } from './index.ts';
+ import {Node, Delta} from "./index.ts";
+ import {Renderer} from "./jspdf.ts";
 			const renderer = new Renderer({ marginTop: 0, marginBottom: 24 });
 			if (${kind !== 'multipage'}) renderer.addNode(new Node({ minHeight: "287mm" }));
 			renderer.addNode(new Delta({ ops: ${JSON.stringify(ops)} }, { width: 200, paddingTop: 8, paddingBottom: 8 }));

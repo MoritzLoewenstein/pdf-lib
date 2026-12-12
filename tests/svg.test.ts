@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
-import * as jspdf from '../index.ts';
+import { Svg } from '../index.ts';
+import * as jspdf from '../jspdf.ts';
 import * as typst from '../typst.ts';
 import { renderPdf } from './render-pdf.ts';
 
@@ -24,11 +25,11 @@ describe.each([
 		'resolves Image-compatible sizing %j',
 		async (settings, width, height) => {
 			const renderer = new api.Renderer();
-			const node = new api.Svg(source, { ...settings });
-			renderer.addNode(node as never);
-			await node.prepareForRender();
-			expect(node.width).toBe(width);
-			expect(node.height).toBeCloseTo(height);
+			const node = new Svg(source, { ...settings });
+			renderer.addNode(node);
+			const measured = await renderer.measure(node);
+			expect(measured.width).toBe(width);
+			expect(measured.height).toBeCloseTo(height);
 		},
 	);
 
@@ -111,7 +112,7 @@ describe.each([
 
 it('gives an actionable error for jsPDF Svg rendering in Node', async () => {
 	const renderer = new jspdf.Renderer();
-	renderer.addNode(new jspdf.Svg(source));
+	renderer.addNode(new Svg(source));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	expect(pdf).toBeNull();
 	expect(diagnostics.errors).toMatchObject([
@@ -125,7 +126,7 @@ it('gives an actionable error for jsPDF Svg rendering in Node', async () => {
 it('embeds Typst SVG vectors, node links and alt text without rasterizing', async () => {
 	const renderer = new typst.Renderer();
 	renderer.addNode(
-		new typst.Svg(source, {
+		new Svg(source, {
 			width: 240,
 			height: 'auto',
 			link: 'https://example.org/node',

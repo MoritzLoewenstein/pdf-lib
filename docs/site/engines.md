@@ -1,14 +1,14 @@
 # jsPDF or Typst?
 
-Choose **Typst** for native typesetting, tagged content or vector SVG in Node.js. Choose **jsPDF** for direct drawing or to avoid downloading the Typst compiler in a browser. Both expose the same document nodes, but line breaks and page counts can differ. Compare your document in the [Playground](./playground.html).
+Choose **Typst** for native typesetting, tagged content or vector SVG in Node.js. Choose **jsPDF** for direct drawing or to avoid downloading the Typst compiler in a browser. Both accept the same document nodes from the package root, but line breaks and page counts can differ. Compare your document in the [Playground](./playground.html).
 
-| Feature        | Typst (`/typst`)                                                                                              | jsPDF (`/jspdf` or root)                                                               |
-| -------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Setup          | Bundled WASM compiler. Pass `wasmUrl` in browsers. Compilation runs on the calling thread.                    | Install the [jsPDF peers](./usage-guide.md#install-for-jspdf). No Typst compiler.      |
-| Layout         | Native blocks, grids and page flow. Synchronous text sizes are estimates; `lines` reflects explicit newlines. | Yoga positions row children. The renderer measures text and splits content into pages. |
-| PDF structure  | Tagged headings and tables. `Image` and `Svg` use `alt`; Quill images use `attributes.alt`.                   | Untagged. Headings and repeated table headers are visual only.                         |
-| Custom drawing | Generate Typst source for body nodes.                                                                         | Draw through `renderer.doc` in `render(x, y)`.                                         |
-| Vector SVG     | Node.js and browsers.                                                                                         | Requires a browser DOM and `svg2pdf.js`.                                               |
+| Feature        | Typst (`/typst`)                                                                                                    | jsPDF (`/jspdf`)                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Setup          | Bundled WASM compiler. Pass `wasmUrl` in browsers. Compilation runs on the calling thread.                          | Install the [jsPDF peers](./usage-guide.md#install-for-jspdf). No Typst compiler.      |
+| Layout         | Native blocks, grids and page flow. `measure()` uses Typst for auto-sized text; `lines` reflects explicit newlines. | Yoga positions row children. The renderer measures text and splits content into pages. |
+| PDF structure  | Tagged headings and tables. `Image` and `Svg` use `alt`; Quill images use `attributes.alt`.                         | Untagged. Headings and repeated table headers are visual only.                         |
+| Custom drawing | Generate Typst source for body nodes.                                                                               | Draw through `renderer.doc` in `render(x, y)`.                                         |
+| Vector SVG     | Node.js and browsers.                                                                                               | Requires a browser DOM and `svg2pdf.js`.                                               |
 
 ## Text and fonts
 
@@ -54,6 +54,19 @@ Use trusted SVG only. The jsPDF converter can load external resources. Embed ass
 
 ## Custom nodes
 
-Typst's `renderer.doc` exposes page dimensions and `setLineHeightFactor()`. The coordinate hook runs only for headers and footers. For body nodes, override `content()` to insert trusted Typst inside the usual styled box, or `toTypst()` to replace the box. `Node.split()` does not expose native page fragments.
+Built-in nodes work in either engine. For custom drawing, import `LayoutNode` and `CustomNode` from the target engine. Return a new layout from the factory for every placement. Use `this.renderer` in the drawing method, after the renderer has attached the layout.
+
+```ts
+import { CustomNode, LayoutNode } from '@moritzloewenstein/pdf-lib/typst';
+
+class Badge extends LayoutNode {
+	protected async content() {
+		return '#box(fill: yellow, inset: 3pt)[Draft]';
+	}
+}
+const badge = new CustomNode(() => new Badge());
+```
+
+In jsPDF, override `render(x, y)` to draw through `this.renderer.doc`. In Typst, the coordinate hook runs only for headers and footers. For body nodes, override `content()` to insert trusted Typst inside the styled box, or `toTypst()` to replace the box.
 
 For full control over page setup and decorations, [compile a Typst document](./usage-guide.md#compile-a-typst-document) instead of inserting page commands into a node.

@@ -52,7 +52,7 @@ node playground/render-test-pdfs.ts --engine=typst test-everything
 ## Add your own case
 
 1. Create a new file in `playground/cases/`.
-2. Export a `PdfTestCase` object. Use the constructors from the `engine` passed to
-   `build`, not imports from a specific renderer, so the case works with both engines.
+2. Export a `PdfTestCase` object. Import nodes from `../../index.ts` and add them
+   to the renderer passed to `build(renderer, context)`.
    Specify dimensions in PDF points (72 points per inch).
 3. Register it in `playground/cases/index.ts`.

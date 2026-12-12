@@ -1,26 +1,16 @@
 import type { Diagnostic } from '../shared/layout-diagnostics.ts';
 import { richTextSettings } from '../shared/node-settings.ts';
+import { type Grid, Table } from '../shared/nodes.ts';
 import { paragraphBlock } from '../shared/rich-text.ts';
 import {
 	type GridCell,
-	type GridSettings,
+	type GridTracks,
 	gridGeometry,
-	gridTracks,
 	isEmptyCell,
-	type TableCell,
-	type TableSettings,
 } from '../shared/table.ts';
 import { paragraphStyle } from './delta-to-typst.ts';
 import { Node, typstInset } from './nodes.ts';
 import type { Renderer } from './renderer.ts';
-
-export {
-	GridCell,
-	type GridCellSettings,
-	type GridSettings,
-	TableCell,
-	type TableSettings,
-} from '../shared/table.ts';
 
 function cellStyle(renderer: Renderer) {
 	const { runs, wrap } = paragraphStyle(
@@ -53,17 +43,13 @@ export function cellMeasurement(renderer: Renderer) {
 
 /** @internal Shared native rendering and preflight for Grid and Table. */
 export class GridLayout extends Node {
-	readonly #tracks: ReturnType<typeof gridTracks>;
+	readonly #tracks: GridTracks;
 	readonly #element: 'table' | 'grid';
 	#cellWidths: number[][] = [];
 	#rowHeights?: number[];
 
-	constructor(
-		cells: readonly GridCell[],
-		settings: TableSettings,
-		element: 'table' | 'grid',
-	) {
-		const tracks = gridTracks(cells, settings, element === 'table');
+	constructor(grid: Grid, tracks: GridTracks) {
+		const { settings } = grid;
 		const { top, right, bottom, left } = tracks.padding;
 		super({
 			marginTop: settings.marginTop,
@@ -74,11 +60,7 @@ export class GridLayout extends Node {
 			paddingLeft: left,
 		});
 		this.#tracks = tracks;
-		this.#element = element;
-	}
-
-	protected onAttach(renderer: Renderer) {
-		this.#tracks.resolveCells(renderer);
+		this.#element = grid instanceof Table ? 'table' : 'grid';
 	}
 
 	async prepareForRender() {
@@ -232,17 +214,5 @@ export class GridLayout extends Node {
 				};
 		}
 		this.#rowHeights = tracks;
-	}
-}
-
-export class Grid extends GridLayout {
-	constructor(cells: readonly GridCell[], settings: GridSettings) {
-		super(cells, settings, 'grid');
-	}
-}
-
-export class Table extends GridLayout {
-	constructor(cells: readonly TableCell[], settings: TableSettings) {
-		super(cells, settings, 'table');
 	}
 }

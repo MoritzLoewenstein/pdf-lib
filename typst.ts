@@ -1,33 +1,12 @@
-export * from './shared/index.ts';
-export {
-	Column,
-	Delta,
-	H1,
-	H2,
-	H3,
-	H4,
-	H5,
-	H6,
-	Heading,
-	Image,
-	Node,
-	OrderedList,
-	Page,
-	PageBreak,
-	Paragraph,
-	Row,
-	Svg,
-	Text,
-	UnorderedList,
-} from './typst/nodes.ts';
+import { CustomNode as Custom } from './shared/document.ts';
+import type { Node } from './shared/nodes.ts';
+import { Node as LayoutNode } from './typst/nodes.ts';
+
+export { LayoutNode };
+export class CustomNode extends Custom<LayoutNode> {
+	constructor(create: (layout: (node: Node) => LayoutNode) => LayoutNode) {
+		super(LayoutNode, create);
+	}
+}
 export type { RendererOptions } from './typst/renderer.ts';
 export { Renderer } from './typst/renderer.ts';
-export {
-	Grid,
-	GridCell,
-	type GridCellSettings,
-	type GridSettings,
-	Table,
-	TableCell,
-	type TableSettings,
-} from './typst/table.ts';

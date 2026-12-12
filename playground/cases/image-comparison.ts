@@ -1,18 +1,18 @@
 import path from 'node:path';
-import type { PdfTestEngine, Renderer } from './types.ts';
+import { Column, Image, type ImageSettings, Row, Text } from '../../index.ts';
+import type { Renderer } from './types.ts';
 
 type ImageSample = {
 	label: string;
 	file: 'logo.png' | 'test.png';
-	settings: NonNullable<ConstructorParameters<PdfTestEngine['Image']>[1]>;
+	settings: ImageSettings;
 	frame: [width: number, height: number];
 	expect: string;
 };
 
 // The reference frame has independent dimensions, not the measured image size.
-export function addImageComparisons<R extends Renderer>(
-	{ Column, Image, Row, Text }: PdfTestEngine<R>,
-	renderer: R,
+export function addImageComparisons(
+	renderer: Renderer,
 	title: string,
 	guide: string,
 	samples: ImageSample[],

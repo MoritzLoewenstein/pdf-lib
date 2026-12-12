@@ -16,7 +16,7 @@
 		}
 	},
 	"imports": {
-		"#jspdf": "./index.ts",
+		"#jspdf": "./jspdf.ts",
 		"#typst": "./typst.ts"
 	},
 	"exports": {
@@ -25,8 +25,8 @@
 			"default": "./dist/index.js"
 		},
 		"./jspdf": {
-			"types": "./dist/index.d.ts",
-			"default": "./dist/index.js"
+			"types": "./dist/jspdf.d.ts",
+			"default": "./dist/jspdf.js"
 		},
 		"./typst": {
 			"types": "./dist/typst.d.ts",

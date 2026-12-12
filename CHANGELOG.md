@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- Breaking: Both engines remove the first `renderer` argument from all public node constructors. Use `renderer.addNode(new Text('Hello'))`. There is no renderer-first overload. Nodes start detached; build a fresh tree for each renderer and wait until attachment for renderer-dependent measurements.
+- Breaking: Import nodes, shared types and `points()` from `@moritzloewenstein/pdf-lib`. The root no longer loads jsPDF. Import `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode` from `/jspdf` or `/typst`. These entry points no longer re-export shared nodes or types.
+- Breaking: Drop the first `renderer` argument from node constructors. Use `renderer.addNode(new Text('Hello'))`. Reuse the same tree in multiple positions, documents and engines.
+- Breaking: Use `await renderer.measure(node, { width })` instead of reading layout properties on nodes. The optional width sets the available parent width. Measurements describe one placement before pagination.
+- Breaking: For engine-specific drawing, extend the engine’s `LayoutNode` and use `new CustomNode(() => new MyLayout())` to create a fresh layout per placement.
+- Paragraphs and lists without a width now fit their parent’s inner width in both engines.
 - Breaking: `Row.addNode()` and `Row.addNodes()` no longer take `dontWrap`. Rows and jsPDF text wrap during layout preparation, so adding a child no longer computes line breaks immediately.
 - Breaking: Both renderers drop `save()` and `SaveOptions`. Use `toArrayBuffer()` or the new `toUint8Array()` and let your application write, download or preview the returned PDF.
 - jsPDF now compresses PDF streams by default.

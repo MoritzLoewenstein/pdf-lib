@@ -2,7 +2,6 @@ import { Font, FontNames } from '@depup/pdf-lib__standard-fonts';
 import type { TextOptionsLight } from 'jspdf';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import { fontFace } from '../shared/font-face.ts';
-import type { HeadingLevel } from '../shared/headings.ts';
 import { applyTextDefaults, textSettings } from '../shared/headings.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { points } from '../shared/length.ts';
@@ -548,25 +547,3 @@ export class Text extends Node {
 		doc.text(this.#lines, textX, textY, textOptions);
 	}
 }
-
-export class Heading extends Text {
-	constructor(level: HeadingLevel, text: string, settings: TextSettings = {}) {
-		super(text, { ...settings, headingLevel: level });
-	}
-}
-
-const heading = (
-	level: HeadingLevel,
-): (new (
-	text: string,
-	settings?: TextSettings,
-) => Heading) =>
-	class extends Heading {
-		constructor(text: string, settings?: TextSettings) {
-			super(level, text, settings);
-		}
-	};
-
-export const [H1, H2, H3, H4, H5, H6] = ([1, 2, 3, 4, 5, 6] as const).map(
-	heading,
-);

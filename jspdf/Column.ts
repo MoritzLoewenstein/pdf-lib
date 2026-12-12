@@ -185,22 +185,6 @@ export class Column extends Node {
 		);
 	}
 
-	get nodeLength(): number {
-		return this.children.length;
-	}
-
-	get lastNode(): Node | undefined {
-		return this.children.at(-1);
-	}
-
-	/**
-	 * @description Remove the last node from the column
-	 * @returns {Node} The last node of the column
-	 */
-	removeLastNode(): Node | undefined {
-		return this.children.pop();
-	}
-
 	/**
 	 *
 	 * @param {Number} x x offset of the rendering

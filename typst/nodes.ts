@@ -5,9 +5,7 @@ import {
 	resolveBorders,
 	roundedSideArcs,
 } from '../shared/borders.ts';
-import type { DeltaOperation, QuillDelta } from '../shared/delta.ts';
 import {
-	deltaBlocks,
 	deltaDimension,
 	deltaHeadingLevel,
 	type parseDeltaBlocks,
@@ -15,7 +13,6 @@ import {
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import {
 	applyTextDefaults,
-	type HeadingLevel,
 	headingStyle,
 	textSettings,
 } from '../shared/headings.ts';
@@ -30,22 +27,14 @@ import {
 	rowSettings,
 	stretches,
 } from '../shared/node-settings.ts';
-import {
-	type ListItem,
-	listBlocks,
-	paragraphBlock,
-	type RichText,
-} from '../shared/rich-text.ts';
 import { svgSource } from '../shared/svg.ts';
 import type {
 	ColumnSettings,
 	DeltaSettings,
 	ImageSettings,
-	ListSettings,
 	ListStyle,
 	PageBreakSettings,
 	PageSettings,
-	ParagraphSettings,
 	RowSettings,
 	SvgSettings,
 	TextSettings,
@@ -434,15 +423,6 @@ export class Column extends Node {
 	addNodes(nodes: Node[]): this {
 		for (const node of nodes) this.addNode(node);
 		return this;
-	}
-	get nodeLength() {
-		return this.children.length;
-	}
-	get lastNode() {
-		return this.children.at(-1);
-	}
-	removeLastNode() {
-		return this.children.pop();
 	}
 	#gapBefore(node: Node, previous?: Node) {
 		if (!previous || previous instanceof PageBreak || node instanceof PageBreak)
@@ -838,28 +818,6 @@ export class Text extends Node {
 	}
 }
 
-export class Heading extends Text {
-	constructor(level: HeadingLevel, text: string, settings: TextSettings = {}) {
-		super(text, { ...settings, headingLevel: level });
-	}
-}
-
-const heading = (
-	level: HeadingLevel,
-): (new (
-	text: string,
-	settings?: TextSettings,
-) => Heading) =>
-	class extends Heading {
-		constructor(text: string, settings?: TextSettings) {
-			super(level, text, settings);
-		}
-	};
-
-export const [H1, H2, H3, H4, H5, H6] = ([1, 2, 3, 4, 5, 6] as const).map(
-	heading,
-);
-
 export class Image extends Node {
 	declare settings: Resolved<ImageSettings, 'width' | 'height'>;
 	protected readonly source: string;
@@ -926,7 +884,7 @@ export class Svg extends Image {
 	}
 }
 
-class RichTextFlow extends Node {
+export class RichTextFlow extends Node {
 	declare settings: Resolved<ReturnType<typeof richTextSettings>>;
 	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
 	readonly #images = new Map<
@@ -1087,32 +1045,5 @@ class RichTextFlow extends Node {
 			true,
 			(face) => r.fontFamily(s.fontFamily, face),
 		);
-	}
-}
-
-export class Delta extends RichTextFlow {
-	constructor(
-		delta: QuillDelta | DeltaOperation[],
-		settings: DeltaSettings = {},
-	) {
-		super(deltaBlocks(delta), { ...settings, width: settings.width ?? 525 });
-	}
-}
-
-export class Paragraph extends RichTextFlow {
-	constructor(content: RichText, settings: ParagraphSettings = {}) {
-		super([paragraphBlock(content)], settings);
-	}
-}
-
-export class OrderedList extends RichTextFlow {
-	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
-		super(listBlocks(items, 'ordered'), settings);
-	}
-}
-
-export class UnorderedList extends RichTextFlow {
-	constructor(items: readonly ListItem[], settings: ListSettings = {}) {
-		super(listBlocks(items, 'unordered'), settings);
 	}
 }

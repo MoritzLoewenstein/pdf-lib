@@ -9,7 +9,7 @@
 		"strict": true,
 		"skipLibCheck": true,
 		"paths": {
-			"#jspdf": ["./index.ts"],
+			"#jspdf": ["./jspdf.ts"],
 			"#typst": ["./typst.ts"]
 		},
 		"declaration": true,

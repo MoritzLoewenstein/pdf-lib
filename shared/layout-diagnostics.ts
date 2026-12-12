@@ -35,7 +35,10 @@ export function asUint8Array({
 }
 
 export class LayoutFitError extends Error {
-	readonly code: 'horizontal-overflow' | 'vertical-overflow';
+	readonly code:
+		| 'horizontal-overflow'
+		| 'vertical-overflow'
+		| 'invalid-nesting';
 	constructor(
 		message: string,
 		code: LayoutFitError['code'] = 'vertical-overflow',
@@ -137,7 +140,6 @@ export function inspectLayout<N extends LayoutNode<N>>(
 	diagnostics: RenderDiagnostics,
 	renderer: { hasFontFamily(name: string): boolean },
 	singlePage = false,
-	owners?: Map<N, string>,
 ) {
 	const entries: LayoutEntry<N>[] = [];
 	const ancestors: N[] = [];
@@ -155,24 +157,6 @@ export function inspectLayout<N extends LayoutNode<N>>(
 			});
 			return;
 		}
-		if (node?.renderer !== renderer) {
-			diagnostics.errors.push({
-				code: 'invalid-nesting',
-				path,
-				message: 'This node belongs to a different renderer.',
-			});
-			return;
-		}
-		const owner = owners?.get(node);
-		if (owner !== undefined && owner !== path) {
-			diagnostics.errors.push({
-				code: 'invalid-nesting',
-				path,
-				message: `This node is already placed at ${owner}. Create a separate node for each placement.`,
-			});
-			return;
-		}
-		owners?.set(node, path);
 		if (node instanceof Page && (node !== root || !singlePage)) {
 			diagnostics.errors.push({
 				code: 'invalid-nesting',

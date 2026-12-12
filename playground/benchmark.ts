@@ -3,7 +3,17 @@ import { fileURLToPath } from 'node:url';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as jspdf from '#jspdf';
 import * as typst from '#typst';
-import type { PdfTestEngine, Renderer } from './cases/types.ts';
+import {
+	Column,
+	Delta,
+	Image,
+	PageBreak,
+	Row,
+	Table,
+	TableCell,
+	Text,
+} from '../index.ts';
+import type { PdfTestEngine } from './cases/types.ts';
 
 const pages = 10;
 const workloads = [
@@ -17,19 +27,9 @@ const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
 const observation =
 	'The field team recorded slope, drainage, vegetation, and access from the north. Repeat visits show how seasonal water and changing light affect the route.';
 
-async function benchmark<R extends Renderer>(
+async function benchmark(
 	name: string,
-	{
-		Renderer,
-		Column,
-		Row,
-		Text,
-		Delta,
-		Table,
-		TableCell,
-		Image,
-		PageBreak,
-	}: PdfTestEngine<R>,
+	{ Renderer }: PdfTestEngine,
 	workload: (typeof workloads)[number],
 	prose = observation,
 ) {
