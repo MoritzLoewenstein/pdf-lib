@@ -2619,6 +2619,37 @@ testEngines(
 	},
 );
 
+it('Typst keeps repeated nested labels flush unless the column specifies a gap', async () => {
+	const renderer = new Renderer({ fontSize: 10, margin: 0 });
+	for (const gap of [0, 0, 0, 7]) {
+		renderer.add(
+			new Row(
+				[
+					new Column([new Text('North'), new Text('South')], {
+						flex: 1,
+						padding: 3,
+						gap,
+					}),
+				],
+				{ width: 120, alignItems: 'start' },
+			),
+		);
+	}
+	const { items, text } = await firstPage(
+		new Uint8Array(await renderPdf(renderer)),
+	);
+	expect(text).toEqual(Array(4).fill(['North', 'South']).flat());
+	const labels = items.filter((item) => item.str.trim());
+	for (const [i, distance] of [
+		14.24, 20.24, 14.24, 20.24, 14.24, 20.24, 21.24,
+	].entries()) {
+		expect(labels[i].transform[5] - labels[i + 1].transform[5]).toBeCloseTo(
+			distance,
+			2,
+		);
+	}
+});
+
 testEngines(
 	'$name reserves intrinsic label widths before growing a sibling',
 	async ({ engine }) => {

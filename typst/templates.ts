@@ -3,6 +3,10 @@ export class LayoutTemplates {
 	readonly definitions: string[] = [];
 	readonly #names = new Map<string, string>();
 
+	repeat(source: string) {
+		return this.#define(source, source, []);
+	}
+
 	use(source: string) {
 		const args: string[] = [];
 		// Only process built-in markup. quoted() encodes embedded quotes as
@@ -17,6 +21,10 @@ export class LayoutTemplates {
 			},
 		);
 		if (!args.length) return source;
+		return this.#define(source, body, args);
+	}
+
+	#define(source: string, body: string, args: string[]) {
 		let name = this.#names.get(body);
 		if (name === undefined) {
 			// Leave one-off layouts inline rather than defining unused functions.
@@ -26,9 +34,11 @@ export class LayoutTemplates {
 		if (!name) {
 			name = `pdf-lib-layout-${this.definitions.length}`;
 			this.#names.set(body, name);
-			const params = args.map((_, i) => `arg${i + 1}`);
-			this.definitions.push(`#let ${name}(${params.join(',')}) = [${body}]\n`);
+			const params = args.length
+				? `(${args.map((_, i) => `arg${i + 1}`).join(',')})`
+				: '';
+			this.definitions.push(`#let ${name}${params} = [${body}]\n`);
 		}
-		return `#${name}(${args.join(',')})`;
+		return args.length ? `#${name}(${args.join(',')})` : `#${name}`;
 	}
 }

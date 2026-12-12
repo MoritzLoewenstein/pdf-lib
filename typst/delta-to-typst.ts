@@ -90,7 +90,15 @@ export function typstParagraphs(
 	body: string,
 	justify: boolean | 'justified',
 	factor: number | 'factor',
+	bundledSize?: number | 'size',
 ): string {
+	// Source Sans 3's ascender and descender span 1.424 em in every bundled face.
+	if (bundledSize !== undefined) {
+		const size =
+			typeof bundledSize === 'number' ? `${bundledSize}pt` : bundledSize;
+		const leading = `calc.max(0pt, ${size} * (${factor} - 1.424))`;
+		return `#set par(justify: ${justify}, leading: ${leading})\n${body}`;
+	}
 	return `#context {\n let font-box = measure(text("H")).height\n set par(justify: ${justify}, leading: calc.max(0pt, text.size * ${factor} - font-box))\n [${body}]\n}`;
 }
 
@@ -121,7 +129,10 @@ const listBodyRule = `#let pdf-lib-item(body) = layout(size => {
   body
 })`;
 
-type ParagraphOptions = DeltaToTypstOptions & { useBundledFonts?: boolean };
+type ParagraphOptions = DeltaToTypstOptions & {
+	useBundledFonts?: boolean;
+	usesBundledFontsOnly?: boolean;
+};
 
 export function paragraphStyle(
 	options: ParagraphOptions,
@@ -201,7 +212,16 @@ export function paragraphStyle(
 			options.textAlign === 'center' || options.textAlign === 'right'
 				? options.textAlign
 				: 'left';
-		return `${style}\n#set align(${align})\n${options.lineHeight === undefined ? `#set par(justify: ${justify})\n${body}` : typstParagraphs(body, justify, options.lineHeight)}`;
+		const paragraph =
+			options.lineHeight === undefined
+				? `#set par(justify: ${justify})\n${body}`
+				: typstParagraphs(
+						body,
+						justify,
+						options.lineHeight,
+						options.usesBundledFontsOnly ? fontSize : undefined,
+					);
+		return `${style}\n#set align(${align})\n${paragraph}`;
 	}
 	return { fontSize, runs, wrap };
 }

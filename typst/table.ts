@@ -14,6 +14,7 @@ function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 			...richTextSettings({ fontSize: renderer.fontSize }),
 			lineHeight: renderer.lineHeight,
 			useBundledFonts: renderer.useBundledFonts,
+			usesBundledFontsOnly: renderer.usesBundledFontsOnly,
 			fontFamily: renderer.fontFamily(),
 			language: renderer.language,
 			autoLinkBehavior: renderer.autoLinkBehavior,
@@ -29,14 +30,15 @@ function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 
 // Typst clamps overfull lines. For wrapping content, probe slightly wider
 // for overflow but always take the height at the actual column width.
-export function cellMeasurement(renderer: Renderer) {
+export function cellMeasurement(renderer: Renderer, query: string) {
 	const { wrap } = cellStyle(renderer);
-	return `#let cell-size(w, content) = {
-		let body = [${wrap('#par(content)')}]
+	// Apply the shared cell style once, without changing the other probes' context.
+	return wrap(`#let cell-size(w, content) = {
+		let body = par(content)
 		let size = measure(body)
 		if size.width <= w { (size.height / 1pt, size.width / 1pt) }
 		else { (measure(body, width: w).height / 1pt, measure(body, width: w + 0.05pt).width / 1pt) }
-	}\n`;
+	}\n${query}`);
 }
 
 // Custom markup can refer to bindings local to a cell. Only lift self-contained
@@ -257,7 +259,10 @@ export class GridLayout extends Node {
 						sides !== defaultInset && `inset: ${sides}`,
 						perCellStroke && source && `stroke: ${stroke}`,
 					].filter(Boolean);
-					const body = child === undefined ? `#par[${source}]` : source;
+					const body =
+						child === undefined && typeof content !== 'string'
+							? `#par[${source}]`
+							: source;
 					return `cell${args.length ? `(${args.join(', ')})` : ''}[${source ? direction + body : ''}]`;
 				})
 				.join(',\n');
@@ -270,7 +275,10 @@ export class GridLayout extends Node {
 	}
 
 	/** @internal Measure cell content, not a separate table for each header + row. */
-	fitProbes(measure: (expression: string) => number) {
+	fitProbes(
+		measure: (expression: string) => number,
+		measureText: (expression: string) => number,
+	) {
 		const { cellBody } = cellStyle(this.renderer, this.warnings);
 		const groups = new Map<string, number>();
 		return this.#tracks.cellRows.map((row, i) =>
@@ -288,7 +296,7 @@ export class GridLayout extends Node {
 				}
 				const source = cellBody(content);
 				return source
-					? measure(`cell-size(${width}pt, [${source}])`)
+					? { text: measureText(`cell-size(${width}pt, [${source}])`) }
 					: undefined;
 			}),
 		);
@@ -296,8 +304,9 @@ export class GridLayout extends Node {
 
 	/** @internal Each cell spans one row, so its tallest padded paragraph sets the auto height. */
 	checkFit(
-		probes: (number | undefined)[][],
+		probes: ReturnType<GridLayout['fitProbes']>,
 		sizes: [number, number][],
+		cellSizes: [number, number][],
 		limit: number,
 		breakable: boolean,
 	): Omit<Diagnostic, 'path'> | undefined {
@@ -308,7 +317,12 @@ export class GridLayout extends Node {
 			let height = 0;
 			for (const [j, { inset }] of row.entries()) {
 				const index = probes[i][j];
-				const [h, w] = index === undefined ? [0, 0] : sizes[index];
+				const [h, w] =
+					index === undefined
+						? [0, 0]
+						: typeof index === 'number'
+							? sizes[index]
+							: cellSizes[index.text];
 				if (w > this.#cellWidths[i][j] + 0.01)
 					return {
 						code: 'horizontal-overflow',

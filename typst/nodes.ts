@@ -529,6 +529,27 @@ export class Column extends Node {
 	}
 	protected async content(bounded = false): Promise<string> {
 		const nodes = this.children.filter((node) => !node.emptyFlowBox);
+		// A row already constrains each column. Keep the zero spacing that the
+		// individual text blocks would have supplied, local to this column.
+		if (
+			this.parent instanceof Row &&
+			!bounded &&
+			!this.needsHeight &&
+			!this.minHeight &&
+			nodes.length > 1 &&
+			!(this.settings.rowGap ?? this.settings.gap) &&
+			nodes.every(
+				(node): node is Text =>
+					node instanceof Text &&
+					node.plainText &&
+					node.splittable &&
+					node.canUseNaturalWidth &&
+					node.settings.width === 'fit-content' &&
+					(alignment(this.settings.alignItems, node.settings.alignSelf) ??
+						'start') === 'start',
+			)
+		)
+			return `#set par(spacing: 0pt)\n${nodes.map((node) => node.textLayout()).join('\n')}`;
 		const minimum = Math.max(0, this.minHeight - this.totalInsetY);
 		const grow =
 			bounded || minimum > 0
@@ -791,6 +812,13 @@ export class Row extends Node {
 		const spread = this.settings.justifyContent === 'space-between';
 		const tracks: string[] = [];
 		const cells: string[] = [];
+		const intrinsic =
+			!bounded &&
+			this.splittable &&
+			this.nodes.some((node) => node instanceof Text && node.intrinsicSize) &&
+			this.nodes.every(
+				(node) => node instanceof Text && node.canStack && node.splittable,
+			);
 		const stretchBorder =
 			!this.splittable ||
 			(this.nodes.every((node) => !node.splittable) &&
@@ -847,15 +875,22 @@ export class Row extends Node {
 			const fillHeight =
 				this.needsCellHeight(node) ||
 				(stretch && node instanceof Image && !!node.settings.objectFit);
-			const body = await node.toTypst(
-				false,
-				overlay ? 'frame' : stretch,
-				undefined,
-				node.flowMarginBottom,
-				node.flowMarginTop,
-				false,
-				fillHeight ? 'cell-height' : undefined,
-			);
+			const body =
+				intrinsic &&
+				stretch &&
+				!fillHeight &&
+				node instanceof Text &&
+				(node.intrinsicSize || node.settings.flexGrow)
+					? node.textLayout()
+					: await node.toTypst(
+							false,
+							overlay ? 'frame' : stretch,
+							undefined,
+							node.flowMarginBottom,
+							node.flowMarginTop,
+							false,
+							fillHeight ? 'cell-height' : undefined,
+						);
 			const natural = node.fixedHeight >= 0 ? `${node.fixedHeight}pt` : 'auto';
 			const cell = fillHeight
 				? `#layout(size => { let cell-height = if size.height / 1pt < calc.inf { size.height } else { ${natural} }; [${body}] })`
@@ -899,7 +934,10 @@ export class Row extends Node {
 				: '';
 		const grid = `#grid(${rows}columns: (${tracks.join(', ')},), column-gutter: ${spacing}, ${cells.join(', ')})`;
 		// Allocated rows refer to a local height binding in the enclosing flex item.
-		return !bounded && this.templates ? this.templates.use(grid) : grid;
+		if (bounded || !this.templates) return grid;
+		return this.nodes.some((node) => node instanceof Column)
+			? this.templates.repeat(grid)
+			: this.templates.use(grid);
 	}
 }
 
@@ -992,10 +1030,17 @@ export class Text extends Node {
 		return this.text.trim() ? this.textLayout(['I']) : '';
 	}
 	get canStack() {
+		return (
+			typeof this.settings.width === 'number' &&
+			this.width > 0 &&
+			this.plainText
+		);
+	}
+	get plainText() {
 		const s = this.settings;
 		return (
-			typeof s.width === 'number' &&
-			this.width > 0 &&
+			this.constructor === Text &&
+			this.breakAfter === 'auto' &&
 			this.text.trim() !== '' &&
 			!/[\r\n]/.test(this.text) &&
 			s.writingMode === 'horizontal-tb' &&
@@ -1011,6 +1056,8 @@ export class Text extends Node {
 		);
 	}
 	stackItem() {
+		if (this.intrinsicSize?.width === this.width)
+			return `[${this.textLayout()}]`;
 		return `[#block(width: ${this.renderer.length(this.width)})[${this.textLayout(this.lines, true)}]]`;
 	}
 	/** @internal Return the fitted width directly instead of laying out the fitted block again. */
@@ -1031,7 +1078,7 @@ export class Text extends Node {
 		);
 		return `pdf-lib-fit(${cap}, ${box})`;
 	}
-	private textLayout(lines = this.lines, explicitParagraph = false) {
+	textLayout(lines = this.lines, explicitParagraph = false) {
 		const s = this.settings;
 		const text = lines.map((line) => `#${quoted(line)}`).join('#linebreak()');
 		const font = this.renderer.fontFamily(s.fontFamily, s, this.warnings);

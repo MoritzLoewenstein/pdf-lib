@@ -381,7 +381,10 @@ it.each(engines)('%s uses even widths for equal fractions', async (engine) => {
 	expect([left.str, right.str]).toEqual(['Left', 'Right']);
 	expect(right.transform[4] - left.transform[4]).toBeCloseTo(120, 0);
 	if (engine === 'Typst') {
-		const cell = { role: 'TD', children: [{ role: 'P' }] };
+		const cell = {
+			role: 'TD',
+			children: [{ type: 'content', id: expect.any(String) }],
+		};
 		expect(structure).toMatchObject({
 			role: 'Root',
 			children: [
@@ -447,15 +450,16 @@ it.each(engines)(
 			const [head, body] = children(table);
 			expect([head.role, body.role]).toEqual(['THead', 'TBody']);
 			const headers = children(children(head)[0]);
-			for (const header of headers) {
+			const content = { type: 'content', id: expect.any(String) };
+			for (const [column, header] of headers.entries()) {
 				expect(header).toMatchObject({
 					role: 'TH',
 					scope: 'Column',
 					structId: expect.any(String),
 				});
 				// Repeated headers are visible on both pages but tagged only once.
-				expect(children(header).map((child) => child.role)).toEqual(
-					i ? [] : ['P'],
+				expect(header.children).toMatchObject(
+					i ? [] : [column ? content : { role: 'P' }],
 				);
 			}
 			expect(headers[0].structId).not.toBe(headers[1].structId);
@@ -463,14 +467,12 @@ it.each(engines)(
 			expect(name).toMatchObject({
 				role: 'TD',
 				headers: [headers[0].structId],
-				children: [{ role: 'P' }],
+				children: [i ? { role: 'P' } : content],
 			});
 			expect(status).toMatchObject({
 				role: 'TD',
 				headers: [headers[1].structId],
-				children: i
-					? [{ role: 'Figure', alt: 'Logo' }]
-					: [{ role: 'P' }, { role: 'P' }],
+				children: i ? [{ role: 'Figure', alt: 'Logo' }] : [content, content],
 			});
 		}
 	},
@@ -747,6 +749,25 @@ it.each(engines)(
 		]);
 	},
 );
+
+it('Typst locates overflowing rich text among node and plain text cells', async () => {
+	const result = await renderCells(
+		'Typst',
+		[
+			new Cell(new Node({ height: 32 })),
+			new Cell('OK'),
+			new Cell([{ text: 'Watermelon', fontWeight: 'bold' }]),
+		],
+		{ gridTemplateColumns: [80, 80, 30] },
+	);
+	expect(result.pdf).toBeNull();
+	expect(result.diagnostics.errors).toMatchObject([
+		{
+			code: 'horizontal-overflow',
+			message: expect.stringContaining('row 1, cell 3'),
+		},
+	]);
+});
 
 it.each(engines)(
 	'%s rejects unbreakable cell content but allows normal wrapping',

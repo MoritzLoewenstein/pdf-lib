@@ -245,7 +245,7 @@ export class Renderer extends Document<Node> {
 		return `#set text(${font ? `font: ${quoted(font)}, ` : ''}top-edge: "ascender", bottom-edge: "descender"${this.language ? `, ${typstLanguage(this.language)}` : ''})
 #set block(spacing: 0pt)
 #let pdf-lib-text(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
-${typstParagraphs('#body', 'justified', 'factor')}]\n`;
+${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 'size' : undefined)}]\n`;
 	}
 
 	#widthBatch?: { items: Node[]; ready: Promise<void> };
@@ -515,9 +515,18 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 			}),
 		);
 		const indices = sources.map(measure);
+		const textCells = measurementBatch();
 		const grids = limits.flatMap(({ node, path, limit, breakable }) =>
 			node instanceof GridLayout
-				? [{ node, path, limit, breakable, cells: node.fitProbes(measure) }]
+				? [
+						{
+							node,
+							path,
+							limit,
+							breakable,
+							cells: node.fitProbes(measure, textCells.measure),
+						},
+					]
 				: [],
 		);
 		const lines = limits.flatMap((entry) => {
@@ -534,11 +543,16 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 		});
 		const widths = new Map<Node, number>();
 		let sizes: [number, number][] = [];
-		if (expressions.size) {
-			const cellSize = grids.length ? cellMeasurement(this) : '';
+		let cellSizes: [number, number][] = [];
+		if (expressions.size || textCells.expressions.size) {
+			const query = (batch: Map<string, number>) =>
+				`#context [#metadata((${[...batch.keys()].join(',\n')}${batch.size ? ',' : ''})) <pdf-lib-body-sizes>]`;
+			const cells = textCells.expressions.size
+				? cellMeasurement(this, query(textCells.expressions))
+				: '';
 			const { compile: compiler } = await this.#loadCompiler();
-			[sizes] = await compiler<[number, number][]>(
-				`${prefix}${cellSize}#context [#metadata((${[...expressions.keys()].join(',\n')},)) <pdf-lib-body-sizes>]`,
+			[sizes, cellSizes = []] = await compiler<[number, number][]>(
+				`${prefix}${query(expressions)}\n${cells}`,
 				{ files: probes.length || grids.length ? await this.#files() : {} },
 				'<pdf-lib-body-sizes>',
 			);
@@ -590,7 +604,7 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 			}
 		}
 		for (const { node, path, limit, breakable, cells } of grids) {
-			const error = node.checkFit(cells, sizes, limit, breakable);
+			const error = node.checkFit(cells, sizes, cellSizes, limit, breakable);
 			if (error) this.#diagnostics.errors.push({ ...error, path });
 		}
 		checkWidths(
@@ -834,7 +848,15 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 			for (const { node } of layout) {
 				if (
 					node instanceof Row &&
-					node.nodes.every((child) => child.constructor === Text)
+					node.nodes.every(
+						(child) =>
+							child.constructor === Text ||
+							(child instanceof Column &&
+								child.layoutChildren.every(
+									(item) => item.constructor === Text,
+								) &&
+								child.constructor === Column),
+					)
 				)
 					node.templates = layouts;
 			}
