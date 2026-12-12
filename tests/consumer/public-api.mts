@@ -38,6 +38,11 @@ const defaults: DocumentMetadata & PageMargins & CellDefaults = {
 	gridCell: { padding: 2 },
 };
 new Typst(defaults);
+new Typst({ pdfStandard: 'ua-1', title: 'Report', language: 'en' });
+// @ts-expect-error Typst supports PDF/UA-1 only.
+new Typst({ pdfStandard: 'ua-2' });
+// @ts-expect-error jsPDF does not export tagged PDFs.
+new JsPDF({ pdfStandard: 'ua-1' });
 const ops = [{ insert: 'Hello' }] as const;
 deltaToTypst(new Delta({ ops }).operations);
 const paragraph = new Paragraph('Hello');

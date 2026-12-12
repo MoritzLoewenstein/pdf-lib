@@ -67,7 +67,10 @@ import { LayoutTemplates } from './templates.ts';
 
 export interface RendererOptions
 	extends SharedRendererOptions,
-		Pick<TypstRendererOptions, 'wasmUrl'> {}
+		Pick<TypstRendererOptions, 'wasmUrl'> {
+	/** Export PDF/UA-1 with Typst's accessibility checks. Requires title and language. */
+	pdfStandard?: 'ua-1';
+}
 type Footer = Node | ((context: PageRenderContext) => Node);
 type PageContent = Node | (() => Node | Promise<Node>);
 
@@ -129,6 +132,8 @@ export class Renderer extends Document<Node> {
 			throw new TypeError(
 				'Use await renderer.addFont(source) instead of Renderer({ fonts }).',
 			);
+		if (options.pdfStandard !== undefined && options.pdfStandard !== 'ua-1')
+			throw new TypeError('Only pdfStandard "ua-1" is supported.');
 		this.options = options;
 		if (this.useBundledFonts)
 			this.#availableFamilies.add(bundledFontFamily.toLowerCase());
@@ -372,7 +377,15 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		alt?: string,
 	) {
 		const { name } = await this.#asset(source);
-		return `#image(${quoted(name)}, width: ${width}, height: ${height}, fit: ${quoted(fit)}${typstImageAlt(alt)})`;
+		const image = `#image(${quoted(name)}, width: ${width}, height: ${height}, fit: ${quoted(fit)}${typstImageAlt(alt)})`;
+		if (this.options.pdfStandard === 'ua-1') {
+			if (alt === '') return `#pdf.artifact[${image}]`;
+			if (typeof alt === 'string' && !alt.trim())
+				throw new Error(
+					'PDF/UA-1: provide meaningful alt text or use alt: "" for a decorative image.',
+				);
+		}
+		return image;
 	}
 
 	#place(source: string, x: number, y: number) {
@@ -632,6 +645,9 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 	}
 
 	async #render(): Promise<ArrayBuffer | null> {
+		const { pdfStandard, title, language, author } = this.options;
+		if (pdfStandard === 'ua-1' && (!title?.trim() || !language?.trim()))
+			throw new Error('PDF/UA-1 requires a non-empty title and language.');
 		const entries = this.placeBody();
 		if (this.header)
 			this.#header = {
@@ -711,7 +727,6 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			});
 		}
 
-		const { title, author } = this.options;
 		const metadata = [
 			title === undefined ? '' : `title: text(${quoted(title)})`,
 			author === undefined ? '' : `author: ${quoted(author)}`,
@@ -970,7 +985,9 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				this.#diagnostics.warnings,
 				overrides,
 			);
-		const pdf: Uint8Array = await compiler(source(footers), {
+		const standard =
+			pdfStandard === 'ua-1' ? '#set pdf(standard: "ua-1")\n' : '';
+		const pdf: Uint8Array = await compiler(standard + source(footers), {
 			files: await this.#files(),
 		});
 		return pdf.slice().buffer;

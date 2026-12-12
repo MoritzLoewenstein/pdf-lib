@@ -167,6 +167,8 @@ export class Renderer extends Document<Node> {
 			},
 			{ ...pageOptions, orderedList, unorderedList },
 		);
+		if ('pdfStandard' in pageOptions && pageOptions.pdfStandard !== undefined)
+			throw new TypeError('pdfStandard requires the Typst renderer.');
 		this.fontSize = points(fontSize);
 		this.language = language;
 		this.headings = headings;

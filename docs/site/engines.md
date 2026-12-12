@@ -54,6 +54,29 @@ Use `Table` for data and `Grid` for layout. Both engines repeat `headerRows` on 
 
 Neither node API supports first-column row headers. Bold text in a data cell does not make it a header. Structure tags alone do not guarantee PDF/UA conformance.
 
+### PDF/UA-1 export
+
+Set `pdfStandard: 'ua-1'` on the Typst renderer to enable Typst's accessibility checks and PDF/UA-1 metadata. Supply a non-empty `title` and `language`. Without this option Typst still tags the PDF, but does not declare PDF/UA conformance. jsPDF does not support this option.
+
+```ts
+import { H1, Text } from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
+
+const renderer = new Renderer({
+	pdfStandard: 'ua-1',
+	title: 'Quarterly report',
+	language: 'en-GB',
+});
+renderer.add(new H1('Sales'), new Text('Sales rose by 5%.'));
+const { pdf, diagnostics } = await renderer.toUint8Array();
+if (!pdf)
+	throw new Error(diagnostics.errors.map((error) => error.message).join('\n'));
+```
+
+Start headings at `H1` and avoid skipping levels. Describe meaningful `Image` and `Svg` nodes with `alt` and Quill images with `attributes.alt`. In PDF/UA-1 mode, an explicit `alt: ''` keeps decorative artwork visible but excludes it from the reading order. Omitting `alt` on a figure fails export. The renderer returns `pdf: null` and reports errors in `diagnostics.errors` instead of producing a fallback PDF.
+
+Validate the result with a PDF/UA-1 checker such as veraPDF. Review reading order, contrast and alternative text manually.
+
 ## Images and SVG
 
 In Node.js, both engines load PNG and JPEG images from local paths and `file:`, HTTP(S), `data:` or `blob:` URLs. Both detect the format from the image bytes. Use `Image` for raster images and `Svg` for vector artwork.

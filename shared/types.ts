@@ -235,7 +235,7 @@ export interface ImageSettings
 		| Percentage
 		| `${Horizontal | Percentage} ${Vertical | Percentage}`
 		| `${Vertical} ${Horizontal}`;
-	/** Alternative text for the image in a tagged Typst PDF. */
+	/** Alternative text in a tagged Typst PDF. In PDF/UA-1, use '' for decorative images. */
 	alt?: string;
 }
 

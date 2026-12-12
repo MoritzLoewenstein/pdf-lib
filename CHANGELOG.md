@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Accessibility
+
+- The Typst renderer now supports `pdfStandard: 'ua-1'` with a document `title` and `language`. Give figures alternative text or set `alt: ''` for decorative images. Failed accessibility checks return diagnostics instead of a fallback PDF.
+
 ### Fonts
 
 - Node layouts now load bundled fonts on demand. A regular paragraph downloads one Source Sans 3 file instead of four with jsPDF or two with Typst. Raw Typst and custom Typst nodes retain both variable fonts.

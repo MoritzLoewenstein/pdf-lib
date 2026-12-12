@@ -22,6 +22,7 @@ export interface DeltaAttributes {
 	indent?: number;
 	width?: number | string;
 	height?: number | string;
+	/** Image description. In the Typst renderer's PDF/UA-1 mode, '' marks a decorative image. */
 	alt?: string;
 	[key: string]: unknown;
 }

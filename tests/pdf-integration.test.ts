@@ -10,6 +10,7 @@ import {
 	Delta,
 	type DeltaOperation,
 	Grid,
+	H1,
 	H2,
 	type HeadingStyle,
 	Image,
@@ -666,6 +667,106 @@ it.each([jspdf, typst])(
 		}
 	},
 );
+
+const ua = {
+	pdfStandard: 'ua-1',
+	title: 'Übersicht',
+	language: 'de-DE',
+} as const;
+
+it.each(['ua-1', undefined] as const)(
+	'Typst only declares PDF/UA and displays the document title on opt-in (%s)',
+	async (pdfStandard) => {
+		const renderer = new Renderer({ ...ua, pdfStandard });
+		renderer.add(new H1('Bericht'), new Text('Nord'));
+		const task = getDocument({
+			data: new Uint8Array(await renderPdf(renderer)),
+		});
+		try {
+			const pdf = await task.promise;
+			const { info, metadata } = await pdf.getMetadata();
+			expect(info).toMatchObject({ Title: ua.title, Language: ua.language });
+			expect(metadata?.get('pdfuaid:part') ?? null).toBe(
+				pdfStandard ? '1' : null,
+			);
+			expect(
+				(await pdf.getViewerPreferences())?.get('DisplayDocTitle') ?? false,
+			).toBe(!!pdfStandard);
+		} finally {
+			await task.destroy();
+		}
+	},
+);
+
+it.each([
+	{ title: undefined },
+	{ title: '  ' },
+	{ language: undefined },
+	{ language: '\t' },
+])('PDF/UA requires explicit document metadata (%j)', async (missing) => {
+	const renderer = new Renderer({ ...ua, ...missing });
+	renderer.add(new H1('Heading'));
+	expect(await renderer.toArrayBuffer()).toMatchObject({
+		pdf: null,
+		diagnostics: {
+			errors: [
+				{
+					code: 'render-failed',
+					message: expect.stringMatching(/PDF\/UA-1.*title.*language/),
+				},
+			],
+		},
+	});
+});
+
+it('PDF/UA keeps descriptions and excludes only explicitly decorative images from the tag tree', async () => {
+	const renderer = new Renderer(ua);
+	const source = new URL('../images/logo.png', import.meta.url).href;
+	renderer.add(
+		new H1('Bericht'),
+		new Image(source, { width: 64, alt: 'Plan' }),
+		new Delta([
+			{ insert: { image: source }, attributes: { width: 64, alt: '' } },
+		]),
+	);
+	const { structure, operations } = await firstPage(
+		new Uint8Array(await renderPdf(renderer)),
+	);
+	expect(structure.children).toMatchObject([
+		{
+			role: 'Document',
+			children: [{ role: 'H1' }, { role: 'Figure', alt: 'Plan' }],
+		},
+	]);
+	expect(
+		operations.fnArray.filter((op) => op === OPS.paintImageXObject),
+	).toHaveLength(2);
+});
+
+it('PDF/UA reports accessibility errors without returning a fallback PDF', async () => {
+	const source = new URL('../images/logo.png', import.meta.url).href;
+	for (const [node, reason] of [
+		[new Image(source, { width: 64 }), /missing alt text/i],
+		[new Image(source, { width: 64, alt: '  ' }), /meaningful alt text/i],
+		[new H2('Skipped level'), /first heading/i],
+	] as const) {
+		const renderer = new Renderer(ua);
+		renderer.add(node);
+		const { pdf, diagnostics } = await renderer.toUint8Array();
+		expect(pdf).toBeNull();
+		expect(diagnostics.errors).toMatchObject([
+			{ code: 'render-failed', message: expect.stringMatching(reason) },
+		]);
+	}
+});
+
+it('rejects unsupported PDF standards and engines instead of ignoring the request', () => {
+	expect(
+		() =>
+			new Renderer({ pdfStandard: 'ua-2' } as unknown as typst.RendererOptions),
+	).toThrow(/ua-1/);
+	expect(() => new JsPdfRenderer(ua)).toThrow(/Typst/);
+});
 
 it('jsPDF registers only the faces used for measurement, styled cells and headings', async () => {
 	const renderer = new jspdf.Renderer();
