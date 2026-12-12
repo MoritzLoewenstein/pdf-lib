@@ -587,9 +587,14 @@ export class RichTextFlow extends Node {
 		},
 	): DeltaLineUnit[] {
 		const textOffset = item?.textOffset ?? 0;
+		if (item && textOffset >= width)
+			throw new LayoutFitError(
+				'List padding and marker leave no room for text.',
+				'horizontal-overflow',
+			);
 		const availableTextWidth = Math.max(
 			width - textOffset,
-			cellOverflow ? 0 : 1,
+			cellOverflow || item ? 0 : 1,
 		);
 		const baseFontSize = headingStyle?.fontSize ?? this.#fontSize;
 		const tokens = this.#segmentsToTokens(
@@ -676,6 +681,11 @@ export class RichTextFlow extends Node {
 			if (text.length === 0) return;
 			const { width, spans } = this.#layoutText(text, style);
 			if (width <= 0) return;
+			if (item && !whitespace && width > availableTextWidth + 0.01)
+				throw new LayoutFitError(
+					'List text does not fit after the marker.',
+					'horizontal-overflow',
+				);
 			if (wordSpacing !== undefined) {
 				// Preserve the solver's advances through rendering and link geometry.
 				const positioned = spans.map((span) => ({ ...span }));

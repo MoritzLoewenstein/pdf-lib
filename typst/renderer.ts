@@ -14,6 +14,7 @@ import {
 	checkWidths,
 	heightLimits,
 	inspectLayout,
+	LayoutFitError,
 	type RenderDiagnostics,
 	type RenderResult,
 	recordRenderFailure,
@@ -42,6 +43,7 @@ import {
 import type { TypstRendererOptions } from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import {
+	listOverflow,
 	quoted,
 	typstColor,
 	typstImageAlt,
@@ -172,6 +174,10 @@ export class Renderer extends Document<Node> {
 		return this.#availableFamilies.has(
 			this.#families.embeddedName({}, name).toLowerCase(),
 		);
+	}
+	/** @internal */
+	get usesBundledFontsOnly() {
+		return this.#fonts.length === 0;
 	}
 	/** @internal */
 	fontFamily(
@@ -859,7 +865,13 @@ ${typstParagraphs('#body', 'justified', 'factor')}]\n`;
 		try {
 			pdf = await this.#render();
 		} catch (error) {
-			recordRenderFailure(diagnostics, error);
+			recordRenderFailure(
+				diagnostics,
+				error instanceof Error &&
+					error.message.includes(`panicked with: ${listOverflow}`)
+					? new LayoutFitError(listOverflow, 'horizontal-overflow')
+					: error,
+			);
 		}
 		return { pdf, diagnostics };
 	}

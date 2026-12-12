@@ -189,13 +189,15 @@ export class Delta extends RichTextFlow {
 		delta: QuillDelta | readonly DeltaOperation[],
 		settings: DeltaSettings = {},
 	) {
-		super(deltaBlocks(delta), settings);
-		this.operations = 'ops' in delta ? delta.ops : delta;
+		const operations = structuredClone('ops' in delta ? delta.ops : delta);
+		super(deltaBlocks(operations), settings);
+		this.operations = operations;
 	}
 }
 export class Paragraph extends RichTextFlow<ParagraphSettings> {
 	readonly content: RichText;
 	constructor(content: RichText, settings: ParagraphSettings = {}) {
+		if (typeof content !== 'string') content = structuredClone(content);
 		super([paragraphBlock(content)], settings);
 		this.content = content;
 	}
@@ -209,6 +211,9 @@ class List extends RichTextFlow<ListSettings> {
 		settings: ListSettings,
 		list: 'ordered' | 'bullet',
 	) {
+		items = items.map((item) =>
+			Array.isArray(item) ? structuredClone(item) : item,
+		);
 		const blocks: ParsedLineBlock[] = [];
 		for (const [index, item] of items.entries()) {
 			if (item instanceof List) {

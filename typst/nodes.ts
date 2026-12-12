@@ -1301,7 +1301,7 @@ export class RichTextFlow extends Node {
 				const children =
 					block.sublists?.map(({ list }) => sublist(list, settings)).join('') ??
 					'';
-				return `[${runs(block) || '#text("")'}${children}]`;
+				return `[#pdf-lib-item[${runs(block) || '#text("")'}]${children}]`;
 			});
 			const indent =
 				paddingLeft ?? Math.max(0, 18 - points(parent.fontSize ?? r.fontSize));
@@ -1351,6 +1351,7 @@ export class RichTextFlow extends Node {
 			true,
 			(face) => r.fontFamily(s.fontFamily, face, this.warnings),
 			(child) => sublist(child, s),
+			r.usesBundledFontsOnly ? this.innerWidth : 0,
 		);
 	}
 }

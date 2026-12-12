@@ -141,7 +141,7 @@ export class Renderer extends Document<Node> {
 				RichTextFlow,
 				GridLayout,
 			},
-			pageOptions,
+			{ ...pageOptions, orderedList, unorderedList },
 		);
 		this.fontSize = points(fontSize);
 		this.language = language;

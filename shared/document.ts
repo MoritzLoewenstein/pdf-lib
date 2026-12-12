@@ -31,6 +31,7 @@ import {
 	pageMargins,
 	type RendererOptions,
 } from './renderer.ts';
+import { validateListOptions } from './rich-text.ts';
 import type { CellDefaults, GridTracks } from './table.ts';
 import type {
 	EndOfDocumentBackground,
@@ -135,6 +136,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	protected end?: { node: Node; background?: EndOfDocumentBackground };
 
 	protected constructor(backend: Backend<N>, options: RendererOptions) {
+		validateListOptions(options);
 		this.lineHeight = options.lineHeight ?? 1.2;
 		if (!Number.isFinite(this.lineHeight) || this.lineHeight <= 0)
 			throw new RangeError('lineHeight must be finite and positive.');
@@ -191,8 +193,10 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 					});
 				}
 			}
-			if (node instanceof RichTextFlow)
+			if (node instanceof RichTextFlow) {
+				validateListOptions(node.settings);
 				return new engine.RichTextFlow(node.blocks, node.settings);
+			}
 			if (node instanceof PageBreak) return new engine.PageBreak(node.settings);
 			if (node instanceof Svg)
 				return new engine.Svg(node.source, node.settings);

@@ -1,4 +1,5 @@
-import { deltaDimension, deltaHeadingLevel } from './delta.ts';
+import { deltaHeadingLevel } from './delta.ts';
+import { LayoutFitError } from './layout-diagnostics.ts';
 import { type Length, pointSettings } from './length.ts';
 import { validateMargins } from './margins.ts';
 import type { Resolved } from './node-settings.ts';
@@ -28,19 +29,18 @@ export function headingStyle(
 	const style =
 		input && pointSettings(input, 'fontSize', 'marginTop', 'marginBottom');
 	validateMargins(style?.marginTop, style?.marginBottom);
-	const fontSize = deltaDimension(style?.fontSize) ?? bodySize * scales[level];
+	const fontSize = style?.fontSize ?? bodySize * scales[level];
+	if (!Number.isFinite(fontSize) || fontSize <= 0)
+		throw new LayoutFitError(
+			`H${level} fontSize must be finite and positive.`,
+			'invalid-geometry',
+		);
 	return {
 		fontSize,
 		fontWeight: style?.fontWeight ?? ('bold' as const),
 		fontStyle: style?.fontStyle ?? ('normal' as const),
-		marginTop:
-			style?.marginTop === 0
-				? 0
-				: (deltaDimension(style?.marginTop) ?? fontSize * 0.6),
-		marginBottom:
-			style?.marginBottom === 0
-				? 0
-				: (deltaDimension(style?.marginBottom) ?? fontSize * 0.3),
+		marginTop: style?.marginTop ?? fontSize * 0.6,
+		marginBottom: style?.marginBottom ?? fontSize * 0.3,
 	};
 }
 

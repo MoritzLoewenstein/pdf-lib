@@ -5,6 +5,7 @@ import {
 	Delta,
 	Grid,
 	H2,
+	OrderedList,
 	Page,
 	Paragraph,
 	Row,
@@ -19,6 +20,37 @@ import { renderPdf } from './render-pdf.ts';
 async function snapshot(renderer: jspdf.Renderer | typst.Renderer) {
 	return extractPdfSnapshot(await renderPdf(renderer));
 }
+
+it('snapshots authored content while retaining nested list nodes', async () => {
+	const color: [number, number, number] = [20, 30, 40];
+	const runs = [{ text: 'Original', color }];
+	const ops = [{ insert: 'Message', attributes: { bold: true, color } }];
+	const sublist = new OrderedList(['Child']);
+	const items = [runs, sublist];
+	const list = new OrderedList(items);
+	const paragraph = new Paragraph(runs);
+	const delta = new Delta({ ops });
+	runs[0].text = 'Changed';
+	items.pop();
+	ops[0].attributes.bold = false;
+	ops[0].insert = 'Changed';
+	color[0] = 255;
+	expect(list.items[1]).toBe(sublist);
+	expect(paragraph.content).toEqual([
+		{ text: 'Original', color: [20, 30, 40] },
+	]);
+	expect(list.items[0]).toEqual(paragraph.content);
+	expect(delta.operations).toEqual([
+		{ insert: 'Message', attributes: { bold: true, color: [20, 30, 40] } },
+	]);
+	for (const Renderer of [jspdf.Renderer, typst.Renderer]) {
+		const { pages } = await snapshot(
+			new Renderer().add(paragraph, delta, list),
+		);
+		const text = pages[0].items.map((i) => i.text).join('');
+		expect(text).toMatch(/Original.*Message.*Original.*Child/);
+	}
+});
 
 it('keeps custom layout factories specific to their engine', async () => {
 	const label = new Text('Label');

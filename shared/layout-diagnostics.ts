@@ -40,6 +40,7 @@ export function asUint8Array({
 
 export class LayoutFitError extends Error {
 	readonly code:
+		| 'invalid-geometry'
 		| 'horizontal-overflow'
 		| 'vertical-overflow'
 		| 'invalid-nesting';

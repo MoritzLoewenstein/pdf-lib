@@ -80,7 +80,7 @@ const results = await Promise.all([a.toUint8Array(), b.toUint8Array()]);
 
 Use `await a.measure(note, { width: 100 })` to measure a separate placement before pagination. The optional `width` sets the available parent width. Import `MeasureOptions` and `Measurement` from the package root. Both engines return `width`, `height` and `totalHeight` (including vertical margins) in points. Typst uses the compiler to measure auto-sized text and estimates the height of containers with explicit page breaks.
 
-Percentage widths resolve against the supplied parent width or, by default, the renderer's content width. An explicit `Page.size` takes precedence over the measurement width. `measure(page)` subtracts the renderer's margins from that paper size and returns the content box without changing the active sheet.
+Percentage widths resolve against the supplied parent width or, by default, the renderer's content width. An explicit page `size` takes precedence over the measurement width. `measure(page)` uses the page width minus horizontal margins and measures the height of the content, not the available sheet height. For example, an empty 300 × 500 pt page with 20 pt margins measures 260 × 0 pt. Measuring a page leaves the active sheet unchanged.
 
 Call `await renderer.addFont(source)` before measuring custom fonts. `measure()` rejects unknown fonts, invalid dimensions and invalid nesting. It leaves render diagnostics unchanged. A successful measurement does not guarantee that the content fits. For example, two children may each fit on a dedicated page but overflow it together. Render the document and check `diagnostics.errors` for overflow.
 
@@ -192,13 +192,13 @@ Set `fontFamily` and `color` on text nodes. The engines bundle Source Sans 3; th
 
 Combine `fontWeight: 'normal' | 'bold'` and `fontStyle: 'normal' | 'italic'` on `Text`, headings and rich text runs. For a run, use `textDecorationLine: 'underline'`, `'line-through'`, `'underline line-through'` or `'none'`. Set `linkStyle: { color: '#286', textDecorationLine: 'none' }` on a paragraph, list or Delta to style links. Explicit run settings override link defaults. `textDecorationThickness` controls both lines.
 
-Heading sizes scale from H1 to H6 by 1.6, 1.4, 1.25, 1.15, 1.05 and 1 times the base size. Top and bottom margins default to 0.6 and 0.3 times the heading size. For example, `headings: { 2: { fontSize: 18, fontWeight: 'normal', marginTop: 0 } }` styles H2 and level-two Quill headings. With `headingStartLevel: 4`, Quill H1 uses H4 styles, H2 uses H5, and H3–H6 use H6.
+Heading sizes scale from H1 to H6 by 1.6, 1.4, 1.25, 1.15, 1.05 and 1 times the base size. Omit `fontSize` to use the default. An explicit size must be finite and positive. Top and bottom margins default to 0.6 and 0.3 times the heading size. For example, `headings: { 2: { fontSize: 18, fontWeight: 'normal', marginTop: 0 } }` styles H2 and level-two Quill headings. With `headingStartLevel: 4`, Quill H1 uses H4 styles, H2 uses H5, and H3–H6 use H6.
 
 Use `textAlign: 'left' | 'center' | 'right' | 'justify'` on `Text`, headings, `Paragraph`, both list types and `Delta`. For example, `new Paragraph('Total due', { width: '100%', textAlign: 'right' })` aligns each line to the right edge. List markers stay in their own column. The text aligns within the remaining width, and nested lists inherit the alignment unless they override it.
 
 Set `language` on the renderer for [dictionary hyphenation](./engines.md) with any alignment, or override it for one passage, e.g. `new Paragraph('Colour catalogue', { language: 'en-GB' })`.
 
-Read the original input from `paragraph.content`, `list.items` or `delta.operations`. `Delta` accepts a readonly array of operations or an object with a readonly `ops` array.
+`Paragraph`, lists and `Delta` copy their text runs, list entries and operations at construction. Editing the source arrays later does not change the PDF. Read the snapshots from `paragraph.content`, `list.items` or `delta.operations`. Nested lists keep their node identity. `Delta` accepts a readonly array of operations or an object with a readonly `ops` array.
 
 ### Nested lists
 
@@ -224,6 +224,8 @@ Consecutive sublists share the preceding item. Each ordered list starts at 1 and
 Set `paddingLeft` (space before markers) and `gap` (extra space between siblings) directly on a list. Set defaults by list type on the renderer or `Delta`, e.g. `orderedList: { paddingLeft: '3mm', gap: 2 }`. On a list, `paddingLeft` overrides `padding`, which overrides the renderer default. Use `paddingLeft: 0` to remove the inset.
 
 Nested lists inherit `gap`, typography, language and links. Each level resolves its own left padding relative to the parent item's text. Set width and borders on the outer list. On `Delta`, `paddingLeft` insets the entire block, while `orderedList.paddingLeft` and `unorderedList.paddingLeft` add space only inside their respective lists.
+
+List padding and gaps must be finite and nonnegative. Invalid renderer defaults throw at construction. Invalid node settings produce `invalid-geometry` when rendering. If a marker leaves too little room for the text, rendering reports `horizontal-overflow`. Reduce the padding or widen the list.
 
 ### Images and vector SVG
 

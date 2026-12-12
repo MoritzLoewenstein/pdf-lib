@@ -20,6 +20,7 @@ import {
 } from '../shared/headings.ts';
 import { type Length, points } from '../shared/length.ts';
 import type { OrderedList, UnorderedList } from '../shared/nodes.ts';
+import { validateListOptions } from '../shared/rich-text.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
@@ -98,6 +99,7 @@ export function deltaToTypst(
 	delta: QuillDelta | readonly DeltaOperation[],
 	options: DeltaToTypstOptions = {},
 ): string {
+	validateListOptions(options);
 	const { imagePath } = options;
 	return deltaSource(deltaBlocks(delta), options, ({ source, attributes }) => {
 		const path = imagePath?.(source);
@@ -107,6 +109,17 @@ export function deltaToTypst(
 		return `#block[${withLink(`#image(${quoted(path)}${width ? `, width: ${width}pt` : ''}${height ? `, height: ${height}pt` : ''}, fit: "contain"${typstImageAlt(attributes.alt)})`, parseLink(attributes.link))}]`;
 	});
 }
+
+export const listOverflow = 'List text does not fit after the marker.';
+
+// Native list layout knows the marker column width, including multi-digit labels.
+// Measure slightly beyond the limit because Typst caps reported widths at the constraint.
+const listBodyRule = `#let pdf-lib-item(body) = layout(size => {
+  if size.width <= 0pt or measure(par(justify: false, body), width: size.width + 0.01pt).width > size.width + 0.005pt {
+    panic("${listOverflow}")
+  }
+  body
+})`;
 
 export function paragraphStyle(
 	options: DeltaToTypstOptions,
@@ -193,6 +206,7 @@ export function deltaSource(
 	outerMargins = false,
 	resolveFont?: (face: FontFaceOptions) => string,
 	sublist?: (child: OrderedList | UnorderedList) => string,
+	bundledWidth = 0,
 ): string {
 	const { fontSize, runs, wrap } = paragraphStyle(options, resolveFont);
 	const listStyles = blocks.some(
@@ -212,6 +226,7 @@ export function deltaSource(
 		)
 		.join(' ');
 	const out = [
+		...(listStyles.length ? [listBodyRule] : []),
 		...listStyles.map(
 			([kind, settings]) =>
 				`#set ${kind}(indent: ${points(settings?.paddingLeft ?? 0)}pt)`,
@@ -269,8 +284,26 @@ export function deltaSource(
 				sublist && block.sublists
 					? block.sublists.map(({ list }) => sublist(list)).join('')
 					: '';
+			const ordered = attributes.list === 'ordered';
+			const padding = points(
+				(ordered ? options.orderedList : options.unorderedList)?.paddingLeft ??
+					0,
+			);
+			// Two em per basic Latin or Latin-1 letter safely bounds Source Sans 3 advances.
+			// Reserve the longest possible number, its period and the marker gap.
+			const budget =
+				(bundledWidth - padding) / (2 * fontSize) -
+				String(blocks.length).length -
+				2;
+			// Formatting boundaries are not word breaks.
+			const text = block.segments.map((segment) => segment.text).join('');
+			const fits =
+				!listDepth &&
+				/^[ -~À-ÿ]+$/.test(text) &&
+				text.split(' ').every((word) => word.length <= budget);
+			const item = fits ? body : `#pdf-lib-item[${body || '#text("")'}]`;
 			out.push(
-				`${'  '.repeat(listDepth)}${attributes.list === 'ordered' ? '+' : '-'} ${body || '#text("")'}${children}`,
+				`${'  '.repeat(listDepth)}${ordered ? '+' : '-'} ${item}${children}`,
 			);
 			seenContent = true;
 			previousWasParagraph = false;

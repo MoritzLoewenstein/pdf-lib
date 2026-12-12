@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import {
 	Column,
 	Delta,
+	H1,
 	Image,
 	Node,
 	OrderedList,
@@ -22,6 +23,66 @@ for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],
 ] as const) {
+	it(`${backend} rejects lists with no room for their markers or text`, async () => {
+		for (const node of [
+			new OrderedList(['Item'], { width: 100 }),
+			new OrderedList(
+				['A', new UnorderedList(['Child'], { paddingLeft: 150 })],
+				{ width: 100, paddingLeft: 0 },
+			),
+			new OrderedList(['W'], { width: 16, paddingLeft: 0 }),
+			new Delta([{ insert: 'Item\n', attributes: { list: 'bullet' } }], {
+				width: 100,
+				unorderedList: { paddingLeft: 150 },
+			}),
+		]) {
+			const renderer = new engine.Renderer({
+				orderedList: { paddingLeft: 150 },
+			});
+			const { pdf, diagnostics } = await renderer.add(node).toUint8Array();
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors[0].code).toBe('horizontal-overflow');
+		}
+		const fits = new engine.Renderer().add(
+			new OrderedList(['i'], { width: 19 }),
+		);
+		expect((await fits.toUint8Array()).diagnostics.errors).toEqual([]);
+	});
+
+	it(`${backend} validates list defaults and overrides`, async () => {
+		for (const style of [{ paddingLeft: -30 }, { gap: NaN }]) {
+			expect(() => new engine.Renderer({ orderedList: style })).toThrow(
+				/orderedList/,
+			);
+			const node = new Delta(
+				[{ insert: 'Item\n', attributes: { list: 'bullet' } }],
+				{ unorderedList: style },
+			);
+			const renderer = new engine.Renderer();
+			await expect(renderer.measure(node)).rejects.toThrow(/unorderedList/);
+			const { pdf, diagnostics } = await renderer.add(node).toUint8Array();
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors[0].code).toBe('invalid-geometry');
+		}
+	});
+
+	it(`${backend} rejects invalid heading sizes before applying defaults`, async () => {
+		for (const fontSize of [-5, 0, NaN, Infinity]) {
+			for (const node of [
+				new H1('Bad', { fontSize }),
+				new Delta([{ insert: 'Bad\n', attributes: { header: 1 } }], {
+					headings: { 1: { fontSize } },
+				}),
+			]) {
+				const renderer = new engine.Renderer();
+				await expect(renderer.measure(node)).rejects.toThrow(/fontSize/);
+				const { pdf, diagnostics } = await renderer.add(node).toUint8Array();
+				expect(pdf).toBeNull();
+				expect(diagnostics.errors[0].code).toBe('invalid-geometry');
+			}
+		}
+	});
+
 	it(`${backend} validates nested lists at their authored indices before layout`, async () => {
 		const list = new OrderedList([
 			'One',

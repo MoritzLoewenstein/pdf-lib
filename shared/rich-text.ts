@@ -1,6 +1,28 @@
 import type { ParsedLineBlock } from './delta.ts';
+import { LayoutFitError } from './layout-diagnostics.ts';
+import { points } from './length.ts';
 import type { OrderedList, UnorderedList } from './nodes.ts';
-import type { FontFaceOptions, LinkStyle, ListSettings } from './types.ts';
+import type {
+	FontFaceOptions,
+	LinkStyle,
+	ListOptions,
+	ListSettings,
+} from './types.ts';
+
+export function validateListOptions(options: ListOptions) {
+	for (const kind of ['orderedList', 'unorderedList'] as const) {
+		const style = options[kind];
+		if (!style) continue;
+		for (const key of ['gap', 'paddingLeft'] as const) {
+			const value = points(style[key] ?? 0);
+			if (!Number.isFinite(value) || value < 0)
+				throw new LayoutFitError(
+					`${kind}.${key} must be a finite nonnegative length.`,
+					'invalid-geometry',
+				);
+		}
+	}
+}
 
 export interface RichTextRun extends FontFaceOptions, LinkStyle {
 	text: string;
