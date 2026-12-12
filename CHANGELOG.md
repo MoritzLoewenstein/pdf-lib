@@ -1,31 +1,79 @@
 # Changelog
 
-## 3.0.0 (unreleased)
+## 3.0.0
 
-- Set `language` on text, headings, paragraphs, lists and Delta nodes to override the document language. jsPDF selects the matching dictionary per passage, including British English and historical German spelling. Typst handles regional tags and hyphenates left-aligned text.
-- **Breaking:** Replace `marginLeft` with `paddingLeft` in `orderedList` and `unorderedList` on the renderer, `Delta` and `deltaToTypst`. Set `paddingLeft` and `gap` directly on list nodes. Each nested list resolves its own padding, and diagnostics identify the original item index.
-- `Paragraph`, lists, `Delta` and `deltaToTypst` now support `textAlign: 'center'` and `'right'` alongside `'left'` and `'justify'`. List markers stay fixed while text aligns in the remaining space. jsPDF now also justifies wrapped list items and Delta headings.
-- **Breaking:** Read `Paragraph.content`, list `items` and `Delta.operations` instead of parsed `blocks`. These snapshots stay consistent with the PDF when you edit the original arrays. Delta inputs may be readonly.
-- Both engines reject negative or nonfinite list spacing and invalid heading sizes. Lists now report `horizontal-overflow` when indentation and markers leave too little space for the text.
-- **Breaking:** `ColorInput` accepts hex colors and readonly RGB/RGBA tuples. Both engines now handle shorthand hex and alpha consistently for text and links.
-- `measure()` resolves percentages against the supplied width. An explicit page size takes precedence and excludes page margins from the result.
-- Use `H1`–`H6` as classes and types. Import `HeadingSettings`, `PageMargins`, `DocumentMetadata` and `CellDefaults` from the package root.
+Both engines now support flexible layouts, percentage widths, nested rich-text lists and a shared `Cell` for grids and tables. **Check page breaks after upgrading:** default widths and line spacing have changed.
 
-- **Breaking:** `ListItem` is now a type only. Replace `new ListItem(text)` with a string or styled runs. Put nested lists directly after their parent, e.g. `new OrderedList(['Prepare', new UnorderedList(['Paper', 'Ink']), 'Print'])`. Each sublist can override inherited text and marker styles and keeps its own numbering across pages.
-- **Breaking:** Use `add(node)`, `add(first, second)` or `add(...nodes)` instead of `addNode` and `addNodes` on renderers, rows, columns and pages. `addPage` still supports page factories and size overrides.
-- **Breaking:** Replace `Heading(level, title)` with `new Text(title, { headingLevel: level })` or use `H1`–`H6` for fixed levels. Use `HeadingStyle` and `Headings` instead of `DeltaHeadingStyle` and `DeltaHeadings`.
-- **Breaking:** Use `start` and `end` instead of `flex-start` and `flex-end`. `Page` now accepts column gaps and alignment settings and no longer accepts `flex`, `flexGrow`, `flexBasis` or `alignSelf`.
-- **Breaking:** `measure()` returns only `width`, `height` and `totalHeight`. The removed `lines` field described different line breaks in each engine.
-- **Breaking:** PNG and JPEG formats are detected from the bytes. Remove `ImageSettings.type` and `DeltaSettings.image.type`. Use `Image` and `Svg` nodes instead of the low-level `renderImage` and `renderSvg` methods.
-- Set `lineHeight` on the renderer or override it on individual text nodes, headings, paragraphs, lists and Delta content. The shared default is `1.2` (previously `1.15` for jsPDF `Text`). This replaces Typst's mutable `lineHeightFactor` and jsPDF `doc.setLineHeightFactor()` for node layout.
-- **Breaking:** `Node`, `Row` and `Column` now fill the available width instead of defaulting to 100 pt. In rows, auto-width children share the remaining space. Set `width: 100` to retain the old size.
-- Use percentages for `width`, `maxWidth` and `flexBasis`, and `width: 'fit-content'` for rows and columns. Measurements still return PDF points.
-- **Breaking:** Replace `GridCell` and `TableCell` with `Cell`, and `GridCellSettings` with `CellSettings`. Both `Grid` and `Table` now accept rich text or layout nodes in cells. Rows stay together across page breaks. Typst preserves table tags and column header associations.
-- Share remaining row width or column height with `flex`, `flexGrow` and `flexBasis`. Wrapped rows distribute space independently on each line.
-- Center or end-align children with `justifyContent`, `alignItems` and `alignSelf` in both engines. Columns also support `space-between` and horizontal stretching.
-- Size and position artwork inside `Image` and `Svg` with `objectFit` and `objectPosition`. Flex images default to `contain` and keep their allocated row width when `maxHeight` caps the drawing.
-- Oversized flex content can span pages. A row that leaves no width for content reports `horizontal-overflow` instead of clipping it.
-- Playground examples now set `language: 'en'` for English hyphenation. The renderer default is unchanged.
+### Breaking changes
+
+| 2.0.0                                                        | 3.0.0                                                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `addNode(node)` / `addNodes(nodes)`                          | `add(node)` / `add(...nodes)` on renderers, rows, columns and pages                              |
+| `new Heading(level, title)`                                  | `new Text(title, { headingLevel: level })` or `new H1(title)` through `new H6(title)`            |
+| `DeltaHeadingStyle` / `DeltaHeadings`                        | `HeadingStyle` / `Headings`                                                                      |
+| `new GridCell(...)` / `new TableCell(...)`                   | `new Cell(...)`                                                                                  |
+| `GridCellSettings`                                           | `CellSettings`                                                                                   |
+| `new ListItem(text)`                                         | A string or styled runs. `ListItem` is now a type only.                                          |
+| `orderedList.marginLeft` / `unorderedList.marginLeft`        | `orderedList.paddingLeft` / `unorderedList.paddingLeft` on renderers, `Delta` and `deltaToTypst` |
+| `'flex-start'`                                               | `'start'` for `justifyContent`, `alignItems` and `alignSelf`                                     |
+| Typst `lineHeightFactor` / jsPDF `doc.setLineHeightFactor()` | Set `lineHeight` on the renderer or text node                                                    |
+| `measure()` result                                           | `width`, `height` and `totalHeight` in points. The `lines` field is gone.                        |
+| `renderImage()` / `renderSvg()`                              | Add `Image` / `Svg` nodes                                                                        |
+| Parsed `blocks`                                              | Read `paragraph.content`, `list.items` or `delta.operations`                                     |
+
+#### Layout defaults
+
+`Node`, `Row` and `Column` fill the available width. In rows, auto-width children share the remaining space. Set `width: 100` to keep the previous 100 pt width. Both engines default to `lineHeight: 1.2`. Set `lineHeight: 1.15` on jsPDF `Text` nodes to retain their previous multiplier.
+
+#### Nested lists
+
+Replace `ListItem.children` with list nodes immediately after their parent item. Move `paddingLeft` and `gap` directly onto each list. Each level resolves its own padding and keeps its numbering across pages.
+
+```ts
+// 2.0.0
+new OrderedList(
+	[
+		new ListItem('Prepare', [
+			{
+				type: 'unordered',
+				items: [new ListItem('Paper'), new ListItem('Ink')],
+			},
+		]),
+		new ListItem('Print'),
+	],
+	{ unorderedList: { marginLeft: 12, gap: 2 } },
+);
+
+// 3.0.0
+new OrderedList([
+	'Prepare',
+	new UnorderedList(['Paper', 'Ink'], { paddingLeft: 12, gap: 2 }),
+	'Print',
+]);
+```
+
+#### Other migration notes
+
+- Remove `alignSelf` from `Page` settings. `H1`–`H6` set their own level, so remove `headingLevel` from their settings.
+- Remove `ImageSettings.type`, `DeltaSettings.image.type` and `DeltaAttributes.type`. Both engines detect PNG and JPEG from the bytes.
+- `ColorInput` accepts `#RGB`, `#RRGGBB`, `#RRGGBBAA` or readonly RGB/RGBA tuples. Tuple alpha from 0 to 1 specifies opacity. Values above 1 through 255 specify a byte.
+- List gaps and padding must be finite and nonnegative. Explicit heading sizes must be finite and positive.
+
+### New features
+
+- Distribute space with `flex`, `flexGrow` and `flexBasis`. Use percentages for `width`, `maxWidth` and `flexBasis`, or size rows and columns with `width: 'fit-content'`.
+- Center or end-align children with `justifyContent`, `alignItems` and `alignSelf`. Pages support column gaps and alignment.
+- Put rich text or layout nodes in `Grid` and `Table` cells. Rows stay together across page breaks. Typst preserves table tags and column header associations.
+- Set `objectFit` and `objectPosition` on `Image` and `Svg`. Flex images default to `contain`.
+- Use `textAlign: 'center'` or `'right'` on paragraphs, lists, `Delta` and `deltaToTypst`. List markers stay fixed. Override the document `language` on individual passages for regional hyphenation.
+- Use `H1`–`H6` as classes and types. Import `HeadingSettings`, `PageMargins`, `DocumentMetadata`, `CellDefaults` and `Percentage` from the package root. Delta inputs can be readonly.
+
+### Fixes
+
+- Oversized, breakable flex content can span pages. Rows and lists report `horizontal-overflow` when they leave no room for text.
+- `measure()` resolves percentages against the supplied width. An explicit page size takes precedence. `measure(page)` uses the width inside the page margins and returns the measured height of the content.
+- Both engines handle shorthand hex colors and transparency consistently. Typst hyphenates left-aligned text when a language is set. jsPDF justifies wrapped list items and Delta headings.
+- Paragraphs, lists and Delta nodes snapshot their inputs so editing the original arrays no longer changes what their public properties report.
 
 ## 2.0.0
 
