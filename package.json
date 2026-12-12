@@ -92,7 +92,7 @@
 		"parse5": "^8.1.1",
 		"pdfjs-dist": "^6.5.438",
 		"process": "0.11.10",
-		"shiki": "4.6.0",
+		"shiki": "4.6.1",
 		"svg2pdf.js": "^2.9.0",
 		"typescript": "^7.0.2",
 		"typescript-docs": "npm:typescript@6.0.3",
