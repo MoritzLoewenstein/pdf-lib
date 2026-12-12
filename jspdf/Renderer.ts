@@ -27,11 +27,7 @@ import {
 } from '../shared/layout-diagnostics.ts';
 import { points } from '../shared/length.ts';
 import type { PageDimensions } from '../shared/page-size.ts';
-import {
-	type PageRenderContext,
-	pageMargins,
-	type RendererOptions,
-} from '../shared/renderer.ts';
+import type { PageRenderContext, RendererOptions } from '../shared/renderer.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
 import {
 	type AutoLinkBehavior,
@@ -77,7 +73,6 @@ export class Renderer extends Document<Node> {
 	#footerNode: Node | null = null;
 	#footerNodeFactory: HeaderFooterNodeFactory | null = null;
 
-	readonly #margins: ReturnType<typeof pageMargins>;
 	#endOfDocumentNode: Node | null = null;
 	#endOfDocumentBackground: EndOfDocumentBackground | undefined;
 	#backgroundColor: number[];
@@ -102,8 +97,12 @@ export class Renderer extends Document<Node> {
 		);
 	}
 	/** @internal */
-	fontFamily(name: string | undefined, face: FontFaceOptions) {
-		return name ?? this.#families.defaultName(face, this.#diagnostics.warnings);
+	fontFamily(
+		name: string | undefined,
+		face: FontFaceOptions,
+		warnings?: RenderDiagnostics['warnings'],
+	) {
+		return name ?? this.#families.defaultName(face, warnings);
 	}
 	readonly fontSize: number;
 	readonly language?: string;
@@ -115,7 +114,6 @@ export class Renderer extends Document<Node> {
 	readonly tableCell?: RendererOptions['tableCell'];
 
 	constructor({
-		size,
 		backgroundColor = [255, 255, 255],
 		backgroundImage = null,
 		fontSize = DEFAULT_FONT_SIZE,
@@ -129,7 +127,7 @@ export class Renderer extends Document<Node> {
 		title,
 		author,
 		language,
-		...margins
+		...pageOptions
 	}: RendererOptions = {}) {
 		super(
 			{
@@ -143,9 +141,8 @@ export class Renderer extends Document<Node> {
 				Svg,
 				RichTextFlow,
 				GridLayout,
-				justifyDeltaToParent: true,
 			},
-			size,
+			pageOptions,
 		);
 		this.fontSize = points(fontSize);
 		this.language = language;
@@ -168,7 +165,6 @@ export class Renderer extends Document<Node> {
 		// jsPDF accepts only its built-in list of language codes and ignores others.
 		if (language)
 			this.doc.setLanguage(language as Parameters<jsPDF['setLanguage']>[0]);
-		this.#margins = pageMargins(margins);
 		this.#backgroundColor = convertColor(backgroundColor);
 		this.#backgroundImage = backgroundImage;
 	}
@@ -214,26 +210,6 @@ export class Renderer extends Document<Node> {
 		this.doc.addFileToVFS(fileName, bytes.toBase64());
 		this.doc.addFont(fileName, name, style);
 		this.#families.add(face);
-	}
-
-	/**
-	 * @description get the width of a text in the given font size.
-	 * @param {String} text Text to measure.
-	 * @param {Number} fontSize Font size to use.
-	 * @returns {Number} Width of the text in the given font size.
-	 */
-	getTextWidth(text: string, fontSize: number): number {
-		this.doc.setFontSize(fontSize);
-		return this.doc.getTextWidth(text);
-	}
-
-	/**
-	 * @description get the height of a text in the given font size.
-	 * @param {Number} fontSize Font size to use.
-	 * @returns {Number} Height of the text in the given font size.
-	 */
-	getTextHeight(fontSize: number): number {
-		return fontSize * 1.2;
 	}
 
 	/**
@@ -467,7 +443,7 @@ export class Renderer extends Document<Node> {
 		this.#ignoredBodyNodes = new WeakSet();
 		checkGeometry(
 			{
-				...this.#margins,
+				...this.margins,
 				headerHeight: this.#headerHeight,
 				footerHeight: this.#footerHeight,
 				headerGap: this.#headerMargin,
@@ -514,6 +490,7 @@ export class Renderer extends Document<Node> {
 		for (let i = 0; i < pages.length; i++) {
 			const page = pages[i];
 			const dimensions = Array.isArray(page) ? this.pageSize : page.size;
+			this.activePageSize = dimensions;
 			const [width, height] = dimensions;
 			const size = this.doc.internal.pageSize;
 			if (i > 0)
@@ -588,7 +565,7 @@ export class Renderer extends Document<Node> {
 				const node = nodes[index];
 				const previous = nodes[index - 1];
 				await node.render(
-					this.#margins.marginLeft,
+					this.margins.marginLeft,
 					currentY + node.flowOffset(previous),
 					index === nodes.length - 1 &&
 						i === pages.length - (lastPageIsEmpty ? 2 : 1),
@@ -625,10 +602,10 @@ export class Renderer extends Document<Node> {
 					height: this.doc.internal.pageSize.height - this.totalPageMargins,
 					...this.#endOfDocumentBackground,
 				}).attach(this);
-				await backgroundNode.render(this.#margins.marginLeft, this.#bodyTop);
+				await backgroundNode.render(this.margins.marginLeft, this.#bodyTop);
 			}
 			await this.#endOfDocumentNode.render(
-				this.#margins.marginLeft,
+				this.margins.marginLeft,
 				this.doc.internal.pageSize.height -
 					this.#occupiedHeight(this.#endOfDocumentNode) -
 					this.bodyBottomSpace,
@@ -637,31 +614,17 @@ export class Renderer extends Document<Node> {
 		}
 	}
 
-	/** Available page width between the page margins, in points. */
-	get contentWidth(): number {
-		return (
-			this.doc.internal.pageSize.width -
-			this.#margins.marginLeft -
-			this.#margins.marginRight
-		);
-	}
-
 	get #bodyTop(): number {
-		return this.#margins.marginTop + this.#headerHeight + this.#headerMargin;
+		return this.margins.marginTop + this.#headerHeight + this.#headerMargin;
 	}
 
 	/** @internal Space reserved below the body, in PDF units. */
 	get bodyBottomSpace(): number {
-		return this.#margins.marginBottom + this.#footerHeight + this.#footerMargin;
+		return this.margins.marginBottom + this.#footerHeight + this.#footerMargin;
 	}
 
 	get totalPageMargins(): number {
-		if (!this.#pending)
-			return (
-				this.#margins.marginTop +
-				this.#margins.marginBottom +
-				this.decorationEstimate
-			);
+		if (!this.#pending) return super.totalPageMargins;
 		return this.#bodyTop + this.bodyBottomSpace;
 	}
 
@@ -706,7 +669,7 @@ export class Renderer extends Document<Node> {
 		if (!node.emptyFlowBox) return false;
 		if (!this.#ignoredBodyNodes.has(node)) {
 			this.#ignoredBodyNodes.add(node);
-			this.#diagnostics.warnings.push({
+			node.warnings?.push({
 				code: 'empty-body-node',
 				message: `Skipping zero-height body node (${node.constructor.name}).`,
 			});
@@ -860,8 +823,8 @@ export class Renderer extends Document<Node> {
 	async #renderHeader(): Promise<void> {
 		if (!this.#headerNode) return;
 		await this.#headerNode.render(
-			this.#margins.marginLeft,
-			this.#margins.marginTop,
+			this.margins.marginLeft,
+			this.margins.marginTop,
 			false,
 		);
 	}
@@ -874,8 +837,8 @@ export class Renderer extends Document<Node> {
 		if (!footerNode) return;
 		const y =
 			this.doc.internal.pageSize.height -
-			(this.#footerHeight + this.#margins.marginBottom);
-		await footerNode.render(this.#margins.marginLeft, y, false);
+			(this.#footerHeight + this.margins.marginBottom);
+		await footerNode.render(this.margins.marginLeft, y, false);
 	}
 
 	#getFooter(context: PageRenderContext): Node | null {
@@ -889,6 +852,7 @@ export class Renderer extends Document<Node> {
 	 */
 	toArrayBuffer(): Promise<RenderResult> {
 		this.#pending ??= this.#renderResult().finally(() => {
+			this.activePageSize = this.pageSize;
 			this.#pending = undefined;
 		});
 		return this.#pending;

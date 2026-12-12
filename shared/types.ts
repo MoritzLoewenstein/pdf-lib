@@ -94,7 +94,7 @@ export interface PaddingSettings {
 	paddingBottom?: Length;
 }
 
-export interface NodeSettings<Width = Length | 'fit-content', Height = Length>
+export interface NodeSettings<Width = Length, Height = Length>
 	extends BorderSettings,
 		PaddingSettings {
 	width?: Width;
@@ -129,10 +129,7 @@ export interface ColumnSettings extends NodeSettings {
 	breakInside?: 'auto' | 'avoid';
 }
 
-export interface PageSettings extends NodeSettings, PageOptions {
-	/** Ignored: a Page never fragments. */
-	breakInside?: ColumnSettings['breakInside'];
-}
+export interface PageSettings extends NodeSettings, PageOptions {}
 
 export interface RowSettings extends ColumnSettings {
 	justifyContent?: 'space-between' | 'flex-start';
@@ -143,7 +140,9 @@ export interface RowSettings extends ColumnSettings {
 	alignItems?: 'stretch' | 'flex-start';
 }
 
-export interface TextSettings extends NodeSettings, FontFaceOptions {
+export interface TextSettings
+	extends NodeSettings<Length | 'fit-content'>,
+		FontFaceOptions {
 	/** Allow horizontal text to fragment (`auto`) or keep it intact (`avoid`, the default for headings). */
 	breakInside?: 'auto' | 'avoid';
 	headingLevel?: HeadingLevel;
@@ -154,11 +153,9 @@ export interface TextSettings extends NodeSettings, FontFaceOptions {
 	/** Across the reading direction. Defaults to start, or center for sideways-lr. */
 	alignContent?: 'start' | 'center' | 'end';
 	writingMode?: 'horizontal-tb' | 'sideways-lr';
-	width?: Length | 'fit-content';
 }
 
 export interface ParagraphSettings extends NodeSettings {
-	width?: Length;
 	fontFamily?: string;
 	fontSize?: Length;
 	color?: ColorInput;

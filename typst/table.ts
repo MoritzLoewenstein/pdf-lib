@@ -12,7 +12,7 @@ import { paragraphStyle } from './delta-to-typst.ts';
 import { Node, typstInset } from './nodes.ts';
 import type { Renderer } from './renderer.ts';
 
-function cellStyle(renderer: Renderer) {
+function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 	const { runs, wrap } = paragraphStyle(
 		{
 			...richTextSettings({ fontSize: renderer.fontSize }),
@@ -20,7 +20,7 @@ function cellStyle(renderer: Renderer) {
 			language: renderer.language,
 			autoLinkBehavior: renderer.autoLinkBehavior,
 		},
-		(face) => renderer.fontFamily(undefined, face),
+		(face) => renderer.fontFamily(undefined, face, warnings),
 	);
 	return {
 		wrap,
@@ -94,7 +94,7 @@ export class GridLayout extends Node {
 
 	protected async content(): Promise<string> {
 		const { renderer } = this;
-		const { cellBody, wrap } = cellStyle(renderer);
+		const { cellBody, wrap } = cellStyle(renderer, this.warnings);
 		const {
 			cellRows: cells,
 			columns,
@@ -152,7 +152,7 @@ export class GridLayout extends Node {
 
 	/** @internal Measure cell content, not a separate table for each header + row. */
 	fitProbes(measure: (expression: string) => number) {
-		const { cellBody } = cellStyle(this.renderer);
+		const { cellBody } = cellStyle(this.renderer, this.warnings);
 		return this.#tracks.cellRows.map((row, i) =>
 			row.map(({ content }, j) => {
 				const source = cellBody(content);

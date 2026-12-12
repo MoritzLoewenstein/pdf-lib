@@ -390,6 +390,7 @@ export class Text extends Node {
 		const family = this.renderer.fontFamily(
 			this.settings.fontFamily,
 			this.settings,
+			this.warnings,
 		);
 		const style = fontFace(this.settings);
 		// A parent can measure text before registration and render-time validation.

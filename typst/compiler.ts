@@ -81,7 +81,6 @@ async function compilerFonts(
 	return {
 		bytes: [...supplied, ...fallback],
 		overrides,
-		families: faces.map((face) => face.typstFamily),
 	};
 }
 
@@ -133,7 +132,6 @@ export async function createCompiler({
 	}
 	return {
 		compile,
-		families: fontData.families,
 		overrides: fontData.overrides,
 	};
 }

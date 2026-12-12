@@ -25,10 +25,9 @@ import {
 	points,
 } from '../shared/length.ts';
 import type { PageDimensions } from '../shared/page-size.ts';
-import {
-	type PageRenderContext,
-	pageMargins,
-	type RendererOptions as SharedRendererOptions,
+import type {
+	PageRenderContext,
+	RendererOptions as SharedRendererOptions,
 } from '../shared/renderer.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
 import {
@@ -59,13 +58,12 @@ import { cellMeasurement, GridLayout } from './table.ts';
 
 export interface RendererOptions
 	extends SharedRendererOptions,
-		TypstRendererOptions {}
+		Pick<TypstRendererOptions, 'wasmUrl'> {}
 type Footer = Node | ((context: PageRenderContext) => Node);
 type PageContent = Node | (() => Node | Promise<Node>);
 
 export class Renderer extends Document<Node> {
 	private readonly options: RendererOptions;
-	readonly #margins: ReturnType<typeof pageMargins>;
 	#header?: {
 		node: Node;
 		options: PointSettings<HeaderOptions, keyof HeaderOptions>;
@@ -77,7 +75,7 @@ export class Renderer extends Document<Node> {
 	#end?: { node: Node; background?: EndOfDocumentBackground };
 	#assets = new Map<string, Promise<{ name: string; bytes: Uint8Array }>>();
 	#assetId = 0;
-	#fonts: (string | Uint8Array)[];
+	#fonts: Uint8Array[] = [];
 	#availableFamilies = new Set([bundledFontFamily.toLowerCase()]);
 	#families = new FontFamilies();
 	#compiler?: ReturnType<typeof createCompiler>;
@@ -87,13 +85,6 @@ export class Renderer extends Document<Node> {
 	#explicitPageMargins?: number;
 	readonly fontSize: number;
 	lineHeightFactor = 1.2;
-	/** Page geometry and line-height compatibility only; this is not a jsPDF instance. */
-	doc = {
-		internal: { pageSize: { width: 0, height: 0 } },
-		setLineHeightFactor: (factor: number) => {
-			this.lineHeightFactor = factor;
-		},
-	};
 
 	constructor(options: RendererOptions = {}) {
 		super(
@@ -108,15 +99,15 @@ export class Renderer extends Document<Node> {
 				Svg,
 				RichTextFlow,
 				GridLayout,
-				justifyDeltaToParent: false,
 			},
-			options.size,
+			options,
 		);
+		if ('fonts' in options)
+			throw new TypeError(
+				'Use await renderer.addFont(source) instead of Renderer({ fonts }).',
+			);
 		this.options = options;
-		this.#fonts = [...(options.fonts ?? [])];
 		this.fontSize = points(options.fontSize ?? DEFAULT_FONT_SIZE);
-		this.#margins = pageMargins(options);
-		this.#setPageSize(this.pageSize);
 	}
 
 	get language() {
@@ -140,14 +131,6 @@ export class Renderer extends Document<Node> {
 	get tableCell() {
 		return this.options.tableCell;
 	}
-	/** Available page width between the page margins, in points. */
-	get contentWidth(): number {
-		return (
-			this.doc.internal.pageSize.width -
-			this.#margins.marginLeft -
-			this.#margins.marginRight
-		);
-	}
 	get #headerGap() {
 		return this.#header
 			? (this.#header.options.marginBottom ?? DEFAULT_DECORATION_MARGIN)
@@ -160,23 +143,12 @@ export class Renderer extends Document<Node> {
 	}
 	/** Vertical page margins in points, measured inside an addPage callback. */
 	get totalPageMargins() {
-		if (this.#explicitPageMargins !== undefined)
-			return this.#explicitPageMargins;
-		return (
-			this.#margins.marginTop +
-			this.#margins.marginBottom +
-			this.decorationEstimate
-		);
+		return this.#explicitPageMargins ?? super.totalPageMargins;
 	}
 
+	/** @internal */
 	length(value: Length) {
 		return `${points(value)}pt`;
-	}
-	getTextWidth(text: string, fontSize: number) {
-		return [...text].length * fontSize * 0.53;
-	}
-	getTextHeight(fontSize: number) {
-		return fontSize * this.lineHeightFactor;
 	}
 	/** @internal */
 	hasFontFamily(name: string) {
@@ -184,14 +156,14 @@ export class Renderer extends Document<Node> {
 			this.#families.embeddedName({}, name).toLowerCase(),
 		);
 	}
-	fontFamily(name?: string, face?: FontFaceOptions) {
+	/** @internal */
+	fontFamily(
+		name?: string,
+		face?: FontFaceOptions,
+		warnings?: RenderDiagnostics['warnings'],
+	) {
 		// The paragraph base is also resolved for runs that never use the regular face.
-		const family =
-			name ??
-			this.#families.defaultName(
-				face ?? {},
-				face && this.#diagnostics.warnings,
-			);
+		const family = name ?? this.#families.defaultName(face ?? {}, warnings);
 		return this.#families.embeddedName(face ?? {}, family);
 	}
 
@@ -229,7 +201,9 @@ export class Renderer extends Document<Node> {
 		const { compile } = await this.#loadCompiler();
 		const body = await layout.toTypst(false, false, undefined, 0, 0);
 		const available = this.length(
-			layout.parent?.innerWidth ?? this.contentWidth,
+			layout instanceof Page
+				? layout.width
+				: (layout.parent?.innerWidth ?? this.contentWidth),
 		);
 		const [[width, height]] = await compile<[number, number]>(
 			`${this.#textDefaults}#context {let size = measure([${body}], width: ${available}); [#metadata((size.width / 1pt, size.height / 1pt)) <pdf-lib-size>]}`,
@@ -237,11 +211,6 @@ export class Renderer extends Document<Node> {
 			'<pdf-lib-size>',
 		);
 		return { width, height };
-	}
-	#setPageSize([width, height]: PageDimensions) {
-		const { pageSize } = this.doc.internal;
-		pageSize.width = width;
-		pageSize.height = height;
 	}
 
 	#asset(source: string) {
@@ -517,19 +486,13 @@ export class Renderer extends Document<Node> {
 				node: this.place(this.end.node),
 				background: this.end.background,
 			};
-		const {
-			compile: compiler,
-			families,
-			overrides,
-		} = await this.#loadCompiler();
-		for (const name of families)
-			this.#availableFamilies.add(name.toLowerCase());
+		const { compile: compiler, overrides } = await this.#loadCompiler();
 		this.#families.warnFallbackOverride(this.#diagnostics.warnings, overrides);
 		this.#ignoredBodyNodes = new WeakSet();
 		this.#nativeEmptyNodes = new WeakSet();
 		checkGeometry(
 			{
-				...this.#margins,
+				...this.margins,
 				headerHeight: this.#header?.options.height,
 				footerHeight: this.#footer?.options.height,
 				headerGap: this.#headerGap,
@@ -593,7 +556,7 @@ export class Renderer extends Document<Node> {
 			author === undefined ? '' : `author: ${quoted(author)}`,
 		].filter(Boolean);
 		const prefix = `${metadata.length ? `#set document(${metadata.join(', ')})\n` : ''}${this.#textDefaults}`;
-		const { marginTop, marginRight, marginBottom, marginLeft } = this.#margins;
+		const { marginTop, marginRight, marginBottom, marginLeft } = this.margins;
 		const left = this.length(marginLeft);
 		const right = this.length(marginRight);
 		const footerFactory =
@@ -635,7 +598,7 @@ export class Renderer extends Document<Node> {
 		for (const { size } of sections) {
 			const key = size.join(',');
 			if (decorations.has(key)) continue;
-			this.#setPageSize(size);
+			this.activePageSize = size;
 			const head = this.#header
 				? await this.#decoration(this.#header.node, 'header', prefix)
 				: '';
@@ -669,10 +632,10 @@ export class Renderer extends Document<Node> {
 		const templates: string[] = [];
 		for (const [index, { size, content, explicit }] of sections.entries()) {
 			const key = size.join(',');
-			this.#setPageSize(size);
+			this.activePageSize = size;
 			const { head, foot, top, bottom } = decorationFor(key);
 			const pageMargins = top + bottom;
-			const bodyHeight = this.doc.internal.pageSize.height - pageMargins;
+			const bodyHeight = this.pageHeight - pageMargins;
 			checkPageBody(
 				this.contentWidth,
 				bodyHeight,
@@ -784,7 +747,7 @@ export class Renderer extends Document<Node> {
 				'<pdf-lib-page>',
 			);
 			for (const [i, key] of pageKeys.entries()) {
-				this.#setPageSize(decorationFor(key).size);
+				this.activePageSize = decorationFor(key).size;
 				footers.push(
 					await this.#decoration(
 						footerFactory({
@@ -799,7 +762,7 @@ export class Renderer extends Document<Node> {
 			}
 			for (const key of new Set(pageKeys)) {
 				const { size, bottom } = decorationFor(key);
-				this.#setPageSize(size);
+				this.activePageSize = size;
 				const pages = pageKeys.flatMap((value, i) =>
 					value === key ? [i] : [],
 				);
@@ -818,7 +781,7 @@ export class Renderer extends Document<Node> {
 
 	toArrayBuffer(): Promise<RenderResult> {
 		this.#pending ??= this.#renderResult().finally(() => {
-			this.#setPageSize(this.pageSize);
+			this.activePageSize = this.pageSize;
 			this.#pending = undefined;
 		});
 		return this.#pending;

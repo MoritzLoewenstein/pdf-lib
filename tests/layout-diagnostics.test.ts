@@ -100,11 +100,11 @@ for (const [backend, engine] of [
 		});
 		renderer.addNode(new Text('BEFORE'));
 		for (const size of [undefined, 'landscape letter'] as const) {
-			const page = new Page({ size, breakInside: 'auto' });
+			const page = new Page({ size });
 			const outer = new Column({ width: 1000, breakInside: 'avoid' });
 			const inner = new Column({ width: 1000 });
 			inner.addNode(
-				new Text(size ?? 'a4', {
+				new Text(size ?? 'inherited', {
 					width: 1000,
 					textAlign: 'right',
 				}),
@@ -121,7 +121,7 @@ for (const [backend, engine] of [
 			pages.map(({ width, height, items }) => [width > height, items[0]?.text]),
 		).toEqual([
 			[true, 'BEFORE'],
-			[false, 'a4'],
+			[true, 'inherited'],
 			[true, 'landscape letter'],
 			[true, 'AFTER'],
 		]);
@@ -163,7 +163,6 @@ for (const [backend, engine] of [
 			const renderer = new engine.Renderer();
 			const page = new Page({
 				size: 'a4 landscape',
-				breakInside: 'auto',
 			});
 			if (reason === 'vertical-overflow') {
 				page.addNodes(
@@ -176,6 +175,11 @@ for (const [backend, engine] of [
 			} else {
 				page.addNode(new Column().addNode(new Page()));
 			}
+			if (reason === 'vertical-overflow')
+				await expect(renderer.measure(page)).resolves.toMatchObject({
+					height: expect.any(Number),
+				});
+			else await expect(renderer.measure(page)).rejects.toThrow();
 			renderer.addNode(page);
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			expect(pdf).toBeNull();
@@ -463,8 +467,7 @@ for (const [backend, engine] of [
 				height: 30,
 				marginBottom: 11,
 			});
-			const bodyHeight =
-				renderer.doc.internal.pageSize.height - renderer.totalPageMargins;
+			const bodyHeight = renderer.contentHeight;
 			renderer.addNode(new Text('Previous', { width: 105 }));
 			const card = new Column({
 				width: 140,

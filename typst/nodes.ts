@@ -526,11 +526,8 @@ export class Column extends Node {
 
 /** A top-level column occupying exactly one page. */
 export class Page extends Column {
-	readonly size: NonNullable<PageSettings['size']>;
-
 	constructor(settings: PageSettings = {}) {
 		super(settings);
-		this.size = settings.size ?? 'a4';
 		this.settings.width = pointSettings(settings, 'width').width;
 	}
 
@@ -736,7 +733,7 @@ export class Text extends Node {
 	calculateTextHeight(text: string | string[]) {
 		return (
 			(Array.isArray(text) ? text : text.split(/\r?\n/)).length *
-			this.renderer.getTextHeight(this.#fontSize)
+			(this.#fontSize * this.renderer.lineHeightFactor)
 		);
 	}
 	get height(): number {
@@ -751,9 +748,7 @@ export class Text extends Node {
 			this.maxWidth,
 			this.parent?.innerWidth ?? Infinity,
 			Math.max(
-				...this.lines.map((line) =>
-					this.renderer.getTextWidth(line, this.#fontSize),
-				),
+				...this.lines.map((line) => [...line].length * this.#fontSize * 0.53),
 			) + this.totalInsetX,
 		);
 	}
@@ -778,7 +773,7 @@ export class Text extends Node {
 	private textLayout(lines = this.lines) {
 		const s = this.settings;
 		const text = lines.map((line) => `#${quoted(line)}`).join('#linebreak()');
-		const font = this.renderer.fontFamily(s.fontFamily, s);
+		const font = this.renderer.fontFamily(s.fontFamily, s, this.warnings);
 		const align =
 			s.textAlign === 'right'
 				? 'right'
@@ -1043,7 +1038,7 @@ export class RichTextFlow extends Node {
 				return asset;
 			},
 			true,
-			(face) => r.fontFamily(s.fontFamily, face),
+			(face) => r.fontFamily(s.fontFamily, face, this.warnings),
 		);
 	}
 }

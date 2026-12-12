@@ -78,10 +78,7 @@ for (const [backend, engine] of [
 							? new PageBreak(token ? {} : { skipIfEmpty: false })
 							: new Text(token, {
 									width: 180,
-									height:
-										token === 'Full'
-											? renderer.doc.internal.pageSize.height
-											: undefined,
+									height: token === 'Full' ? renderer.pageHeight : undefined,
 								});
 					parent.addNode(
 						depth === 2

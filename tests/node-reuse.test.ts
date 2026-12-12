@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { Column, H2, Paragraph, Table, TableCell, Text } from '../index.ts';
+import {
+	Column,
+	Delta,
+	H2,
+	Page,
+	Paragraph,
+	Row,
+	Table,
+	TableCell,
+	Text,
+} from '../index.ts';
 import * as jspdf from '../jspdf.ts';
 import * as typst from '../typst.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
@@ -62,6 +72,126 @@ describe.each([
 	['jsPDF', jspdf],
 	['Typst', typst],
 ] as const)('%s placements', (_name, engine) => {
+	it('fits a Delta to the parent regardless of alignment or page width', async () => {
+		const renderer = new engine.Renderer({ size: [800, 500] });
+		for (const textAlign of ['left', 'justify'] as const) {
+			const delta = new Delta(
+				[{ insert: 'One two three four five six seven eight\n' }],
+				{ textAlign },
+			);
+			const narrow = await renderer.measure(delta, { width: 120 });
+			const wide = await renderer.measure(delta, { width: 700 });
+			expect(narrow.width).toBeCloseTo(120);
+			expect(wide.width).toBeCloseTo(700);
+			expect(narrow.height).toBeGreaterThan(wide.height);
+			renderer.addNode(new Column([delta], { width: 140, padding: 10 }));
+		}
+		const { pages } = await snapshot(renderer);
+		expect(
+			pages[0].items.filter((item) => item.text.includes('One')),
+		).toHaveLength(2);
+	});
+
+	it('measures each page at its own content width without changing the renderer', async () => {
+		const renderer = new engine.Renderer({
+			size: [480, 640],
+			marginLeft: 15,
+			marginRight: 25,
+		});
+		const text = new Delta([{ insert: `${'Hello world '.repeat(10)}\n` }]);
+		const wide = renderer.measure(new Page([text], { size: [800, 500] }));
+		expect(renderer.contentWidth).toBe(440);
+		const [large, small, normal] = await Promise.all([
+			wide,
+			renderer.measure(new Page([text], { size: [200, 500] })),
+			renderer.measure(new Page([text])),
+		]);
+		expect(large.width).toBeCloseTo(760);
+		expect(small.width).toBeCloseTo(160);
+		expect(normal.width).toBeCloseTo(440);
+		expect(large.height).toBeLessThan(normal.height);
+		expect(small.height).toBeGreaterThan(normal.height);
+		const capped = new Page([text], {
+			size: [800, 500],
+			width: 700,
+			maxWidth: 600,
+		});
+		expect((await renderer.measure(capped)).width).toBeCloseTo(600);
+		expect(renderer.contentWidth).toBe(440);
+	});
+
+	it('resolves the same page size via both entry points and restores document geometry', async () => {
+		const renderer = new engine.Renderer({ size: [480, 640], margin: 20 });
+		const children = [new Text('Title')];
+		const row = new Row(children, { gap: 5 });
+		children.pop();
+		expect(row.children).toHaveLength(1);
+		const page = new Page([row], { size: [360, 280] });
+		const extra = new Text('Extra');
+		expect(page.addNode(extra).removeLastNode()).toBe(extra);
+		renderer
+			.addNodes([page, new Page([row])])
+			.addPage(page)
+			.addPage(page, { size: [320, 420] });
+		renderer.addPage(
+			() => {
+				expect(renderer).toMatchObject({
+					pageWidth: 330,
+					pageHeight: 250,
+					contentWidth: 290,
+					contentHeight: 210,
+				});
+				return row;
+			},
+			{ size: [330, 250] },
+		);
+		const { pages } = await snapshot(renderer);
+		expect(pages.map(({ width, height }) => [width, height])).toEqual([
+			[360, 280],
+			[480, 640],
+			[360, 280],
+			[320, 420],
+			[330, 250],
+		]);
+		expect(renderer).toMatchObject({
+			pageWidth: 480,
+			pageHeight: 640,
+			contentWidth: 440,
+			contentHeight: 600,
+		});
+	});
+
+	it('rejects a factory that changes the active page size', async () => {
+		const renderer = new engine.Renderer({ size: 'letter' });
+		const result = await renderer
+			.addPage(() => new Page({ size: 'a5' }))
+			.toUint8Array();
+		expect(result.pdf).toBeNull();
+		expect(result.diagnostics.errors[0].message).toContain(
+			'Set the page size on addPage()',
+		);
+	});
+
+	it('rejects invalid measurements without contaminating subsequent renders', async () => {
+		const renderer = new engine.Renderer();
+		const invalid = new Column([
+			new Text('Missing', { fontFamily: 'Unknown family' }),
+		]);
+		await expect(renderer.measure(invalid)).rejects.toThrow(
+			'Unknown fontFamily "Unknown family"',
+		);
+		await expect(
+			renderer.measure(new Text('Bad', { fontSize: -1 })),
+		).rejects.toThrow('fontSize');
+		await expect(
+			renderer.measure(new Text('Bad'), { width: 0 }),
+		).rejects.toThrow('width');
+		const { diagnostics } = await renderer
+			.addNode(new Text('OK'))
+			.toUint8Array();
+		expect(diagnostics.errors).toEqual([]);
+	});
+
 	it('measures wrapping and margins without adding the node to the document', async () => {
 		const renderer = new engine.Renderer();
 		const paragraph = new Paragraph('One two three four five six seven eight');

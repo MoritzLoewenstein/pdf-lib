@@ -1,9 +1,13 @@
-import { LayoutFitError } from './layout-diagnostics.ts';
+import {
+	inspectLayout,
+	LayoutFitError,
+	type LayoutNode,
+	type RenderDiagnostics,
+} from './layout-diagnostics.ts';
 import { type Length, points } from './length.ts';
 import { fixedMargin } from './margins.ts';
 import {
 	Column,
-	Delta,
 	Grid,
 	Image,
 	Node,
@@ -19,23 +23,36 @@ import {
 	type PageOptions,
 	pageDimensions,
 } from './page-size.ts';
-import type { PageRenderContext } from './renderer.ts';
+import { type PageRenderContext, pageMargins } from './renderer.ts';
 import type { CellDefaults, GridTracks } from './table.ts';
 import type {
 	EndOfDocumentBackground,
 	FooterOptions,
 	HeaderOptions,
 	NodeSettings,
+	PageMargins,
 } from './types.ts';
 import { DEFAULT_DECORATION_MARGIN } from './types.ts';
 
 type PageContent = Node | (() => Node | Promise<Node>);
 type Footer = Node | ((context: PageRenderContext) => Node);
 
+export interface MeasureOptions {
+	/** Available parent width. Defaults to the active content width. */
+	width?: Length;
+}
+
+export interface Measurement {
+	width: number;
+	height: number;
+	totalHeight: number;
+	lines?: readonly string[];
+}
+
 interface Layout {
 	readonly flowMarginTop: number;
 	readonly flowMarginBottom: number;
-	readonly settings: { marginTop?: number | 'auto' };
+	readonly settings: { marginTop?: number | 'auto'; maxWidth?: number };
 	readonly totalHeight: number;
 	prepareForRender(): Promise<void>;
 }
@@ -49,7 +66,7 @@ type Backend<N extends Layout> = {
 	Column: new (settings: Column['settings']) => N & { addNode(child: N): void };
 	Row: new (settings: Row['settings']) => N & { addNode(child: N): void };
 	Page: new (settings: Page['settings']) => N & { addNode(child: N): void };
-	PageBreak: new (settings: PageBreak) => N;
+	PageBreak: new (settings: PageBreak['settings']) => N;
 	Image: new (source: string, settings: Image['settings']) => N;
 	Svg: new (source: string, settings: Svg['settings']) => N;
 	RichTextFlow: new (
@@ -57,7 +74,6 @@ type Backend<N extends Layout> = {
 		settings: RichTextFlow['settings'],
 	) => N;
 	GridLayout: new (grid: Grid, tracks: GridTracks) => N;
-	justifyDeltaToParent: boolean;
 };
 
 export abstract class CustomNode<N> extends Node {
@@ -75,27 +91,63 @@ export abstract class CustomNode<N> extends Node {
 	}
 }
 
-export abstract class Document<N extends Layout> {
+export abstract class Document<N extends Layout & LayoutNode<N>> {
 	abstract readonly gridCell?: CellDefaults['gridCell'];
 	abstract readonly tableCell?: CellDefaults['tableCell'];
 	readonly #backend: Backend<N>;
 	readonly #body: (Node | { content: PageContent; size: PageDimensions })[] =
 		[];
 	protected readonly pageSize: PageDimensions;
+	protected activePageSize: PageDimensions;
+	protected readonly margins: ReturnType<typeof pageMargins>;
+	get pageWidth() {
+		return this.activePageSize[0];
+	}
+	get pageHeight() {
+		return this.activePageSize[1];
+	}
+	get contentWidth() {
+		return this.#contentWidth(this.pageWidth);
+	}
+	#contentWidth(pageWidth: number) {
+		return pageWidth - this.margins.marginLeft - this.margins.marginRight;
+	}
+	get totalPageMargins() {
+		return (
+			this.margins.marginTop +
+			this.margins.marginBottom +
+			this.#decorationEstimate
+		);
+	}
+	get contentHeight() {
+		return this.pageHeight - this.totalPageMargins;
+	}
+	/** @internal */
+	abstract hasFontFamily(name: string): boolean;
 	protected header?: { node: Node; options: HeaderOptions };
 	protected footer?: { node: Footer; options: FooterOptions };
 	protected end?: { node: Node; background?: EndOfDocumentBackground };
 
-	protected constructor(backend: Backend<N>, size: PageOptions['size']) {
+	protected constructor(
+		backend: Backend<N>,
+		options: PageOptions & PageMargins,
+	) {
 		this.#backend = backend;
-		this.pageSize = pageDimensions(size);
+		this.margins = pageMargins(options);
+		this.pageSize = pageDimensions(options.size);
+		this.activePageSize = this.pageSize;
 	}
 	addNode(node: Node): this {
-		if (node instanceof Page) return this.addPage(node, node);
+		if (node instanceof Page) return this.addPage(node);
 		this.#body.push(node);
 		return this;
 	}
+	addNodes(nodes: readonly Node[]): this {
+		for (const node of nodes) this.addNode(node);
+		return this;
+	}
 	addPage(content: PageContent, { size }: PageOptions = {}): this {
+		if (content instanceof Page) size ??= content.settings.size;
 		this.#body.push({
 			content,
 			size: size === undefined ? this.pageSize : pageDimensions(size),
@@ -123,20 +175,11 @@ export abstract class Document<N extends Layout> {
 		function build(node: Node): N {
 			if (node instanceof Text)
 				return new engine.Text(node.text, node.settings);
-			if (node instanceof RichTextFlow) {
-				const settings = node.settings;
-				const defaultWidth =
-					node instanceof Delta &&
-					settings.width === undefined &&
-					!(engine.justifyDeltaToParent && settings.textAlign === 'justify');
-				return new engine.RichTextFlow(
-					node.blocks,
-					defaultWidth ? { ...settings, width: 525 } : settings,
-				);
-			}
+			if (node instanceof RichTextFlow)
+				return new engine.RichTextFlow(node.blocks, node.settings);
 			if (node instanceof Grid)
 				return new engine.GridLayout(node, node.resolveTracks(defaults));
-			if (node instanceof PageBreak) return new engine.PageBreak(node);
+			if (node instanceof PageBreak) return new engine.PageBreak(node.settings);
 			if (node instanceof Svg)
 				return new engine.Svg(node.source, node.settings);
 			if (node instanceof Image)
@@ -146,7 +189,11 @@ export abstract class Document<N extends Layout> {
 					'A node cannot contain itself.',
 					'invalid-nesting',
 				);
-			if (node instanceof Column || node instanceof Row) {
+			if (
+				node instanceof Column ||
+				node instanceof Row ||
+				node instanceof Page
+			) {
 				const container =
 					node instanceof Page
 						? new engine.Page(node.settings)
@@ -174,13 +221,20 @@ export abstract class Document<N extends Layout> {
 		return this.#body.map((entry) => {
 			if (entry instanceof Node) return this.place(entry);
 			const { content, size } = entry;
-			return {
-				size,
-				content:
-					typeof content === 'function'
-						? async () => this.place(await content())
-						: this.place(content),
+			if (typeof content !== 'function')
+				return { size, content: this.place(content) };
+			const create = async () => {
+				const node = await content();
+				if (node instanceof Page && node.settings.size !== undefined) {
+					const [width, height] = pageDimensions(node.settings.size);
+					if (width !== size[0] || height !== size[1])
+						throw new Error(
+							'Set the page size on addPage() before the factory runs.',
+						);
+				}
+				return this.place(node);
 			};
+			return { size, content: create };
 		});
 	}
 	protected placeFooter() {
@@ -189,7 +243,7 @@ export abstract class Document<N extends Layout> {
 			? (context: PageRenderContext) => this.place(node(context))
 			: node && this.place(node);
 	}
-	protected get decorationEstimate() {
+	get #decorationEstimate() {
 		let height = 0;
 		if (this.header) {
 			const { node, options } = this.header;
@@ -217,13 +271,43 @@ export abstract class Document<N extends Layout> {
 		layout: N,
 	): Promise<{ width: number; height: number }>;
 
-	/** Measure one placement before pagination. Width is the available parent width. */
-	async measure(node: Node, { width }: { width?: Length } = {}) {
+	/** Measure at the available parent width. Validates dimensions, fonts and nesting. Render to check final page fit. */
+	async measure(
+		node: Node,
+		{ width }: MeasureOptions = {},
+	): Promise<Measurement> {
 		const layout = this.place(node);
 		if (width !== undefined) {
-			const parent = new this.#backend.Column({ width });
+			const available = points(width);
+			if (!Number.isFinite(available) || available <= 0)
+				throw new RangeError('Measurement width must be finite and positive.');
+			const parent = new this.#backend.Column({ width: available });
 			this.attach(parent);
 			parent.addNode(layout);
+		}
+		const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
+		const entries = inspectLayout<N>(
+			layout,
+			'measure',
+			!(node instanceof Page),
+			this.#backend,
+			diagnostics,
+			this,
+			node instanceof Page,
+		);
+		if (diagnostics.errors.length)
+			throw new Error(diagnostics.errors[0].message);
+		if (node instanceof Page && node.settings.size !== undefined) {
+			// Keep the page defaults on this placement so concurrent measurements stay independent.
+			const [pageWidth] = pageDimensions(node.settings.size);
+			const contentWidth = this.#contentWidth(pageWidth);
+			if (contentWidth <= 0)
+				throw new RangeError(
+					'Page margins must leave a positive content width.',
+				);
+			layout.settings.width ??= contentWidth;
+			for (const entry of entries)
+				entry.node.settings.maxWidth ??= contentWidth;
 		}
 		await layout.prepareForRender();
 		const box = await this.measureBox(layout);

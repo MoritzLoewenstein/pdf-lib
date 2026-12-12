@@ -58,7 +58,8 @@ export function recordRenderFailure(
 	});
 }
 
-interface LayoutNode<N> {
+export interface LayoutNode<N> {
+	warnings?: Diagnostic[];
 	readonly renderer: object;
 	readonly layoutChildren: readonly N[];
 	readonly settings: {
@@ -149,6 +150,7 @@ export function inspectLayout<N extends LayoutNode<N>>(
 		canForceBreak: boolean,
 		canFragment: boolean,
 	) {
+		node.warnings = diagnostics.warnings;
 		if (ancestors.includes(node)) {
 			diagnostics.errors.push({
 				code: 'invalid-nesting',

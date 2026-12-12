@@ -1,18 +1,63 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
-- Breaking: Import nodes, shared types and `points()` from `@moritzloewenstein/pdf-lib`. The root no longer loads jsPDF. Import `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode` from `/jspdf` or `/typst`. These entry points no longer re-export shared nodes or types.
-- Breaking: Drop the first `renderer` argument from node constructors. Use `renderer.addNode(new Text('Hello'))`. Reuse the same tree in multiple positions, documents and engines.
-- Breaking: Use `await renderer.measure(node, { width })` instead of reading layout properties on nodes. The optional width sets the available parent width. Measurements describe one placement before pagination.
-- Breaking: For engine-specific drawing, extend the engine’s `LayoutNode` and use `new CustomNode(() => new MyLayout())` to create a fresh layout per placement.
-- Paragraphs and lists without a width now fit their parent’s inner width in both engines.
-- Breaking: `Row.addNode()` and `Row.addNodes()` no longer take `dontWrap`. Rows and jsPDF text wrap during layout preparation, so adding a child no longer computes line breaks immediately.
-- Breaking: Both renderers drop `save()` and `SaveOptions`. Use `toArrayBuffer()` or the new `toUint8Array()` and let your application write, download or preview the returned PDF.
-- jsPDF now compresses PDF streams by default.
-- jsPDF renders plain text and nested layouts faster by reusing wrapped text dimensions during layout and pagination.
-- jsPDF prepares tables and grids faster by setting up text layout once per table or grid instead of once per cell.
-- Typst renders text, tables, nested layouts and images faster by avoiding redundant layout measurements and generating less Typst markup.
+Build a document once and render it with jsPDF or Typst. Built-in nodes no longer take a renderer, and your application decides where to save the PDF.
+
+### Breaking changes
+
+Both Node.js examples write `document.pdf`.
+
+**1.1.0**
+
+```ts
+import { Renderer, Text } from '@moritzloewenstein/pdf-lib';
+
+const renderer = new Renderer();
+renderer.addNode(new Text(renderer, 'Hello'));
+await renderer.save('document');
+```
+
+**2.0.0**
+
+```ts
+import { writeFile } from 'node:fs/promises';
+import { Text } from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/jspdf';
+
+const renderer = new Renderer();
+renderer.addNode(new Text('Hello'));
+const { pdf, diagnostics } = await renderer.toUint8Array();
+if (!pdf) throw new Error(diagnostics.errors[0].message);
+await writeFile('document.pdf', pdf);
+```
+
+- Import nodes, shared types and `points()` from the package root. Import `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode` from `/jspdf` or `/typst`. Deep imports under `/dist/*` are closed, and TypeScript declarations omit internal rendering helpers.
+- Remove the `renderer` argument from node constructors. For engine-specific drawing, extend that engine's `LayoutNode` and use `new CustomNode(() => new MyLayout())` to create a fresh layout for each placement.
+- Both renderers drop `save()` and `SaveOptions`. Use `toArrayBuffer()` or `toUint8Array()` and check for `pdf: null` before writing, downloading or previewing the result.
+- Replace Typst's `new Renderer({ fonts })` with `await renderer.addFont(source)` per file before measuring or rendering. The raw `/typst-util` API still accepts `createTypstRenderer({ fonts })`.
+- `node.settings` now holds the values you supplied, including units such as `'25mm'`. Defaults can be absent. Read `pageBreak.settings.skipIfEmpty ?? true` for the effective page break setting. TypeScript requires node instances and exposes settings and children as readonly.
+- Replace layout getters, `getTextWidth()` and `getTextHeight()` with `await renderer.measure(node, { width })`. The optional `width` sets the available parent width. The result describes the laid-out box in points, including wrapping and width constraints, rather than the unwrapped string.
+- Use `children`, `children.length` and `children.at(-1)` instead of `Row.nodes`, `nodeLength` and `lastNode`. Remove `Row.wrap()`, `Row.wraps` and the `dontWrap` argument to `addNode()` and `addNodes()`. Rows and jsPDF text wrap during layout.
+- `Page` no longer extends `Column`. Read `page.settings.size` instead of `page.size` and remove `breakInside` from page settings. Only `Text` and headings accept `width: 'fit-content'`.
+- Read `pageWidth`, `pageHeight`, `contentWidth` and `contentHeight` directly on either renderer. Only jsPDF exposes `doc`. For Typst, set `renderer.lineHeightFactor` directly.
+
+### New features
+
+- Reuse the same built-in nodes in multiple positions, documents and engines. Pass children directly to `Column`, `Row` or `Page`, or append several nodes with `renderer.addNodes(nodes)`.
+- `toUint8Array()` returns PDF bytes and diagnostics in browsers and Node.js.
+- Import `MeasureOptions` and `Measurement` from the package root. Published declarations support TypeScript's `exactOptionalPropertyTypes`.
+
+### Layout and behavior
+
+- `Page` inherits the renderer's size instead of defaulting to A4. `addPage(page)` respects an explicit page size unless you override it. For factories, set the size on `addPage()` itself.
+- Paragraphs, lists and `Delta` without an explicit width use their parent's inner width in both engines, including justified text.
+- `measure()` checks dimensions, nesting and font families without changing render diagnostics. Render the document to check final page fit and overflow.
+
+### Performance
+
+- jsPDF compresses PDF streams by default, reuses wrapped text dimensions and prepares text layout once per table or grid instead of once per cell.
+- Typst generates less markup and skips redundant measurements for text, nested layouts and images. Tables and grids reuse row heights calculated during validation.
 
 ## 1.1.0
 

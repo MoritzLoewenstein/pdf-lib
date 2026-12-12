@@ -1,6 +1,6 @@
 {
 	"name": "@moritzloewenstein/pdf-lib",
-	"version": "1.1.0",
+	"version": "2.0.0",
 	"type": "module",
 	"description": "",
 	"main": "dist/index.js",
@@ -37,8 +37,6 @@
 			"default": "./dist/typst-util.js"
 		},
 		"./typst-compiler.wasm": "./dist/typst/wasm/pkg/compiler_bg.wasm",
-		"./dist/shared/util.*": null,
-		"./dist/*": "./dist/*",
 		"./package.json": "./package.json"
 	},
 	"files": [
@@ -56,6 +54,7 @@
 		"build:typst": "sh typst/wasm/build.sh",
 		"docs:build": "parcel build docs/site/index.md --config docs/site/.parcelrc --dist-dir docs/site/dist --public-url ./ --no-source-maps && node docs/site/highlight.mjs",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"typecheck:consumer": "tsc --ignoreConfig --strict --exactOptionalPropertyTypes --noEmit --module nodenext --target esnext tests/consumer/public-api.mts",
 		"biome:check": "biome check",
 		"biome:write": "biome check --write",
 		"playground": "node playground/render-test-pdfs.ts --engine=typst",

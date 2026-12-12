@@ -18,6 +18,8 @@ import {
 	type RichText,
 	Row,
 	type RowSettings,
+	Table,
+	TableCell,
 	Text,
 	type TextSettings,
 } from '../index.ts';
@@ -408,7 +410,8 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 				const compile = await createTypstRenderer({ fonts });
 				data = await compile(deltaToTypst(input, options));
 			} else if (backend === 'typst') {
-				const renderer = new typst.Renderer({ fonts });
+				const renderer = new typst.Renderer();
+				await renderer.addFont(fonts[0]);
 				renderer.addNode(new Delta(input, options));
 				data = await renderPdf(renderer);
 			} else {
@@ -523,8 +526,11 @@ it('keeps the ink of an uppercase umlaut inside a zero-margin Typst page', async
 function alignmentFixture(engine: string, lineHeightFactor?: number) {
 	const renderer =
 		engine === 'jsPDF' ? new jspdf.Renderer() : new typst.Renderer();
-	if (lineHeightFactor !== undefined)
-		renderer.doc.setLineHeightFactor(lineHeightFactor);
+	if (lineHeightFactor !== undefined) {
+		if (renderer instanceof typst.Renderer)
+			renderer.lineHeightFactor = lineHeightFactor;
+		else renderer.doc.setLineHeightFactor(lineHeightFactor);
+	}
 	let boxCount = 0;
 	return {
 		row(settings: TextSettings[], text = 'LABEL') {
@@ -1112,11 +1118,7 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 		const placed = layout(header);
 		const renderHeader = placed.render.bind(placed);
 		placed.render = (x, y, last) =>
-			renderHeader(
-				x + renderer.doc.internal.pageSize.width - (210 * 72) / 25.4,
-				y,
-				last,
-			);
+			renderHeader(x + renderer.pageWidth - (210 * 72) / 25.4, y, last);
 		return placed;
 	});
 	renderer.setHeader(custom, { marginBottom: 10 });
@@ -1158,10 +1160,7 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 		]),
 	);
 	renderer.addPage(
-		async () =>
-			new Text(
-				`Übersichtsplan ${renderer.doc.internal.pageSize.width.toFixed(2)} pt`,
-			),
+		async () => new Text(`Übersichtsplan ${renderer.pageWidth.toFixed(2)} pt`),
 		{ size: 'a4 landscape' },
 	);
 	const task = getDocument({
@@ -1665,45 +1664,37 @@ it('accepts variable fonts in Typst only without face overrides', async () => {
 	).toEqual(['Variable']);
 });
 
-it.each(['addFont', 'constructor'])(
-	'Typst prioritizes a supplied Source Sans 3 face via %s',
-	async (source) => {
-		// Only the supplied regular font covers Ж. The bundled variable font also covers M.
-		const bytes = Uint8Array.fromBase64(
-			(await import('../fonts/normal-latin-cyrillic.ts')).default,
+it('Typst prioritizes a supplied Source Sans 3 face via addFont', async () => {
+	// Only the supplied regular font covers Ж. The bundled variable font also covers M.
+	const bytes = Uint8Array.fromBase64(
+		(await import('../fonts/normal-latin-cyrillic.ts')).default,
+	);
+	const renderer = new typst.Renderer();
+	await renderer.addFont(bytes);
+	const options = { fontFamily: 'Source Sans 3' };
+	renderer.addNode(new Text('MЖ', options));
+	renderer.addNode(
+		new Paragraph([{ text: 'MЖ' }, { text: 'M', fontWeight: 'bold' }], options),
+	);
+	for (let i = 0; i < 2; i++) {
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf);
+		expect(diagnostics.warnings).toEqual([
+			{
+				code: 'fallback-font-overridden',
+				message: expect.stringMatching(/Source Sans 3.*normal/),
+			},
+		]);
+		const { items } = await firstPage(new Uint8Array(pdf));
+		const glyphs = items.flatMap((item) =>
+			Array.from(item.str, (char) => ({ char, font: item.fontName })),
 		);
-		const renderer = new typst.Renderer({
-			fonts: source === 'constructor' ? [bytes] : [],
-		});
-		if (source === 'addFont') await renderer.addFont(bytes);
-		const options = { fontFamily: 'Source Sans 3' };
-		renderer.addNode(new Text('MЖ', options));
-		renderer.addNode(
-			new Paragraph(
-				[{ text: 'MЖ' }, { text: 'M', fontWeight: 'bold' }],
-				options,
-			),
-		);
-		for (let i = 0; i < 2; i++) {
-			const { pdf, diagnostics } = await renderer.toArrayBuffer();
-			assert(pdf);
-			expect(diagnostics.warnings).toEqual([
-				{
-					code: 'fallback-font-overridden',
-					message: expect.stringMatching(/Source Sans 3.*normal/),
-				},
-			]);
-			const { items } = await firstPage(new Uint8Array(pdf));
-			const glyphs = items.flatMap((item) =>
-				Array.from(item.str, (char) => ({ char, font: item.fontName })),
-			);
-			expect(glyphs.map((g) => g.char).join('')).toBe('MЖMЖM');
-			for (const glyph of glyphs.slice(0, 4))
-				expect(glyph.font).toBe(glyphs[1].font);
-			expect(glyphs[4].font).not.toBe(glyphs[1].font);
-		}
-	},
-);
+		expect(glyphs.map((g) => g.char).join('')).toBe('MЖMЖM');
+		for (const glyph of glyphs.slice(0, 4))
+			expect(glyph.font).toBe(glyphs[1].font);
+		expect(glyphs[4].font).not.toBe(glyphs[1].font);
+	}
+});
 
 testEngines(
 	'$name gives an explicit Source Sans 3 alias priority only for the registered face',
@@ -1897,19 +1888,63 @@ testEngines(
 	},
 );
 
-it('recognizes Typst constructor fonts without making them automatic matches', async () => {
-	const renderer = new typst.Renderer({
-		fonts: [new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href],
-	});
-	renderer.addNode(new Text('Measure', { fontFamily: 'dejavu sans' }));
+it('directs JavaScript callers to addFont for the Typst node renderer', () => {
+	// @ts-expect-error Legacy constructor option.
+	expect(() => new typst.Renderer({ fonts: [] })).toThrow('addFont');
+});
+
+it('recognizes an embedded Typst family before the first render', async () => {
+	const renderer = new typst.Renderer();
+	await renderer.addFont(
+		new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href,
+	);
+	const text = new Text('Measure', { fontFamily: 'dejavu sans' });
+	const before = await renderer.measure(text);
+	renderer.addNode(text);
 	renderer.addNode(new Text('Measure'));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	assert(pdf);
 	expect(diagnostics.warnings).toEqual([]);
 	const { items } = await firstPage(new Uint8Array(pdf));
 	const words = items.filter((item) => item.str === 'Measure');
-	expect(words[0].fontName).not.toBe(words[1].fontName);
+	expect(words[0].fontName).toBe(words[1].fontName);
+	expect(await renderer.measure(text)).toEqual(before);
 });
+
+testEngines(
+	'$name keeps measurement warnings out of completed and ongoing renders',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		for (const file of ['DejaVuSans', 'CaveatBrush-Regular']) {
+			await renderer.addFont(
+				new URL(`./fixtures/${file}.ttf`, import.meta.url).href,
+			);
+		}
+		const probe = new Column([
+			new Text('Ambiguous'),
+			new Paragraph('Ambiguous'),
+			new Table([new TableCell('Ambiguous')], { gridTemplateColumns: [90] }),
+			new Column(),
+		]);
+		renderer.addNode(new Text('Explicit', { fontFamily: 'Source Sans 3' }));
+		const first = await renderer.toArrayBuffer();
+		assert(first.pdf);
+		await renderer.measure(probe);
+		expect(first.diagnostics.warnings).toEqual([]);
+		renderer.addPage(async () => {
+			await renderer.measure(probe);
+			return new Text('Explicit', { fontFamily: 'Source Sans 3' });
+		});
+		const next = await renderer.toArrayBuffer();
+		assert(next.pdf);
+		expect(next.diagnostics.warnings).toEqual([]);
+		const rendered = await renderer.addNode(probe).toArrayBuffer();
+		assert(rendered.pdf);
+		expect(rendered.diagnostics.warnings.map(({ code }) => code)).toContain(
+			'ambiguous-font-family',
+		);
+	},
+);
 
 it('accepts built-in jsPDF fonts without a missing family error', async () => {
 	const renderer = new JsPdfRenderer();
@@ -1933,9 +1968,8 @@ testEngines(
 			marginTop: '2pc',
 			marginBottom: 12,
 		});
-		const { pageSize } = renderer.doc.internal;
-		expect(pageSize.width).toBeCloseTo(288, 5);
-		expect(pageSize.height).toBeCloseTo(360, 5);
+		expect(renderer.pageWidth).toBeCloseTo(288, 5);
+		expect(renderer.pageHeight).toBeCloseTo(360, 5);
 		expect(renderer.contentWidth).toBeCloseTo(234, 5);
 		expect(renderer.totalPageMargins).toBeCloseTo(36, 5);
 		const mixed = new Text('Mixed', {
@@ -2027,9 +2061,7 @@ testEngines(
 		);
 		const tops = pdfFills(operations)
 			.filter(({ color }) => color === '#ff0000')
-			.map(({ bounds }) =>
-				Math.round(renderer.doc.internal.pageSize.height - bounds[3]),
-			);
+			.map(({ bounds }) => Math.round(renderer.pageHeight - bounds[3]));
 		expect(tops).toEqual([44, 94, 144, 184, 204, 224]);
 	},
 );
@@ -2363,7 +2395,7 @@ testEngines(
 				marginBottom: 0,
 				marginLeft: 32,
 			});
-			const pageHeight = renderer.doc.internal.pageSize.height;
+			const pageHeight = renderer.pageHeight;
 			renderer.addNode(new Node({ height: pageHeight - 56 }));
 			renderer.addNode(
 				new Column({
@@ -2609,8 +2641,7 @@ it('sizes a Typst page callback with decorations measured for its exact dimensio
 			);
 			return new Text('PLAN', {
 				width: renderer.contentWidth,
-				height:
-					renderer.doc.internal.pageSize.height - renderer.totalPageMargins,
+				height: renderer.contentHeight,
 			});
 		},
 		{ size: [800, 900] },

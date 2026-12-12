@@ -4,11 +4,8 @@ import { Column } from './Column.ts';
 
 /** A top-level column occupying exactly one page. */
 export class Page extends Column {
-	readonly size: NonNullable<PageSettings['size']>;
-
 	constructor(settings: PageSettings = {}) {
 		super(settings);
-		this.size = settings.size ?? 'a4';
 		this.settings.width = pointSettings(settings, 'width').width;
 	}
 

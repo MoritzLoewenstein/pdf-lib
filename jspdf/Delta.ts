@@ -1037,7 +1037,11 @@ export class RichTextFlow extends Node {
 			(styledLink ? this.#linkColor : this.#fontColor);
 
 		return {
-			font: this.renderer.fontFamily(this.settings.fontFamily, style),
+			font: this.renderer.fontFamily(
+				this.settings.fontFamily,
+				style,
+				this.warnings,
+			),
 			fontStyle: fontFace(style),
 			fontSize: baseFontSize,
 			color,

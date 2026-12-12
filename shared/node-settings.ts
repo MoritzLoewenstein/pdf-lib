@@ -8,6 +8,7 @@ import { fixedMargin, validateMargins } from './margins.ts';
 import type {
 	DeltaSettings,
 	ImageSettings,
+	LinkStyle,
 	NodeSettings,
 	RowSettings,
 } from './types.ts';
@@ -76,7 +77,10 @@ export function imageSettings(settings: ImageSettings) {
 	);
 }
 
-export function richTextSettings(settings: DeltaSettings) {
+export function richTextSettings(settings: DeltaSettings): DeltaSettings &
+	Required<Pick<DeltaSettings, 'color' | 'lineHeight' | 'textAlign'>> & {
+		linkStyle: Required<LinkStyle>;
+	} {
 	return {
 		...settings,
 		color: settings.color ?? '#000000',
@@ -86,5 +90,5 @@ export function richTextSettings(settings: DeltaSettings) {
 		},
 		lineHeight: settings.lineHeight ?? 1.2,
 		textAlign: settings.textAlign ?? 'left',
-	} satisfies DeltaSettings;
+	};
 }

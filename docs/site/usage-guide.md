@@ -68,25 +68,29 @@ import { Renderer as JsPDF } from '@moritzloewenstein/pdf-lib/jspdf';
 import { Renderer as Typst } from '@moritzloewenstein/pdf-lib/typst';
 
 const note = new Paragraph('All prices include tax and shipping.');
-const section = new Column({ width: 300 }).addNodes([
-	new Column({ width: 100 }).addNode(note),
-	note,
-]);
+const section = new Column([new Column([note], { width: 100 }), note], {
+	width: 300,
+});
 const a = new JsPDF().addNode(section);
 const b = new Typst().addNode(section);
 const results = await Promise.all([a.toUint8Array(), b.toUint8Array()]);
 ```
 
-You can reuse nodes in headers, footers, page factories and document endings. Each render reads the current tree, including children added since the previous render. A container cannot contain itself, even indirectly.
+`Column`, `Row` and `Page` accept an optional array of children before their settings. Both containers and renderers support `addNode(node)` and `addNodes(nodes)`. Read `container.children.length` or `container.children.at(-1)` and use `removeLastNode()` to pop a child. TypeScript exposes children and node settings as readonly. Each render reads the current tree. A container cannot contain itself, even indirectly.
 
-Use `await a.measure(note, { width: 100 })` to measure a separate placement before pagination. The optional `width` sets the available parent width. The result includes `width`, `height` and `totalHeight` (including vertical margins) in points. For `Text`, `lines` includes jsPDF's wrapped lines or Typst's explicit line breaks. Typst uses the compiler to measure auto-sized text and estimates the height of containers with explicit page breaks.
+Use `await a.measure(note, { width: 100 })` to measure a separate placement before pagination. The optional `width` sets the available parent width. Import `MeasureOptions` and `Measurement` from the package root. The result includes `width`, `height` and `totalHeight` (including vertical margins) in points. For `Text`, `lines` includes jsPDF's wrapped lines or Typst's explicit line breaks. Typst uses the compiler to measure auto-sized text and estimates the height of containers with explicit page breaks.
+
+`measure(page)` uses the page's own size and the renderer's margins without changing the active sheet. It returns the content box, not the paper dimensions. Only `Text` and headings accept `width: 'fit-content'`, their default.
+
+Call `await renderer.addFont(source)` before measuring custom fonts. `measure()` rejects unknown fonts, invalid dimensions and invalid nesting. It leaves render diagnostics unchanged. A successful measurement does not guarantee that the content fits. For example, two children may each fit on a dedicated page but overflow it together. Render the document and check `diagnostics.errors` for overflow.
 
 ## Pages, decorations, and output
 
-- **`Renderer`** starts with `size: 'a4'`, 36 pt margins on all sides, and a 12 pt base font size. Set `margin` for all sides, then override individual sides, for example `{ margin: '15mm', marginBottom: '20mm' }`. `renderer.contentWidth` is the available width in points on the active sheet.
+- **`Renderer`** starts with `size: 'a4'`, 36 pt margins on all sides, and a 12 pt base font size. Set `margin` for all sides, then override individual sides, for example `{ margin: '15mm', marginBottom: '20mm' }`. `pageWidth` and `pageHeight` describe the active sheet in points. `contentWidth` and `contentHeight` exclude margins and reserved decorations. Before layout, automatic decoration heights are estimates.
 - **`size`** accepts `a3`, `a4`, `a5`, `b4`, `b5`, `jis-b4`, `jis-b5`, `letter`, `legal`, and `ledger`, optionally paired with `portrait` or `landscape` (for example, `'letter landscape'`). Orientation keywords alone use A4. Use `'100mm 150mm'` or `['100mm', '150mm']` for custom width and height, or one length for a square. Numbers are points; dimensions must be positive and no larger than 14,400 pt.
 - **`setHeader(node, { height, marginBottom })`** and **`setFooter(nodeOrFactory, { height, marginTop })`** reserve a 12 pt gap by default. Omit `height` to measure the decoration. A footer factory receives `{ pageNumber, totalPages }`; give it an explicit height if later results can be taller than the sample.
-- **`Page`** starts one dedicated page and must be top-level. Its own size defaults to A4 and it never fragments. Use `addPage(() => node, { size })` to compute node dimensions with the page size active. Without `size`, `addPage()` inherits the renderer's setting. Ordinary flow after either starts on a new sheet using the renderer's size.
+- **`Page`** occupies one dedicated sheet and must be top-level. `addNode(page)` and `addPage(page)` both use `page.settings.size` or inherit the renderer's size. `addPage(page, { size })` overrides that size for one placement. Ordinary flow resumes on a new sheet using the renderer's size.
+- **`addPage(() => node, { size })`** runs the factory with the selected page dimensions active. Set the size on `addPage()` because the factory cannot change it after layout starts. For example, `renderer.addPage(() => new Text('Plan', { width: renderer.contentWidth }), { size: 'a3 landscape' })`.
 - **`PageBreak`** starts a new page in the running flow. The default `skipIfEmpty: true` collapses weak breaks and avoids leading and trailing blank pages. Pass `false` for a strong break that preserves the empty page boundary. Breaks are only valid in document flow or in a chain of variable-height, breakable `Column` nodes—not inside rows, explicit pages, or decorations.
 - **`setEndOfDocument(node, background?)`** sets a separate closing node. Its optional background takes `backgroundColor` and border settings.
 - **`toUint8Array()`** and **`toArrayBuffer()`** return `{ pdf, diagnostics }` in Node.js and browsers. Pass the `Uint8Array` directly to Node's `writeFile()`. In browsers, either format works with `new Blob([pdf], { type: 'application/pdf' })`. An error produces `pdf: null`. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
@@ -97,7 +101,7 @@ Use one renderer per document. Each jsPDF render rebuilds the pages, so put cust
 
 **Lengths.** Numeric inputs, layout measurements and drawing coordinates use PDF points (72 pt per inch). `Length` also accepts `pt`, `px`, `mm`, `cm`, `in`, `pc`, and `q`; `1px` is 0.75 pt. For calculations, import `points` from `@moritzloewenstein/pdf-lib`, for example `renderer.contentWidth - points('10mm')`. `lineHeight` is a unitless multiplier.
 
-**Size and spacing.** `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
+**Size and spacing.** `Paragraph`, lists and `Delta` default to their parent's inner width. `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
 
 **Paint and links.** Set `backgroundColor` and `border`, for example `'2pt solid #555'`. `borderWidth`, `borderColor` and `borderStyle` override the shorthand. Per-side settings apply last, for example `borderBottom: 'none'`. A solid border defaults to 1 pt black. `borderRadius` rounds the background and border without clipping content; corner-specific values take precedence. Colors can be strings or RGB/RGBA tuples. Explicit `link` targets are checked for URL syntax, not vetted by scheme; apply an allowlist if accepting untrusted targets.
 

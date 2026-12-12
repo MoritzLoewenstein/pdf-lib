@@ -1,5 +1,6 @@
+import type { Diagnostic } from './layout-diagnostics.ts';
 import { nodeSettings, type Resolved } from './node-settings.ts';
-import type { NodeSettings } from './types.ts';
+import type { NodeSettings, TextSettings } from './types.ts';
 
 /** Mutable state for one placement or page fragment. */
 export abstract class LayoutNode<
@@ -11,8 +12,13 @@ export abstract class LayoutNode<
 	fixedHeight: number;
 	minHeight: number;
 	settings: Resolved;
+	/** @internal */
+	warnings?: Diagnostic[];
 
-	constructor(input: NodeSettings = {}) {
+	constructor(input?: NodeSettings);
+	/** @internal */
+	constructor(input: TextSettings);
+	constructor(input: TextSettings = {}) {
 		this.settings = nodeSettings(input);
 		this.fixedHeight =
 			typeof this.settings.height === 'number' ? this.settings.height : -1;
@@ -70,7 +76,7 @@ export abstract class LayoutNode<
 		return this.#parent;
 	}
 
-	/** @internal Direct children in the authored layout tree. */
+	/** Direct children of this layout placement. */
 	get layoutChildren(): readonly N[] {
 		return [];
 	}

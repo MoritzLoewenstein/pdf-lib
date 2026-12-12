@@ -60,7 +60,7 @@ function optionFields(checker, type) {
 	// The instantiated type includes inherited properties, overrides, and the
 	// concrete arguments of generic bases (e.g. ImageSettings sizing).
 	return checker.getPropertiesOfType(type).flatMap((property) => {
-		const member = property.valueDeclaration;
+		const member = property.valueDeclaration ?? property.declarations?.[0];
 		if (member?.kind !== SyntaxKind.PropertySignature) return [];
 		const resolved = checker.getTypeOfSymbolAtLocation(property, member);
 		// An optional `never` resolves to `undefined`, but is not a usable option.
@@ -128,6 +128,8 @@ function engineApi(program, entry) {
 			if (!declaration?.parameters) {
 				throw new Error(`Missing constructor declaration for ${exported.name}`);
 			}
+			if (signature.getJsDocTags().some((tag) => tag.name === 'internal'))
+				continue;
 			const parameters = declaration.parameters;
 			lines.push(signatureText(exported.name, parameters));
 			// Argument names can differ across engines without changing the API.
@@ -169,6 +171,8 @@ function engineApi(program, entry) {
 			'HeadingStyle',
 			'LinkStyle',
 			'ListStyle',
+			'Measurement',
+			'MeasureOptions',
 			'PaddingSettings',
 			'RichTextRun',
 		].map((name) => {

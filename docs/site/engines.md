@@ -36,7 +36,7 @@ If you supply a Source Sans 3 face, it takes priority for its weight and style. 
 
 An unknown `fontFamily` or `fallbackFont` stops rendering. Check `diagnostics.errors` for `missing-font-family` and the affected node’s `path`. Register the font or correct the name before rendering again.
 
-jsPDF requires static TrueType files and `Uint8Array.prototype.toBase64()`. Typst also accepts variable fonts. Add each file once, including a separate italic file if needed. Typst's `new Renderer({ fonts })` makes fonts available by embedded name only; use `addFont()` for automatic selection and aliases.
+jsPDF requires static TrueType files and `Uint8Array.prototype.toBase64()`. Typst also accepts variable fonts. In both engines, call `await renderer.addFont(source)` for each file before measuring or rendering. Only the raw Typst compiler, `createTypstRenderer()` from `/typst-util`, accepts a `fonts` array.
 
 ## Tables and accessibility
 
