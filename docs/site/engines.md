@@ -12,9 +12,9 @@ Choose **Typst** for native typesetting, tagged content or vector SVG in Node.js
 
 ## Text and fonts
 
-Both renderers accept `title`, `author` and `language`. Use a language code such as `de` for German. Typst passes it to native text layout and allows a `Delta` to override it. jsPDF uses the document language for wrapping even if its metadata writer does not recognize the code.
+Both renderers accept `title`, `author` and `language`. Set a BCP 47 tag such as `en-GB` on the renderer for document metadata and hyphenation. Override `language` on `Text`, `H1`–`H6`, `Paragraph`, lists or `Delta` without changing the document metadata. Typst receives the language, script and two-letter region separately and enables hyphenation even for left-aligned text.
 
-jsPDF loads hyphenation dictionaries on demand for `ca`, `da`, `de`, `en`, `en-GB`, `es`, `fi`, `fr`, `gl`, `it`, `nl`, `pl`, `pt` and `sv`. Regional codes fall back to the base language. Other languages wrap without dictionary hyphenation.
+jsPDF loads dictionaries on demand for `ca`, `da`, `de`, `de-1901`, `de-CH-1901`, `en`, `en-GB`, `es`, `fi`, `fr`, `gl`, `it`, `nl`, `pl`, `pt` and `sv`. `en` uses US patterns and `de` uses the 1996 spelling rules. `en-Latn-GB` selects British English; `de-AT` falls back to German. Unsupported languages wrap without dictionary hyphenation, even if the document uses a supported language.
 
 Both bundle Source Sans 3. Typst uses variable faces; jsPDF uses static regular, bold, italic and bold italic faces. A jsPDF `Delta` fallback must be a registered Identity-H TrueType family.
 

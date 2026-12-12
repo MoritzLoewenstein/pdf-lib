@@ -7,7 +7,6 @@ import {
 	type ParsedImageBlock,
 	type ParsedLineBlock,
 	type parseDeltaBlocks,
-	parseDeltaColor,
 	runStyle,
 } from '../shared/delta.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
@@ -27,13 +26,9 @@ import {
 	paragraphBlock,
 	type RichText,
 } from '../shared/rich-text.ts';
-import type {
-	DeltaSettings,
-	FontFaceOptions,
-	ListSettings,
-} from '../shared/types.ts';
+import type { DeltaSettings, FontFaceOptions } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
-import { Node } from './Node.ts';
+import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
 export type {
@@ -44,7 +39,7 @@ export type {
 } from '../shared/delta.ts';
 
 type ListType = 'ordered' | 'bullet' | null;
-type ResolvedColor = [number, number, number, number?];
+type ResolvedColor = ReturnType<typeof convertColor>;
 
 interface ListGroup {
 	type: Exclude<ListType, null>;
@@ -173,7 +168,8 @@ function canEncode(font: PdfFont, text: string): boolean {
 
 export class RichTextFlow extends Node {
 	declare settings: Resolved<ReturnType<typeof richTextSettings>>;
-	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
+	/** @internal */
+	readonly blocks: ReturnType<typeof parseDeltaBlocks>;
 	#units: DeltaRenderUnit[] = [];
 	#contentHeight = 0;
 	#preparedWidth?: number;
@@ -249,12 +245,12 @@ export class RichTextFlow extends Node {
 
 		const blocks = this.blocks;
 		const units: DeltaRenderUnit[] = [];
-		this.#hyphenate = cellOverflow
-			? undefined
-			: await loadHyphenation(this.renderer.language);
+		this.#hyphenate = await loadHyphenation(
+			this.settings.language ?? this.renderer.language,
+		);
 		const paragraphLayout =
 			this.settings.textAlign === 'justify' && !cellOverflow
-				? await loadParagraphLayout(this.renderer.language)
+				? await loadParagraphLayout(this.#hyphenate)
 				: undefined;
 		const listGroups = new Map<number, ListGroup>();
 		let depth = -1;
@@ -327,9 +323,9 @@ export class RichTextFlow extends Node {
 			if (item) {
 				const { marker, group, number, depth } = item;
 				const key = group.type === 'ordered' ? 'orderedList' : 'unorderedList';
-				const list = (this.settings as ListSettings)[key];
+				const list = this.settings[key];
 				const defaults = this.renderer[key];
-				const indent = list?.marginLeft ?? defaults?.marginLeft;
+				const indent = list?.paddingLeft ?? defaults?.paddingLeft;
 				const parent = listOffsets[depth - 1] ?? parentItem;
 				// Explicit insets start at the parent's text; an unset nested
 				// inset preserves the existing 18-unit marker-to-marker step.
@@ -346,7 +342,10 @@ export class RichTextFlow extends Node {
 				placement = {
 					marker,
 					textOffset,
-					gap: number > 1 ? points(list?.gap ?? defaults?.gap ?? 0) : 0,
+					gap:
+						number > 1
+							? points(this.settings.gap ?? list?.gap ?? defaults?.gap ?? 0)
+							: 0,
 				};
 			}
 			const lineUnits = this.#createLineUnits(block, {
@@ -357,9 +356,20 @@ export class RichTextFlow extends Node {
 			});
 			units.push(...lineUnits);
 			if (item && block.sublists) {
-				for (const child of block.sublists) {
+				for (const { list: child } of block.sublists) {
+					if (!child.blocks.length) continue;
+					// Nested lists share the outer box, so apply padding in the marker track.
+					const { paddingLeft, ...settings } = nestedListSettings(
+						this.settings,
+						child.settings,
+					);
+					const key =
+						child.blocks[0].attributes.list === 'ordered'
+							? 'orderedList'
+							: 'unorderedList';
 					const nested = new RichTextFlow(child.blocks, {
-						...nestedListSettings(this.settings, child.settings),
+						...settings,
+						[key]: { paddingLeft },
 						width: this.innerWidth,
 						maxWidth: this.innerWidth,
 					}).attach(this.renderer);
@@ -592,7 +602,9 @@ export class RichTextFlow extends Node {
 			!!cellOverflow,
 		);
 		const heading = headingStyle !== undefined;
-		const justify = this.settings.textAlign === 'justify' && !item && !heading;
+		const { textAlign } = this.settings;
+		const justify = textAlign === 'justify';
+		const align = textAlign === 'right' ? 1 : textAlign === 'center' ? 0.5 : 0;
 		let lastWordToken = justify ? tokens.length - 1 : -1;
 		while (lastWordToken >= 0 && tokens[lastWordToken].whitespace)
 			lastWordToken--;
@@ -638,7 +650,9 @@ export class RichTextFlow extends Node {
 				decorationThickness: this.settings.textDecorationThickness,
 				runs: lineRuns,
 				height: marginTop + lineHeight,
-				textOffset,
+				textOffset:
+					textOffset +
+					align * Math.max(0, availableTextWidth - lineWidth + trailingWidth),
 				heading,
 				blank: block.segments.length === 0 && !item,
 				marginTop,
@@ -695,6 +709,7 @@ export class RichTextFlow extends Node {
 					style,
 				});
 			}
+			if (align) trailingWidth = whitespace ? trailingWidth + width : 0;
 			if (justify) {
 				if (whitespace) {
 					if (!/^ +$/.test(text)) pendingGap = undefined;
@@ -776,6 +791,7 @@ export class RichTextFlow extends Node {
 					return width;
 				},
 				this.#hyphenate,
+				cellOverflow,
 			).map((line) => ({
 				...line,
 				start: line.start + leading,
@@ -1052,8 +1068,11 @@ export class RichTextFlow extends Node {
 			styledLink ? this.settings.linkStyle.textDecorationLine : undefined,
 		);
 		const color =
-			parseDeltaColor(attributes.color) ??
-			(styledLink ? this.#linkColor : this.#fontColor);
+			attributes.color === undefined
+				? styledLink
+					? this.#linkColor
+					: this.#fontColor
+				: convertColor(attributes.color);
 
 		return {
 			font: this.renderer.fontFamily(
@@ -1183,7 +1202,8 @@ export class RichTextFlow extends Node {
 			a.link === b.link &&
 			a.color[0] === b.color[0] &&
 			a.color[1] === b.color[1] &&
-			a.color[2] === b.color[2]
+			a.color[2] === b.color[2] &&
+			a.color[3] === b.color[3]
 		);
 	}
 
@@ -1193,6 +1213,12 @@ export class RichTextFlow extends Node {
 		};
 
 		if (unit.marker) {
+			const alpha = (
+				unit.marker.type === 'text'
+					? unit.marker.style.color
+					: unit.marker.color
+			)[3];
+			if (alpha !== undefined) setOpacity(this.renderer.doc, alpha);
 			if (unit.marker.type === 'text') {
 				this.#applyFont(unit.marker.style);
 				this.#setTextColor(unit.marker.style.color);
@@ -1219,10 +1245,13 @@ export class RichTextFlow extends Node {
 					'F',
 				);
 			}
+			if (alpha !== undefined) setOpacity(this.renderer.doc, 1);
 		}
 
 		let currentX = x + unit.textOffset;
 		for (const run of unit.runs) {
+			const alpha = run.style.color[3];
+			if (alpha !== undefined) setOpacity(this.renderer.doc, alpha);
 			this.#applyFont(run.style);
 			this.#setTextColor(run.style.color);
 			let spanX = currentX;
@@ -1323,6 +1352,7 @@ export class RichTextFlow extends Node {
 				doc.line(currentX, strikeY, spanX, strikeY);
 			}
 
+			if (alpha !== undefined) setOpacity(this.renderer.doc, 1);
 			currentX += run.width;
 		}
 	}

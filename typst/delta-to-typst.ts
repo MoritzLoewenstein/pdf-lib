@@ -10,7 +10,6 @@ import {
 	deltaDimension,
 	deltaHeadingLevel,
 	type parseDeltaBlocks,
-	parseDeltaColor,
 	runStyle,
 } from '../shared/delta.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
@@ -29,7 +28,7 @@ import {
 	type LinkStyle,
 	type ListOptions,
 } from '../shared/types.ts';
-import { parseLink } from '../shared/util.ts';
+import { convertColor, parseLink } from '../shared/util.ts';
 
 export type {
 	DeltaAttributes,
@@ -46,9 +45,9 @@ export interface DeltaToTypstOptions extends ListOptions {
 	headings?: Headings;
 	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
 	headingStartLevel?: HeadingLevel;
-	/** Typst language code, e.g. 'de' for German hyphenation. */
+	/** BCP 47 language tag, e.g. 'de-AT' for Austrian German. */
 	language?: string;
-	textAlign?: 'left' | 'justify';
+	textAlign?: 'left' | 'center' | 'right' | 'justify';
 	fallbackFont?: string;
 	color?: ColorInput;
 	linkStyle?: LinkStyle;
@@ -69,14 +68,20 @@ export function withLink(content: string, link: string | null): string {
 	return link ? `#link(${quoted(link)})[${content}]` : content;
 }
 
+export function typstLanguage(tag: string) {
+	const { language, region, script } = new Intl.Locale(tag.trim());
+	// Typst only accepts alpha-2 regions. Reset an inherited region on overrides.
+	return `lang: ${quoted(language ?? 'und')}, region: ${region?.length === 2 ? quoted(region) : 'none'}, script: ${script ? quoted(script) : 'auto'}, hyphenate: true`;
+}
+
 export function typstImageAlt(alt: unknown): string {
 	return typeof alt === 'string' ? `, alt: ${quoted(alt)}` : '';
 }
 
 export function typstColor(value: unknown): string | undefined {
-	const color = parseDeltaColor(value);
-	if (!color) return undefined;
-	return `rgb(${color.map((channel, i) => Math.round(i === 3 && Array.isArray(value) && channel <= 1 ? channel * 255 : channel)).join(', ')})`;
+	if (value == null) return;
+	const [r, g, b, alpha] = convertColor(value);
+	return `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}${alpha === undefined ? '' : `, ${Math.round(alpha * 255)}`})`;
 }
 
 // Typst leading is the gap between font boxes, not the distance between baselines.
@@ -90,7 +95,7 @@ export function typstParagraphs(
 
 /** Convert insert-only Quill Delta content to Typst source without loading a PDF engine. */
 export function deltaToTypst(
-	delta: QuillDelta | DeltaOperation[],
+	delta: QuillDelta | readonly DeltaOperation[],
 	options: DeltaToTypstOptions = {},
 ): string {
 	const { imagePath } = options;
@@ -121,7 +126,7 @@ export function paragraphStyle(
 			? undefined
 			: points(options.textDecorationThickness);
 	const strokeArgs = thickness === undefined ? '' : `(stroke: ${thickness}pt)`;
-	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, lang: ${quoted(language)}` : ''}${options.color ? `, fill: ${typstColor(options.color) ?? 'black'}` : ''})`;
+	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, ${typstLanguage(language)}` : ''}${options.color ? `, fill: ${typstColor(options.color) ?? 'black'}` : ''})`;
 	function runs(
 		block: ParsedLineBlock,
 		headingStyle?: ReturnType<typeof resolveHeadingStyle>,
@@ -172,7 +177,11 @@ export function paragraphStyle(
 			.join('');
 	}
 	function wrap(body: string) {
-		return `${style}\n${options.lineHeight === undefined ? `#set par(justify: ${justify})\n${body}` : typstParagraphs(body, justify, options.lineHeight)}`;
+		const align =
+			options.textAlign === 'center' || options.textAlign === 'right'
+				? options.textAlign
+				: 'left';
+		return `${style}\n#set align(${align})\n${options.lineHeight === undefined ? `#set par(justify: ${justify})\n${body}` : typstParagraphs(body, justify, options.lineHeight)}`;
 	}
 	return { fontSize, runs, wrap };
 }
@@ -197,7 +206,7 @@ export function deltaSource(
 	// Native nested lists start at the parent body's edge, past its marker track.
 	const nestedRules = listStyles
 		.flatMap(([kind, settings]) =>
-			settings?.marginLeft === undefined
+			settings?.paddingLeft === undefined
 				? [`set ${kind}(indent: ${Math.max(0, 18 - fontSize)}pt);`]
 				: [],
 		)
@@ -205,7 +214,7 @@ export function deltaSource(
 	const out = [
 		...listStyles.map(
 			([kind, settings]) =>
-				`#set ${kind}(indent: ${points(settings?.marginLeft ?? 0)}pt)`,
+				`#set ${kind}(indent: ${points(settings?.paddingLeft ?? 0)}pt)`,
 		),
 		...(nestedRules
 			? listStyles.map(([kind]) => `#show ${kind}: it => { ${nestedRules} it }`)
@@ -257,7 +266,9 @@ export function deltaSource(
 					: 0;
 			listDepth = Math.min(indent, listDepth + 1);
 			const children =
-				sublist && block.sublists ? block.sublists.map(sublist).join('') : '';
+				sublist && block.sublists
+					? block.sublists.map(({ list }) => sublist(list)).join('')
+					: '';
 			out.push(
 				`${'  '.repeat(listDepth)}${attributes.list === 'ordered' ? '+' : '-'} ${body || '#text("")'}${children}`,
 			);

@@ -40,7 +40,7 @@ import { convertColor } from '../shared/util.ts';
 import { Column } from './Column.ts';
 import { RichTextFlow } from './Delta.ts';
 import { Image as ImageLayout } from './Image.ts';
-import { Node } from './Node.ts';
+import { Node, setOpacity } from './Node.ts';
 import { Page } from './Page.ts';
 import { PageBreak } from './PageBreak.ts';
 import { Row } from './Row.ts';
@@ -75,7 +75,7 @@ export class Renderer extends Document<Node> {
 
 	#endOfDocumentNode: Node | null = null;
 	#endOfDocumentBackground: EndOfDocumentBackground | undefined;
-	#backgroundColor: number[];
+	#backgroundColor: ReturnType<typeof convertColor>;
 	#backgroundImage: string | null;
 
 	#imagePromises = new Map<string, Promise<HTMLImageElement>>();
@@ -514,6 +514,8 @@ export class Renderer extends Document<Node> {
 				this.#backgroundColor[1],
 				this.#backgroundColor[2],
 			);
+			const alpha = this.#backgroundColor[3];
+			if (alpha !== undefined) setOpacity(this.doc, alpha);
 			this.doc.rect(
 				0,
 				0,
@@ -521,6 +523,7 @@ export class Renderer extends Document<Node> {
 				this.doc.internal.pageSize.height,
 				'F',
 			);
+			if (alpha !== undefined) setOpacity(this.doc, 1);
 			if (this.#backgroundImage !== null) {
 				await this.renderImage(
 					this.#backgroundImage,

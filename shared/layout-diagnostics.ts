@@ -1,4 +1,6 @@
-import { isPercentage } from './length.ts';
+import type { ParsedImageBlock, ParsedLineBlock } from './delta.ts';
+import { isPercentage, nodeLengthKeys } from './length.ts';
+import { nodeSettings } from './node-settings.ts';
 
 export interface Diagnostic {
 	code:
@@ -61,6 +63,8 @@ export function recordRenderFailure(
 }
 
 export interface LayoutNode<N> {
+	/** @internal */
+	readonly blocks?: readonly (ParsedLineBlock | ParsedImageBlock)[];
 	warnings?: Diagnostic[];
 	readonly renderer: object;
 	readonly layoutChildren: readonly N[];
@@ -76,6 +80,15 @@ export interface LayoutNode<N> {
 	readonly minHeight: number;
 	readonly totalInsetY: number;
 }
+
+const geometryKeys = [
+	'flex',
+	'flexGrow',
+	'lineHeight',
+	...nodeLengthKeys.filter(
+		(key) => key !== 'marginTop' && key !== 'marginBottom',
+	),
+];
 
 interface LayoutEntry<N> {
 	node: N;
@@ -150,6 +163,36 @@ export function inspectLayout<N extends LayoutNode<N>>(
 ) {
 	const entries: LayoutEntry<N>[] = [];
 	const ancestors: N[] = [];
+	function checkSettings(settings: Record<string, unknown>, path: string) {
+		for (const key of ['fontFamily', 'fallbackFont']) {
+			const family = settings[key];
+			if (typeof family === 'string' && !renderer.hasFontFamily(family)) {
+				diagnostics.errors.push({
+					code: 'missing-font-family',
+					path,
+					message: `Unknown ${key} "${family}". Register it with addFont() or choose an available family.`,
+				});
+			}
+		}
+		checkGeometry(
+			Object.fromEntries(geometryKeys.map((key) => [key, settings[key]])),
+			path,
+			diagnostics.errors,
+		);
+	}
+	function checkLists(
+		blocks: NonNullable<LayoutNode<N>['blocks']>,
+		path: string,
+	) {
+		for (const block of blocks) {
+			if (block.type !== 'line' || !block.sublists) continue;
+			for (const { index, list } of block.sublists) {
+				const childPath = `${path}.items[${index}]`;
+				checkSettings(nodeSettings(list.settings), childPath);
+				checkLists(list.blocks, childPath);
+			}
+		}
+	}
 	function visit(
 		node: N,
 		path: string,
@@ -184,46 +227,8 @@ export function inspectLayout<N extends LayoutNode<N>>(
 			return;
 		}
 		const settings = node.settings as Record<string, unknown>;
-		for (const key of ['fontFamily', 'fallbackFont']) {
-			const family = settings[key];
-			if (typeof family === 'string' && !renderer.hasFontFamily(family)) {
-				diagnostics.errors.push({
-					code: 'missing-font-family',
-					path,
-					message: `Unknown ${key} "${family}". Register it with addFont() or choose an available family.`,
-				});
-			}
-		}
-		checkGeometry(
-			Object.fromEntries(
-				[
-					'flex',
-					'flexGrow',
-					'flexBasis',
-					'width',
-					'maxWidth',
-					'height',
-					'maxHeight',
-					'paddingLeft',
-					'paddingRight',
-					'paddingTop',
-					'paddingBottom',
-					'borderRadius',
-					'borderTopLeftRadius',
-					'borderTopRightRadius',
-					'borderBottomRightRadius',
-					'borderBottomLeftRadius',
-					'gap',
-					'rowGap',
-					'columnGap',
-					'textDecorationThickness',
-					'fontSize',
-					'lineHeight',
-				].map((key) => [key, settings[key]]),
-			),
-			path,
-			diagnostics.errors,
-		);
+		checkSettings(settings, path);
+		if (node.blocks) checkLists(node.blocks, path);
 		checkGeometry(
 			{ fixedHeight: node.fixedHeight, minHeight: node.minHeight },
 			path,

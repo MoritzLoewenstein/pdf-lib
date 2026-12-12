@@ -34,7 +34,7 @@ export const textOrientationCase: PdfTestCase = {
 									height: 200,
 									padding: 14,
 									color: plum,
-									backgroundColor: [pink, gold, '#e4d7ff'][i],
+									backgroundColor: ([pink, gold, '#e4d7ff'] as const)[i],
 									borderTopRightRadius: 38,
 								}),
 								label(

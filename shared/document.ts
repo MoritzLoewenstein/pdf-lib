@@ -1,22 +1,25 @@
+import type { parseDeltaBlocks } from './delta.ts';
 import {
 	inspectLayout,
 	LayoutFitError,
 	type LayoutNode,
 	type RenderDiagnostics,
 } from './layout-diagnostics.ts';
-import { type Length, type Percentage, points } from './length.ts';
+import { type Length, points } from './length.ts';
 import { fixedMargin } from './margins.ts';
 import {
 	Column,
 	Grid,
 	Image,
 	Node,
+	OrderedList,
 	Page,
 	PageBreak,
 	RichTextFlow,
 	Row,
 	Svg,
 	Text,
+	UnorderedList,
 } from './nodes.ts';
 import {
 	type PageDimensions,
@@ -56,8 +59,8 @@ interface Layout {
 	readonly flowMarginBottom: number;
 	readonly settings: {
 		marginTop?: number | 'auto';
-		maxWidth?: number | Percentage;
 	};
+	measurementWidth?: number;
 	readonly totalHeight: number;
 	prepareForRender(): Promise<void>;
 }
@@ -72,7 +75,7 @@ type Backend<N extends Layout> = {
 	Image: new (source: string, settings: Image['settings']) => N;
 	Svg: new (source: string, settings: Svg['settings']) => N;
 	RichTextFlow: new (
-		blocks: RichTextFlow['blocks'],
+		blocks: ReturnType<typeof parseDeltaBlocks>,
 		settings: RichTextFlow['settings'],
 	) => N;
 	GridLayout: new (grid: Grid, tracks: GridTracks, children: N[]) => N;
@@ -176,6 +179,18 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		function build(node: Node): N {
 			if (node instanceof Text)
 				return new engine.Text(node.text, node.settings);
+			if (node instanceof OrderedList || node instanceof UnorderedList) {
+				// The box already applies explicit padding. Suppress the renderer's marker inset.
+				const { paddingLeft, padding } = node.settings;
+				if (paddingLeft !== undefined || padding !== undefined) {
+					const key =
+						node instanceof OrderedList ? 'orderedList' : 'unorderedList';
+					return new engine.RichTextFlow(node.blocks, {
+						...node.settings,
+						[key]: { paddingLeft: 0 },
+					});
+				}
+			}
 			if (node instanceof RichTextFlow)
 				return new engine.RichTextFlow(node.blocks, node.settings);
 			if (node instanceof PageBreak) return new engine.PageBreak(node.settings);
@@ -288,11 +303,25 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		{ width }: MeasureOptions = {},
 	): Promise<Measurement> {
 		const layout = this.place(node);
-		if (width !== undefined) {
-			const available = points(width);
-			if (!Number.isFinite(available) || available <= 0)
-				throw new RangeError('Measurement width must be finite and positive.');
-			const parent = new this.#backend.Column({ width: available });
+		let available = width === undefined ? undefined : points(width);
+		if (
+			available !== undefined &&
+			(!Number.isFinite(available) || available <= 0)
+		)
+			throw new RangeError('Measurement width must be finite and positive.');
+		if (node instanceof Page && node.settings.size !== undefined) {
+			const [pageWidth] = pageDimensions(node.settings.size);
+			available = this.#contentWidth(pageWidth);
+			if (available <= 0)
+				throw new RangeError(
+					'Page margins must leave a positive content width.',
+				);
+		}
+		if (available !== undefined && !(node instanceof Page)) {
+			const parent = new this.#backend.Column({
+				width: available,
+				maxWidth: available,
+			});
 			this.attach(parent);
 			parent.addNode(layout);
 		}
@@ -308,17 +337,10 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		);
 		if (diagnostics.errors.length)
 			throw new Error(diagnostics.errors[0].message);
-		if (node instanceof Page && node.settings.size !== undefined) {
-			// Keep the page defaults on this placement so concurrent measurements stay independent.
-			const [pageWidth] = pageDimensions(node.settings.size);
-			const contentWidth = this.#contentWidth(pageWidth);
-			if (contentWidth <= 0)
-				throw new RangeError(
-					'Page margins must leave a positive content width.',
-				);
-			layout.settings.width ??= contentWidth;
-			for (const entry of entries)
-				entry.node.settings.maxWidth ??= contentWidth;
+		if (available !== undefined) {
+			// Keep the width local to this placement for concurrent measurements.
+			if (node instanceof Page) layout.settings.width ??= available;
+			for (const entry of entries) entry.node.measurementWidth = available;
 		}
 		await layout.prepareForRender();
 		const box = await this.measureBox(layout);

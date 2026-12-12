@@ -4,7 +4,6 @@ import {
 	type ParsedLineBlock,
 	type QuillDelta,
 } from './delta.ts';
-import type { HeadingLevel } from './headings.ts';
 import { points } from './length.ts';
 import { validateMargins } from './margins.ts';
 import { type ListItem, paragraphBlock, type RichText } from './rich-text.ts';
@@ -122,22 +121,37 @@ export class Text extends Node {
 		this.text = text;
 	}
 }
-type HeadingSettings = Omit<TextSettings, 'headingLevel'>;
-function heading(
-	level: HeadingLevel,
-): new (
-	text: string,
-	settings?: HeadingSettings,
-) => Text {
-	return class extends Text {
-		constructor(text: string, settings?: HeadingSettings) {
-			super(text, { ...settings, headingLevel: level });
-		}
-	};
+export type HeadingSettings = Omit<TextSettings, 'headingLevel'>;
+export class H1 extends Text {
+	constructor(text: string, settings?: HeadingSettings) {
+		super(text, { ...settings, headingLevel: 1 });
+	}
 }
-export const [H1, H2, H3, H4, H5, H6] = ([1, 2, 3, 4, 5, 6] as const).map(
-	heading,
-);
+export class H2 extends Text {
+	constructor(text: string, settings?: HeadingSettings) {
+		super(text, { ...settings, headingLevel: 2 });
+	}
+}
+export class H3 extends Text {
+	constructor(text: string, settings?: HeadingSettings) {
+		super(text, { ...settings, headingLevel: 3 });
+	}
+}
+export class H4 extends Text {
+	constructor(text: string, settings?: HeadingSettings) {
+		super(text, { ...settings, headingLevel: 4 });
+	}
+}
+export class H5 extends Text {
+	constructor(text: string, settings?: HeadingSettings) {
+		super(text, { ...settings, headingLevel: 5 });
+	}
+}
+export class H6 extends Text {
+	constructor(text: string, settings?: HeadingSettings) {
+		super(text, { ...settings, headingLevel: 6 });
+	}
+}
 
 export class Image extends Node {
 	declare readonly settings: Readonly<ImageSettings>;
@@ -162,6 +176,7 @@ export class RichTextFlow<
 	S extends DeltaSettings = DeltaSettings,
 > extends Node {
 	declare readonly settings: Readonly<S>;
+	/** @internal */
 	readonly blocks: ReturnType<typeof deltaBlocks>;
 	protected constructor(blocks: ReturnType<typeof deltaBlocks>, settings: S) {
 		super(settings);
@@ -169,19 +184,25 @@ export class RichTextFlow<
 	}
 }
 export class Delta extends RichTextFlow {
+	readonly operations: readonly DeltaOperation[];
 	constructor(
-		delta: QuillDelta | DeltaOperation[],
+		delta: QuillDelta | readonly DeltaOperation[],
 		settings: DeltaSettings = {},
 	) {
 		super(deltaBlocks(delta), settings);
+		this.operations = 'ops' in delta ? delta.ops : delta;
 	}
 }
 export class Paragraph extends RichTextFlow<ParagraphSettings> {
+	readonly content: RichText;
 	constructor(content: RichText, settings: ParagraphSettings = {}) {
 		super([paragraphBlock(content)], settings);
+		this.content = content;
 	}
 }
 class List extends RichTextFlow<ListSettings> {
+	readonly items: readonly ListItem[];
+	/** @internal */
 	declare readonly blocks: ParsedLineBlock[];
 	constructor(
 		items: readonly ListItem[],
@@ -189,17 +210,17 @@ class List extends RichTextFlow<ListSettings> {
 		list: 'ordered' | 'bullet',
 	) {
 		const blocks: ParsedLineBlock[] = [];
-		for (const item of items) {
+		for (const [index, item] of items.entries()) {
 			if (item instanceof List) {
 				const parent = blocks.at(-1);
 				if (!parent)
 					throw new TypeError('A nested list requires a preceding text item.');
-				if (!item.blocks.length) continue;
 				parent.sublists ??= [];
-				parent.sublists.push(item);
+				parent.sublists.push({ index, list: item });
 			} else blocks.push(paragraphBlock(item, { list }));
 		}
 		super(blocks, settings);
+		this.items = items;
 	}
 }
 export class OrderedList extends List {

@@ -80,7 +80,7 @@ const results = await Promise.all([a.toUint8Array(), b.toUint8Array()]);
 
 Use `await a.measure(note, { width: 100 })` to measure a separate placement before pagination. The optional `width` sets the available parent width. Import `MeasureOptions` and `Measurement` from the package root. Both engines return `width`, `height` and `totalHeight` (including vertical margins) in points. Typst uses the compiler to measure auto-sized text and estimates the height of containers with explicit page breaks.
 
-`measure(page)` uses the page's own size and the renderer's margins without changing the active sheet. It returns the content box, not the paper dimensions.
+Percentage widths resolve against the supplied parent width or, by default, the renderer's content width. An explicit `Page.size` takes precedence over the measurement width. `measure(page)` subtracts the renderer's margins from that paper size and returns the content box without changing the active sheet.
 
 Call `await renderer.addFont(source)` before measuring custom fonts. `measure()` rejects unknown fonts, invalid dimensions and invalid nesting. It leaves render diagnostics unchanged. A successful measurement does not guarantee that the content fits. For example, two children may each fit on a dedicated page but overflow it together. Render the document and check `diagnostics.errors` for overflow.
 
@@ -105,7 +105,9 @@ Use one renderer per document. Each jsPDF render rebuilds the pages, so put cust
 
 **Size and spacing.** `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
 
-**Paint and links.** Set `backgroundColor` and `border`, for example `'2pt solid #555'`. `borderWidth`, `borderColor` and `borderStyle` override the shorthand. Per-side settings apply last, for example `borderBottom: 'none'`. A solid border defaults to 1 pt black. `borderRadius` rounds the background and border without clipping content; corner-specific values take precedence. Colors can be strings or RGB/RGBA tuples. Explicit `link` targets are checked for URL syntax, not vetted by scheme; apply an allowlist if accepting untrusted targets.
+**Paint and links.** Set `backgroundColor` and `border`, for example `'2pt solid #555'`. `borderWidth`, `borderColor` and `borderStyle` override the shorthand. Per-side settings apply last, for example `borderBottom: 'none'`. A solid border defaults to 1 pt black. `borderRadius` rounds the background and border without clipping content; corner-specific values take precedence. Explicit `link` targets are checked for URL syntax, not vetted by scheme; apply an allowlist if accepting untrusted targets.
+
+**Colors.** Use `#RGB`, `#RRGGBB`, `#RRGGBBAA` or a readonly RGB/RGBA tuple. RGB channels range from 0 to 255. Tuple alpha accepts opacity from 0 to 1 or a byte above 1 through 255. For example, `[255, 0, 0, 0.5]` and `'#ff000080'` both give roughly half-transparent red.
 
 **Page flow.** `Row`, `Column`, and horizontal `Text` default to `breakInside: 'auto'`. Use `'avoid'` to keep a box and its descendants together. Fixed-height boxes and rotated text stay intact. Use `breakAfter: 'avoid'` to keep a node with the next one when possible, or `'auto'` to allow a break. These settings do not implement full CSS fragmentation or widow/orphan control. If a box still cannot fit on a fresh page or overflows its parent, rendering reports an error rather than silently shrinking it.
 
@@ -192,6 +194,12 @@ Combine `fontWeight: 'normal' | 'bold'` and `fontStyle: 'normal' | 'italic'` on 
 
 Heading sizes scale from H1 to H6 by 1.6, 1.4, 1.25, 1.15, 1.05 and 1 times the base size. Top and bottom margins default to 0.6 and 0.3 times the heading size. For example, `headings: { 2: { fontSize: 18, fontWeight: 'normal', marginTop: 0 } }` styles H2 and level-two Quill headings. With `headingStartLevel: 4`, Quill H1 uses H4 styles, H2 uses H5, and H3–H6 use H6.
 
+Use `textAlign: 'left' | 'center' | 'right' | 'justify'` on `Text`, headings, `Paragraph`, both list types and `Delta`. For example, `new Paragraph('Total due', { width: '100%', textAlign: 'right' })` aligns each line to the right edge. List markers stay in their own column. The text aligns within the remaining width, and nested lists inherit the alignment unless they override it.
+
+Set `language` on the renderer for [dictionary hyphenation](./engines.md) with any alignment, or override it for one passage, e.g. `new Paragraph('Colour catalogue', { language: 'en-GB' })`.
+
+Read the original input from `paragraph.content`, `list.items` or `delta.operations`. `Delta` accepts a readonly array of operations or an object with a readonly `ops` array.
+
 ### Nested lists
 
 For a flat list, use `new UnorderedList(['Paper', 'Ink'])`. To nest a list, put it immediately after its parent item. In this example, “Print” is step 2 and “Black” is item 1 under “Ink”.
@@ -205,7 +213,7 @@ new OrderedList([
 			[{ text: 'Ink', fontWeight: 'bold' }],
 			new OrderedList(['Black', 'Blue']),
 		],
-		{ fontSize: 10, color: '#64748b', lineHeight: 1.5 },
+		{ fontSize: 10, color: '#64748b', gap: 2, paddingLeft: '3mm' },
 	),
 	'Print',
 ]);
@@ -213,7 +221,9 @@ new OrderedList([
 
 Consecutive sublists share the preceding item. Each ordered list starts at 1 and continues across page breaks. Starting with a sublist throws a `TypeError` because it has no parent. [`ListItem`](./reference.md#listitem) is a TypeScript type only.
 
-Nested lists inherit typography, links and marker settings. Set `orderedList` or `unorderedList` on a renderer or list with `marginLeft` (inset before markers) and `gap` (extra space between siblings). The nearest setting wins for each field. Set box options such as width, padding and borders on the outer list. Nested lists flow within that box.
+Set `paddingLeft` (space before markers) and `gap` (extra space between siblings) directly on a list. Set defaults by list type on the renderer or `Delta`, e.g. `orderedList: { paddingLeft: '3mm', gap: 2 }`. On a list, `paddingLeft` overrides `padding`, which overrides the renderer default. Use `paddingLeft: 0` to remove the inset.
+
+Nested lists inherit `gap`, typography, language and links. Each level resolves its own left padding relative to the parent item's text. Set width and borders on the outer list. On `Delta`, `paddingLeft` insets the entire block, while `orderedList.paddingLeft` and `unorderedList.paddingLeft` add space only inside their respective lists.
 
 ### Images and vector SVG
 

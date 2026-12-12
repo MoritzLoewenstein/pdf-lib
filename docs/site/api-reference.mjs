@@ -175,6 +175,9 @@ function engineApi(program, entry) {
 	// These shared value types also appear inside constructor parameters or options.
 	const values = new Map(
 		[
+			'CellDefaults',
+			'ColorInput',
+			'DocumentMetadata',
 			'FontFaceOptions',
 			'HeadingStyle',
 			'LinkStyle',
@@ -183,6 +186,9 @@ function engineApi(program, entry) {
 			'Measurement',
 			'MeasureOptions',
 			'PaddingSettings',
+			'PageMargins',
+			'RGBAColor',
+			'RGBColor',
 			'RichText',
 			'RichTextRun',
 		].map((name) => {

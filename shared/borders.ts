@@ -1,6 +1,6 @@
-import { parseDeltaColor } from './delta.ts';
 import { points } from './length.ts';
-import type { BorderSettings, ColorInput, PaddingSettings } from './types.ts';
+import type { BorderSettings, PaddingSettings } from './types.ts';
+import { convertColor } from './util.ts';
 
 /** Outer radii in points, clockwise from the top left. */
 export function borderRadii(settings: BorderSettings): number[] {
@@ -54,23 +54,16 @@ export function roundedSideArcs(side: number, joins: readonly number[]) {
 	];
 }
 
-function stroke(width: number, color: ColorInput) {
+function stroke(width: number, color: unknown) {
 	if (!Number.isFinite(width) || width < 0)
 		throw new Error('Border width must be a finite, nonnegative number.');
-	const channels = parseDeltaColor(color);
-	if (!channels)
-		throw new Error('Invalid border color. Use hex or an RGB(A) tuple.');
+	const channels = convertColor(color);
 	if (width === 0) return;
 	const [red, green, blue, alpha] = channels;
 	return {
 		width,
 		color: [red, green, blue] as const,
-		opacity:
-			alpha === undefined
-				? 1
-				: Array.isArray(color) && alpha <= 1
-					? alpha
-					: alpha / 255,
+		opacity: alpha ?? 1,
 	};
 }
 

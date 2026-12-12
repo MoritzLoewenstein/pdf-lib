@@ -11,6 +11,12 @@ import { fixedMargin } from '../shared/margins.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
 import type { Renderer } from './Renderer.ts';
 
+export function setOpacity(doc: jsPDF, opacity: number) {
+	// jsPDF exposes the constructor on the instance but declares it as a method.
+	const GraphicsState = doc.GState as unknown as typeof GState;
+	doc.setGState(new GraphicsState({ opacity, 'stroke-opacity': opacity }));
+}
+
 // Trace the inner side backwards to fill the band between the two curves.
 function roundedSides(
 	doc: jsPDF,
@@ -209,23 +215,15 @@ export class Node extends LayoutNode<Renderer, Node> {
 				)
 			: undefined;
 		if (this.settings.backgroundColor != null) {
-			// The instance exposes a constructor, but jsPDF declares it as a method.
-			const GraphicsState = this.renderer.doc
-				.GState as unknown as typeof GState;
 			const color = convertColor(this.settings.backgroundColor);
 			this.renderer.doc.setFillColor(color[0], color[1], color[2]);
-			if (color[3] !== undefined)
-				this.renderer.doc.setGState(
-					new GraphicsState({
-						opacity: Math.min(color[3], 1),
-					}),
-				);
+			if (color[3] !== undefined) setOpacity(doc, color[3]);
 			if (roundedOuter) {
 				for (let side = 0; side < 4; side++)
 					roundedOuter(side, false, side === 0);
 				doc.close().fill();
 			} else doc.rect(x, y, width, renderingHeight, 'F');
-			this.renderer.doc.setGState(new GraphicsState({ opacity: 1 }));
+			if (color[3] !== undefined) setOpacity(doc, 1);
 		}
 		this.#renderBorder(
 			x,
@@ -275,13 +273,12 @@ export class Node extends LayoutNode<Renderer, Node> {
 		const roundedInner = roundedOuter
 			? roundedSides(doc, x, y, width, height, radii, joins, widths)
 			: undefined;
-		const GraphicsState = doc.GState as unknown as typeof GState;
 		doc.saveGraphicsState();
 		for (const [i, edge] of edges.entries()) {
 			if (!edge) continue;
 			const next = (i + 1) % edges.length;
 			doc.setFillColor(...edge.color);
-			doc.setGState(new GraphicsState({ opacity: edge.opacity }));
+			setOpacity(doc, edge.opacity);
 			if (roundedOuter && roundedInner) {
 				roundedOuter(i);
 				roundedInner(i, true);

@@ -14,7 +14,7 @@ import {
 } from '../shared/paragraph-layout.ts';
 import type { TextSettings } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
-import { Node } from './Node.ts';
+import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
 const standardFontNames = new Set<string>(Object.values(FontNames));
@@ -69,7 +69,9 @@ export class Text extends Node {
 		) {
 			await this.renderer.prepareDefaultFont?.();
 		}
-		this.#hyphenate = await loadHyphenation(this.renderer.language);
+		this.#hyphenate = await loadHyphenation(
+			this.settings.language ?? this.renderer.language,
+		);
 		if (
 			this.settings.textAlign === 'justify' &&
 			this.settings.writingMode === 'horizontal-tb' &&
@@ -84,9 +86,7 @@ export class Text extends Node {
 	}
 
 	async #justifyParagraphs(): Promise<void> {
-		const { layout, getLineText } = await loadParagraphLayout(
-			this.renderer.language,
-		);
+		const { layout, getLineText } = await loadParagraphLayout(this.#hyphenate);
 		this.#setFont();
 		const { doc } = this.renderer;
 		const width = this.innerWidth;
@@ -431,13 +431,14 @@ export class Text extends Node {
 		}
 		const dimensions = this.#dimensions ?? this.#measureLines();
 		this.#setFont();
-		const fontColor = convertColor(this.settings.color) as [
-			number,
-			number,
-			number,
-			number?,
-		];
-		this.renderer.doc.setTextColor(...fontColor);
+		const [red, green, blue, alpha] = convertColor(this.settings.color);
+		this.renderer.doc.setTextColor(red, green, blue);
+		if (alpha !== undefined) setOpacity(this.renderer.doc, alpha);
+		this.#drawLines(x, y, dimensions);
+		if (alpha !== undefined) setOpacity(this.renderer.doc, 1);
+	}
+
+	#drawLines(x: number, y: number, dimensions: { w: number; h: number }) {
 		const { ascent, lineAdvance } = this.#fontMetrics();
 		const textOptions: TextOptionsLight = {
 			align: this.settings.textAlign,

@@ -20,7 +20,7 @@ export const deltaNodeCase: PdfTestCase = {
 			fontSize: 13,
 			lineHeight: 1.32,
 			linkStyle: { color: red },
-		};
+		} as const;
 		renderer.add(
 			masthead(
 				width,
@@ -105,8 +105,8 @@ export const deltaNodeCase: PdfTestCase = {
 								},
 								{
 									...body,
-									orderedList: { marginLeft: 16, gap: 7 },
-									unorderedList: { marginLeft: 16, gap: 7 },
+									orderedList: { paddingLeft: 16, gap: 7 },
+									unorderedList: { paddingLeft: 16, gap: 7 },
 								},
 							),
 						],

@@ -3,6 +3,7 @@ import {
 	Cell,
 	Column,
 	Delta,
+	Grid,
 	H2,
 	Page,
 	Paragraph,
@@ -118,6 +119,28 @@ describe.each([
 		});
 		expect((await renderer.measure(capped)).width).toBeCloseTo(600);
 		expect(renderer.contentWidth).toBe(440);
+	});
+
+	it('resolves percentages and nested wrapping at the measured content width', async () => {
+		const renderer = new engine.Renderer({ size: [400, 500], margin: 20 });
+		const wide = new engine.Renderer({ size: [900, 650], margin: 20 });
+		const child = new Column([new Paragraph('Hello world '.repeat(50))]);
+		const page = new Page([child], { size: [900, 650], maxWidth: '50%' });
+		const column = new Column([child], { width: '50%' });
+		const grid = new Grid([new Cell(child)], {
+			gridTemplateColumns: ['1fr'],
+			width: '50%',
+		});
+		const pending = [page, column, grid].map((node) =>
+			renderer.measure(node, node === page ? {} : { width: 860 }),
+		);
+		expect(renderer.contentWidth).toBe(360);
+		const results = await Promise.all(pending);
+		for (const [i, node] of [page, column, grid].entries()) {
+			expect(results[i].width).toBeCloseTo(430);
+			expect(results[i].height).toBeCloseTo((await wide.measure(node)).height);
+		}
+		expect((await renderer.measure(column)).width).toBeCloseTo(180);
 	});
 
 	it('resolves the same page size via both entry points and restores document geometry', async () => {

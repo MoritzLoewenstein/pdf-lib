@@ -406,17 +406,16 @@ function foldout(width: number) {
 						new OrderedList(
 							[
 								'Follow the ebb from 06:00 to noon.',
-								new UnorderedList([
-									'The biggest hourly drop is 1.0 m.',
-									'The lowest reading is 0.8 m.',
-								]),
+								new UnorderedList(
+									[
+										'The biggest hourly drop is 1.0 m.',
+										'The lowest reading is 0.8 m.',
+									],
+									{ gap: 0, paddingLeft: 16 },
+								),
 								'Read back up the flood to 18:00.',
 							],
-							{
-								...prose,
-								orderedList: { gap: 4, marginLeft: 15 },
-								unorderedList: { marginLeft: 16 },
-							},
+							{ ...prose, gap: 4, paddingLeft: 15 },
 						),
 					],
 					{

@@ -467,6 +467,112 @@ it.each([
 	},
 );
 
+it('selects jsPDF dictionaries per node, inherits through lists and restores the document locale in cells', async () => {
+	const british = { language: 'en-Latn-GB', width: '15mm' } as const;
+	const word = 'dictionary';
+	const renderer = new JsPdfRenderer({ language: 'en-US' }).add(
+		new Text(word, { width: british.width }),
+		new Text(word, british),
+		new H2(word, { ...british, fontSize: 12, fontWeight: 'normal' }),
+		new Paragraph(word, british),
+		new Delta([{ insert: word }], { ...british, textAlign: 'justify' }),
+		new OrderedList(['Start', new UnorderedList([word], { paddingLeft: 0 })], {
+			width: 63,
+			language: 'en-GB',
+		}),
+		new Table([new Cell(word)], { gridTemplateColumns: [51] }),
+		new Paragraph('Donaudampfschifffahrtsgesellschaft', {
+			language: 'de-AT',
+			width: 78,
+		}),
+	);
+	const { text } = await firstPage(new Uint8Array(await renderPdf(renderer)));
+	expect(text).toEqual([
+		'dictio-',
+		'nary',
+		'diction-',
+		'ary',
+		'diction-',
+		'ary',
+		'diction-',
+		'ary',
+		'diction-',
+		'ary',
+		'1. Start',
+		'diction-',
+		'ary',
+		'dictio-',
+		'nary',
+		'Donaudampf-',
+		'schifffahrtsge-',
+		'sellschaft',
+	]);
+});
+
+it('hyphenates left-aligned Typst content with regional language tags', async () => {
+	const word = 'Donaudampfschifffahrtsgesellschaft';
+	const settings = { width: 78, language: 'de-DE' };
+	const renderer = new Renderer({ language: 'en-US' }).add(
+		new Text(word, settings),
+		new Paragraph(word, settings),
+		new Delta([{ insert: word }], settings),
+		new UnorderedList([word], { ...settings, width: 88 }),
+	);
+	const { items } = await firstPage(new Uint8Array(await renderPdf(renderer)));
+	const parts = items.filter((i) => /[a-z]/i.test(i.str));
+	expect(
+		parts
+			.map((i) => i.str)
+			.join('')
+			.replaceAll('-', ''),
+	).toBe(word.repeat(4));
+	expect(parts.every((i) => i.width <= 78)).toBe(true);
+	const source = deltaToTypst([{ insert: word }], { language: 'de-CH' });
+	expect(source).toContain('lang: "de", region: "CH"');
+	const raw = await firstPage(
+		await renderTypst(`#block(width:78pt)[${source}]`),
+	);
+	expect(raw.text.length).toBeGreaterThan(1);
+});
+
+testEngines(
+	'$name expands shorthand colors and applies opacity to text and rich runs',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer().add(
+			new Text('SHORT', { color: '#286' }),
+			new Paragraph([{ text: 'LINK', link: 'https://example.com' }], {
+				linkStyle: { color: '#286' },
+			}),
+			new Text('A', { color: '#ff000080' }),
+			new Paragraph([
+				{ text: 'B', color: [255, 0, 0, 0.5] },
+				{ text: 'C', color: '#abc' },
+			]),
+		);
+		const {
+			operations: { argsArray, fnArray },
+		} = await firstPage(new Uint8Array(await renderPdf(renderer)));
+		const fills = argsArray.flatMap((args, i) =>
+			fnArray[i] === OPS.setFillRGBColor ? [args[0]] : [],
+		);
+		expect(fills.filter((color) => color === '#228866')).toHaveLength(2);
+		expect(fills).toContain('#aabbcc');
+		const opacity = argsArray.flatMap((args, i) =>
+			fnArray[i] === OPS.setGState
+				? args[0]
+						.filter(([key]: [string]) => key === 'ca')
+						.map(([, value]: [string, number]) => value)
+				: [],
+		);
+		expect(opacity.filter((a) => Math.abs(a - 0.5) < 0.01)).toHaveLength(2);
+		const invalid = await new engine.Renderer()
+			.add(new Text('invalid', { color: '#12' }))
+			.toUint8Array();
+		expect(invalid.pdf).toBeNull();
+		expect(invalid.diagnostics.errors[0].message).toContain('Invalid color');
+	},
+);
+
 it.each(['jspdf', 'typst', 'typst-util'])(
 	'ignores Quill font and size while retaining node styles in %s',
 	async (backend) => {
@@ -628,16 +734,18 @@ function alignmentFixture(engine: string, lineHeight?: number) {
 	let boxCount = 0;
 	return {
 		row(settings: TextSettings[], text = 'LABEL') {
-			const cells = settings.map((s) => ({
-				width: 90,
-				fontSize: 14,
-				paddingLeft: 8,
-				paddingRight: 8,
-				paddingTop: 4,
-				paddingBottom: 12,
-				backgroundColor: '#c6e4ff',
-				...s,
-			}));
+			const cells = settings.map(
+				(s): TextSettings => ({
+					width: 90,
+					fontSize: 14,
+					paddingLeft: 8,
+					paddingRight: 8,
+					paddingTop: 4,
+					paddingBottom: 12,
+					backgroundColor: '#c6e4ff',
+					...s,
+				}),
+			);
 			const row: RowSettings = {
 				width: 300,
 				alignItems: 'start',
@@ -2111,7 +2219,7 @@ async function flexBoxes(engine: PdfTestEngine, node: Node) {
 testEngines(
 	'$name shares automatic widths after percentage bases, caps and gaps',
 	async ({ engine }) => {
-		const box = { height: 20, backgroundColor: '#ff0000' };
+		const box = { height: 20, backgroundColor: '#ff0000' } as const;
 		const row = new Row(
 			[
 				new Node({ ...box, width: '25%' }),
@@ -2244,7 +2352,7 @@ testEngines(
 testEngines(
 	'$name measures a nested row before sharing surplus height',
 	async ({ engine }) => {
-		const box = { width: 20, height: 20, backgroundColor: '#ff0000' };
+		const box = { width: 20, height: 20, backgroundColor: '#ff0000' } as const;
 		const row = new Row([new Node({ ...box, height: 88 })], {
 			flex: 1,
 			alignItems: 'center',
@@ -2282,7 +2390,7 @@ testEngines(
 testEngines(
 	'$name distributes minimum height after reserving a column basis',
 	async ({ engine }) => {
-		const box = { width: 20, height: 20, backgroundColor: '#ff0000' };
+		const box = { width: 20, height: 20, backgroundColor: '#ff0000' } as const;
 		for (const auto of [false, true]) {
 			const column = new Column(
 				[
@@ -2448,7 +2556,7 @@ testEngines(
 testEngines(
 	'$name positions children on both axes inside padded boxes',
 	async ({ engine }) => {
-		const box = { width: 30, height: 20, backgroundColor: '#ff0000' };
+		const box = { width: 30, height: 20, backgroundColor: '#ff0000' } as const;
 		const row = new Row(
 			[new Node(box), new Node({ ...box, alignSelf: 'end' })],
 			{
@@ -3378,7 +3486,7 @@ testEngines(
 						new OrderedList(['Blue', 'Red']),
 						'Paper',
 					],
-					{ fontSize: 10, lineHeight: 2, orderedList: { gap: 3 } },
+					{ fontSize: 10, lineHeight: 2, gap: 3 },
 				),
 				new OrderedList(['Test']),
 				new OrderedList(['Other']),
@@ -3559,6 +3667,133 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 );
 
 testEngines(
+	'$name aligns rich lines and links without moving the marker column',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({
+			margin: 20,
+			orderedList: { paddingLeft: 6 },
+			language: 'en-GB',
+		});
+		for (const textAlign of ['left', 'center', 'right'] as const) {
+			const settings = { width: 160, textAlign };
+			renderer.add(
+				new Paragraph(
+					[
+						{ text: 'Rich', fontWeight: 'bold' },
+						{ text: ' link', link: 'https://example.org/' },
+					],
+					settings,
+				),
+				new OrderedList(
+					[
+						'First',
+						new UnorderedList(['Sub']),
+						new UnorderedList(['Override'], { textAlign: 'left' }),
+					],
+					{ ...settings, paddingLeft: 10 },
+				),
+				new Delta(
+					[
+						{ insert: 'Last' },
+						{ insert: '\n', attributes: { list: 'ordered' } },
+					],
+					{ ...settings, orderedList: { paddingLeft: 15 } },
+				),
+			);
+		}
+		const { items, annotations } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const labels = (name: string) =>
+			items.filter((item) => item.str.trim() === name);
+		const [left, center, right] = labels('Sub');
+		expect(right.transform[4] + right.width).toBeCloseTo(180, 1);
+		expect(center.transform[4] + center.width / 2).toBeCloseTo(
+			(left.transform[4] + 180) / 2,
+			1,
+		);
+		expect(labels('Override')).toHaveLength(3);
+		for (const item of labels('Override'))
+			expect(item.transform[4]).toBeCloseTo(left.transform[4], 1);
+		const markers = items.filter((item) => item.str.startsWith('1.'));
+		expect(markers.map((i) => Math.round(i.transform[4]))).toEqual([
+			30, 35, 30, 35, 30, 35,
+		]);
+		for (const label of ['First', 'Last']) {
+			const end = labels(label).at(-1);
+			assert(end);
+			expect(end.transform[4] + end.width).toBeCloseTo(180, 1);
+		}
+		const rich = items.filter((item) => item.str.startsWith('Rich'));
+		const edges = annotations.map((a) => a.rect[2]).sort((a, b) => a - b);
+		expect(rich[0].transform[4]).toBeCloseTo(20, 1);
+		expect((rich[1].transform[4] + edges[1]) / 2).toBeCloseTo(100, 1);
+		expect(edges[2]).toBeCloseTo(180, 1);
+	},
+);
+
+testEngines(
+	'$name right-aligns each wrapped line independently',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ margin: 20 }).add(
+			new Paragraph('Alpha beta gamma delta', {
+				width: 65,
+				textAlign: 'right',
+			}),
+		);
+		const { items } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const lines = items.filter((i) => i.str.trim());
+		expect(lines.length).toBeGreaterThan(1);
+		for (const line of lines)
+			expect(line.transform[4] + line.width).toBeCloseTo(85, 1);
+	},
+);
+
+testEngines(
+	'$name applies list padding once per level and keeps Delta box padding separate',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({
+			margin: 20,
+			orderedList: { paddingLeft: 9 },
+		}).add(
+			new OrderedList(['Default']),
+			new OrderedList(['Shorthand'], { padding: 5 }),
+			new OrderedList(['Side'], { padding: 5, paddingLeft: 0 }),
+			new OrderedList(
+				[
+					'Parent',
+					new OrderedList(['A'], { paddingLeft: 0 }),
+					new OrderedList(['B']),
+					new OrderedList(['C'], { paddingLeft: '0.25in' }),
+				],
+				{ paddingLeft: 12 },
+			),
+			new Delta(
+				[
+					{ insert: 'Delta' },
+					{ insert: '\n', attributes: { list: 'ordered' } },
+				],
+				{ paddingLeft: 4, orderedList: { paddingLeft: 7 } },
+			),
+		);
+		const { items } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const positions = items
+			.filter((i) => i.str.startsWith('1.'))
+			.map((i) => i.transform[4]);
+		const [defaults, shorthand, side, parent, a, b, c, delta] = positions;
+		expect([defaults, shorthand, side, parent, delta].map(Math.round)).toEqual([
+			29, 25, 20, 32, 31,
+		]);
+		expect(b - a).toBeCloseTo(9, 1);
+		expect(c - a).toBeCloseTo(18, 1);
+	},
+);
+
+testEngines(
 	'$name keeps ordered and unordered list styles independent',
 	async ({ engine }) => {
 		const url = 'https://example.org/';
@@ -3567,8 +3802,8 @@ testEngines(
 			const renderer = new engine.Renderer(
 				custom
 					? {
-							orderedList: { marginLeft: 11, gap: 19 },
-							unorderedList: { marginLeft: 23, gap: 8 },
+							orderedList: { paddingLeft: 11, gap: 19 },
+							unorderedList: { paddingLeft: 23, gap: 8 },
 						}
 					: {},
 			);
@@ -3896,7 +4131,7 @@ it.each([
 			marginTop: number,
 			marginBottom: number,
 		) => {
-			const settings = {
+			const settings: TextSettings = {
 				width: 220,
 				height: `${fixedHeight}mm` as const,
 				paddingTop: 4,

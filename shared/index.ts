@@ -23,6 +23,7 @@ export {
 	H4,
 	H5,
 	H6,
+	type HeadingSettings,
 	Image,
 	Node,
 	OrderedList,
@@ -40,6 +41,7 @@ export type { PageRenderContext } from './renderer.ts';
 export type { ListItem, RichText, RichTextRun } from './rich-text.ts';
 export {
 	Cell,
+	type CellDefaults,
 	type CellSettings,
 	type GridSettings,
 	type TableSettings,
@@ -51,6 +53,7 @@ export type {
 	ColorInput,
 	ColumnSettings,
 	DeltaSettings,
+	DocumentMetadata,
 	EndOfDocumentBackground,
 	FontFaceOptions,
 	FontStyle,
@@ -65,6 +68,7 @@ export type {
 	NodeSettings,
 	PaddingSettings,
 	PageBreakSettings,
+	PageMargins,
 	PageSettings,
 	ParagraphSettings,
 	RGBAColor,

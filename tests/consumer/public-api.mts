@@ -1,13 +1,19 @@
 import {
 	Cell,
+	type CellDefaults,
 	type CellSettings,
 	Column,
+	Delta,
+	type DocumentMetadata,
 	Grid,
 	H1,
+	type HeadingSettings,
 	type ListItem,
 	Node,
 	OrderedList,
 	Page,
+	type PageMargins,
+	Paragraph,
 	Row,
 	Table,
 	Text,
@@ -15,14 +21,38 @@ import {
 } from '@moritzloewenstein/pdf-lib';
 import { Renderer as JsPDF } from '@moritzloewenstein/pdf-lib/jspdf';
 import { Renderer as Typst } from '@moritzloewenstein/pdf-lib/typst';
-import { createTypstRenderer } from '@moritzloewenstein/pdf-lib/typst-util';
+import {
+	createTypstRenderer,
+	deltaToTypst,
+} from '@moritzloewenstein/pdf-lib/typst-util';
 
-const title = new H1('Title', { width: 'fit-content' });
+const heading: HeadingSettings = {
+	width: 'fit-content',
+	language: 'en-GB',
+	color: [1, 2, 3] as const,
+};
+const title: H1 = new H1('Title', heading);
+const defaults: DocumentMetadata & PageMargins & CellDefaults = {
+	language: 'de-AT',
+	margin: '1cm',
+	gridCell: { padding: 2 },
+};
+new Typst(defaults);
+const ops = [{ insert: 'Hello' }] as const;
+deltaToTypst(new Delta({ ops }).operations);
+const paragraph = new Paragraph('Hello');
+// @ts-expect-error Parsed layout data is internal.
+paragraph.blocks;
+// @ts-expect-error Named CSS colors are not supported.
+new Text('Invalid', { color: 'red' });
 const items: readonly ListItem[] = [
 	'Print',
 	new UnorderedList([[{ text: 'Draft', fontWeight: 'bold' }]]),
 ];
-new OrderedList(items);
+new OrderedList([paragraph.content, ...items], { gap: 3, paddingLeft: '2mm' })
+	.items;
+// @ts-expect-error Only renderer and Delta defaults distinguish the two list types.
+new OrderedList(items, { orderedList: { gap: 1 } });
 // @ts-expect-error Only rich text and lists can be list entries.
 new OrderedList([new Text('Not a run')]);
 const text = new Text('Body', { width: 'fit-content' });

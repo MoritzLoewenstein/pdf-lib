@@ -10,6 +10,7 @@ import type {
 	DeltaSettings,
 	ImageSettings,
 	LinkStyle,
+	ListSettings,
 	NodeSettings,
 	RowSettings,
 } from './types.ts';
@@ -96,7 +97,10 @@ export function imageSettings(settings: ImageSettings) {
 	};
 }
 
-export function richTextSettings(settings: DeltaSettings): DeltaSettings &
+export function richTextSettings(
+	settings: DeltaSettings & ListSettings,
+): DeltaSettings &
+	ListSettings &
 	Required<Pick<DeltaSettings, 'color' | 'textAlign'>> & {
 		linkStyle: Required<LinkStyle>;
 	} {

@@ -2,9 +2,9 @@ import type { HeadingLevel, Headings } from './headings.ts';
 import type { Length, Percentage } from './length.ts';
 import type { PageOptions } from './page-size.ts';
 
-export type RGBColor = [number, number, number];
-export type RGBAColor = [number, number, number, number];
-export type ColorInput = string | RGBColor | RGBAColor;
+export type RGBColor = readonly [number, number, number];
+export type RGBAColor = readonly [number, number, number, number];
+export type ColorInput = `#${string}` | RGBColor | RGBAColor;
 
 export type AutoLinkBehavior = 'link' | 'linkUnstyled' | 'none';
 export type FontStyle = 'normal' | 'italic';
@@ -28,7 +28,7 @@ export interface LinkStyle {
 export interface DocumentMetadata {
 	title?: string;
 	author?: string;
-	/** Document language code, for example 'de' or 'en'. */
+	/** BCP 47 language tag for metadata and hyphenation, e.g. 'de' or 'en-GB'. */
 	language?: string;
 }
 
@@ -163,6 +163,7 @@ export interface TextSettings
 	/** Allow horizontal text to fragment (`auto`) or keep it intact (`avoid`, the default for headings). */
 	breakInside?: 'auto' | 'avoid';
 	headingLevel?: HeadingLevel;
+	language?: string;
 	fontSize?: Length;
 	/** Unitless baseline spacing, with a minimum of the font box height. */
 	lineHeight?: number;
@@ -175,6 +176,7 @@ export interface TextSettings
 }
 
 export interface ParagraphSettings extends NodeSettings {
+	language?: string;
 	fontFamily?: string;
 	fontSize?: Length;
 	color?: ColorInput;
@@ -184,12 +186,12 @@ export interface ParagraphSettings extends NodeSettings {
 	autoLinkBehavior?: AutoLinkBehavior;
 	/** Unitless multiplier of the font size. */
 	lineHeight?: number;
-	textAlign?: 'left' | 'justify';
+	textAlign?: 'left' | 'center' | 'right' | 'justify';
 }
 
 export interface ListStyle {
 	/** Horizontal inset before the markers, relative to the containing flow. */
-	marginLeft?: Length;
+	paddingLeft?: Length;
 	/** Extra vertical spacing between sibling items. */
 	gap?: Length;
 }
@@ -199,9 +201,9 @@ export interface ListOptions {
 	unorderedList?: ListStyle;
 }
 
-export interface ListSettings extends ParagraphSettings, ListOptions {}
+export interface ListSettings extends ParagraphSettings, ListStyle {}
 
-export interface DeltaSettings extends ListSettings {
+export interface DeltaSettings extends ParagraphSettings, ListOptions {
 	/** Override the bundled fallback font. jsPDF requires a registered Identity-H TrueType family. */
 	fallbackFont?: string;
 	/** Override Quill heading styles by level. Sizes and margins use points. */
@@ -216,7 +218,6 @@ export interface DeltaSettings extends ListSettings {
 		maxWidth?: Length;
 		maxHeight?: Length;
 	};
-	language?: string;
 }
 
 type Horizontal = 'left' | 'center' | 'right';

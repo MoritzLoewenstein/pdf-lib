@@ -44,6 +44,7 @@ export function nestedListSettings(
 	child: ListSettings,
 ): ListSettings {
 	return {
+		language: child.language ?? parent.language,
 		fontFamily: child.fontFamily ?? parent.fontFamily,
 		fontSize: child.fontSize ?? parent.fontSize,
 		color: child.color ?? parent.color,
@@ -53,7 +54,7 @@ export function nestedListSettings(
 			child.textDecorationThickness ?? parent.textDecorationThickness,
 		autoLinkBehavior: child.autoLinkBehavior ?? parent.autoLinkBehavior,
 		linkStyle: { ...parent.linkStyle, ...child.linkStyle },
-		orderedList: { ...parent.orderedList, ...child.orderedList },
-		unorderedList: { ...parent.unorderedList, ...child.unorderedList },
+		gap: child.gap ?? parent.gap,
+		paddingLeft: child.paddingLeft ?? child.padding,
 	};
 }

@@ -53,6 +53,7 @@ import {
 	paragraphStyle,
 	quoted,
 	typstColor,
+	typstLanguage,
 	withLink,
 } from './delta-to-typst.ts';
 import { distributeHeight } from './flex.ts';
@@ -919,6 +920,7 @@ export class Text extends Node {
 	get canUseNaturalWidth() {
 		return (
 			!this.renderer.language &&
+			!this.settings.language &&
 			(!this.parent || this.parent instanceof Column) &&
 			this.settings.textAlign === 'left' &&
 			this.settings.writingMode === 'horizontal-tb' &&
@@ -1030,8 +1032,12 @@ export class Text extends Node {
 				: `(${quoted(font)}, ${quoted(bundledFontFamily)})`;
 		const factor =
 			s.lineHeight === undefined ? '' : `, factor: ${s.lineHeight}`;
-		const paragraph = (body: string) =>
-			`#pdf-lib-text(${family}, ${this.renderer.length(this.#fontSize)}, ${typstColor(s.color) ?? 'black'}, ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'}, ${s.textAlign === 'justify'}${factor})[${body}]`;
+		const paragraph = (body: string) => {
+			const source = `#pdf-lib-text(${family}, ${this.renderer.length(this.#fontSize)}, ${typstColor(s.color) ?? 'black'}, ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'}, ${s.textAlign === 'justify'}${factor})[${body}]`;
+			return s.language
+				? `#text(${typstLanguage(s.language)})[${source}]`
+				: source;
+		};
 		if (s.writingMode !== 'sideways-lr') {
 			const cross = this.minHeightAlign;
 			// Stack labels need explicit PDF paragraph tags inside the line-height scope.
@@ -1156,7 +1162,8 @@ export class Svg extends Image {
 
 export class RichTextFlow extends Node {
 	declare settings: Resolved<ReturnType<typeof richTextSettings>>;
-	private readonly blocks: ReturnType<typeof parseDeltaBlocks>;
+	/** @internal */
+	readonly blocks: ReturnType<typeof parseDeltaBlocks>;
 	readonly #images = new Map<
 		Extract<ReturnType<typeof parseDeltaBlocks>[number], { type: 'image' }>,
 		Image
@@ -1261,27 +1268,29 @@ export class RichTextFlow extends Node {
 		return super.flowMarginBottom;
 	}
 	protected async content(): Promise<string> {
-		const s: DeltaSettings = this.settings as DeltaSettings;
+		const s = this.settings;
 		const r = this.renderer;
 		const listStyle = (
+			gap: ListStyle['gap'],
 			defaults?: ListStyle,
 			overrides?: ListStyle,
 		): ListStyle => ({
-			marginLeft: overrides?.marginLeft ?? defaults?.marginLeft,
-			gap: overrides?.gap ?? defaults?.gap,
+			paddingLeft: overrides?.paddingLeft ?? defaults?.paddingLeft,
+			gap: gap ?? overrides?.gap ?? defaults?.gap,
 		});
 		const sublist = (
 			node: OrderedList | UnorderedList,
 			parent: ListSettings,
 		): string => {
+			if (!node.blocks.length) return '';
 			const settings = nestedListSettings(parent, node.settings);
 			const ordered = node.blocks[0].attributes.list === 'ordered';
 			const key = ordered ? 'orderedList' : 'unorderedList';
-			const { marginLeft, gap } = listStyle(r[key], settings[key]);
+			const paddingLeft = settings.paddingLeft ?? r[key]?.paddingLeft;
+			const gap = settings.gap ?? r[key]?.gap;
 			const { runs, wrap } = paragraphStyle(
 				{
 					...settings,
-					language: r.language,
 					fontFamily: r.fontFamily(settings.fontFamily),
 					lineHeight: settings.lineHeight ?? r.lineHeight,
 					autoLinkBehavior: settings.autoLinkBehavior ?? r.autoLinkBehavior,
@@ -1290,12 +1299,12 @@ export class RichTextFlow extends Node {
 			);
 			const items = node.blocks.map((block) => {
 				const children =
-					block.sublists?.map((child) => sublist(child, settings)).join('') ??
+					block.sublists?.map(({ list }) => sublist(list, settings)).join('') ??
 					'';
 				return `[${runs(block) || '#text("")'}${children}]`;
 			});
 			const indent =
-				marginLeft ?? Math.max(0, 18 - points(parent.fontSize ?? r.fontSize));
+				paddingLeft ?? Math.max(0, 18 - points(parent.fontSize ?? r.fontSize));
 			return `#[${wrap(`#context ${ordered ? 'enum' : 'list'}(indent: ${points(indent)}pt, spacing: par.leading + ${points(gap ?? 0)}pt, ${items.join(',')})`)}]`;
 		};
 		const assets = new Map(
@@ -1317,7 +1326,7 @@ export class RichTextFlow extends Node {
 				fontFamily: r.fontFamily(s.fontFamily),
 				fallbackFont: s.fallbackFont && r.fontFamily(s.fallbackFont),
 				fontSize: s.fontSize,
-				language: s.language ?? r.language,
+				language: s.language,
 				textAlign: s.textAlign,
 				headingStartLevel: s.headingStartLevel,
 				headings: Object.fromEntries(
@@ -1330,8 +1339,8 @@ export class RichTextFlow extends Node {
 				linkStyle: s.linkStyle,
 				autoLinkBehavior: s.autoLinkBehavior ?? r.autoLinkBehavior,
 				lineHeight: s.lineHeight ?? r.lineHeight,
-				orderedList: listStyle(r.orderedList, s.orderedList),
-				unorderedList: listStyle(r.unorderedList, s.unorderedList),
+				orderedList: listStyle(s.gap, r.orderedList, s.orderedList),
+				unorderedList: listStyle(s.gap, r.unorderedList, s.unorderedList),
 				textDecorationThickness: s.textDecorationThickness,
 			},
 			(block) => {

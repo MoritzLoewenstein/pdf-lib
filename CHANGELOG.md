@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 3.0.0 (unreleased)
+
+- Set `language` on text, headings, paragraphs, lists and Delta nodes to override the document language. jsPDF selects the matching dictionary per passage, including British English and historical German spelling. Typst handles regional tags and hyphenates left-aligned text.
+- **Breaking:** Replace `marginLeft` with `paddingLeft` in `orderedList` and `unorderedList` on the renderer, `Delta` and `deltaToTypst`. Set `paddingLeft` and `gap` directly on list nodes. Each nested list resolves its own padding, and diagnostics identify the original item index.
+- `Paragraph`, lists, `Delta` and `deltaToTypst` now support `textAlign: 'center'` and `'right'` alongside `'left'` and `'justify'`. List markers stay fixed while text aligns in the remaining space. jsPDF now also justifies wrapped list items and Delta headings.
+- **Breaking:** Read `Paragraph.content`, list `items` and `Delta.operations` instead of parsed `blocks`. Delta inputs may be readonly.
+- **Breaking:** `ColorInput` accepts hex colors and readonly RGB/RGBA tuples. Both engines now handle shorthand hex and alpha consistently for text and links.
+- `measure()` resolves percentages against the supplied width. An explicit page size takes precedence and excludes page margins from the result.
+- Use `H1`–`H6` as classes and types. Import `HeadingSettings`, `PageMargins`, `DocumentMetadata` and `CellDefaults` from the package root.
 
 - **Breaking:** `ListItem` is now a type only. Replace `new ListItem(text)` with a string or styled runs. Put nested lists directly after their parent, e.g. `new OrderedList(['Prepare', new UnorderedList(['Paper', 'Ink']), 'Print'])`. Each sublist can override inherited text and marker styles and keeps its own numbering across pages.
 - **Breaking:** Use `add(node)`, `add(first, second)` or `add(...nodes)` instead of `addNode` and `addNodes` on renderers, rows, columns and pages. `addPage` still supports page factories and size overrides.

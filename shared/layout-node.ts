@@ -15,6 +15,8 @@ export abstract class LayoutNode<
 	settings: Resolved;
 	/** @internal */
 	warnings?: Diagnostic[];
+	/** @internal */
+	measurementWidth?: number;
 
 	constructor(input?: NodeSettings);
 	/** @internal */
@@ -38,10 +40,14 @@ export abstract class LayoutNode<
 		const cap = this.settings.maxWidth;
 		return typeof cap === 'string'
 			? relativePoints(cap, this.availableWidth)
-			: (cap ?? this.renderer.contentWidth);
+			: (cap ?? this.measurementWidth ?? this.renderer.contentWidth);
 	}
 	protected get availableWidth(): number {
-		return this.parent?.innerWidth ?? this.renderer.contentWidth;
+		return (
+			this.parent?.innerWidth ??
+			this.measurementWidth ??
+			this.renderer.contentWidth
+		);
 	}
 
 	abstract get innerWidth(): number;

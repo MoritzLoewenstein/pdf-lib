@@ -1,4 +1,10 @@
-import { Column, Row, Text, type TextSettings } from '../../index.ts';
+import {
+	type ColorInput,
+	Column,
+	Row,
+	Text,
+	type TextSettings,
+} from '../../index.ts';
 import type { Renderer } from './types.ts';
 
 export function label(text: string, settings: TextSettings = {}) {
@@ -49,8 +55,8 @@ export function masthead(
 	width: number,
 	title: string,
 	subtitle: string,
-	color: string,
-	paper: string,
+	color: ColorInput,
+	paper: ColorInput,
 	mark: string,
 ) {
 	return new Row(

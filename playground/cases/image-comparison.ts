@@ -1,4 +1,11 @@
-import { Column, Image, type ImageSettings, Row, Text } from '../../index.ts';
+import {
+	type ColorInput,
+	Column,
+	Image,
+	type ImageSettings,
+	Row,
+	Text,
+} from '../../index.ts';
 import { exampleImage } from './example-image.ts';
 import { label, masthead, paperlab } from './paperlab.ts';
 import type { Renderer } from './types.ts';
@@ -16,7 +23,7 @@ export function addImageComparisons(
 	title: string,
 	guide: string,
 	accent: `#${string}`,
-	tint: string,
+	tint: ColorInput,
 	mark: string,
 	samples: ImageSample[],
 ) {

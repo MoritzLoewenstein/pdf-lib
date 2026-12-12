@@ -45,6 +45,7 @@ import {
 	quoted,
 	typstColor,
 	typstImageAlt,
+	typstLanguage,
 	typstParagraphs,
 } from './delta-to-typst.ts';
 import {
@@ -200,7 +201,7 @@ export class Renderer extends Document<Node> {
 	}
 
 	get #textDefaults() {
-		return `#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, lang: ${quoted(this.language)}` : ''})
+		return `#set text(font: ${quoted(bundledFontFamily)}, top-edge: "ascender", bottom-edge: "descender"${this.language ? `, ${typstLanguage(this.language)}` : ''})
 #set block(spacing: 0pt)
 #let pdf-lib-text(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
 ${typstParagraphs('#body', 'justified', 'factor')}]\n`;

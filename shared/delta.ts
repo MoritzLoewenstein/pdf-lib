@@ -5,11 +5,9 @@ import type {
 	AutoLinkBehavior,
 	ColorInput,
 	FontFaceOptions,
-	RGBAColor,
-	RGBColor,
 	TextDecorationLine,
 } from './types.ts';
-import { convertColor, parseLink } from './util.ts';
+import { parseColor, parseLink } from './util.ts';
 
 export interface DeltaAttributes {
 	bold?: boolean;
@@ -17,7 +15,8 @@ export interface DeltaAttributes {
 	cursive?: boolean;
 	underline?: boolean;
 	strike?: boolean;
-	color?: ColorInput;
+	/** Imported Quill colors outside the supported formats inherit the surrounding style. */
+	color?: ColorInput | string;
 	link?: string;
 	list?: 'ordered' | 'bullet';
 	indent?: number;
@@ -53,12 +52,12 @@ export interface DeltaOperation {
 }
 
 export interface QuillDelta {
-	ops: DeltaOperation[];
+	ops: readonly DeltaOperation[];
 }
 
 export interface ParsedLineBlock {
 	type: 'line';
-	sublists?: (OrderedList | UnorderedList)[];
+	sublists?: { index: number; list: OrderedList | UnorderedList }[];
 	segments: { text: string; attributes: DeltaAttributes }[];
 	attributes: DeltaAttributes;
 }
@@ -114,25 +113,6 @@ export function autoLinkSegments(
 	});
 }
 
-export function parseDeltaColor(
-	value: unknown,
-): RGBColor | RGBAColor | undefined {
-	if (typeof value === 'string') {
-		const hex = value.trim();
-		if (/^#[0-9a-f]{3}$/i.test(hex))
-			return convertColor(hex.replace(/[0-9a-f]/gi, '$&$&'));
-		if (/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex)) return convertColor(hex);
-	} else if (
-		Array.isArray(value) &&
-		(value.length === 3 || value.length === 4) &&
-		[...value].every(
-			(channel) => Number.isFinite(channel) && channel >= 0 && channel <= 255,
-		)
-	) {
-		return value as RGBColor | RGBAColor;
-	}
-}
-
 export function deltaHeadingLevel(
 	value: unknown,
 	headingStartLevel: HeadingLevel = 1,
@@ -158,7 +138,7 @@ export function deltaDimension(value: unknown): number | null {
 }
 
 export function parseDeltaBlocks(
-	ops: DeltaOperation[],
+	ops: readonly DeltaOperation[],
 ): (ParsedLineBlock | ParsedImageBlock)[] {
 	const blocks: (ParsedLineBlock | ParsedImageBlock)[] = [];
 	let segments: ParsedLineBlock['segments'] = [];
@@ -170,7 +150,9 @@ export function parseDeltaBlocks(
 
 	for (const op of ops) {
 		const insert = op?.insert;
-		const attributes = op?.attributes ?? {};
+		let attributes = op?.attributes ?? {};
+		if (attributes.color !== undefined && !parseColor(attributes.color))
+			attributes = { ...attributes, color: undefined };
 		if (typeof insert === 'string') {
 			// An image is already a block; consume only its first trailing newline.
 			const text =
@@ -191,7 +173,6 @@ export function parseDeltaBlocks(
 	return blocks;
 }
 
-export function deltaBlocks(delta: QuillDelta | DeltaOperation[]) {
-	const ops = Array.isArray(delta) ? delta : delta?.ops;
-	return parseDeltaBlocks(Array.isArray(ops) ? ops : []);
+export function deltaBlocks(delta: QuillDelta | readonly DeltaOperation[]) {
+	return parseDeltaBlocks('ops' in delta ? delta.ops : delta);
 }

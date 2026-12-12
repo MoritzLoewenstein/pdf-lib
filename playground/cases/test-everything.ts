@@ -1,5 +1,6 @@
 import {
 	Cell,
+	type ColorInput,
 	Column,
 	Delta,
 	Grid,
@@ -93,9 +94,9 @@ export const testEverythingCase: PdfTestCase = {
 			chapter: string,
 			title: string,
 			subtitle: string,
-			color: string,
+			color: ColorInput,
 			badge: string,
-			badgeColor: string,
+			badgeColor: ColorInput,
 		) =>
 			new Row({
 				width,
@@ -239,7 +240,7 @@ export const testEverythingCase: PdfTestCase = {
 			['02  Meteor bar', mint],
 			['03  Night market', yellow],
 			['04  Dawn walk', peach],
-		]) {
+		] as const) {
 			stops.push(
 				new Cell(
 					text(stop, {
@@ -502,7 +503,7 @@ export const testEverythingCase: PdfTestCase = {
 					borderRadius: 14,
 					fontSize: 12,
 					lineHeight: 1.35,
-					orderedList: { marginLeft: 15, gap: 3 },
+					orderedList: { paddingLeft: 15, gap: 3 },
 					unorderedList: { gap: 2 },
 				},
 			),

@@ -6,11 +6,13 @@ import {
 	Delta,
 	Image,
 	Node,
+	OrderedList,
 	Page,
 	PageBreak,
 	type PageSize,
 	Row,
 	Text,
+	UnorderedList,
 } from '../index.ts';
 import * as jspdf from '../jspdf.ts';
 import * as typst from '../typst.ts';
@@ -20,6 +22,41 @@ for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],
 ] as const) {
+	it(`${backend} validates nested lists at their authored indices before layout`, async () => {
+		const list = new OrderedList([
+			'One',
+			new UnorderedList([]),
+			new UnorderedList([
+				'A',
+				new OrderedList(['B'], {
+					fontFamily: 'Missing',
+					lineHeight: 0,
+					paddingLeft: -1,
+				}),
+			]),
+		]);
+		const renderer = new engine.Renderer();
+		await expect(renderer.measure(list)).rejects.toThrow(/Missing/);
+		const { pdf, diagnostics } = await renderer.add(list).toUint8Array();
+		expect(pdf).toBeNull();
+		const path = 'body[0].items[2].items[1]';
+		expect(diagnostics.errors).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ path, code: 'missing-font-family' }),
+				expect.objectContaining({
+					path,
+					code: 'invalid-geometry',
+					message: expect.stringContaining('lineHeight'),
+				}),
+				expect.objectContaining({
+					path,
+					code: 'invalid-geometry',
+					message: expect.stringContaining('paddingLeft'),
+				}),
+			]),
+		);
+	});
+
 	it(`${backend} checks actual glyph widths when maxWidth exceeds the page`, async () => {
 		for (const glyph of ['i', 'W']) {
 			const renderer = new engine.Renderer();

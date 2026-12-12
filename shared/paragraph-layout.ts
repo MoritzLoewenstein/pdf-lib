@@ -1,9 +1,12 @@
 import type { Run } from 'fast-justify';
+import { LayoutFitError } from './layout-diagnostics.ts';
 
 const hyphenationPatterns = new Map([
 	['ca', () => import('hyphen/ca/index.js')],
 	['da', () => import('hyphen/da/index.js')],
 	['de', () => import('hyphen/de/index.js')],
+	['de-1901', () => import('hyphen/de-1901/index.js')],
+	['de-ch-1901', () => import('hyphen/de-ch-1901/index.js')],
 	['en', () => import('hyphen/en/index.js')],
 	['en-gb', () => import('hyphen/en-gb/index.js')],
 	['es', () => import('hyphen/es/index.js')],
@@ -18,12 +21,17 @@ const hyphenationPatterns = new Map([
 ]);
 
 export async function loadHyphenation(language?: string) {
-	const locale = language?.trim().toLowerCase().split('-') ?? [];
-	let loadPatterns: ReturnType<typeof hyphenationPatterns.get>;
-	while (locale.length && !loadPatterns) {
-		loadPatterns = hyphenationPatterns.get(locale.join('-'));
-		locale.pop();
-	}
+	if (!language) return;
+	const locale = new Intl.Locale(language.trim());
+	const base = locale.language;
+	const region = locale.region?.toLowerCase();
+	const variant = locale.baseName.endsWith('-1901') ? '-1901' : '';
+	const loadPatterns =
+		(region
+			? hyphenationPatterns.get(`${base}-${region}${variant}`)
+			: undefined) ??
+		(variant ? hyphenationPatterns.get(`${base}${variant}`) : undefined) ??
+		hyphenationPatterns.get(base);
 	const patterns = await loadPatterns?.();
 	return patterns
 		? (word: string): string[] =>
@@ -37,6 +45,7 @@ export function wrapHyphenatedText(
 	width: number,
 	measure: (start: number, end: number, hyphenated: boolean) => number,
 	hyphenate: NonNullable<Awaited<ReturnType<typeof loadHyphenation>>>,
+	cellOverflow?: string,
 ) {
 	const lines: { start: number; end: number; hyphenated: boolean }[] = [];
 	let start = 0;
@@ -75,6 +84,8 @@ export function wrapHyphenatedText(
 				start = end = offset;
 				continue;
 			}
+			if (cellOverflow)
+				throw new LayoutFitError(cellOverflow, 'horizontal-overflow');
 			// Retain emergency wrapping for words with no fitting dictionary break.
 			const graphemes = new Intl.Segmenter(undefined, {
 				granularity: 'grapheme',
@@ -96,11 +107,11 @@ export function wrapHyphenatedText(
 	return lines;
 }
 
-export async function loadParagraphLayout(language?: string) {
-	const [
-		{ addHyphenation, breakLines, defaultOptions, getLineText, prepare },
-		hyphenate,
-	] = await Promise.all([import('fast-justify'), loadHyphenation(language)]);
+export async function loadParagraphLayout(
+	hyphenate: Awaited<ReturnType<typeof loadHyphenation>>,
+) {
+	const { addHyphenation, breakLines, defaultOptions, getLineText, prepare } =
+		await import('fast-justify');
 
 	return {
 		getLineText,
