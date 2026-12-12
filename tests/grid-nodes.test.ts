@@ -46,6 +46,21 @@ async function pages({ pdf, diagnostics }: RenderResult) {
 const single = { gridTemplateColumns: ['1fr'] } as const;
 const grid = (node: Node) => new Grid([new Cell(node)], single);
 
+it('keeps repeated Typst grid content local to each explicit page', async () => {
+	const renderer = new Typst();
+	for (const label of ['North', 'South']) {
+		const cell = new Cell(new Column([new Text(label)]));
+		renderer.addPage(
+			new Grid([cell, cell], { gridTemplateColumns: ['1fr', '1fr'] }),
+		);
+	}
+	const result = await pages(await renderer.toArrayBuffer());
+	expect(result.map((items) => items.map((item) => item.text))).toEqual([
+		['North', 'North'],
+		['South', 'South'],
+	]);
+});
+
 for (const [name, Renderer] of [
 	['jsPDF', JsPdf],
 	['Typst', Typst],
