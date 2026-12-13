@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 3.1.0
+
+### Upgrading from 3.0.0
+
+- Browser builds now require `Uint8Array.fromBase64()` to decode embedded assets.
+- If you host the Typst WASM file separately, update it alongside the JavaScript. The gzipped compiler grows from about 8.54 MB to 9.32 MB.
 
 ### Accessibility
 
 - The Typst renderer now supports `pdfStandard: 'ua-1'` with a document `title` and `language`. Give figures alternative text or set `alt: ''` for decorative images. Failed accessibility checks return diagnostics instead of a fallback PDF.
+- In tagged Typst PDFs, plain text can now appear directly in a table cell without an extra paragraph tag.
 
 ### Fonts
 
@@ -14,11 +20,8 @@
 
 ### Performance
 
-- Typst uses known line metrics for bundled Source Sans 3 fonts and still measures custom fonts at render time.
-- Typst applies shared text styles once per batch of grid and table measurements. Plain text can now appear directly in a tagged table cell without an extra paragraph tag.
-- Typst measures simple labels and table cells directly in WASM, generates less markup for repeated layouts and skips redundant layout passes for flex columns, grids and explicit pages with dynamic footers.
-- The faster Typst compiler adds about 1.22 MB to the gzipped WASM download. If you host the WASM file separately, update it alongside the JavaScript.
-- Browser builds now require `Uint8Array.fromBase64()` to decode embedded assets.
+- Typst measures simple labels and table cells directly in WASM using known metrics for bundled Source Sans 3 fonts. Custom fonts are still measured at render time.
+- Typst generates less markup for repeated layouts and skips redundant layout passes for nested rows, flex columns, grids and explicit pages with dynamic footers.
 
 ## 3.0.0
 
