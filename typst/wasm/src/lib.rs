@@ -20,14 +20,18 @@ use typst::syntax::{
     DiagSpan, FileId, RootedPath, Source, Span, SyntaxMode, VirtualPath, VirtualRoot,
 };
 use typst::text::{
-    BottomEdge, BottomEdgeMetric, Font, FontBook, FontFamily, FontList, FontStyle, FontWeight,
-    TextElem, TextSize, TopEdge, TopEdgeMetric,
+    BottomEdge, BottomEdgeMetric, Font, FontBook, FontFamily, FontList, FontStyle, FontVariant,
+    FontWeight, TextElem, TextSize, TopEdge, TopEdgeMetric,
 };
 use typst::utils::{LazyHash, Protected};
 use typst::{Library, LibraryExt, World, WorldExt};
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 use wasm_bindgen::prelude::*;
+
+#[cfg(target_arch = "wasm32")]
+#[global_allocator]
+static ALLOCATOR: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
 
 static LIBRARY: LazyLock<LazyHash<Library>> =
     LazyLock::new(|| LazyHash::new(Library::builder([typst_pdf::FORMAT]).build()));
@@ -83,27 +87,39 @@ impl Compiler {
         props.set(TargetElem::target, Target::Paged);
         props.set(TextElem::font, FontList(vec![FontFamily::new(family)]));
         props.set(TextElem::size, TextSize(Abs::pt(size).into()));
-        props.set(
-            TextElem::weight,
-            if bold {
+        let variant = FontVariant {
+            weight: if bold {
                 FontWeight::BOLD
             } else {
                 FontWeight::REGULAR
             },
-        );
-        props.set(
-            TextElem::style,
-            if italic {
+            style: if italic {
                 FontStyle::Italic
             } else {
                 FontStyle::Normal
             },
-        );
+            ..Default::default()
+        };
+        props.set(TextElem::weight, variant.weight);
+        props.set(TextElem::style, variant.style);
         props.set(TextElem::top_edge, TopEdge::Metric(TopEdgeMetric::Ascender));
         props.set(
             TextElem::bottom_edge,
             BottomEdge::Metric(BottomEdgeMetric::Descender),
         );
+        // Unbounded ASCII labels in the bundled family need shaping but no
+        // paragraph, line breaking or frame. Keep Typst for all other input.
+        let size = Abs::pt(size);
+        let font = if width.is_none() {
+            self.book.select(&family.to_lowercase(), variant).map(|id| {
+                self.fonts[id]
+                    .clone()
+                    .instantiate(variant, size, &Default::default())
+            })
+        } else {
+            None
+        };
+        let mut plan = None;
         let width = match width {
             Some(width) => {
                 props.set(ParElem::leading, Abs::pt(leading).into());
@@ -117,7 +133,40 @@ impl Compiler {
         let link = LocatorLink::measure(Location::new(1), Span::detached());
         let mut sizes = Vec::with_capacity(labels.length() as usize * 2);
         for label in labels.iter() {
-            let text = TextElem::packed(String::from(label));
+            let label = String::from(label);
+            if let Some(font) = &font
+                && !label.is_empty()
+                && label.trim() == label
+                && label.bytes().all(|c| c.is_ascii_graphic() || c == b' ')
+            {
+                let mut buffer = rustybuzz::UnicodeBuffer::new();
+                buffer.push_str(&label);
+                buffer.set_direction(rustybuzz::Direction::LeftToRight);
+                buffer.set_language("en".parse().unwrap());
+                buffer.set_script(rustybuzz::script::LATIN);
+                let plan = plan.get_or_insert_with(|| {
+                    rustybuzz::ShapePlan::new(
+                        font.rusty(),
+                        buffer.direction(),
+                        Some(buffer.script()),
+                        buffer.language().as_ref(),
+                        &[],
+                    )
+                });
+                let shaped = rustybuzz::shape_with_plan(font.rusty(), plan, buffer);
+                if shaped.glyph_infos().iter().all(|g| g.glyph_id != 0) {
+                    let advance: Abs = shaped
+                        .glyph_positions()
+                        .iter()
+                        .map(|g| font.to_em(g.x_advance).at(size))
+                        .sum();
+                    let metrics = font.metrics();
+                    let height = metrics.ascender.at(size) - metrics.descender.at(size);
+                    sizes.extend([advance.to_pt(), height.to_pt()]);
+                    continue;
+                }
+            }
+            let text = TextElem::packed(label);
             let frame = typst_layout::layout_frame(
                 &mut engine,
                 &text,

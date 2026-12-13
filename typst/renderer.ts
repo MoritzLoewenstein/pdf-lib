@@ -25,6 +25,7 @@ import {
 	pointSettings,
 	points,
 } from '../shared/length.ts';
+import { alignment } from '../shared/node-settings.ts';
 import type { PageDimensions } from '../shared/page-size.ts';
 import type {
 	PageRenderContext,
@@ -621,6 +622,90 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		return heights;
 	}
 
+	// Horizontal stacks cannot fragment. Only substitute them when the entire
+	// text layout starts on a fresh page and fits at its actual track widths.
+	async #fitStacks(nodes: Node[], available: number) {
+		if (!this.usesBundledFontsOnly || this.language) return;
+		const probes: LabelProbe[] = [];
+		const pages: { sheet: Column; rows: Row[] }[] = [];
+		for (const [i, sheet] of nodes.entries()) {
+			if (
+				!(sheet instanceof Column) ||
+				sheet.constructor !== Column ||
+				(i && !(nodes[i - 1] instanceof PageBreak)) ||
+				!sheet.layoutChildren.some(
+					(child) => child instanceof Row && child.nodes[0] instanceof Column,
+				)
+			)
+				continue;
+			const rows: Row[] = [];
+			const start = probes.length;
+			function collect(node: Node): boolean {
+				if (
+					node.flowMarginTop ||
+					node.flowMarginBottom ||
+					node.minHeight ||
+					!node.splittable ||
+					node.breakAfter !== 'auto' ||
+					node.settings.fillLastPage
+				)
+					return false;
+				if (node instanceof Text) {
+					if (
+						!node.plainText ||
+						!node.fontBox ||
+						node.settings.textAlign !== 'left' ||
+						!node.parent
+					)
+						return false;
+					const width =
+						node.settings.width === 'fit-content'
+							? node.parent.innerWidth
+							: node.width;
+					if (node.maxWidth < width || width <= 0) return false;
+					probes.push({ node, width });
+					return true;
+				}
+				if (
+					!(node instanceof Column || node instanceof Row) ||
+					node.settings.width === 'fit-content' ||
+					!node.layoutChildren.length ||
+					node.settings.link ||
+					node.settings.backgroundColor ||
+					node.borderFrame()
+				)
+					return false;
+				if (node instanceof Row) {
+					if (
+						node.constructor !== Row ||
+						node.settings.flexWrap === 'wrap' ||
+						node.nodes.length < 2 ||
+						!node.nodes.every((child) => child instanceof Column) ||
+						Math.abs(node.remainingWidth()) > 1e-8
+					)
+						return false;
+					rows.push(node);
+				} else if (node.constructor !== Column || node.needsHeight)
+					return false;
+				return node.layoutChildren.every((child) => {
+					const align = alignment(
+						node.settings.alignItems,
+						child.settings.alignSelf,
+					);
+					return align !== 'center' && align !== 'end' && collect(child);
+				});
+			}
+			if (collect(sheet)) pages.push({ rows, sheet });
+			else probes.length = start;
+		}
+		if (probes.length) await this.#measureLabels(probes, 'height');
+		if (probes.some((probe) => probe.measuredHeight === undefined)) return;
+		for (const probe of probes) probe.node.flexHeight = probe.measuredHeight;
+		for (const { rows, sheet } of pages)
+			if (sheet.height < available - 0.01)
+				for (const row of rows) row.fitsPage = true;
+	}
+
 	async #checkLayout(
 		entries: ReturnType<typeof inspectLayout<Node>>,
 		height: number,
@@ -1150,6 +1235,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				explicit && sections.length > 1 ? pending : undefined,
 			);
 			if (this.#diagnostics.errors.length) return null;
+			if (!explicit && !this.#end) await this.#fitStacks(nodes, bodyHeight);
 			for (const { node, parent } of layout) {
 				if (
 					!parent &&
@@ -1157,6 +1243,8 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 					node.layoutChildren.every(
 						(child) =>
 							shareable(child) ||
+							child.constructor === Image ||
+							child.constructor === Svg ||
 							child.constructor === RichTextFlow ||
 							(child instanceof GridLayout &&
 								child.layoutChildren.every(shareable)),
@@ -1180,6 +1268,18 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			for (const [i, node] of flow.entries()) {
 				const last = isLast && i === lastIndex && !this.#end;
 				const gap = flowGap(node, flow[i - 1]);
+				// A standalone full-width column already has the page as its box.
+				if (
+					!explicit &&
+					!this.#end &&
+					(!i || flow[i - 1] instanceof PageBreak) &&
+					(i === lastIndex || flow[i + 1] instanceof PageBreak) &&
+					node instanceof Column &&
+					node.canUsePageBox
+				) {
+					body += `\n${await node.content()}\n`;
+					continue;
+				}
 				const chunks =
 					node instanceof PageBreak
 						? [node]

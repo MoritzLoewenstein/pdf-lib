@@ -164,17 +164,11 @@ export class Node extends LayoutNode<Renderer, Node> {
 	get breakAfter() {
 		return this.settings.breakAfter ?? 'auto';
 	}
-	protected get insets() {
-		return boxInsets(this.settings);
-	}
-	protected get totalInsetX() {
-		const { left, right } = this.insets;
-		return left + right;
-	}
-	get totalInsetY() {
-		const { top, bottom } = this.insets;
-		return top + bottom;
-	}
+	// Padding and borders are absolute, even when flex changes the box size.
+	readonly borders = resolveBorders(this.settings);
+	readonly insets = boxInsets(this.settings, this.borders);
+	protected readonly totalInsetX = this.insets.left + this.insets.right;
+	readonly totalInsetY = this.insets.top + this.insets.bottom;
 	get innerWidth() {
 		return this.width - this.totalInsetX;
 	}
@@ -274,11 +268,10 @@ export class Node extends LayoutNode<Renderer, Node> {
 					? `${this.fixedHeight}pt`
 					: undefined);
 		const fit = s.width === 'fit-content' && !(this instanceof Page);
-		const borders = resolveBorders(s);
-		const inset = typstInset(boxInsets(s, borders));
+		const borders = this.borders;
+		const inset = typstInset(this.insets);
 		const radii = borderRadii(s);
-		const frame =
-			stretchCell === 'frame' ? '' : this.borderFrame(borders, radii);
+		const frame = stretchCell === 'frame' ? '' : this.borderFrame(radii);
 		const content =
 			body ??
 			(await this.content(
@@ -335,7 +328,11 @@ export class Node extends LayoutNode<Renderer, Node> {
 					(stretchCell === true && !fit && this.parent instanceof Row))
 			)
 				return gap + inner;
-			if (inColumn && this instanceof Row && this.stackLabels())
+			if (
+				inColumn &&
+				this instanceof Row &&
+				(this.fitsPage || this.stackLabels() || this.hasFixedTextTracks())
+			)
 				return gap + inner;
 		}
 		const measureFit = fit && !natural && this.fittedWidth === undefined;
@@ -412,12 +409,11 @@ export class Node extends LayoutNode<Renderer, Node> {
 		return `${gap}#context { let fitted-body = [${inner}]; let fitted-width = ${fittedWidth}; ${block} }`;
 	}
 
-	borderFrame(
-		resolved = resolveBorders(this.settings),
-		radii = borderRadii(this.settings),
-	): string {
+	borderFrame(radii = borderRadii(this.settings)): string {
+		const resolved = this.borders;
+		if (!resolved.top && !resolved.right && !resolved.bottom && !resolved.left)
+			return '';
 		const borders = Object.entries(resolved);
-		if (!borders.some(([, edge]) => edge)) return '';
 		const rounded = radii.some((radius) => radius > 0);
 		// A zero-width neighbor keeps the native corner join without painting an edge.
 		const stroke = borders
@@ -526,7 +522,9 @@ export class Column extends Node {
 			children.reduce(
 				(sum, node, i) =>
 					sum +
-					(node.fixedHeight >= 0 ? node.fixedHeight : node.height) +
+					(node.fixedHeight >= 0
+						? node.fixedHeight
+						: (node.flexHeight ?? node.height)) +
 					this.#gapBefore(node, children[i - 1]),
 				this.totalInsetY,
 			),
@@ -599,10 +597,24 @@ export class Column extends Node {
 			return;
 		return `[${this.children.map((child) => child.textLayout()).join('\n')}]`;
 	}
-	protected async content(
-		bounded = false,
-		allocation?: string,
-	): Promise<string> {
+	get canUsePageBox() {
+		return (
+			this.constructor === Column &&
+			this.templates !== undefined &&
+			this.splittable &&
+			!this.minHeight &&
+			!this.settings.fillLastPage &&
+			!this.settings.link &&
+			!this.settings.backgroundColor &&
+			this.breakAfter === 'auto' &&
+			this.width === this.renderer.contentWidth &&
+			!this.totalInsetX &&
+			!this.totalInsetY &&
+			!this.hasFlowBreak
+		);
+	}
+	/** @internal The enclosing page or grid cell can supply the box directly. */
+	async content(bounded = false, allocation?: string): Promise<string> {
 		const nodes = this.children.filter((node) => !node.emptyFlowBox);
 		// A row already constrains each column. Keep the zero spacing that the
 		// individual text blocks would have supplied, local to this column.
@@ -785,6 +797,8 @@ export class Row extends Node {
 	declare settings: Resolved<RowSettings, 'columnGap' | 'rowGap'>;
 	templates?: LayoutTemplates;
 	fragmented = false;
+	/** @internal Native text measurements proved this row fits on the current page. */
+	fitsPage = false;
 	// A lone full-width column sets the row's natural height itself. There is
 	// no sibling to stretch against, and no need for a grid to fragment it.
 	private flowsDirectly(node: Node) {
@@ -883,6 +897,29 @@ export class Row extends Node {
 		);
 		this.wrap();
 	}
+	remainingWidth(tracks = this.nodes) {
+		return (
+			this.innerWidth -
+			tracks.reduce(
+				(sum, node) => sum + node.width,
+				(tracks.length - 1) * this.settings.columnGap,
+			)
+		);
+	}
+	// A grid whose absolute tracks fill the row already sets its own width.
+	// Keep the surrounding block for flexible spacers and aligned rows.
+	hasFixedTextTracks() {
+		return (
+			this.splittable &&
+			!this.renderer.language &&
+			this.nodes.length > 1 &&
+			this.settings.flexWrap !== 'wrap' &&
+			this.settings.justifyContent !== 'center' &&
+			this.settings.justifyContent !== 'end' &&
+			this.nodes.every((node) => node instanceof Text && node.canStack) &&
+			Math.abs(this.remainingWidth()) <= 1e-8
+		);
+	}
 	// A horizontal stack cannot split across pages or distribute spare space.
 	stackLabels() {
 		if (this.fragmented || this.minHeight || this.settings.flexWrap === 'wrap')
@@ -940,16 +977,11 @@ export class Row extends Node {
 			tracks.length < 2 ||
 			!this.splittable ||
 			this.minHeight ||
-			Math.abs(
-				tracks.reduce(
-					(sum, node) => sum + node.width,
-					(tracks.length - 1) * this.settings.columnGap,
-				) - this.innerWidth,
-			) > 1e-8 ||
+			Math.abs(this.remainingWidth(tracks)) > 1e-8 ||
 			this.wraps.some((line) => line.nodes.length !== tracks.length)
 		)
 			return;
-		const inset = typstInset(boxInsets(tracks[0].settings));
+		const inset = typstInset(tracks[0].insets);
 		const cells: string[] = [];
 		for (const [i, node] of this.nodes.entries()) {
 			if (
@@ -1003,17 +1035,21 @@ export class Row extends Node {
 			return body;
 		}
 		const labels = !bounded && this.stackLabels();
-		if (labels) {
-			const items = labels.map((label) => label.stackItem());
-			return `#stack(dir: ltr, spacing: ${this.renderer.length(this.settings.columnGap)}, ${items.join(', ')})`;
+		if (labels || (!bounded && this.fitsPage)) {
+			const items = labels
+				? labels.map((label) => label.stackItem())
+				: await Promise.all(
+						this.nodes.map(async (node) => `[${await node.toTypst()}]`),
+					);
+			const stack = `#stack(dir: ltr, spacing: ${this.renderer.length(this.settings.columnGap)}, ${items.join(', ')})`;
+			return this.fitsPage && this.templates
+				? this.templates.repeat(stack)
+				: stack;
 		}
 		const spread =
 			this.settings.justifyContent === 'space-between' &&
 			(this.nodes.some((node) => node.settings.width === 'fit-content') ||
-				this.innerWidth -
-					this.nodes.reduce((sum, node) => sum + node.width, 0) -
-					(this.nodes.length - 1) * this.settings.columnGap >
-					1e-8);
+				this.remainingWidth() > 1e-8);
 		const tracks: string[] = [];
 		const cells: string[] = [];
 		const intrinsic =
@@ -1058,10 +1094,9 @@ export class Row extends Node {
 					: align === 'end'
 						? ', align: bottom'
 						: '';
-			const borders = resolveBorders(node.settings);
+			const borders = node.borders;
 			const radii = borderRadii(node.settings);
-			const frame =
-				stretch && stretchBorder ? node.borderFrame(borders, radii) : '';
+			const frame = stretch && stretchBorder ? node.borderFrame(radii) : '';
 			const rounded = radii.some((radius) => radius > 0);
 			const fill = stretch
 				? typstColor(node.settings.backgroundColor)
@@ -1636,6 +1671,7 @@ export class RichTextFlow extends Node {
 				{
 					...settings,
 					useBundledFonts: r.useBundledFonts,
+					usesBundledFontsOnly: r.usesBundledFontsOnly,
 					fontFamily: r.fontFamily(settings.fontFamily),
 					lineHeight: settings.lineHeight ?? r.lineHeight,
 					autoLinkBehavior: settings.autoLinkBehavior ?? r.autoLinkBehavior,
@@ -1669,6 +1705,7 @@ export class RichTextFlow extends Node {
 			this.blocks,
 			{
 				useBundledFonts: r.useBundledFonts,
+				usesBundledFontsOnly: r.usesBundledFontsOnly,
 				fontFamily: r.fontFamily(s.fontFamily),
 				fallbackFont: s.fallbackFont && r.fontFamily(s.fallbackFont),
 				fontSize: s.fontSize,

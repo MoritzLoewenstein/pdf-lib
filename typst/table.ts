@@ -110,6 +110,10 @@ export class GridLayout extends Node {
 	readonly #element: 'table' | 'grid';
 	readonly #children: Node[];
 	readonly #sources: string[] = [];
+	readonly #stacks: (
+		| { height: number; padding?: Node['insets'] }
+		| undefined
+	)[] = [];
 	#cellWidths: number[][] = [];
 	#rowHeights?: number[];
 
@@ -176,6 +180,8 @@ export class GridLayout extends Node {
 		await Promise.all(
 			this.#children.map(async (body, child) => {
 				await body.prepareForRender();
+				const height = stackHeight(body, body.width);
+				this.#stacks[child] = height === undefined ? undefined : { height };
 				// A top-aligned, indivisible cell already contains a full-width column.
 				const [node] = body.layoutChildren;
 				if (
@@ -188,6 +194,18 @@ export class GridLayout extends Node {
 					!node.flowMarginTop &&
 					!node.flowMarginBottom
 				) {
+					const stack = this.#stacks[child];
+					if (
+						stack &&
+						!node.settings.backgroundColor &&
+						!node.settings.link &&
+						!node.borderFrame() &&
+						node.breakAfter === 'auto'
+					) {
+						stack.padding = node.insets;
+						this.#sources[child] = await node.content();
+						return;
+					}
 					this.#sources[child] = await node.toTypst();
 					return;
 				}
@@ -250,14 +268,29 @@ export class GridLayout extends Node {
 				: `rows: (${tracks.join(', ')},), `;
 		const stroke = cellBorderWidth ? renderer.length(cellBorderWidth) : 'none';
 		const perCellStroke = emptyCells === 'hide' && cellBorderWidth > 0;
-		const defaultInset = typstInset(cells[0][0].inset);
+		const cellInset = ({ child, inset }: (typeof cells)[number][number]) => {
+			const padding =
+				child === undefined ? undefined : this.#stacks[child]?.padding;
+			return typstInset(
+				padding
+					? {
+							top: inset.top + padding.top,
+							right: inset.right + padding.right,
+							bottom: inset.bottom + padding.bottom,
+							left: inset.left + padding.left,
+						}
+					: inset,
+			);
+		};
+		const defaultInset = cellInset(cells[0][0]);
 		// Keep column order physical, but let paragraphs follow the document language.
 		const direction = renderer.language ? '#set text(dir: auto)\n' : '';
 		const cellSpec = (rows: typeof cells) =>
 			rows
 				.flat()
-				.map(({ content, child, colSpan, inset }) => {
-					const sides = typstInset(inset);
+				.map((cell) => {
+					const { content, child, colSpan } = cell;
+					const sides = cellInset(cell);
 					// A quoted string is already a valid Typst cell argument.
 					if (
 						this.#rowHeights &&
@@ -314,7 +347,7 @@ export class GridLayout extends Node {
 			row.map(({ content, child }, j) => {
 				const width = this.#cellWidths[i][j];
 				if (child !== undefined) {
-					const height = stackHeight(this.#children[child], width);
+					const height = this.#stacks[child]?.height;
 					if (height !== undefined) return { width, height };
 					return measure(
 						`(measure(block(width: ${width}pt)[${this.#sources[child]}]).height / 1pt, 0)`,

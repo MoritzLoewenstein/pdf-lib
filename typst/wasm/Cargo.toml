@@ -9,7 +9,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 js-sys = "=0.3.107"
+rustybuzz = "0.20"
 serde_json = "1"
+talc = "5.2.0"
 # Pin main-patched's Chromium-style rounded-border fixes.
 # https://github.com/typst/typst/issues/8583
 typst = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
@@ -36,4 +38,10 @@ opt-level = 3
 [profile.release.package.zlib-rs]
 opt-level = 3
 [profile.release.package.comemo]
+opt-level = 3
+[profile.release.package.talc]
+opt-level = 3
+[profile.release.package.ttf-parser]
+opt-level = 3
+[profile.release.package.typst-realize]
 opt-level = 3

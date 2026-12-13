@@ -103,6 +103,29 @@ describe('Typst grid height groups', () => {
 			expect(page[0].y - page[2].y).toBeCloseTo(height);
 	});
 
+	it('adds asymmetric column padding to the cell inset without shifting adjacent cells', async () => {
+		const renderer = new Typst({ margin: 0 });
+		const padded = new Column(
+			[new Row([new Text('Inset')], { width: 'fit-content' })],
+			{
+				paddingLeft: 7,
+				paddingRight: 4,
+				paddingTop: 6,
+				paddingBottom: 2,
+			},
+		);
+		const cells = [
+			new Cell(padded, { paddingLeft: 11, paddingTop: 8 }),
+			new Cell('Plain'),
+		];
+		renderer.add(
+			new Grid(cells, { ...tracks, gridTemplateColumns: [100, 120] }),
+		);
+		const [items] = await pages(await renderer.toArrayBuffer());
+		expect(items.map((item) => item.x)).toEqual([18, 100]);
+		expect(items[1].y - items[0].y).toBeCloseTo(14);
+	});
+
 	it('keeps per-cell insets and the tallest member of each auto row', async () => {
 		const renderer = new Typst({ margin: 0 });
 		const first = card('A');

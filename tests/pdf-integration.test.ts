@@ -2555,6 +2555,41 @@ testEngines(
 	},
 );
 
+it('keeps nested Typst columns side by side when only the longer text spans pages', async () => {
+	const renderer = new Renderer({ size: [260, 160], margin: 10 });
+	for (const count of [4, 60]) {
+		if (count > 4) renderer.add(new PageBreak());
+		renderer.add(
+			new Column([
+				new Text('Overview'),
+				new Row(
+					[
+						new Column([new Text('Left'), new Text('word '.repeat(count))], {
+							width: 100,
+							padding: 5,
+						}),
+						new Column([new Text('Right')], { width: 120, padding: 8 }),
+					],
+					{ gap: 20, alignItems: 'start' },
+				),
+			]),
+		);
+	}
+	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+	expect(pages.length).toBeGreaterThan(2);
+	for (const page of pages.slice(0, 2)) {
+		expect(page.items.find((item) => item.text === 'Left')?.x).toBe(15);
+		expect(page.items.find((item) => item.text === 'Right')?.x).toBe(138);
+	}
+	expect(
+		pages
+			.flatMap((page) => page.items)
+			.map((item) => item.text)
+			.join(' ')
+			.match(/word/g),
+	).toHaveLength(64);
+});
+
 it('keeps wrapped Typst cards in reading order and drops the gap at page breaks', async () => {
 	const renderer = new Renderer({ size: [240, 100], margin: 10 });
 	const cards = Array.from(
@@ -2842,6 +2877,32 @@ testEngines(
 		expect(Math.abs(w - (276 - 2 * width))).toBeLessThan(1);
 	},
 );
+
+it('matches Typst paragraph widths for shaped labels before a flexible sibling', async () => {
+	const renderer = new Renderer({ margin: 0 });
+	for (const [label, settings] of [
+		['AV office ffi', { fontWeight: 'bold', fontStyle: 'italic' }],
+		['13.5 m', { fontStyle: 'italic' }],
+		['Überblick', { fontWeight: 'bold' }],
+	] as const) {
+		for (const fontFamily of [undefined, 'Source Sans 3']) {
+			renderer.add(
+				new Row(
+					[
+						new Text(label, { ...settings, fontFamily, fontSize: 15 }),
+						new Text('Marker', { flex: 1 }),
+					],
+					{ gap: 7 },
+				),
+			);
+		}
+	}
+	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+	const markers = pages[0].items.filter((item) => item.text === 'Marker');
+	expect(markers).toHaveLength(6);
+	for (const i of [0, 2, 4])
+		expect(markers[i].x).toBeCloseTo(markers[i + 1].x, 2);
+});
 
 testEngines(
 	'$name honors minimum heights when centering on either axis',
