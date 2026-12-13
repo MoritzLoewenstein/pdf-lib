@@ -149,33 +149,25 @@ describe('Image loading', () => {
 	);
 
 	it('retries failed browser dimension lookups', async () => {
-		let attempts = 0;
-		vi.stubGlobal(
-			'Image',
-			class {
-				naturalWidth = 30;
-				naturalHeight = 10;
-				onerror!: (error: Error) => void;
-				onload!: () => void;
-				set src(_url: string) {
-					queueMicrotask(() =>
-						++attempts === 1
-							? this.onerror(new Error('offline'))
-							: this.onload(),
-					);
-				}
-			},
-		);
+		vi.stubGlobal('Image', class {});
+		vi.stubGlobal('window', {});
+		const fetch = vi
+			.spyOn(globalThis, 'fetch')
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockResolvedValueOnce(
+				new Response(new Uint8Array(readFileSync(LOGO.path))),
+			);
 		try {
 			const renderer = new Renderer();
 			await expect(renderer.getImageDimensions('logo.png')).rejects.toThrow(
 				'offline',
 			);
 			expect(await renderer.getImageDimensions('logo.png')).toEqual({
-				width: 30,
-				height: 10,
+				width: LOGO.width,
+				height: LOGO.height,
 			});
 		} finally {
+			fetch.mockRestore();
 			vi.unstubAllGlobals();
 		}
 	});

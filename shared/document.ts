@@ -1,4 +1,5 @@
 import type { parseDeltaBlocks } from './delta.ts';
+import { DownloadTracker } from './download.ts';
 import {
 	inspectLayout,
 	LayoutFitError,
@@ -147,6 +148,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	protected readonly pageSize: PageDimensions;
 	protected activePageSize: PageDimensions;
 	protected readonly margins: ReturnType<typeof pageMargins>;
+	protected readonly downloads: DownloadTracker;
 	get pageWidth() {
 		return this.activePageSize[0];
 	}
@@ -177,6 +179,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 
 	protected constructor(backend: Backend<N>, options: RendererOptions) {
 		validateListOptions(options);
+		this.downloads = new DownloadTracker(options.fetch);
 		this.lineHeight = options.lineHeight ?? 1.2;
 		if (!Number.isFinite(this.lineHeight) || this.lineHeight <= 0)
 			throw new RangeError('lineHeight must be finite and positive.');

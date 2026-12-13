@@ -26,6 +26,8 @@ export interface RendererOptions
 	autoLinkBehavior?: AutoLinkBehavior;
 	/** Source Sans 3 subset. Use 'none' to skip all bundled font downloads. */
 	fontPreset?: FontPreset;
+	/** Fetch remote images, SVGs and custom fonts. Defaults to globalThis.fetch. */
+	fetch?: (url: string, init?: RequestInit) => Promise<Response>;
 	backgroundColor?: ColorInput;
 	backgroundImage?: string | null;
 }

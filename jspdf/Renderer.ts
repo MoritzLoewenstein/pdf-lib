@@ -1,18 +1,15 @@
 import { jsPDF } from 'jspdf';
 import { Document, type FooterHeights } from '../shared/document.ts';
+import { cachedResource } from '../shared/download.ts';
 import type { FontPreset } from '../shared/font-assets.ts';
 import {
 	bundledFontFamily,
 	defaultFontPreset,
 	staticFontFaces,
 } from '../shared/font-assets.ts';
-import { FontFamilies, fontFace, loadFontFace } from '../shared/font-face.ts';
+import { FontFamilies, fontFace } from '../shared/font-face.ts';
 import type { Headings } from '../shared/headings.ts';
-import {
-	cachedImage,
-	loadImageBytes,
-	rasterInfo,
-} from '../shared/image-source.ts';
+import { loadImageBytes, rasterInfo } from '../shared/image-source.ts';
 import {
 	asUint8Array,
 	checkGeometry,
@@ -78,7 +75,6 @@ export class Renderer extends Document<Node> {
 	#backgroundColor: ReturnType<typeof convertColor>;
 	#backgroundImage: string | null;
 
-	#imagePromises = new Map<string, Promise<HTMLImageElement>>();
 	#rasters = new Map<string, Promise<RasterImage>>();
 	#svgPromises = new Map<string, Promise<string>>();
 	#fontPreset: FontPreset;
@@ -219,7 +215,7 @@ export class Renderer extends Document<Node> {
 		source: string | Uint8Array,
 		options: { fontFamily?: string } = {},
 	): Promise<void> {
-		const face = await loadFontFace(source, options);
+		const face = await this.#families.load(source, options, this.downloads);
 		if (face.variable) {
 			throw new Error(
 				'jsPDF does not support variable fonts. Use a static TrueType file for each weight and style, or use Typst.',
@@ -233,32 +229,13 @@ export class Renderer extends Document<Node> {
 		this.#families.add(face);
 	}
 
-	/**
-	 * @description Loading an Images data from a URL.
-	 * @private
-	 * @param {String} url URL of the image to load.
-	 * @returns {Promise} Promise that resolves with the loaded image.
-	 */
-	#loadImage(url: string): Promise<HTMLImageElement> {
-		return cachedImage(
-			this.#imagePromises,
-			url,
-			() =>
-				new Promise<HTMLImageElement>((resolve, reject) => {
-					const img = new Image();
-					img.onload = () => resolve(img);
-					img.onerror = reject;
-					img.src = url;
-				}),
-		);
-	}
-
 	#loadSvg(source: string): Promise<string> {
 		source = svgSource(source);
-		return cachedImage(this.#svgPromises, source, async () => {
+		return cachedResource(this.#svgPromises, source, async () => {
 			const bytes = await loadImageBytes(
 				source,
 				(status) => `Failed to load SVG (${status}): ${source}`,
+				this.downloads,
 			);
 			return new TextDecoder().decode(bytes);
 		});
@@ -297,18 +274,21 @@ export class Renderer extends Document<Node> {
 		await svg2pdf(parsed.documentElement, this.doc, { x, y, width, height });
 	}
 
-	#hasBrowserImageSupport(): boolean {
-		return typeof Image !== 'undefined';
-	}
-
 	#loadRaster(url: string): Promise<RasterImage> {
-		return cachedImage(this.#rasters, url, async () => {
-			const bytes = this.#hasBrowserImageSupport()
-				? await this.#prepareBrowserImage(url)
-				: await loadImageBytes(
-						url,
-						(status) => `Failed to load image from URL: ${url} (${status})`,
-					);
+		return cachedResource(this.#rasters, url, async () => {
+			let bytes = await loadImageBytes(
+				url,
+				(status) => `Failed to load image from URL: ${url} (${status})`,
+				this.downloads,
+			);
+			if (
+				typeof Image !== 'undefined' &&
+				bytes[0] === 0xff &&
+				bytes[1] === 0xd8
+			)
+				bytes = await this.#prepareBrowserJpeg(
+					new Blob([new Uint8Array(bytes)]),
+				);
 			return { bytes, ...rasterInfo(bytes) };
 		});
 	}
@@ -320,28 +300,12 @@ export class Renderer extends Document<Node> {
 	async getImageDimensions(
 		url: string,
 	): Promise<{ width: number; height: number }> {
-		if (!this.#hasBrowserImageSupport()) {
-			const { width, height } = await this.#loadRaster(url);
-			return { width, height };
-		}
-		const img = await this.#loadImage(url);
-		return {
-			width: img.naturalWidth || img.width,
-			height: img.naturalHeight || img.height,
-		};
+		// Measure the same oriented bytes that we draw.
+		const { width, height } = await this.#loadRaster(url);
+		return { width, height };
 	}
 
-	async #prepareBrowserImage(url: string): Promise<Uint8Array> {
-		const response = await fetch(url);
-		if (!response.ok) {
-			throw new Error(`Failed to load PDF image (${response.status})`);
-		}
-		const blob = await response.blob();
-		const signature = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
-		if (signature[0] !== 0xff || signature[1] !== 0xd8) {
-			return new Uint8Array(await blob.arrayBuffer());
-		}
-
+	async #prepareBrowserJpeg(blob: Blob): Promise<Uint8Array> {
 		// Temporary workaround until jsPDF handles JPEG EXIF orientation: https://github.com/parallax/jsPDF/pull/4025
 		const bitmap = await createImageBitmap(blob, {
 			imageOrientation: 'from-image',

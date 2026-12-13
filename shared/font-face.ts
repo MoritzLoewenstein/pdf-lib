@@ -1,3 +1,4 @@
+import { cachedResource, type DownloadTracker, isRemote } from './download.ts';
 import { bundledFontFamily } from './font-assets.ts';
 import { loadFont } from './font-source.ts';
 import { type Diagnostic, FontSelectionError } from './layout-diagnostics.ts';
@@ -76,18 +77,12 @@ export function typstFontInfo(bytes: Uint8Array) {
 	return faces;
 }
 
-export async function loadFontFace(
+async function loadFontFace(
 	source: string | Uint8Array,
-	options: { fontFamily?: string },
+	downloads: DownloadTracker,
 ) {
-	if ('fontWeight' in options || 'fontStyle' in options) {
-		throw new Error(
-			'addFont() detects the face automatically. Set fontWeight and fontStyle on the text instead.',
-		);
-	}
-	const bytes = await loadFont(source);
-	const face = faceInfo(fontTables(bytes));
-	return { ...face, bytes, name: options.fontFamily ?? face.family };
+	const bytes = await loadFont(source, downloads);
+	return { ...faceInfo(fontTables(bytes)), bytes };
 }
 
 function faceInfo(tables: Map<string, DataView>) {
@@ -136,8 +131,26 @@ function faceInfo(tables: Map<string, DataView>) {
 
 export class FontFamilies {
 	#faces = new Map<string, Map<string, string>>();
+	#remote = new Map<string, ReturnType<typeof loadFontFace>>();
 
-	add(face: Awaited<ReturnType<typeof loadFontFace>>) {
+	async load(
+		source: string | Uint8Array,
+		options: { fontFamily?: string },
+		downloads: DownloadTracker,
+	) {
+		if ('fontWeight' in options || 'fontStyle' in options) {
+			throw new Error(
+				'addFont() detects the face automatically. Set fontWeight and fontStyle on the text instead.',
+			);
+		}
+		const load = () => loadFontFace(source, downloads);
+		const face = await (typeof source === 'string' && isRemote(source)
+			? cachedResource(this.#remote, source, load)
+			: load());
+		return { ...face, name: options.fontFamily ?? face.family };
+	}
+
+	add(face: Awaited<ReturnType<FontFamilies['load']>>) {
 		for (const key of face.variants) {
 			const families = this.#faces.get(key) ?? new Map<string, string>();
 			families.set(face.name, face.typstFamily);

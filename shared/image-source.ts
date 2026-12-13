@@ -1,8 +1,11 @@
+import { type DownloadTracker, fetchBytes } from './download.ts';
+
 /** Load original bytes; inline SVG conversion and EXIF orientation belong to callers. */
 export async function loadImageBytes(
 	source: string,
 	responseError: (status: number) => string = (status) =>
 		`Failed to load PDF image (${status}): ${source}`,
+	downloads?: DownloadTracker,
 ): Promise<Uint8Array> {
 	if (
 		typeof window === 'undefined' &&
@@ -13,9 +16,7 @@ export async function loadImageBytes(
 		const { readFile } = await import('node:fs/promises');
 		return readFile(/^file:/i.test(source) ? new URL(source) : source);
 	}
-	const response = await fetch(source);
-	if (!response.ok) throw new Error(responseError(response.status));
-	return new Uint8Array(await response.arrayBuffer());
+	return fetchBytes(source, responseError, downloads);
 }
 
 /** Read encoded pixel dimensions without decoding the image. */
@@ -70,16 +71,4 @@ export function rasterInfo(bytes: Uint8Array): {
 		offset += size;
 	}
 	throw new Error('Failed to parse JPEG dimensions.');
-}
-export function cachedImage<T>(
-	cache: Map<string, Promise<T>>,
-	url: string,
-	load: () => Promise<T>,
-) {
-	const existing = cache.get(url);
-	if (existing) return existing;
-	const promise = load();
-	cache.set(url, promise);
-	promise.catch(() => cache.delete(url));
-	return promise;
 }

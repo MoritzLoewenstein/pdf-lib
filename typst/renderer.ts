@@ -1,11 +1,8 @@
 import { Document, type FooterHeights } from '../shared/document.ts';
+import { cachedResource } from '../shared/download.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
-import { FontFamilies, loadFontFace } from '../shared/font-face.ts';
-import {
-	cachedImage,
-	loadImageBytes,
-	rasterInfo,
-} from '../shared/image-source.ts';
+import { FontFamilies } from '../shared/font-face.ts';
+import { loadImageBytes, rasterInfo } from '../shared/image-source.ts';
 import {
 	asUint8Array,
 	checkGeometry,
@@ -241,8 +238,9 @@ export class Renderer extends Document<Node> {
 		source: string | Uint8Array,
 		options: { fontFamily?: string } = {},
 	): Promise<void> {
-		const face = await loadFontFace(source, options);
+		const face = await this.#families.load(source, options, this.downloads);
 		this.#families.add(face);
+		if (this.#fonts.includes(face.bytes)) return;
 		this.#availableFamilies.add(face.typstFamily.toLowerCase());
 		this.#fonts.push(face.bytes);
 		this.#compiler = undefined;
@@ -420,9 +418,9 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 	}
 
 	#asset(source: string) {
-		return cachedImage(this.#assets, source, async () => {
+		return cachedResource(this.#assets, source, async () => {
 			const name = `assets/image-${this.#assetId++}`;
-			const bytes = await loadImageBytes(source);
+			const bytes = await loadImageBytes(source, undefined, this.downloads);
 			// SVG text can inherit italic styling from CSS, independent of node settings.
 			if (
 				bytes[0] !== 0x89 &&
