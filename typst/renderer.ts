@@ -443,6 +443,11 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		});
 	}
 
+	/** @internal Load fixed-size artwork without requiring intrinsic dimensions. */
+	async preloadImage(source: string) {
+		await this.#asset(source);
+	}
+
 	async getSvgDimensions(
 		source: string,
 	): Promise<{ width: number; height: number }> {

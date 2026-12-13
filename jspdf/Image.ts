@@ -46,7 +46,21 @@ export class Image extends Node {
 		await this.renderer.renderImage(this.source, x, y, width, height);
 	}
 
+	protected preload() {
+		return this.renderer.preloadImage(this.source);
+	}
+
 	async prepareForRender(): Promise<void> {
+		await this.#fit();
+		if (
+			!this.measurementOnly &&
+			this.settings.width !== 'auto' &&
+			this.settings.height !== 'auto'
+		)
+			await this.preload();
+	}
+
+	async #fit() {
 		this.#size = await fitImageSize(
 			this.settings.width === 'auto'
 				? 'auto'
@@ -72,7 +86,7 @@ export class Image extends Node {
 		y: number,
 		lastElementOfDocument = false,
 	): Promise<void> {
-		if (!this.#size) await this.prepareForRender();
+		if (!this.#size) await this.#fit();
 		await super.render(x, y, lastElementOfDocument);
 		const { left, top } = this.insets;
 		x += left;

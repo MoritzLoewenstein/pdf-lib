@@ -13,6 +13,9 @@ export class Svg extends Image {
 	protected async dimensions() {
 		return this.renderer.getSvgDimensions(this.source);
 	}
+	protected preload() {
+		return this.renderer.preloadImage(this.source, true);
+	}
 	protected async draw(x: number, y: number, width: number, height: number) {
 		if (this.settings.objectFit !== 'fill')
 			return this.renderer.renderSvg(this.source, x, y, width, height);

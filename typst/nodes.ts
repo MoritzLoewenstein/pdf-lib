@@ -1481,6 +1481,8 @@ export class Image extends Node {
 			{ width: this.totalInsetX, height: this.totalInsetY },
 			s,
 		);
+		if (!this.measurementOnly && s.width !== 'auto' && s.height !== 'auto')
+			await this.renderer.preloadImage(this.source);
 		this.#imageWidth = width;
 		this.imageHeight = height;
 	}
@@ -1491,6 +1493,8 @@ export class Image extends Node {
 		const r = this.renderer;
 		const width = this.innerWidth;
 		const height = this.height - this.totalInsetY;
+		if (this.measurementOnly)
+			return `#box(width: ${r.length(width)}, height: ${r.length(height)})`;
 		const { objectFit, objectPosition, maxHeight, alt } = this.settings;
 		// Grid and vertical flex determine the viewport height inside Typst.
 		if (allocation && objectFit) {

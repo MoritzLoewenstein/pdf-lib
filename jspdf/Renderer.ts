@@ -78,6 +78,7 @@ export class Renderer extends Document<Node> {
 
 	#rasters = new Map<string, Promise<RasterImage>>();
 	#svgPromises = new Map<string, Promise<string>>();
+	readonly #filters = ['FlateEncode'];
 	#fontPreset: FontPreset;
 	doc: jsPDF;
 	#families = new FontFamilies();
@@ -181,7 +182,7 @@ export class Renderer extends Document<Node> {
 			orientation: width > height ? 'landscape' : 'portrait',
 			format: [width, height],
 			putOnlyUsedFonts: true,
-			compress: true,
+			filters: this.#filters,
 		});
 		this.doc.setProperties({ title, author });
 		// jsPDF accepts only its built-in list of language codes and ignores others.
@@ -292,6 +293,12 @@ export class Renderer extends Document<Node> {
 				);
 			return { bytes, ...rasterInfo(bytes) };
 		});
+	}
+
+	/** @internal Load fixed-size artwork without requiring intrinsic SVG dimensions. */
+	async preloadImage(source: string, svg = false) {
+		if (svg) await this.#loadSvg(source);
+		else await this.#loadRaster(source);
 	}
 
 	/**
@@ -958,6 +965,8 @@ export class Renderer extends Document<Node> {
 					pdf = this.doc.output('arraybuffer');
 				} finally {
 					metrics.exportMs = performance.now() - exportStart;
+					// jsPDF's image writer removes FlateEncode from the document's filter array.
+					if (!this.#filters.length) this.#filters.push('FlateEncode');
 				}
 			}
 		} catch (error) {
