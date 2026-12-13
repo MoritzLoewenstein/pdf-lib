@@ -1,6 +1,7 @@
 export function parseLink(value: unknown): string | null {
 	if (typeof value !== 'string') return null;
 	const link = value.trim();
+	if (link.startsWith('#')) return link;
 	return URL.canParse(link) ? link : null;
 }
 

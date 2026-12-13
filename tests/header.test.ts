@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { expect, it } from 'vitest';
-import { PageBreak, Text } from '../index.ts';
+import {
+	Column,
+	H1,
+	Link,
+	PageBreak,
+	TableOfContents,
+	Text,
+} from '../index.ts';
 import * as jspdf from '../jspdf.ts';
 import * as typst from '../typst.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
@@ -125,6 +132,59 @@ for (const [backend, engine] of [
 			previousHeight: 120,
 			requiredHeight: 20,
 		});
+	});
+
+	it(`${backend} uses measured margins in page factories with automatic contents`, async () => {
+		const renderer = new engine.Renderer({ size: [300, 400], margin: 20 });
+		renderer.setHeader(
+			({ pageNumber }) =>
+				new Text('Header', { height: pageNumber === 1 ? 20 : 60 }),
+		);
+		renderer.add(new TableOfContents(), new H1('Intro'));
+		renderer.addPage(
+			() =>
+				new Text(String(renderer.contentHeight), {
+					height: renderer.contentHeight,
+				}),
+		);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const { pages } = await extractPdfSnapshot(pdf);
+		expect(pages[1].items.map((item) => item.text)).toContain('288');
+	});
+
+	it(`${backend} refreshes early page factories even when the content fits`, async () => {
+		const renderer = new engine.Renderer({ size: [300, 400], margin: 20 });
+		renderer.setHeader(
+			({ pageNumber }) =>
+				new Text('Header', { height: pageNumber === 1 ? 20 : 60 }),
+		);
+		renderer.add(new TableOfContents(), new H1('Intro'));
+		renderer.addPage(() => new Text(String(renderer.contentHeight)), {
+			size: [350, 400],
+		});
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const { pages } = await extractPdfSnapshot(pdf);
+		expect(pages[1].items.map((item) => item.text)).toContain('288');
+	});
+
+	it(`${backend} rejects targets in repeating decorations but accepts outgoing links`, async () => {
+		for (const slot of ['setHeader', 'setFooter'] as const) {
+			const renderer = new engine.Renderer();
+			const duplicate = new Column([new Text('Duplicate', { id: 'intro' })]);
+			renderer[slot](slot === 'setHeader' ? duplicate : () => duplicate);
+			renderer.add(
+				new Link('Go', { href: '#intro' }),
+				new PageBreak(),
+				new H1('Intro', { id: 'intro' }),
+			);
+			const result = await renderer.toArrayBuffer();
+			expect(result.diagnostics.errors[0]?.code).toBe('invalid-reference');
+			expect(result.pdf).toBeNull();
+			renderer[slot](new Link('Go', { href: '#intro' }));
+			expect((await renderer.toArrayBuffer()).totalPages).toBe(2);
+		}
 	});
 
 	it(`${backend} checks explicit header slots on fixed pages`, async () => {

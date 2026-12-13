@@ -9,6 +9,7 @@ import {
 import { LayoutNode } from '../shared/layout-node.ts';
 import { fixedMargin } from '../shared/margins.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
+import { addLink } from './Navigation.ts';
 import type { Renderer } from './Renderer.ts';
 
 export function setOpacity(doc: jsPDF, opacity: number) {
@@ -236,12 +237,10 @@ export class Node extends LayoutNode<Renderer, Node> {
 			joins,
 			roundedOuter,
 		);
-		const link = parseLink(this.settings.href);
-		if (link) {
-			this.renderer.doc.link(x, y, this.width, renderingHeight, {
-				url: link,
-			});
-		}
+		if (this.settings.id)
+			this.renderer.navigation.mark(doc, this.settings.id, y);
+		const href = parseLink(this.settings.href);
+		if (href) addLink(this.renderer, href, x, y, width, renderingHeight);
 	}
 
 	#renderBorder(

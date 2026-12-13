@@ -1,5 +1,9 @@
 import type { FontNames } from '@depup/pdf-lib__standard-fonts';
 import type { TextOptionsLight } from 'jspdf';
+import {
+	referenceOverflow,
+	referenceVerticalOverflow,
+} from '../shared/contents.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import { fontFace } from '../shared/font-face.ts';
 import { applyTextDefaults, textSettings } from '../shared/headings.ts';
@@ -17,6 +21,13 @@ import { convertColor } from '../shared/util.ts';
 import { canEncode, warnMissingGlyph } from './font.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
+
+interface TextBox {
+	x: number;
+	y: number;
+	innerWidth: number;
+	renderedHeight: number;
+}
 
 /**
  * @class Text
@@ -102,6 +113,7 @@ export class Text extends Node {
 			this.settings.language ?? this.renderer.language,
 		);
 		if (
+			!this.settings.linkFactory &&
 			this.settings.textAlign === 'justify' &&
 			this.settings.writingMode === 'horizontal-tb' &&
 			(this.#usesAvailableWidth || this.settings.width !== 'fit-content') &&
@@ -143,6 +155,16 @@ export class Text extends Node {
 	#splitLines(): void {
 		this.#wordSpacing = undefined;
 		this.#setFont();
+		if (
+			this.settings.linkFactory &&
+			this.settings.linkSample === undefined &&
+			(this.settings.writingMode === 'horizontal-tb' || this.fixedHeight >= 0)
+		) {
+			// An explicit box reserves one line without wrapping the placeholder.
+			this.#lines = [this.#text];
+			this.#dimensions = { w: 0, h: this.#lineHeight(1) };
+			return;
+		}
 		let splitLimit: number;
 		if (this.settings.writingMode === 'sideways-lr') {
 			const lines = this.#text.split(/\r?\n/);
@@ -453,11 +475,65 @@ export class Text extends Node {
 			// Rewrap when the render supplies a height, not when the text itself sized the box.
 			this.#splitLines();
 		}
-		const dimensions = this.#dimensions ?? this.#measureLines();
+		// A repeated header can have a different box on each page.
+		const box = {
+			x,
+			y,
+			innerWidth: this.innerWidth,
+			renderedHeight: this.renderedAtHeight ?? this.height,
+		};
+		const { linkFactory, linkSample, href } = this.settings;
+		if (linkFactory && href) {
+			const id = href.slice(1);
+			this.renderer.navigation.defer(
+				this.renderer.doc,
+				id,
+				({ pageNumber }) => {
+					const lines = [
+						this.renderer.linkText(
+							linkFactory,
+							id,
+							pageNumber,
+							this.renderer.doc.getNumberOfPages(),
+						),
+					];
+					this.#setFont();
+					const width = this.#lineWidth(lines);
+					// Single-line height is fixed by the font in jsPDF.
+					if (
+						linkSample !== undefined &&
+						lines[0] !== linkSample &&
+						width !== this.#lineWidth([this.#text])
+					) {
+						this.renderer.changedLinks.add(`#${id}`);
+						return;
+					}
+					if (this.settings.writingMode === 'sideways-lr') {
+						if (width > box.renderedHeight - this.totalInsetY + 0.01)
+							throw new LayoutFitError(
+								referenceVerticalOverflow,
+								'vertical-overflow',
+							);
+					} else if (width > box.innerWidth + 0.01) {
+						throw new LayoutFitError(referenceOverflow, 'horizontal-overflow');
+					}
+					this.#drawText(box, lines);
+				},
+			);
+			return;
+		}
+		this.#drawText(box, this.#lines, this.#dimensions);
+	}
+
+	#drawText(
+		box: TextBox,
+		lines: string[],
+		dimensions = this.#measureLines(lines),
+	) {
 		this.#setFont();
 		if (
 			!this.renderer.useBundledFonts &&
-			this.#lines.some(
+			lines.some(
 				(line) => line && !canEncode(this.renderer.doc.getFont(), line),
 			)
 		) {
@@ -466,11 +542,15 @@ export class Text extends Node {
 		const [red, green, blue, alpha] = convertColor(this.settings.color);
 		this.renderer.doc.setTextColor(red, green, blue);
 		if (alpha !== undefined) setOpacity(this.renderer.doc, alpha);
-		this.#drawLines(x, y, dimensions);
+		this.#drawLines(box, lines, dimensions);
 		if (alpha !== undefined) setOpacity(this.renderer.doc, 1);
 	}
 
-	#drawLines(x: number, y: number, dimensions: { w: number; h: number }) {
+	#drawLines(
+		{ x, y, innerWidth, renderedHeight }: TextBox,
+		lines: string[],
+		dimensions: { w: number; h: number },
+	) {
 		const { ascent, lineAdvance } = this.#fontMetrics();
 		const textOptions: TextOptionsLight = {
 			align: this.settings.textAlign,
@@ -481,11 +561,10 @@ export class Text extends Node {
 			x +
 			this.insets.left +
 			(this.settings.textAlign === 'right'
-				? this.innerWidth
+				? innerWidth
 				: this.settings.textAlign === 'center'
-					? this.innerWidth / 2
+					? innerWidth / 2
 					: 0);
-		const renderedHeight = this.renderedAtHeight ?? this.height;
 		let textY =
 			this.settings.writingMode === 'sideways-lr'
 				? y + renderedHeight - this.insets.bottom
@@ -497,7 +576,6 @@ export class Text extends Node {
 			alignContent === 'end' ? 1 : alignContent === 'center' ? 0.5 : 0;
 		if (rotated) {
 			const innerLeft = x + this.insets.left;
-			const innerWidth = this.innerWidth;
 			const { w: advance, h: rotatedTextWidth } = dimensions;
 			const freeSpace = Math.max(innerWidth - rotatedTextWidth, 0);
 			textX = innerLeft + freeSpace * crossAxisFactor;
@@ -507,9 +585,12 @@ export class Text extends Node {
 			if (this.settings.textAlign === 'center') textY -= spare / 2;
 			else if (this.settings.textAlign === 'right') textY -= spare;
 		} else {
-			if (this.settings.textAlign === 'justify') {
+			if (
+				this.settings.textAlign === 'justify' &&
+				this.settings.linkFactory === undefined
+			) {
 				// Without maxWidth, jsPDF justifies to the full page width.
-				textOptions.maxWidth = this.innerWidth;
+				textOptions.maxWidth = innerWidth;
 			}
 			if (crossAxisFactor) {
 				const innerHeight = renderedHeight - this.totalInsetY;
@@ -521,7 +602,7 @@ export class Text extends Node {
 		else textY += ascent;
 		const { doc } = this.renderer;
 		if (this.#wordSpacing) {
-			for (const [i, line] of this.#lines.entries()) {
+			for (const [i, line] of lines.entries()) {
 				const baseline = textY + i * lineAdvance;
 				const spacing = this.#wordSpacing[i];
 				if (spacing === 0) {
@@ -536,11 +617,7 @@ export class Text extends Node {
 			}
 			return;
 		}
-		if (
-			rotated &&
-			this.#lines.length > 1 &&
-			this.settings.textAlign !== 'left'
-		) {
+		if (rotated && lines.length > 1 && this.settings.textAlign !== 'left') {
 			// jsPDF's native center/right offsets the page X coordinate before rotating.
 			const factor =
 				this.settings.textAlign === 'center'
@@ -550,12 +627,12 @@ export class Text extends Node {
 						: 0;
 			const advance = dimensions.w;
 			const innerHeight = renderedHeight - this.totalInsetY;
-			for (const [i, line] of this.#lines.entries()) {
+			for (const [i, line] of lines.entries()) {
 				const lineX = textX + i * lineAdvance;
 				const lineWidth = doc.getTextWidth(line);
 				if (
 					this.settings.textAlign === 'justify' &&
-					i < this.#lines.length - 1 &&
+					i < lines.length - 1 &&
 					lineWidth < innerHeight
 				) {
 					const words = [...line.matchAll(/\S+/g)];
@@ -579,6 +656,6 @@ export class Text extends Node {
 			}
 			return;
 		}
-		doc.text(this.#lines, textX, textY, textOptions);
+		doc.text(lines, textX, textY, textOptions);
 	}
 }

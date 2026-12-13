@@ -1,3 +1,12 @@
+export {
+	type ContentsEntry,
+	Link,
+	type LinkContext,
+	type LinkFactory,
+	TableOfContents,
+	type TableOfContentsFactory,
+	type TableOfContentsSettings,
+} from './contents.ts';
 export type {
 	DeltaAttributes,
 	DeltaImageInsert,

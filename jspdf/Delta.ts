@@ -29,6 +29,7 @@ import {
 import type { DeltaSettings, FontFaceOptions } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
 import { canEncode, type PdfFont, warnMissingGlyph } from './font.ts';
+import { addLink } from './Navigation.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -97,6 +98,7 @@ type DeltaListMarker = DeltaTextListMarker | DeltaBulletListMarker;
 
 interface DeltaLineUnit {
 	type: 'line';
+	id?: string;
 	decorationThickness?: number;
 	runs: DeltaTextRun[];
 	height: number;
@@ -326,6 +328,7 @@ export class RichTextFlow extends Node {
 				paragraphLayout,
 				cellOverflow,
 			});
+			if (block.id && lineUnits.length) lineUnits[0].id = block.id;
 			units.push(...lineUnits);
 			if (item && block.sublists) {
 				for (const { list: child } of block.sublists) {
@@ -548,9 +551,14 @@ export class RichTextFlow extends Node {
 				unit.imageHeight,
 			);
 			if (unit.link) {
-				this.renderer.doc.link(imageX, imageY, unit.width, unit.imageHeight, {
-					url: unit.link,
-				});
+				addLink(
+					this.renderer,
+					unit.link,
+					imageX,
+					imageY,
+					unit.width,
+					unit.imageHeight,
+				);
 			}
 			currentY += unit.height;
 		}
@@ -1215,6 +1223,7 @@ export class RichTextFlow extends Node {
 	}
 
 	protected renderLineUnit(unit: DeltaLineUnit, x: number, y: number): void {
+		if (unit.id) this.renderer.navigation.mark(this.renderer.doc, unit.id, y);
 		const textOptions = {
 			baseline: 'top' as const,
 		};
@@ -1315,14 +1324,13 @@ export class RichTextFlow extends Node {
 			if (run.spans.at(-1)?.font !== run.style.font) this.#applyFont(run.style);
 
 			if (run.style.link) {
-				this.renderer.doc.link(
+				addLink(
+					this.renderer,
+					run.style.link,
 					currentX,
 					y,
 					run.width,
 					unit.height - unit.marginTop - unit.marginBottom,
-					{
-						url: run.style.link,
-					},
 				);
 			}
 			if (run.style.underline) {

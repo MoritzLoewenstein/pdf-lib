@@ -65,8 +65,20 @@ export function quoted(value: string): string {
 	return `"${value.replace(/["\\\x00-\x1f\x7f-\x9f\u2028\u2029]/g, (char) => `\\u{${char.charCodeAt(0).toString(16)}}`)}"`;
 }
 
+export function targetLabel(id: string) {
+	return `label(${quoted(`pdf-lib-target:${id}`)})`;
+}
+
+// Probes and the first layout pass may not contain the target yet.
+export function firstTarget(id: string) {
+	return `query(${targetLabel(id)}).at(0, default: none)`;
+}
+
 export function withLink(content: string, link: string | null): string {
-	return link ? `#link(${quoted(link)})[${content}]` : content;
+	if (!link) return content;
+	if (!link.startsWith('#')) return `#link(${quoted(link)})[${content}]`;
+	const id = link.slice(1);
+	return `#context { let body = [${content}]; let dest = ${firstTarget(id)}; if dest != none { link(dest.location(), body) } else if pdf-lib-final { link(${targetLabel(id)}, body) } else { body } }`;
 }
 
 export function typstLanguage(tag: string) {
@@ -111,13 +123,21 @@ export function deltaToTypst(
 ): string {
 	validateListOptions(options);
 	const { imagePath } = options;
-	return deltaSource(deltaBlocks(delta), options, ({ source, attributes }) => {
-		const path = imagePath?.(source);
-		if (!path) throw new Error('Delta image requires a local Typst imagePath');
-		const width = deltaDimension(attributes.width);
-		const height = deltaDimension(attributes.height);
-		return `#block[${withLink(`#image(${quoted(path)}${width ? `, width: ${width}pt` : ''}${height ? `, height: ${height}pt` : ''}, fit: "contain"${typstImageAlt(attributes.alt)})`, parseLink(attributes.link))}]`;
-	});
+	const source = deltaSource(
+		deltaBlocks(delta),
+		options,
+		({ source, attributes }) => {
+			const path = imagePath?.(source);
+			if (!path)
+				throw new Error('Delta image requires a local Typst imagePath');
+			const width = deltaDimension(attributes.width);
+			const height = deltaDimension(attributes.height);
+			return `#block[${withLink(`#image(${quoted(path)}${width ? `, width: ${width}pt` : ''}${height ? `, height: ${height}pt` : ''}, fit: "contain"${typstImageAlt(attributes.alt)})`, parseLink(attributes.link))}]`;
+		},
+	);
+	return source.includes('pdf-lib-final')
+		? `#[#let pdf-lib-final = true\n${source}]`
+		: source;
 }
 
 export const listOverflow = 'List text does not fit after the marker.';
@@ -361,8 +381,9 @@ export function deltaSource(
 							options.textAlign === 'justify',
 							options.lineHeight,
 						);
+			const label = block.id ? `#${targetLabel(block.id)}` : '';
 			out.push(
-				`#[#show heading: set block(above: 0pt, below: 0pt)\n#heading(level: ${heading})[#text(size: ${size}pt)[${title}]]]`,
+				`#[#show heading: set block(above: 0pt, below: 0pt)\n#heading(level: ${heading})[#text(size: ${size}pt)[${title}]]${label}]`,
 				'',
 			);
 		} else {

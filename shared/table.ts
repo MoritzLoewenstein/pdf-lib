@@ -39,6 +39,8 @@ export class Cell {
 }
 
 export interface GridSettings extends PaddingSettings {
+	id?: string;
+	href?: string;
 	gridTemplateColumns: readonly (Length | `${number}fr`)[];
 	gridTemplateRows?: readonly (Length | 'auto')[];
 	width?: Length | Percentage;

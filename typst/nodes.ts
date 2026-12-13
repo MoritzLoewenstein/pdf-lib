@@ -6,6 +6,11 @@ import {
 	roundedSideArcs,
 } from '../shared/borders.ts';
 import {
+	pageLabel,
+	referenceOverflow,
+	referenceVerticalOverflow,
+} from '../shared/contents.ts';
+import {
 	deltaDimension,
 	deltaHeadingLevel,
 	type parseDeltaBlocks,
@@ -50,8 +55,10 @@ import type {
 import { parseLink } from '../shared/util.ts';
 import {
 	deltaSource,
+	firstTarget,
 	paragraphStyle,
 	quoted,
+	targetLabel,
 	typstColor,
 	typstLanguage,
 	withLink,
@@ -247,6 +254,13 @@ export class Node extends LayoutNode<Renderer, Node> {
 		return 'top';
 	}
 
+	// Metadata has no dimensions and moves with the following content at a break.
+	protected get anchor() {
+		return this.settings.id
+			? `#metadata(none)#${targetLabel(this.settings.id)}`
+			: '';
+	}
+
 	/** Generate native layout, not coordinates or pre-wrapped text. */
 	async toTypst(
 		last = false,
@@ -278,7 +292,10 @@ export class Node extends LayoutNode<Renderer, Node> {
 				!!height,
 				allocation === undefined ? undefined : height,
 			));
-		const inner = withLink(content, parseLink(s.href));
+		// Columns and text can also render directly in page boxes, cells and stacks.
+		const anchor =
+			this instanceof Column || this instanceof Text ? '' : this.anchor;
+		const inner = anchor + withLink(content, parseLink(s.href));
 		const minHeight =
 			(!height || allocatedHeight) &&
 			!(this instanceof Row && !this.wraps.length && this.nodes.length)
@@ -595,7 +612,7 @@ export class Column extends Node {
 			)
 		)
 			return;
-		return `[${this.children.map((child) => child.textLayout()).join('\n')}]`;
+		return `[${this.anchor}${this.children.map((child) => child.textLayout()).join('\n')}]`;
 	}
 	get canUsePageBox() {
 		return (
@@ -615,6 +632,9 @@ export class Column extends Node {
 	}
 	/** @internal The enclosing page or grid cell can supply the box directly. */
 	async content(bounded = false, allocation?: string): Promise<string> {
+		return this.anchor + (await this.#columnBody(bounded, allocation));
+	}
+	async #columnBody(bounded: boolean, allocation?: string): Promise<string> {
 		const nodes = this.children.filter((node) => !node.emptyFlowBox);
 		// A row already constrains each column. Keep the zero spacing that the
 		// individual text blocks would have supplied, local to this column.
@@ -750,6 +770,7 @@ export class Column extends Node {
 			previous = current.length ? node : undefined;
 		}
 		flush();
+		const firstContent = fragments.findIndex(Array.isArray);
 		let lastContent = fragments.length - 1;
 		while (lastContent >= 0) {
 			const fragment = fragments[lastContent];
@@ -763,7 +784,7 @@ export class Column extends Node {
 					: this.toTypst(
 							last && i === lastContent,
 							false,
-							nodes.join('\n'),
+							(i === firstContent ? this.anchor : '') + nodes.join('\n'),
 							i === fragments.length - 1 ? marginBottom : 0,
 							i === 0 ? marginTop : 0,
 						),
@@ -1268,7 +1289,7 @@ export class Text extends Node {
 		];
 	}
 	protected async content(): Promise<string> {
-		if (!this.text) return '';
+		if (!this.text) return this.anchor;
 		const layout = this.textLayout();
 		const level = this.settings.headingLevel;
 		return level === undefined
@@ -1373,10 +1394,41 @@ export class Text extends Node {
 	}
 	textLayout(
 		lines = this.lines,
-		mode: 'inline' | 'paragraph' | 'auto' = 'auto',
+		mode: 'inline' | 'paragraph' | 'auto' | 'measure' = 'auto',
 	) {
 		const s = this.settings;
-		const text = lines.map((line) => `#${quoted(line)}`).join('#linebreak()');
+		let literal = lines.map((line) => `#${quoted(line)}`).join('#linebreak()');
+		if (mode !== 'measure' && s.linkFactory && s.href) {
+			const id = s.href.slice(1);
+			// Built-in contents numbers can stay in Typst without a JS callback pass.
+			const index =
+				s.linkFactory === pageLabel
+					? undefined
+					: this.renderer.registerLink(s.linkFactory, id, this);
+			const sample = quoted(this.text);
+			const sideways = s.writingMode === 'sideways-lr';
+			const limit = sideways
+				? (this.fixedHeight >= 0
+						? this.fixedHeight
+						: this.renderer.contentHeight) - this.totalInsetY
+				: s.width === 'fit-content'
+					? Math.min(this.maxWidth, this.availableWidth) - this.totalInsetX
+					: this.innerWidth;
+			const label =
+				index === undefined
+					? 'str(dest.location().page())'
+					: `pdf-lib-labels.at(${index}, default: none)`;
+			literal = `#context {
+				let dest = ${firstTarget(id)}
+				${index === undefined ? '' : `if dest != none and pdf-lib-labels.len() == 0 { [#metadata((${index}, dest.location().page(), counter(page).final().first())) <pdf-lib-link>] }`}
+				let value = if dest != none { ${label} }
+				if value == none { ${sample} } else {
+					if measure(value).width > ${limit + 0.01}pt { panic("${sideways ? referenceVerticalOverflow : referenceOverflow}") }
+					value
+				}
+			}`;
+		}
+		const text = this.anchor + literal;
 		if (
 			this.fontBox !== undefined &&
 			s.textAlign === 'left' &&
@@ -1417,6 +1469,7 @@ export class Text extends Node {
 				? `#text(${typstLanguage(s.language)})[${source}]`
 				: source;
 		};
+		if (mode === 'measure') return paragraph(literal);
 		if (s.writingMode !== 'sideways-lr') {
 			const cross = this.minHeightAlign;
 			// Stack labels need explicit PDF paragraph tags inside the line-height scope.

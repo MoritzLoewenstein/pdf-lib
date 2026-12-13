@@ -28,15 +28,19 @@ class GridFragment extends Node {
 	constructor(
 		tracks: Tracks,
 		{
+			id,
+			href,
 			marginTop,
 			marginBottom,
-		}: Pick<GridSettings, 'marginTop' | 'marginBottom'>,
+		}: Pick<GridSettings, 'id' | 'href' | 'marginTop' | 'marginBottom'>,
 		width = 0,
 		rows: MeasuredRow[] = [],
 		endsPage = false,
 	) {
 		const { top, right, bottom, left } = tracks.padding;
 		super({
+			id,
+			href,
 			width,
 			marginTop,
 			marginBottom,
@@ -276,7 +280,11 @@ export class GridLayout extends GridFragment {
 					fragments.push(
 						new GridFragment(
 							tracks,
-							{ marginTop: fragments.length ? 0 : this.settings.marginTop },
+							{
+								id: this.settings.id ?? undefined,
+								href: this.settings.href,
+								marginTop: fragments.length ? 0 : this.settings.marginTop,
+							},
 							this.width,
 							chunk,
 							true,
@@ -294,7 +302,7 @@ export class GridLayout extends GridFragment {
 			...fragments,
 			new GridFragment(
 				tracks,
-				{ marginBottom: this.settings.marginBottom },
+				{ href: this.settings.href, marginBottom: this.settings.marginBottom },
 				this.width,
 				chunk,
 			).attach(renderer),

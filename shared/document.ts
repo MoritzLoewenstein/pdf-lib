@@ -1,4 +1,12 @@
-import type { parseDeltaBlocks } from './delta.ts';
+import {
+	type ContentsEntry,
+	DocumentLinks,
+	type HeadingTarget,
+	type LinkContext,
+	type LinkFactory,
+	TableOfContents,
+} from './contents.ts';
+import { deltaHeadingLevel, type parseDeltaBlocks } from './delta.ts';
 import { DownloadTracker } from './download.ts';
 import {
 	inspectLayout,
@@ -12,6 +20,7 @@ import { type Length, points } from './length.ts';
 import { fixedMargin } from './margins.ts';
 import {
 	Column,
+	Delta,
 	Grid,
 	Image,
 	Node,
@@ -49,6 +58,7 @@ type Decoration = Node | ((context: PageRenderContext) => Node);
 
 export class DecorationHeights {
 	#heights = new Map<string, number>();
+	#estimates = new Map<string, number>();
 	readonly reasons = new Map<string, RelayoutReason>();
 	readonly decoration: 'header' | 'footer';
 	canSample = true;
@@ -63,10 +73,18 @@ export class DecorationHeights {
 
 	beginPass() {
 		this.reasons.clear();
+		this.#estimates.clear();
 	}
 
 	sample(key: string, height: number) {
 		this.#heights.set(key, height);
+	}
+
+	// Contents discovery runs explicit page factories before normal layout.
+	forPageFactory(key: string, estimate: () => number) {
+		const height = this.#heights.get(key) ?? estimate();
+		this.#estimates.set(key, height);
+		return height;
 	}
 
 	// A sample can be taller than every real decoration. If it blocks pagination,
@@ -101,6 +119,10 @@ export class DecorationHeights {
 		const previous = this.get(key);
 		const maximum = Math.max(previous, height);
 		this.#heights.set(key, maximum);
+		// A page factory can have read a different estimate before layout began.
+		const estimate = this.#estimates.get(key);
+		if (estimate !== undefined && Math.abs(maximum - estimate) > 0.01)
+			laidOutHeight = estimate;
 		if (
 			laidOutHeight === undefined ||
 			Math.abs(maximum - laidOutHeight) <= 0.01
@@ -132,6 +154,7 @@ interface Layout {
 	readonly flowMarginTop: number;
 	readonly flowMarginBottom: number;
 	readonly settings: {
+		id?: string | null;
 		marginTop?: number | 'auto';
 	};
 	measurementWidth?: number;
@@ -155,7 +178,12 @@ type Backend<N extends Layout> = {
 		blocks: ReturnType<typeof parseDeltaBlocks>,
 		settings: RichTextFlow['settings'],
 	) => N;
-	GridLayout: new (grid: Grid, tracks: GridTracks, children: N[]) => N;
+	GridLayout: new (
+		grid: Grid,
+		tracks: GridTracks,
+		children: N[],
+		contents: boolean,
+	) => N;
 };
 
 export abstract class CustomNode<N> extends Node {
@@ -252,13 +280,115 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	}
 
 	protected abstract attach(layout: N): N;
-	protected place(root: Node): N {
+	readonly #titles = new Map<string, string>();
+	#destinations?: Map<string, LinkContext>;
+	/** @internal */
+	readonly changedLinks = new Set<`#${string}`>();
+	/** @internal */
+	linkText(
+		factory: LinkFactory,
+		id: string,
+		pageNumber: number,
+		totalPages: number,
+	) {
+		const context: LinkContext = {
+			href: `#${id}`,
+			title: this.#titles.get(id),
+			pageNumber,
+			totalPages,
+		};
+		this.#destinations?.set(id, context);
+		return this.#label(factory, context);
+	}
+	#label(factory: LinkFactory, context: LinkContext) {
+		const label = factory(context);
+		if (/[\r\n]/.test(label))
+			throw new LayoutFitError(
+				'Link factories must return a single line.',
+				'vertical-overflow',
+			);
+		return label;
+	}
+	protected place(
+		root: Node,
+		links?: DocumentLinks,
+		bodyHeadings?: HeadingTarget[],
+		decoration = false,
+	): N {
 		const engine = this.#backend;
 		const defaults = this;
 		const ancestors: Node[] = [];
+		let contentsGrid: Grid | undefined;
 		function build(node: Node): N {
-			if (node instanceof Text)
-				return new engine.Text(node.text, node.settings);
+			const headings = contentsGrid ? undefined : bodyHeadings;
+			if ('id' in node.settings && node.settings.id != null) {
+				if (decoration)
+					throw new LayoutFitError(
+						'Repeating headers and footers cannot contain destination IDs.',
+						'invalid-reference',
+					);
+				links?.reserve(node.settings.id);
+			}
+			if (node instanceof TableOfContents) {
+				if (ancestors.some((parent) => parent instanceof Grid))
+					throw new LayoutFitError(
+						'TableOfContents cannot be nested in a grid cell.',
+						'invalid-nesting',
+					);
+				const column = new engine.Column({ id: node.settings.id });
+				const fill = (entries: readonly ContentsEntry[]) => {
+					const grid = node.content(entries);
+					if (!grid) return;
+					// Headings in a contents layout are not document sections.
+					contentsGrid = grid;
+					const layout = build(grid);
+					contentsGrid = undefined;
+					return () => column.addNode(layout);
+				};
+				if (node.entries) fill(node.entries)?.();
+				else if (links && headings) links.contents.push(fill);
+				else
+					throw new LayoutFitError(
+						'An automatic TableOfContents requires document flow.',
+						'invalid-nesting',
+					);
+				return column;
+			}
+			if (node instanceof Text) {
+				const { linkFactory, href, width } = node.settings;
+				if (
+					linkFactory &&
+					href &&
+					(width === undefined || width === 'fit-content')
+				) {
+					const id = href.slice(1);
+					const context = defaults.#destinations?.get(id) ?? {
+						href: `#${id}` as const,
+						title: defaults.#titles.get(id),
+						pageNumber: 1,
+						totalPages: 1,
+					};
+					const linkSample = defaults.#label(linkFactory, context);
+					// Keep a line for forward links whose title isn't available yet.
+					return new engine.Text(linkSample || ' ', {
+						...node.settings,
+						linkSample,
+					});
+				}
+				const layout = new engine.Text(node.text, node.settings);
+				const level = node.settings.headingLevel;
+				const { id } = node.settings;
+				if (level && id !== null && node.text.trim()) {
+					const title = node.text.trim();
+					if (links && id) defaults.#titles.set(id, title);
+					headings?.push({
+						title,
+						level,
+						target: layout.settings,
+					});
+				}
+				return layout;
+			}
 			if (node instanceof OrderedList || node instanceof UnorderedList) {
 				// The box already applies explicit padding. Suppress the renderer's marker inset.
 				const { paddingLeft, padding } = node.settings;
@@ -273,6 +403,24 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			}
 			if (node instanceof RichTextFlow) {
 				validateListOptions(node.settings);
+				if (node instanceof Delta && headings) {
+					const blocks = node.blocks.map((block) => {
+						if (block.type !== 'line' || block.attributes.list) return block;
+						const level = deltaHeadingLevel(
+							block.attributes.header,
+							node.settings.headingStartLevel,
+						);
+						if (!level) return block;
+						const title = block.segments
+							.map((run) => run.text)
+							.join('')
+							.trim();
+						const target = { ...block };
+						if (title) headings.push({ title, level, target });
+						return target;
+					});
+					return new engine.RichTextFlow(blocks, node.settings);
+				}
 				return new engine.RichTextFlow(node.blocks, node.settings);
 			}
 			if (node instanceof PageBreak) return new engine.PageBreak(node.settings);
@@ -295,7 +443,12 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 					return cell;
 				});
 				ancestors.pop();
-				return new engine.GridLayout(node, tracks, children);
+				return new engine.GridLayout(
+					node,
+					tracks,
+					children,
+					node === contentsGrid,
+				);
 			}
 			if (
 				node instanceof Column ||
@@ -326,12 +479,20 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		}
 		return this.attach(build(root));
 	}
-	protected placeBody() {
-		return this.#body.map((entry) => {
-			if (entry instanceof Node) return this.place(entry);
+	#earlyPage?: { header: DecorationHeights; footer: DecorationHeights };
+	protected async placeBody(
+		header: DecorationHeights,
+		footer: DecorationHeights,
+	) {
+		const links = new DocumentLinks();
+		const groups: HeadingTarget[][] = [];
+		const entries = this.#body.map((entry) => {
+			const headings: HeadingTarget[] = [];
+			groups.push(headings);
+			if (entry instanceof Node) return this.place(entry, links, headings);
 			const { content, size } = entry;
 			if (typeof content !== 'function')
-				return { size, content: this.place(content) };
+				return { size, content: this.place(content, links, headings) };
 			const create = async () => {
 				const node = await content();
 				if (node instanceof Page && node.settings.size !== undefined) {
@@ -341,10 +502,32 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 							'Set the page size on addPage() before the factory runs.',
 						);
 				}
-				return this.place(node);
+				return this.place(
+					node,
+					links,
+					links.contents.length ? headings : undefined,
+				);
 			};
 			return { size, content: create };
 		});
+		const closing = this.end && this.place(this.end.node, links);
+		// A contents grid needs the titles from explicit pages before pagination.
+		if (links.contents.length) {
+			for (const entry of entries) {
+				if ('size' in entry && typeof entry.content === 'function') {
+					this.activePageSize = entry.size;
+					this.#earlyPage = { header, footer };
+					try {
+						entry.content = await entry.content();
+					} finally {
+						this.#earlyPage = undefined;
+					}
+				}
+			}
+			this.activePageSize = this.pageSize;
+			links.populate(groups.flat(), this.#titles);
+		}
+		return { entries, closing };
 	}
 	protected async renderWithDecorations<T>(
 		diagnostics: RenderDiagnostics,
@@ -356,6 +539,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	): Promise<T> {
 		const header = new DecorationHeights('header');
 		const footer = new DecorationHeights('footer');
+		const destinations = new Map<string, LinkContext>();
 		const warnings = diagnostics.warnings.length;
 		// Rebuild placements: splitting can consume nodes, and page counts can change.
 		while (metrics.renderPasses < 10) {
@@ -364,12 +548,16 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			diagnostics.warnings.length = warnings;
 			header.beginPass();
 			footer.beginPass();
+			this.changedLinks.clear();
+			this.#destinations = destinations;
 			const reasons: RelayoutReason[] = [];
 			const start = performance.now();
 			let result: T;
 			try {
 				result = await render(header, footer);
 			} finally {
+				this.#destinations = undefined;
+				this.#titles.clear();
 				metrics.passes.push({ durationMs: performance.now() - start, reasons });
 			}
 			if (diagnostics.errors.length) {
@@ -384,6 +572,8 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 				diagnostics.errors.length = 0;
 			} else {
 				reasons.push(...header.reasons.values(), ...footer.reasons.values());
+				for (const href of this.changedLinks)
+					reasons.push({ type: 'link-label', href });
 				if (!reasons.length) return result;
 			}
 		}
@@ -393,27 +583,36 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	}
 
 	protected placeDecoration(node: Decoration) {
+		const place = (value: Node) =>
+			this.place(value, undefined, undefined, true);
 		return typeof node === 'function'
-			? (context: PageRenderContext) => this.place(node(context))
-			: this.place(node);
+			? (context: PageRenderContext) => place(node(context))
+			: place(node);
 	}
 	get #decorationEstimate() {
-		const estimate = (node: Decoration) => {
+		const estimate = (node: Decoration, slot: 'header' | 'footer') => {
 			if (typeof node !== 'function') return this.place(node).totalHeight;
-			return this.place(node({ pageNumber: 1, totalPages: 1 })).totalHeight;
+			const sample = () =>
+				this.place(node({ pageNumber: 1, totalPages: 1 })).totalHeight;
+			return this.#earlyPage
+				? this.#earlyPage[slot].forPageFactory(
+						this.activePageSize.join(','),
+						sample,
+					)
+				: sample();
 		};
 		let height = 0;
 		if (this.header) {
 			const { node, options } = this.header;
 			height +=
 				points(options.marginBottom ?? DEFAULT_DECORATION_MARGIN) +
-				points(options.height ?? estimate(node));
+				points(options.height ?? estimate(node, 'header'));
 		}
 		if (this.footer) {
 			const { node, options } = this.footer;
 			height +=
 				points(options.marginTop ?? DEFAULT_DECORATION_MARGIN) +
-				points(options.height ?? estimate(node));
+				points(options.height ?? estimate(node, 'footer'));
 		}
 		return height;
 	}

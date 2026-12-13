@@ -1,3 +1,8 @@
+import {
+	type LinkFactory,
+	referenceOverflow,
+	referenceVerticalOverflow,
+} from '../shared/contents.ts';
 import { type DecorationHeights, Document } from '../shared/document.ts';
 import { cachedResource } from '../shared/download.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
@@ -124,6 +129,11 @@ export class Renderer extends Document<Node> {
 	#metrics?: Required<RenderMetrics>;
 	#placement?: string[];
 	#pending?: Promise<RenderResult>;
+	#links: { factory: LinkFactory; id: string; node: Text }[] = [];
+	/** @internal */
+	registerLink(factory: LinkFactory, id: string, node: Text) {
+		return this.#links.push({ factory, id, node }) - 1;
+	}
 	#diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
 	#explicitPageMargins?: number;
 	readonly fontSize: number;
@@ -269,6 +279,8 @@ export class Renderer extends Document<Node> {
 				: this.#families.baseFamily();
 		return `#set text(${font ? `font: ${quoted(font)}, ` : ''}top-edge: "ascender", bottom-edge: "descender"${this.language ? `, ${typstLanguage(this.language)}` : ''})
 #set block(spacing: 0pt)
+#let pdf-lib-final = false
+#let pdf-lib-labels = ()
 #let pdf-lib-text(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
 ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 'size' : undefined)}]\n`;
 	}
@@ -1048,9 +1060,13 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		footerHeights: DecorationHeights,
 	) {
 		const { pdfStandard, title, language, author } = this.options;
+		this.#links = [];
 		if (pdfStandard === 'ua-1' && (!title?.trim() || !language?.trim()))
 			throw new Error('PDF/UA-1 requires a non-empty title and language.');
-		const entries = this.placeBody();
+		const { entries, closing } = await this.placeBody(
+			headerHeights,
+			footerHeights,
+		);
 		if (this.header)
 			this.#header = {
 				node: this.placeDecoration(this.header.node),
@@ -1061,9 +1077,9 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				node: this.placeDecoration(this.footer.node),
 				options: pointSettings(this.footer.options, 'height', 'marginTop'),
 			};
-		if (this.end)
+		if (closing)
 			this.#end = {
-				node: this.place(this.end.node),
+				node: closing,
 				background: this.end?.background,
 			};
 		this.#ignoredBodyNodes = new WeakSet();
@@ -1515,9 +1531,10 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				checkHeight(entry, heights[i], this.#diagnostics.errors);
 			if (this.#diagnostics.errors.length) return null;
 		}
+		const labels: string[] = [];
 		// Page and decoration factories can introduce the first font after the probes.
 		const source = () =>
-			`${documentSettings}${this.#textDefaults}#let pdf-lib-pages = (${pages.join('')})\n${templates.join('\n')}`;
+			`${documentSettings}${this.#textDefaults}#let pdf-lib-final = true\n#let pdf-lib-labels = (${labels.join('')})\n#let pdf-lib-pages = (${pages.join('')})\n${templates.join('\n')}`;
 		if ((headerFactory || footerFactory) && !pages.length) {
 			// Only reuse page sizes. Factories can change even when the body is identical.
 			const body = source();
@@ -1552,6 +1569,40 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		const standard =
 			pdfStandard === 'ua-1' ? '#set pdf(standard: "ua-1")\n' : '';
 		const files = await this.#files();
+		if (this.#links.length) {
+			// Only invoke factories that made it into the paginated document, not measurement probes.
+			const destinations = await this.#query<[number, number, number]>(
+				source(),
+				{ files },
+				'<pdf-lib-link>',
+			);
+			labels.push(...this.#links.map(() => 'none,'));
+			const { expressions, measure } = measurementBatch();
+			const checks = [];
+			for (const [index, pageNumber, totalPages] of destinations) {
+				const { factory, id, node } = this.#links[index];
+				const label = this.linkText(factory, id, pageNumber, totalPages);
+				labels[index] = `${quoted(label)},`;
+				const sample = node.settings.linkSample;
+				if (sample === undefined || sample === label) continue;
+				const size = (text: string) =>
+					`measure([${node.textLayout([text], 'measure')}])`;
+				checks.push({
+					id,
+					index: measure(`${size(sample || ' ')} != ${size(label)}`),
+				});
+			}
+			if (checks.length) {
+				const [changed] = await this.#query<boolean[]>(
+					`${this.#textDefaults}#context [#metadata((${[...expressions.keys()].join(',')},)) <pdf-lib-link-sizes>]`,
+					{ files },
+					'<pdf-lib-link-sizes>',
+				);
+				for (const { id, index } of checks)
+					if (changed[index]) this.changedLinks.add(`#${id}`);
+			}
+			if (this.changedLinks.size) return null;
+		}
 		const [pdf, totalPages, warnings] = await compiler(standard + source(), {
 			files,
 			metrics: this.#metrics,
@@ -1609,9 +1660,25 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 						diagnostics.warnings.push(diagnostic);
 						continue;
 					}
-					if (diagnostic.message.includes(`panicked with: ${listOverflow}`)) {
-						diagnostic.code = 'horizontal-overflow';
-						diagnostic.message = listOverflow;
+					const missing = diagnostic.message.match(
+						/label `<pdf-lib-target:(.*?)>` does not exist/,
+					);
+					const overflow = [
+						listOverflow,
+						referenceOverflow,
+						referenceVerticalOverflow,
+					].find((reason) =>
+						diagnostic.message.includes(`panicked with: ${reason}`),
+					);
+					if (missing) {
+						diagnostic.code = 'invalid-reference';
+						diagnostic.message = `Unknown reference: #${missing[1]}`;
+					} else if (overflow) {
+						diagnostic.code =
+							overflow === referenceVerticalOverflow
+								? 'vertical-overflow'
+								: 'horizontal-overflow';
+						diagnostic.message = overflow;
 					}
 					diagnostics.errors.push(diagnostic);
 				}

@@ -107,6 +107,7 @@ function stackHeight(body: Node, width: number) {
 /** @internal Shared native rendering and preflight for Grid and Table. */
 export class GridLayout extends Node {
 	readonly #tracks: GridTracks;
+	readonly #contents: boolean;
 	readonly #element: 'table' | 'grid';
 	readonly #children: Node[];
 	readonly #sources: string[] = [];
@@ -139,10 +140,17 @@ export class GridLayout extends Node {
 		}
 	}
 
-	constructor(grid: Grid, tracks: GridTracks, children: Node[]) {
+	constructor(
+		grid: Grid,
+		tracks: GridTracks,
+		children: Node[],
+		contents: boolean,
+	) {
 		const { settings } = grid;
 		const { top, right, bottom, left } = tracks.padding;
 		super({
+			id: settings.id,
+			href: settings.href,
 			width: 0,
 			marginTop: settings.marginTop,
 			marginBottom: settings.marginBottom,
@@ -152,6 +160,7 @@ export class GridLayout extends Node {
 			paddingLeft: left,
 		});
 		this.#tracks = tracks;
+		this.#contents = contents;
 		this.#element = grid instanceof Table ? 'table' : 'grid';
 		this.#children = children;
 		for (const child of children) child.setParent(this);
@@ -323,8 +332,22 @@ export class GridLayout extends Node {
 		const header = headerRows
 			? `table.header(repeat: true, ${cellSpec(cells.slice(0, headerRows))}),\n`
 			: '';
+		const style = `inset: ${defaultInset}, column-gutter: ${renderer.length(columnGap)}, align: ${align} + left, stroke: ${perCellStroke ? 'none' : stroke}`;
+		const setup = `#let cell = ${this.#element}.cell.with(breakable: false)\n${direction ? '#set text(dir: ltr)\n' : ''}`;
+		if (this.#contents) {
+			// PDF/UA requires TOCI directly under TOC. Put the layout grid inside
+			// the entry paragraph, since Typst tags grids and their cells as Div.
+			const entries = cells.map((row, i) => {
+				const height = rows[i] === 'auto' ? 'auto' : renderer.length(rows[i]);
+				return `#outline.entry(1)[#par[#box(width: 100%)[#grid(columns: (${columnSpec.join(', ')},), rows: (${height},), ${style}, ${cellSpec([row])})]]]`;
+			});
+			const gap = `#v(${renderer.length(rowGap)}, weak: true)`;
+			return wrap(
+				`#[${setup}#show outline.entry: it => it.element\n#pdf-lib-toc[${entries.join(gap)}]]`,
+			);
+		}
 		return wrap(
-			`#[#let cell = ${this.#element}.cell.with(breakable: false)\n${direction ? '#set text(dir: ltr)\n' : ''}#${this.#element}(columns: (${columnSpec.join(', ')},), ${rowSpec}inset: ${defaultInset}, column-gutter: ${renderer.length(columnGap)}, row-gutter: ${renderer.length(rowGap)}, align: ${align} + left, stroke: ${perCellStroke ? 'none' : stroke},\n${header}${cellSpec(cells.slice(headerRows))}\n)]`,
+			`#[${setup}#${this.#element}(columns: (${columnSpec.join(', ')},), ${rowSpec}${style}, row-gutter: ${renderer.length(rowGap)},\n${header}${cellSpec(cells.slice(headerRows))}\n)]`,
 		);
 	}
 

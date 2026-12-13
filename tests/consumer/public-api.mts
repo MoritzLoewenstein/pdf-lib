@@ -16,6 +16,7 @@ import {
 	Paragraph,
 	Row,
 	Table,
+	TableOfContents,
 	Text,
 	UnorderedList,
 } from '@moritzloewenstein/pdf-lib';
@@ -63,8 +64,30 @@ new OrderedList([new Text('Not a run')]);
 const text = new Text('Body', { width: 'fit-content' });
 const settings: CellSettings = { colSpan: 2, padding: '2mm' };
 const cells = [new Cell('Name'), new Cell('Value'), new Cell(text, settings)];
-new Grid(cells, { gridTemplateColumns: ['1fr', '1fr'] });
-new Table(cells, { gridTemplateColumns: ['1fr', '1fr'], headerRows: 1 });
+const grid = new Grid(cells, { gridTemplateColumns: ['1fr', '1fr'] });
+const table = new Table(cells, {
+	gridTemplateColumns: ['1fr', '1fr'],
+	headerRows: 1,
+});
+new TableOfContents({ depth: 2, rowGap: 4 });
+new TableOfContents(
+	({ entries }) =>
+		new Grid(
+			entries.map(({ title }) => new Cell(title)),
+			{ gridTemplateColumns: ['1fr'], rowGap: 4 },
+		),
+);
+const entries = [{ title: 'Intro', href: '#intro' }] as const;
+new TableOfContents(entries, { rowGap: 4 });
+new TableOfContents(entries, ({ entries }) => (entries.length ? grid : null));
+// @ts-expect-error Custom factories filter entries themselves.
+new TableOfContents(() => grid, { depth: 2 });
+// @ts-expect-error Manual entries already specify which levels to include.
+new TableOfContents(entries, { depth: 2 });
+// @ts-expect-error Manual entries are the first argument.
+new TableOfContents({ entries });
+// @ts-expect-error Contents use a layout grid, not a data table.
+new TableOfContents(() => table);
 const page = new Page({
 	size: 'a4',
 	gap: 12,

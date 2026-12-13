@@ -58,6 +58,7 @@ export interface QuillDelta {
 
 export interface ParsedLineBlock {
 	type: 'line';
+	id?: string;
 	sublists?: { index: number; list: OrderedList | UnorderedList }[];
 	segments: { text: string; attributes: DeltaAttributes }[];
 	attributes: DeltaAttributes;

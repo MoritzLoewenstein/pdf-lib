@@ -24,6 +24,7 @@ export interface Diagnostic extends DiagnosticNote {
 		| 'vertical-overflow'
 		| 'invalid-geometry'
 		| 'invalid-nesting'
+		| 'invalid-reference'
 		| 'invalid-page-break'
 		| 'empty-body-node'
 		| 'typst-warning'
@@ -41,6 +42,7 @@ export interface RenderDiagnostics {
 }
 
 export type RelayoutReason =
+	| { type: 'link-label'; href: `#${string}` }
 	| {
 			type: 'header-height' | 'footer-height';
 			pageNumber: number;
@@ -97,6 +99,7 @@ export class LayoutFitError extends Error {
 		| 'invalid-geometry'
 		| 'horizontal-overflow'
 		| 'vertical-overflow'
+		| 'invalid-reference'
 		| 'invalid-nesting';
 	constructor(
 		message: string,

@@ -37,6 +37,7 @@ import { convertColor } from '../shared/util.ts';
 import { Column } from './Column.ts';
 import { RichTextFlow } from './Delta.ts';
 import { Image as ImageLayout } from './Image.ts';
+import { Navigation } from './Navigation.ts';
 import { Node, setOpacity } from './Node.ts';
 import { Page } from './Page.ts';
 import { PageBreak } from './PageBreak.ts';
@@ -60,6 +61,8 @@ type RasterImage = ReturnType<typeof rasterInfo> & { bytes: Uint8Array };
  * @class Renderer
  */
 export class Renderer extends Document<Node> {
+	/** @internal */
+	readonly navigation = new Navigation();
 	#headerHeight = 0;
 	#headerMargin = 0;
 	#headerHeightExplicit = false;
@@ -399,9 +402,13 @@ export class Renderer extends Document<Node> {
 			for (let i = count; i > 0; i--) this.doc.deletePage(i);
 		}
 		this.#hasRendered = true;
+		this.navigation.clear();
 		this.#decorationsPlaced = false;
-		const entries = this.placeBody();
-		this.#endOfDocumentNode = this.end ? this.place(this.end.node) : null;
+		const { entries, closing } = await this.placeBody(
+			headerHeights,
+			footerHeights,
+		);
+		this.#endOfDocumentNode = closing ?? null;
 		this.#endOfDocumentBackground = this.end?.background;
 		this.#placeDecorations();
 		this.#decorationsPlaced = true;
@@ -687,6 +694,7 @@ export class Renderer extends Document<Node> {
 				true,
 			);
 		}
+		this.navigation.finish(this.doc);
 	}
 
 	get #bodyTop(): number {

@@ -1,3 +1,4 @@
+import type { LinkFactory } from './contents.ts';
 import type { HeadingLevel, Headings } from './headings.ts';
 import type { Length, Percentage } from './length.ts';
 import type { PageOptions } from './page-size.ts';
@@ -108,6 +109,9 @@ export interface NodeSettings<
 	marginBottom?: Length;
 	fillLastPage?: boolean;
 	backgroundColor?: ColorInput | null;
+	/** Unique target without #. Set null to exclude a heading from automatic contents. */
+	id?: string | null;
+	/** Absolute URL or a local fragment such as #overview. */
 	href?: string;
 	/** Explicit height in points. Omit to size to content. */
 	height?: Height;
@@ -163,6 +167,10 @@ export interface TextSettings
 	/** Allow horizontal text to fragment (`auto`) or keep it intact (`avoid`, the default for headings). */
 	breakInside?: 'auto' | 'avoid';
 	headingLevel?: HeadingLevel;
+	/** @internal */
+	linkFactory?: LinkFactory;
+	/** @internal */
+	linkSample?: string;
 	language?: string;
 	fontSize?: Length;
 	/** Unitless baseline spacing, with a minimum of the font box height. */

@@ -10,8 +10,8 @@ use typst::comemo::Track;
 use typst::diag::{FileError, FileResult, Severity, SourceDiagnostic};
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{
-    Bytes, Content, Context, Datetime, Duration, LocatableSelector, Scope, StyleChain, Styles, Target,
-    TargetElem,
+    Bytes, Content, Context, Datetime, Duration, LocatableSelector, Scope, StyleChain, Styles,
+    Target, TargetElem,
 };
 use typst::introspection::{EmptyIntrospector, Introspector, Location, Locator, LocatorLink};
 use typst::layout::{Abs, Axes, Region, Size};
