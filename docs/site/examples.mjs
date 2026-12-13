@@ -7,6 +7,7 @@ import { exampleOptions, pdfTestCases } from '../../playground/cases/index.ts';
 const dist = new URL('./dist/', import.meta.url);
 const titles = {
 	'low-water': 'Low Water',
+	typography: 'Reading Type',
 	'test-everything': 'Orbit After Dark',
 	'paginated-report': 'Report pagination',
 	'delta-node': 'Quill Delta rich text',
@@ -42,6 +43,10 @@ async function editorSource(name) {
 					lines.push(
 						"const exampleImage = file => new URL('images/' + file, location.href).href;",
 					);
+				} else if (path === './example-font.ts') {
+					lines.push(
+						"const exampleFont = file => new URL('fonts/' + file, location.href).href;",
+					);
 				} else await include(path);
 			} else if (
 				ts.isVariableStatement(statement) &&
@@ -73,6 +78,12 @@ async function editorSource(name) {
 await cp(new URL('../../images/', import.meta.url), new URL('images/', dist), {
 	recursive: true,
 });
+for (const file of ['DejaVuSerif-Bold.ttf', 'DejaVuSans-LICENSE.txt']) {
+	await cp(
+		new URL(`../../tests/fixtures/${file}`, import.meta.url),
+		new URL(`fonts/${file}`, dist),
+	);
+}
 const cards = [];
 const templates = [];
 for (const [name, title] of Object.entries(titles)) {
