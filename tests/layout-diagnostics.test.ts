@@ -19,6 +19,22 @@ import * as jspdf from '../jspdf.ts';
 import * as typst from '../typst.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
 
+it('jsPDF wraps a vertical footer using the explicit sheet height before painting', async () => {
+	const renderer = new jspdf.Renderer({ size: [300, 800], margin: 20 });
+	const label = 'ABCDE '.repeat(9).trim();
+	renderer.setFooter(() => new Text(label, { writingMode: 'sideways-lr' }));
+	for (let i = 0; i < 2; i++)
+		renderer.addPage(new Text('Body'), { size: [300, 300] });
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	assert(pdf, JSON.stringify(diagnostics.errors));
+	const { pages } = await extractPdfSnapshot(pdf);
+	for (const { items } of pages) {
+		const lines = items.slice(1);
+		expect(lines).toHaveLength(2);
+		expect(lines.map(({ text }) => text).join(' ')).toBe(label);
+	}
+});
+
 for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],
@@ -513,21 +529,134 @@ for (const [backend, engine] of [
 		}
 	});
 
-	it(`${backend} validates the actual footer returned for a later page`, async () => {
-		const renderer = new engine.Renderer();
+	it(`${backend} detects and renders a footer that wraps only on page 10 of 10`, async () => {
+		for (const height of [undefined, 20, 45]) {
+			// 60 pt fits "Seite 9 / 10" but not "Seite 10 / 10".
+			const renderer = new engine.Renderer({
+				size: [100, 400],
+				marginLeft: 20,
+				marginRight: 20,
+			});
+			renderer.setFooter(
+				({ pageNumber, totalPages }) =>
+					new Text(`Seite ${pageNumber} / ${totalPages}`, { fontSize: 12 }),
+				{ height },
+			);
+			for (let i = 0; i < 10; i++) {
+				if (i) renderer.add(new PageBreak());
+				renderer.add(new Text('Body'));
+			}
+			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			if (height === 20) {
+				expect(pdf).toBeNull();
+				expect(diagnostics.errors).toMatchObject([
+					{ code: 'vertical-overflow', path: 'footer[10]' },
+				]);
+				continue;
+			}
+			assert(pdf, JSON.stringify(diagnostics.errors));
+			const { pages } = await extractPdfSnapshot(pdf);
+			expect(pages).toHaveLength(10);
+			expect(pages[8].items.at(-1)?.text).toBe('Seite 9 / 10');
+			const [first, second] = pages[9].items.slice(-2);
+			expect(first.text).toBe('Seite 10 /');
+			expect(second.text).toBe('10');
+			expect(first.y).toBeGreaterThan(second.y);
+		}
+	});
+
+	it(`${backend} repaginates flow and updates all page numbers when the second footer grows`, async () => {
+		const renderer = new engine.Renderer({
+			size: [200, 260],
+			marginTop: 20,
+			marginBottom: 20,
+		});
 		renderer.setFooter(
-			({ pageNumber }: { pageNumber: number }) =>
-				new Text(pageNumber === 1 ? 'Short' : 'Longer\nSecond line', {
-					width: 150,
+			({ pageNumber, totalPages }) =>
+				new Text(`${pageNumber}/${totalPages}`, {
+					height: pageNumber === 2 ? 50 : 20,
 				}),
 		);
-		renderer.add(new Text('ONE'));
-		renderer.add(new PageBreak());
-		renderer.add(new Text('TWO'));
+		// Two blocks fit in 188 pt, only one in 158 pt.
+		for (const label of ['A', 'B', 'C'])
+			renderer.add(new Text(label, { height: 90 }));
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
-		expect(pdf).toBeNull();
-		expect(diagnostics.errors).toMatchObject([
-			{ code: 'vertical-overflow', path: expect.stringMatching(/^footer/) },
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const { pages } = await extractPdfSnapshot(pdf);
+		expect(
+			pages.map(({ items }) => items.map((item) => item.text).filter(Boolean)),
+		).toEqual([
+			['A', '1/3'],
+			['B', '2/3'],
+			['C', '3/3'],
+		]);
+	});
+
+	it(`${backend} splits a previously fitting paragraph when a later footer grows`, async () => {
+		const renderer = new engine.Renderer({ size: [180, 200], margin: 20 });
+		const paragraph = 'Alpha Bravo Charlie '.repeat(7).trim();
+		renderer.setFooter(
+			({ pageNumber, totalPages }) =>
+				new Text(`F${pageNumber}/${totalPages}`, {
+					height: pageNumber === 2 ? 80 : 20,
+				}),
+		);
+		renderer.add(new Text(paragraph), new PageBreak(), new Text('End'));
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const { pages } = await extractPdfSnapshot(pdf);
+		const lines = pages.map(({ items }) =>
+			items.map((item) => item.text).filter(Boolean),
+		);
+		expect(lines.map((page) => page.pop())).toEqual(['F1/3', 'F2/3', 'F3/3']);
+		expect(lines[1].length).toBeGreaterThan(0);
+		expect([...lines[0], ...lines[1]].join(' ')).toBe(paragraph);
+		expect(lines[2]).toEqual(['End']);
+	});
+
+	it(`${backend} shares the tallest dynamic footer only across identical page dimensions`, async () => {
+		const renderer = new engine.Renderer({ size: [300, 400], margin: 20 });
+		const heights = [40, 20, 20, 60];
+		renderer.setFooter(
+			({ pageNumber }) =>
+				new Text('Footer', { height: heights[pageNumber - 1] }),
+		);
+		for (const size of [
+			[200, 400],
+			[300, 400],
+			[200, 500],
+			[200, 400],
+		] as const)
+			renderer.addPage(() => new Text(String(renderer.contentHeight)), {
+				size,
+			});
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const { pages } = await extractPdfSnapshot(pdf);
+		expect(
+			pages.map(({ items }) => items.find((item) => item.text)?.text),
+		).toEqual(['288', '328', '428', '288']);
+	});
+
+	it(`${backend} counts flow pages when the provisional footer leaves too little space`, async () => {
+		const renderer = new engine.Renderer({ size: [200, 300], margin: 20 });
+		renderer.setFooter(
+			({ totalPages }) =>
+				new Text(`Pages ${totalPages}`, {
+					height: totalPages === 1 ? 240 : 20,
+				}),
+		);
+		renderer.add(
+			new Text('First', { height: 50 }),
+			new PageBreak(),
+			new Text('Second'),
+		);
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		assert(pdf, JSON.stringify(diagnostics.errors));
+		const { pages } = await extractPdfSnapshot(pdf);
+		expect(pages.map((page) => page.items.at(-1)?.text)).toEqual([
+			'Pages 2',
+			'Pages 2',
 		]);
 	});
 

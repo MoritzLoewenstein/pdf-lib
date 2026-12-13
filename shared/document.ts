@@ -44,6 +44,45 @@ import { DEFAULT_DECORATION_MARGIN } from './types.ts';
 type PageContent = Node | (() => Node | Promise<Node>);
 type Footer = Node | ((context: PageRenderContext) => Node);
 
+export class FooterHeights {
+	#heights = new Map<string, number>();
+	needsLayout = false;
+	canSample = true;
+
+	sample(key: string, height: number) {
+		this.#heights.set(key, height);
+	}
+
+	// A sample can be taller than every real footer. If it blocks pagination,
+	// count pages once without it. Never discard an actual measurement.
+	discardSample(errors: RenderDiagnostics['errors']) {
+		if (!this.canSample || !this.#heights.size) return false;
+		if (
+			errors.some(
+				({ code }) =>
+					code !== 'vertical-overflow' && code !== 'invalid-geometry',
+			)
+		)
+			return false;
+		this.#heights.clear();
+		this.canSample = false;
+		return true;
+	}
+
+	get(key: string) {
+		return this.#heights.get(key) ?? 0;
+	}
+
+	reserve(key: string, height: number, laidOutHeight?: number) {
+		this.canSample = false;
+		const maximum = Math.max(this.get(key), height);
+		this.#heights.set(key, maximum);
+		if (laidOutHeight !== undefined && maximum > laidOutHeight + 0.01)
+			this.needsLayout = true;
+		return maximum;
+	}
+}
+
 export interface MeasureOptions {
 	/** Available parent width. Defaults to the active content width. */
 	width?: Length;
@@ -269,6 +308,28 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			return { size, content: create };
 		});
 	}
+	protected async renderWithFooters<T>(
+		diagnostics: RenderDiagnostics,
+		render: (heights: FooterHeights) => Promise<T>,
+	): Promise<T> {
+		const heights = new FooterHeights();
+		const warnings = diagnostics.warnings.length;
+		// Rebuild placements: splitting can consume nodes, and page counts can change.
+		for (let pass = 0; pass < 10; pass++) {
+			this.activePageSize = this.pageSize;
+			diagnostics.warnings.length = warnings;
+			heights.needsLayout = false;
+			const result = await render(heights);
+			if (diagnostics.errors.length) {
+				if (!heights.discardSample(diagnostics.errors)) return result;
+				diagnostics.errors.length = 0;
+			} else if (!heights.needsLayout) return result;
+		}
+		throw new LayoutFitError(
+			'Footer heights did not stabilize after 10 passes.',
+		);
+	}
+
 	protected placeFooter() {
 		const node = this.footer?.node;
 		return typeof node === 'function'

@@ -37,6 +37,7 @@ function createRendererMock() {
 		fontFamily: () => 'helvetica',
 		marginBottom: 0,
 		contentWidth: 1000,
+		contentHeight: 900,
 		totalPageMargins: 100,
 	};
 	return renderer as typeof renderer & Renderer;

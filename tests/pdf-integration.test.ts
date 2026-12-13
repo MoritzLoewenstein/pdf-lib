@@ -3758,6 +3758,7 @@ it('reports dynamic Typst footer overflow only on pages where the text wraps', a
 	renderer.setFooter(
 		({ totalPages }) =>
 			new Text(totalPages === 1 ? 'Sample' : 'Long footer text '.repeat(5)),
+		{ height: 20 },
 	);
 	for (const width of [180, 800, 180])
 		renderer.addPage(new Text('Body'), { size: [width, 900] });

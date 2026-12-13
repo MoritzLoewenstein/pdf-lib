@@ -60,6 +60,33 @@ export class Text extends Node {
 		return this;
 	}
 
+	/** @internal Only root paragraphs keep their available width across pagination passes. */
+	reuseLines(previous: Text): boolean {
+		if (
+			this.constructor !== Text ||
+			previous.constructor !== Text ||
+			this.settings.writingMode !== 'horizontal-tb' ||
+			this.#text !== previous.#text ||
+			this.#usesAvailableWidth !== previous.#usesAvailableWidth ||
+			this.totalInsetX !== previous.totalInsetX
+		)
+			return false;
+		const keys = Object.keys(this.settings) as (keyof TextSettings)[];
+		if (
+			keys.length !== Object.keys(previous.settings).length ||
+			keys.some(
+				(key) =>
+					!Object.hasOwn(previous.settings, key) ||
+					this.settings[key] !== previous.settings[key],
+			)
+		)
+			return false;
+		this.#lines = previous.#lines;
+		this.#wordSpacing = previous.#wordSpacing;
+		this.#dimensions = previous.#dimensions;
+		return true;
+	}
+
 	async prepareForRender(): Promise<void> {
 		if (this.#isPageFragment) return;
 		if (
@@ -174,13 +201,7 @@ export class Text extends Node {
 			(this.fixedHeight !== -1
 				? this.fixedHeight
 				: (this.parent?.renderedAtHeight ?? null));
-		if (renderedHeight !== null) return renderedHeight;
-
-		const totalPageMargins =
-			typeof this.renderer.totalPageMargins === 'number'
-				? this.renderer.totalPageMargins
-				: 0;
-		return this.renderer.doc.internal.pageSize.height - totalPageMargins;
+		return renderedHeight ?? this.renderer.contentHeight;
 	}
 
 	/**

@@ -1,4 +1,4 @@
-import { Document } from '../shared/document.ts';
+import { Document, type FooterHeights } from '../shared/document.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import { FontFamilies, loadFontFace } from '../shared/font-face.ts';
 import {
@@ -982,7 +982,45 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		return true;
 	}
 
-	async #render(): Promise<ArrayBuffer | null> {
+	// One plain paragraph per sheet, separated by explicit breaks. Measure at
+	// the actual width; a paragraph that might fragment needs native pagination.
+	async #paragraphPages(nodes: Node[]) {
+		if (
+			!this.usesBundledFontsOnly ||
+			this.language ||
+			nodes.length < 3 ||
+			nodes.length % 2 !== 1 ||
+			this.contentWidth <= 0
+		)
+			return;
+		const probes: LabelProbe[] = [];
+		for (const [i, node] of nodes.entries()) {
+			if (i % 2) {
+				if (node.constructor !== PageBreak) return;
+				continue;
+			}
+			if (
+				!(node instanceof Text) ||
+				!node.plainText ||
+				!node.plainLabel ||
+				!node.splittable ||
+				!node.canUseNaturalWidth ||
+				node.settings.width !== 'fit-content' ||
+				node.settings.fillLastPage
+			)
+				return;
+			probes.push({ node, width: this.contentWidth });
+		}
+		await this.#measureLabels(probes, 'height');
+		let tallest = 0;
+		for (const { measuredHeight } of probes) {
+			if (measuredHeight === undefined || measuredHeight <= 0) return;
+			tallest = Math.max(tallest, measuredHeight);
+		}
+		return { count: probes.length, tallest };
+	}
+
+	async #render(footerHeights: FooterHeights): Promise<ArrayBuffer | null> {
 		const { pdfStandard, title, language, author } = this.options;
 		if (pdfStandard === 'ua-1' && (!title?.trim() || !language?.trim()))
 			throw new Error('PDF/UA-1 requires a non-empty title and language.');
@@ -1077,6 +1115,10 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			typeof this.#footer?.node === 'function' ? this.#footer.node : undefined;
 		// Explicit pages have already been constrained to one unbreakable body.
 		const fixedPages = sections.every((section) => section.explicit);
+		const paragraphs =
+			footerFactory && sections.length === 1 && !this.#end
+				? await this.#paragraphPages(flow)
+				: undefined;
 		const measureHeights = async (probes: (HeightProbe | undefined)[]) => {
 			const labels = probes.filter((probe): probe is HeightProbe => {
 				if (!probe?.source) return false;
@@ -1134,15 +1176,26 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				bottom: number;
 			}
 		>();
-		for (const { size } of sections) {
+		for (const [index, { size }] of sections.entries()) {
 			const key = size.join(',');
 			if (decorations.has(key)) continue;
 			this.activePageSize = size;
 			const head = this.#header
 				? await this.#decoration(this.#header.node, 'header', prefix)
 				: '';
+			// Known pages use their actual footers before body layout. Only flow
+			// needs an estimate, and only until the first pagination pass.
 			const footNode =
-				footerFactory?.({ pageNumber: 1, totalPages: 1 }) ?? this.#footer?.node;
+				footerFactory &&
+				!fixedPages &&
+				!paragraphs &&
+				this.#footer?.options.height === undefined &&
+				footerHeights.canSample
+					? footerFactory({
+							pageNumber: index + 1,
+							totalPages: sections.length,
+						})
+					: this.#footer?.node;
 			const foot =
 				footNode instanceof Node
 					? await this.#decoration(footNode, 'footer', prefix)
@@ -1162,7 +1215,11 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 						])
 					: [0, 0];
 			const top = this.#header?.options.height ?? headHeight;
-			const bottom = this.#footer?.options.height ?? footHeight;
+			if (footerFactory && footNode instanceof Node)
+				footerHeights.sample(key, footHeight);
+			const bottom =
+				this.#footer?.options.height ??
+				(footerFactory ? footerHeights.get(key) : footHeight);
 			checkDecorationHeight(headHeight, top, 'header');
 			if (!footerFactory) checkDecorationHeight(footHeight, bottom, 'footer');
 			decorations.set(key, {
@@ -1179,6 +1236,56 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			if (!value) throw new Error(`Unknown page size: ${key}`);
 			return value;
 		};
+		const footers: string[] = [];
+		const prepareFooters = async (pageKeys: string[], laidOut: boolean) => {
+			if (!footerFactory) return;
+			const probes: HeightProbe[] = [];
+			for (const [i, key] of pageKeys.entries()) {
+				this.activePageSize = decorationFor(key).size;
+				const node = footerFactory({
+					pageNumber: i + 1,
+					totalPages: pageKeys.length,
+				});
+				const footer = await this.#decoration(node, 'footer', prefix);
+				footers.push(footer);
+				probes.push({ node, source: footer, width: this.contentWidth });
+				if (this.#diagnostics.errors.length) return;
+			}
+			const heights = await measureHeights(probes);
+			for (const [page, key] of pageKeys.entries()) {
+				const decoration = decorationFor(key);
+				const reserved = decoration.bottom - marginBottom - this.#footerGap;
+				if (this.#footer?.options.height !== undefined)
+					checkDecorationHeight(heights[page], reserved, `footer[${page + 1}]`);
+				else {
+					const height = footerHeights.reserve(
+						key,
+						heights[page],
+						laidOut ? reserved : undefined,
+					);
+					if (!laidOut)
+						decoration.bottom = marginBottom + height + this.#footerGap;
+				}
+			}
+		};
+		if (fixedPages && footerFactory) {
+			await prepareFooters(
+				sections.map(({ size }) => size.join(',')),
+				false,
+			);
+			if (this.#diagnostics.errors.length) return null;
+		} else if (paragraphs) {
+			const key = this.pageSize.join(',');
+			const decoration = decorationFor(key);
+			const available = () =>
+				this.pageHeight - decoration.top - decoration.bottom - 0.01;
+			if (paragraphs.tallest < available()) {
+				await prepareFooters(Array(paragraphs.count).fill(key), false);
+				if (this.#diagnostics.errors.length) return null;
+				// A taller footer can split a paragraph. Keep the reservation but recount pages.
+				if (paragraphs.tallest >= available()) footers.length = 0;
+			}
+		}
 		const templates: string[] = [];
 		const pending: HeightCheck[] = [];
 		for (const [index, { size, content, explicit }] of sections.entries()) {
@@ -1346,33 +1453,14 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		}
 		const source = (footers: string[]) =>
 			`${prefix}#let pdf-lib-footers = (${footers.map((footer) => `[${footer}],`).join('')})\n${templates.join('\n')}`;
-		const footers: string[] = [];
-		if (footerFactory) {
-			const pageKeys = fixedPages
-				? sections.map(({ size }) => size.join(','))
-				: await (await this.#loadCompiler()).compile<string>(
-						source([]),
-						{ files: await this.#files() },
-						'<pdf-lib-page>',
-					);
-			const probes: HeightProbe[] = [];
-			for (const [i, key] of pageKeys.entries()) {
-				this.activePageSize = decorationFor(key).size;
-				const node = footerFactory({
-					pageNumber: i + 1,
-					totalPages: pageKeys.length,
-				});
-				const footer = await this.#decoration(node, 'footer', prefix);
-				footers.push(footer);
-				probes.push({ node, source: footer, width: this.contentWidth });
-				if (this.#diagnostics.errors.length) return null;
-			}
-			const heights = await measureHeights(probes);
-			for (const [page, key] of pageKeys.entries()) {
-				const { bottom } = decorationFor(key);
-				const reserved = bottom - marginBottom - this.#footerGap;
-				checkDecorationHeight(heights[page], reserved, `footer[${page + 1}]`);
-			}
+		if (footerFactory && !footers.length) {
+			const pageKeys = await (await this.#loadCompiler()).compile<string>(
+				source([]),
+				{ files: await this.#files() },
+				'<pdf-lib-page>',
+			);
+			await prepareFooters(pageKeys, true);
+			if (footerHeights.needsLayout) return null;
 		}
 		if (this.#diagnostics.errors.length) return null;
 		const { compile: compiler, overrides } = await this.#loadCompiler();
@@ -1406,7 +1494,9 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		this.#diagnostics = diagnostics;
 		let pdf: ArrayBuffer | null = null;
 		try {
-			pdf = await this.#render();
+			pdf = await this.renderWithFooters(diagnostics, (heights) =>
+				this.#render(heights),
+			);
 		} catch (error) {
 			recordRenderFailure(
 				diagnostics,
