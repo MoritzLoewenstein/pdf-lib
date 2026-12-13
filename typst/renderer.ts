@@ -1,4 +1,4 @@
-import { Document, type FooterHeights } from '../shared/document.ts';
+import { type DecorationHeights, Document } from '../shared/document.ts';
 import { cachedResource } from '../shared/download.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import { FontFamilies } from '../shared/font-face.ts';
@@ -9,10 +9,11 @@ import {
 	checkHeight,
 	checkPageBody,
 	checkWidths,
+	type Diagnostic,
 	heightLimits,
 	inspectLayout,
-	LayoutFitError,
 	type RenderDiagnostics,
+	type RenderMetrics,
 	type RenderResult,
 	recordRenderFailure,
 } from '../shared/layout-diagnostics.ts';
@@ -38,7 +39,11 @@ import {
 	type FooterOptions,
 	type HeaderOptions,
 } from '../shared/types.ts';
-import type { BundledStyles, TypstRendererOptions } from './compiler.ts';
+import type {
+	BundledStyles,
+	TypstDocumentOptions,
+	TypstRendererOptions,
+} from './compiler.ts';
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import {
 	bundledFontBoxEm,
@@ -70,7 +75,7 @@ export interface RendererOptions
 	/** Export PDF/UA-1 with Typst's accessibility checks. Requires title and language. */
 	pdfStandard?: 'ua-1';
 }
-type Footer = Node | ((context: PageRenderContext) => Node);
+type Decoration = Node | ((context: PageRenderContext) => Node);
 type PageContent = Node | (() => Node | Promise<Node>);
 type LabelProbe = {
 	width: number;
@@ -95,11 +100,11 @@ function measurementBatch() {
 export class Renderer extends Document<Node> {
 	private readonly options: RendererOptions;
 	#header?: {
-		node: Node;
+		node: Decoration;
 		options: PointSettings<HeaderOptions, keyof HeaderOptions>;
 	};
 	#footer?: {
-		node: Footer;
+		node: Decoration;
 		options: PointSettings<FooterOptions, keyof FooterOptions>;
 	};
 	#end?: { node: Node; background?: EndOfDocumentBackground };
@@ -110,6 +115,13 @@ export class Renderer extends Document<Node> {
 	#families = new FontFamilies();
 	#styles: BundledStyles = 'none';
 	#compiler?: ReturnType<typeof createCompiler>;
+	#pagination?: {
+		source: string;
+		compiler: ReturnType<typeof createCompiler>;
+		assetId: number;
+		keys: string[];
+	};
+	#metrics?: Required<RenderMetrics>;
 	#placement?: string[];
 	#pending?: Promise<RenderResult>;
 	#diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
@@ -251,9 +263,10 @@ export class Renderer extends Document<Node> {
 	}
 
 	get #textDefaults() {
-		const font = this.useBundledFonts
-			? bundledFontFamily
-			: this.#families.baseFamily();
+		const font =
+			this.useBundledFonts && this.#styles !== 'none'
+				? bundledFontFamily
+				: this.#families.baseFamily();
 		return `#set text(${font ? `font: ${quoted(font)}, ` : ''}top-edge: "ascender", bottom-edge: "descender"${this.language ? `, ${typstLanguage(this.language)}` : ''})
 #set block(spacing: 0pt)
 #let pdf-lib-text(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
@@ -369,9 +382,8 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				);
 			}),
 		);
-		const { compile } = await this.#loadCompiler();
 		// A capped label may wrap. Only return a height when it fits naturally.
-		const [sizes] = await compile<(number | [number, number])[]>(
+		const [sizes] = await this.#query<(number | [number, number])[]>(
 			`${this.#textDefaults}#let pdf-lib-fit(cap, body) = {
 	let size = measure(body)
 	if size.width > cap { cap / 1pt } else { (size.width / 1pt, size.height / 1pt) }
@@ -403,13 +415,12 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			};
 		}
 		const body = await layout.toTypst(false, false, undefined, 0, 0);
-		const { compile } = await this.#loadCompiler();
 		const available = this.length(
 			layout instanceof Page
 				? layout.width
 				: (layout.parent?.innerWidth ?? this.contentWidth),
 		);
-		const [[width, height]] = await compile<[number, number]>(
+		const [[width, height]] = await this.#query<[number, number]>(
 			`${this.#textDefaults}#context {let size = measure([${body}], width: ${available}); [#metadata((size.width / 1pt, size.height / 1pt)) <pdf-lib-size>]}`,
 			{ files: await this.#files() },
 			'<pdf-lib-size>',
@@ -494,9 +505,10 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		this.#place(await node.toTypst(last), x, y);
 	}
 
-	async #decoration(node: Node, path: string, prefix: string) {
+	async #decoration(node: Node, path: string, prefix: string, sample = false) {
 		const entries = this.#inspect(node, path, false);
 		if (this.#diagnostics.errors.length) return '';
+		if (sample) for (const entry of entries) entry.node.measurementOnly = true;
 		await node.prepareForRender();
 		checkWidths(
 			entries,
@@ -525,6 +537,15 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				bytes,
 			]),
 		);
+	}
+
+	async #query<T>(
+		source: string,
+		options: TypstDocumentOptions,
+		selector: string,
+	) {
+		const { compile } = await this.#loadCompiler();
+		return compile<T>(source, { ...options, metrics: this.#metrics }, selector);
 	}
 
 	#loadCompiler() {
@@ -899,8 +920,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			const cells = textCells.expressions.size
 				? cellMeasurement(this, query(textCells.expressions))
 				: '';
-			const { compile: compiler } = await this.#loadCompiler();
-			[sizes, cellSizes = []] = await compiler<[number, number][]>(
+			[sizes, cellSizes = []] = await this.#query<[number, number][]>(
 				`${prefix}${query(expressions)}\n${cells}`,
 				{ files: probes.length || grids.length ? await this.#files() : {} },
 				'<pdf-lib-body-sizes>',
@@ -1018,26 +1038,28 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		return { count: probes.length, tallest };
 	}
 
-	async #render(footerHeights: FooterHeights): Promise<ArrayBuffer | null> {
+	async #render(
+		headerHeights: DecorationHeights,
+		footerHeights: DecorationHeights,
+	) {
 		const { pdfStandard, title, language, author } = this.options;
 		if (pdfStandard === 'ua-1' && (!title?.trim() || !language?.trim()))
 			throw new Error('PDF/UA-1 requires a non-empty title and language.');
 		const entries = this.placeBody();
 		if (this.header)
 			this.#header = {
-				node: this.place(this.header.node),
+				node: this.placeDecoration(this.header.node),
 				options: pointSettings(this.header.options, 'height', 'marginBottom'),
 			};
-		const footer = this.placeFooter();
-		if (footer && this.footer)
+		if (this.footer)
 			this.#footer = {
-				node: footer,
+				node: this.placeDecoration(this.footer.node),
 				options: pointSettings(this.footer.options, 'height', 'marginTop'),
 			};
 		if (this.end)
 			this.#end = {
 				node: this.place(this.end.node),
-				background: this.end.background,
+				background: this.end?.background,
 			};
 		this.#ignoredBodyNodes = new WeakSet();
 		this.#nativeEmptyNodes = new WeakSet();
@@ -1057,7 +1079,8 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			else if (entry.content instanceof Node)
 				this.#inspect(entry.content, `explicitPage[${i + 1}]`, false, true);
 		}
-		if (this.#header) this.#inspect(this.#header.node, 'header', false);
+		if (this.#header?.node instanceof Node)
+			this.#inspect(this.#header.node, 'header', false);
 		if (this.#footer?.node instanceof Node)
 			this.#inspect(this.#footer.node, 'footer', false);
 		if (this.#end) this.#inspect(this.#end.node, 'endOfDocument', false);
@@ -1105,16 +1128,21 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			title === undefined ? '' : `title: text(${quoted(title)})`,
 			author === undefined ? '' : `author: ${quoted(author)}`,
 		].filter(Boolean);
-		const prefix = `${metadata.length ? `#set document(${metadata.join(', ')})\n` : ''}${this.#textDefaults}`;
+		const documentSettings = metadata.length
+			? `#set document(${metadata.join(', ')})\n`
+			: '';
+		const prefix = documentSettings + this.#textDefaults;
 		const { marginTop, marginRight, marginBottom, marginLeft } = this.margins;
 		const left = this.length(marginLeft);
 		const right = this.length(marginRight);
+		const headerFactory =
+			typeof this.#header?.node === 'function' ? this.#header.node : undefined;
 		const footerFactory =
 			typeof this.#footer?.node === 'function' ? this.#footer.node : undefined;
 		// Explicit pages have already been constrained to one unbreakable body.
 		const fixedPages = sections.every((section) => section.explicit);
 		const paragraphs =
-			footerFactory && sections.length === 1 && !this.#end
+			(headerFactory || footerFactory) && sections.length === 1 && !this.#end
 				? await this.#paragraphPages(flow)
 				: undefined;
 		const measureHeights = async (probes: (HeightProbe | undefined)[]) => {
@@ -1144,8 +1172,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 					? `measure(block(width: ${this.length(probe.width)})[${probe.source}]).height / 1pt,`
 					: `${known[i]},`,
 			);
-			const { compile: compiler } = await this.#loadCompiler();
-			const [sizes] = await compiler<number[]>(
+			const [sizes] = await this.#query<number[]>(
 				`${prefix}#context [#metadata((${measures.join('')})) <pdf-lib-decoration>]`,
 				{ files: await this.#files() },
 				'<pdf-lib-decoration>',
@@ -1161,7 +1188,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				this.#diagnostics.errors.push({
 					code: 'vertical-overflow',
 					path,
-					message: `${path} needs ${height.toFixed(2)} pt; reserved height is ${(reserved).toFixed(2)} pt.${path.startsWith('footer[') ? ' Set an explicit footer height that fits all pages.' : ''}`,
+					message: `${path} needs ${height.toFixed(2)} pt; reserved height is ${reserved.toFixed(2)} pt.${path.includes('[') ? ` Set an explicit ${path.split('[')[0]} height that fits all pages.` : ''}`,
 				});
 		};
 		const decorations = new Map<
@@ -1174,58 +1201,67 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				bottom: number;
 			}
 		>();
+		const slots = {
+			header: {
+				decoration: this.#header,
+				heights: headerHeights,
+				edge: 'top',
+				inset: marginTop + this.#headerGap,
+			},
+			footer: {
+				decoration: this.#footer,
+				heights: footerHeights,
+				edge: 'bottom',
+				inset: marginBottom + this.#footerGap,
+			},
+		} as const;
+		const sample = async (slot: keyof typeof slots, pageNumber: number) => {
+			const { decoration, heights } = slots[slot];
+			if (!decoration) return;
+			let { node } = decoration;
+			if (typeof node === 'function') {
+				// Only unknown page counts need an estimate before the first layout.
+				if (
+					fixedPages ||
+					paragraphs ||
+					decoration.options.height !== undefined ||
+					!heights.canSample
+				)
+					return;
+				node = node({ pageNumber, totalPages: sections.length });
+			}
+			const source = await this.#decoration(
+				node,
+				slot,
+				prefix,
+				typeof decoration.node === 'function',
+			);
+			return { node, source, width: this.contentWidth };
+		};
 		for (const [index, { size }] of sections.entries()) {
 			const key = size.join(',');
 			if (decorations.has(key)) continue;
 			this.activePageSize = size;
-			const head = this.#header
-				? await this.#decoration(this.#header.node, 'header', prefix)
-				: '';
-			// Known pages use their actual footers before body layout. Only flow
-			// needs an estimate, and only until the first pagination pass.
-			const footNode =
-				footerFactory &&
-				!fixedPages &&
-				!paragraphs &&
-				this.#footer?.options.height === undefined &&
-				footerHeights.canSample
-					? footerFactory({
-							pageNumber: index + 1,
-							totalPages: sections.length,
-						})
-					: this.#footer?.node;
-			const foot =
-				footNode instanceof Node
-					? await this.#decoration(footNode, 'footer', prefix)
-					: '';
+			const head = await sample('header', index + 1);
+			const foot = await sample('footer', index + 1);
 			if (this.#diagnostics.errors.length) return null;
-			const [headHeight, footHeight] =
-				head || foot
-					? await measureHeights([
-							this.#header && {
-								node: this.#header.node,
-								source: head,
-								width: this.contentWidth,
-							},
-							footNode instanceof Node
-								? { node: footNode, source: foot, width: this.contentWidth }
-								: undefined,
-						])
-					: [0, 0];
-			const top = this.#header?.options.height ?? headHeight;
-			if (footerFactory && footNode instanceof Node)
-				footerHeights.sample(key, footHeight);
+			const [headHeight, footHeight] = await measureHeights([head, foot]);
+			if (headerFactory && head) headerHeights.sample(key, headHeight);
+			if (footerFactory && foot) footerHeights.sample(key, footHeight);
+			const top =
+				this.#header?.options.height ??
+				(headerFactory ? headerHeights.get(key) : headHeight);
 			const bottom =
 				this.#footer?.options.height ??
 				(footerFactory ? footerHeights.get(key) : footHeight);
-			checkDecorationHeight(headHeight, top, 'header');
+			if (!headerFactory) checkDecorationHeight(headHeight, top, 'header');
 			if (!footerFactory) checkDecorationHeight(footHeight, bottom, 'footer');
 			decorations.set(key, {
 				size,
-				head,
-				foot,
-				top: marginTop + (top ?? 0) + this.#headerGap,
-				bottom: marginBottom + (bottom ?? 0) + this.#footerGap,
+				head: head?.source ?? '',
+				foot: foot?.source ?? '',
+				top: slots.header.inset + top,
+				bottom: slots.footer.inset + bottom,
 			});
 		}
 
@@ -1234,40 +1270,59 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			if (!value) throw new Error(`Unknown page size: ${key}`);
 			return value;
 		};
-		const footers: string[] = [];
-		const prepareFooters = async (pageKeys: string[], laidOut: boolean) => {
-			if (!footerFactory) return;
-			const probes: HeightProbe[] = [];
+		const pages: string[] = [];
+		const prepareDecorations = async (pageKeys: string[], laidOut: boolean) => {
+			const probes: (HeightProbe & {
+				slot: keyof typeof slots;
+				key: string;
+				pageNumber: number;
+				path: string;
+			})[] = [];
 			for (const [i, key] of pageKeys.entries()) {
 				this.activePageSize = decorationFor(key).size;
-				const node = footerFactory({
-					pageNumber: i + 1,
-					totalPages: pageKeys.length,
-				});
-				const footer = await this.#decoration(node, 'footer', prefix);
-				footers.push(footer);
-				probes.push({ node, source: footer, width: this.contentWidth });
-				if (this.#diagnostics.errors.length) return;
-			}
-			const heights = await measureHeights(probes);
-			for (const [page, key] of pageKeys.entries()) {
-				const decoration = decorationFor(key);
-				const reserved = decoration.bottom - marginBottom - this.#footerGap;
-				if (this.#footer?.options.height !== undefined)
-					checkDecorationHeight(heights[page], reserved, `footer[${page + 1}]`);
-				else {
-					const height = footerHeights.reserve(
+				const fields: string[] = [];
+				for (const slot of ['header', 'footer'] as const) {
+					const factory = slots[slot].decoration?.node;
+					if (typeof factory !== 'function') continue;
+					const path = `${slot}[${i + 1}]`;
+					const node = factory({
+						pageNumber: i + 1,
+						totalPages: pageKeys.length,
+					});
+					const source = await this.#decoration(node, path, prefix);
+					if (this.#diagnostics.errors.length) return;
+					fields.push(`${slot}: [${source}]`);
+					probes.push({
+						node,
+						source,
+						width: this.contentWidth,
+						slot,
 						key,
-						heights[page],
-						laidOut ? reserved : undefined,
-					);
-					if (!laidOut)
-						decoration.bottom = marginBottom + height + this.#footerGap;
+						pageNumber: i + 1,
+						path,
+					});
 				}
+				pages.push(`(${fields.join(', ')}),`);
+			}
+			const measured = await measureHeights(probes);
+			for (const [i, { slot, key, pageNumber, path }] of probes.entries()) {
+				const { decoration, heights, edge, inset } = slots[slot];
+				if (decoration?.options.height !== undefined) {
+					checkDecorationHeight(measured[i], decoration.options.height, path);
+					continue;
+				}
+				const page = decorationFor(key);
+				const height = heights.reserve(
+					key,
+					pageNumber,
+					measured[i],
+					laidOut ? page[edge] - inset : undefined,
+				);
+				if (!laidOut) page[edge] = inset + height;
 			}
 		};
-		if (fixedPages && footerFactory) {
-			await prepareFooters(
+		if (fixedPages && (headerFactory || footerFactory)) {
+			await prepareDecorations(
 				sections.map(({ size }) => size.join(',')),
 				false,
 			);
@@ -1278,10 +1333,10 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			const available = () =>
 				this.pageHeight - decoration.top - decoration.bottom - 0.01;
 			if (paragraphs.tallest < available()) {
-				await prepareFooters(Array(paragraphs.count).fill(key), false);
+				await prepareDecorations(Array(paragraphs.count).fill(key), false);
 				if (this.#diagnostics.errors.length) return null;
-				// A taller footer can split a paragraph. Keep the reservation but recount pages.
-				if (paragraphs.tallest >= available()) footers.length = 0;
+				// Taller decorations can split a paragraph. Keep reservations but recount pages.
+				if (paragraphs.tallest >= available()) pages.length = 0;
 			}
 		}
 		const templates: string[] = [];
@@ -1425,17 +1480,23 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				nodes.some((node) => node.hasFlowBreak)
 			)
 				continue;
-			const footerText = !footerFactory
-				? foot
-				: fixedPages
-					? `#pdf-lib-footers.at(${index})`
-					: `#context { if pdf-lib-footers.len() == 0 { [#metadata(${quoted(key)}) <pdf-lib-page>] } else { pdf-lib-footers.at(here().page() - 1) } }`;
+			// Emit one marker per physical page even when both slots are dynamic.
+			const dynamicText = (slot: 'header' | 'footer') => {
+				if (fixedPages) return `#pdf-lib-pages.at(${index}).${slot}`;
+				const marker =
+					slot === 'header' || !headerFactory
+						? `[#metadata(${quoted(key)}) <pdf-lib-page>]`
+						: 'none';
+				return `#context { if pdf-lib-pages.len() == 0 { ${marker} } else { pdf-lib-pages.at(here().page() - 1).${slot} } }`;
+			};
+			const headerText = headerFactory ? dynamicText('header') : head;
+			const footerText = footerFactory ? dynamicText('footer') : foot;
 			if (explicit) body = `#block(breakable: false)[${body}]`;
 			if (layouts.definitions.length)
 				templates.push(layouts.definitions.join(''));
 			const header =
-				head &&
-				`#block(height: ${this.length(top)}, inset: (top: ${this.length(marginTop)}))[#align(top)[${head}]]`;
+				headerText &&
+				`#block(height: ${this.length(top)}, inset: (top: ${this.length(marginTop)}))[#align(top)[${headerText}]]`;
 			const footer =
 				footerText &&
 				`#block(height: ${this.length(bottom)}, inset: (bottom: ${this.length(marginBottom)}))[#align(bottom)[${footerText}]]`;
@@ -1449,16 +1510,32 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				checkHeight(entry, heights[i], this.#diagnostics.errors);
 			if (this.#diagnostics.errors.length) return null;
 		}
-		const source = (footers: string[]) =>
-			`${prefix}#let pdf-lib-footers = (${footers.map((footer) => `[${footer}],`).join('')})\n${templates.join('\n')}`;
-		if (footerFactory && !footers.length) {
-			const pageKeys = await (await this.#loadCompiler()).compile<string>(
-				source([]),
-				{ files: await this.#files() },
-				'<pdf-lib-page>',
-			);
-			await prepareFooters(pageKeys, true);
-			if (footerHeights.needsLayout) return null;
+		// Page and decoration factories can introduce the first font after the probes.
+		const source = () =>
+			`${documentSettings}${this.#textDefaults}#let pdf-lib-pages = (${pages.join('')})\n${templates.join('\n')}`;
+		if ((headerFactory || footerFactory) && !pages.length) {
+			// Only reuse page sizes. Factories can change even when the body is identical.
+			const body = source();
+			const compiler = this.#loadCompiler();
+			if (
+				this.#pagination?.source !== body ||
+				this.#pagination.compiler !== compiler ||
+				this.#pagination.assetId !== this.#assetId
+			) {
+				const keys = await this.#query<string>(
+					body,
+					{ files: await this.#files() },
+					'<pdf-lib-page>',
+				);
+				this.#pagination = {
+					source: body,
+					compiler,
+					assetId: this.#assetId,
+					keys,
+				};
+			}
+			await prepareDecorations(this.#pagination.keys, true);
+			if (headerHeights.needsLayout || footerHeights.needsLayout) return null;
 		}
 		if (this.#diagnostics.errors.length) return null;
 		const { compile: compiler, overrides } = await this.#loadCompiler();
@@ -1469,10 +1546,13 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 			);
 		const standard =
 			pdfStandard === 'ua-1' ? '#set pdf(standard: "ua-1")\n' : '';
-		const pdf: Uint8Array = await compiler(standard + source(footers), {
-			files: await this.#files(),
+		const files = await this.#files();
+		const [pdf, totalPages, warnings] = await compiler(standard + source(), {
+			files,
+			metrics: this.#metrics,
 		});
-		return pdf.slice().buffer;
+		this.#diagnostics.warnings.push(...warnings);
+		return { pdf: pdf.slice().buffer, totalPages };
 	}
 
 	toArrayBuffer(): Promise<RenderResult> {
@@ -1488,22 +1568,61 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 	}
 
 	async #renderResult(): Promise<RenderResult> {
+		const start = performance.now();
+		this.downloads.reset();
+		const metrics: Required<RenderMetrics> = {
+			durationMs: 0,
+			layoutMs: 0,
+			exportMs: 0,
+			renderPasses: 0,
+			passes: [],
+			downloadCount: 0,
+			downloadMs: 0,
+			typstCompilerCalls: 0,
+			typstCompilerMs: 0,
+			typstExportMs: 0,
+		};
+		this.#metrics = metrics;
 		const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
 		this.#diagnostics = diagnostics;
-		let pdf: ArrayBuffer | null = null;
+		let result = null;
 		try {
-			pdf = await this.renderWithFooters(diagnostics, (heights) =>
-				this.#render(heights),
+			result = await this.renderWithDecorations(
+				diagnostics,
+				metrics,
+				(headerHeights, footerHeights) =>
+					this.#render(headerHeights, footerHeights),
 			);
 		} catch (error) {
-			recordRenderFailure(
-				diagnostics,
+			if (
 				error instanceof Error &&
-					error.message.includes(`panicked with: ${listOverflow}`)
-					? new LayoutFitError(listOverflow, 'horizontal-overflow')
-					: error,
-			);
+				'typstDiagnostics' in error &&
+				Array.isArray(error.typstDiagnostics)
+			) {
+				for (const diagnostic of error.typstDiagnostics as Diagnostic[]) {
+					if (diagnostic.code === 'typst-warning') {
+						diagnostics.warnings.push(diagnostic);
+						continue;
+					}
+					if (diagnostic.message.includes(`panicked with: ${listOverflow}`)) {
+						diagnostic.code = 'horizontal-overflow';
+						diagnostic.message = listOverflow;
+					}
+					diagnostics.errors.push(diagnostic);
+				}
+			} else recordRenderFailure(diagnostics, error);
 		}
-		return { pdf, diagnostics };
+		this.#metrics = undefined;
+		metrics.downloadCount = this.downloads.count;
+		metrics.downloadMs = this.downloads.durationMs;
+		metrics.durationMs = performance.now() - start;
+		metrics.exportMs = metrics.typstExportMs;
+		metrics.layoutMs = metrics.durationMs - metrics.exportMs;
+		return {
+			pdf: result?.pdf ?? null,
+			totalPages: result?.totalPages ?? null,
+			diagnostics,
+			metrics,
+		};
 	}
 }

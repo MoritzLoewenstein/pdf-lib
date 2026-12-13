@@ -743,20 +743,88 @@ it('PDF/UA keeps descriptions and excludes only explicitly decorative images fro
 	).toHaveLength(2);
 });
 
+it.each([false, true])(
+	'preserves native Typst diagnostics once, including on failure (%s)',
+	async (fail) => {
+		class Probe extends typst.LayoutNode {
+			protected async content() {
+				return (
+					'#text(font: "Imaginary Test Font")[ABC]' +
+					(fail ? ' #let broken() = panic("test failure")\n#broken()' : '')
+				);
+			}
+		}
+		const renderer = new Renderer().add(
+			new typst.CustomNode(() => new Probe({ height: 60 })),
+		);
+		const { pdf, diagnostics, metrics } = await renderer.toArrayBuffer();
+		expect(diagnostics.warnings).toMatchObject([
+			{
+				code: 'typst-warning',
+				message: expect.stringMatching(
+					/unknown font family: imaginary test font/i,
+				),
+				source: {
+					file: '/main.typ',
+					line: expect.any(Number),
+					column: expect.any(Number),
+					endLine: expect.any(Number),
+					endColumn: expect.any(Number),
+				},
+			},
+		]);
+		expect(metrics.typstCompilerMs).toBeGreaterThan(0);
+		if (fail) {
+			expect(pdf).toBeNull();
+			expect(metrics.typstExportMs).toBe(0);
+			expect(diagnostics.errors).toMatchObject([
+				{
+					code: 'typst-error',
+					message: 'panicked with: test failure',
+					trace: [
+						{
+							message: expect.stringContaining('broken'),
+							source: { file: '/main.typ' },
+						},
+					],
+				},
+			]);
+		} else {
+			expect(pdf).not.toBeNull();
+			expect(diagnostics.errors).toEqual([]);
+			expect(metrics.typstCompilerCalls).toBeGreaterThan(1);
+			expect(metrics.typstExportMs).toBeGreaterThan(0);
+			expect(
+				(metrics.typstCompilerMs ?? 0) + (metrics.typstExportMs ?? 0),
+			).toBeLessThanOrEqual(metrics.durationMs);
+		}
+	},
+);
+
 it('PDF/UA reports accessibility errors without returning a fallback PDF', async () => {
 	const source = new URL('../images/logo.png', import.meta.url).href;
-	for (const [node, reason] of [
-		[new Image(source, { width: 64 }), /missing alt text/i],
-		[new Image(source, { width: 64, alt: '  ' }), /meaningful alt text/i],
-		[new H2('Skipped level'), /first heading/i],
+	for (const [node, reason, code] of [
+		[new Image(source, { width: 64 }), /missing alt text/i, 'typst-error'],
+		[
+			new Image(source, { width: 64, alt: '  ' }),
+			/meaningful alt text/i,
+			'render-failed',
+		],
+		[new H2('Skipped level'), /first heading/i, 'typst-error'],
 	] as const) {
 		const renderer = new Renderer(ua);
 		renderer.add(node);
-		const { pdf, diagnostics } = await renderer.toUint8Array();
+		const { pdf, diagnostics, metrics } = await renderer.toUint8Array();
 		expect(pdf).toBeNull();
 		expect(diagnostics.errors).toMatchObject([
-			{ code: 'render-failed', message: expect.stringMatching(reason) },
+			{ code, message: expect.stringMatching(reason) },
 		]);
+		if (node instanceof Image && node.settings.alt === undefined) {
+			expect(diagnostics.errors[0].hints).toMatchObject([
+				{ message: expect.stringContaining('alt text') },
+			]);
+			expect(metrics.typstExportMs).toBeGreaterThan(0);
+		}
 	}
 });
 

@@ -178,8 +178,38 @@ for (const [backend, engine] of [
 		assert(bytes.pdf instanceof Uint8Array);
 		expect(bytes.pdf.buffer).toBe(buffer.pdf);
 		expect(bytes.diagnostics).toBe(buffer.diagnostics);
+		expect(bytes.totalPages).toBe(1);
+		expect(buffer.totalPages).toBe(1);
+		expect(bytes.metrics).toBe(buffer.metrics);
+		expect(bytes.metrics.layoutMs).toBeGreaterThan(0);
+		expect(bytes.metrics.exportMs).toBeGreaterThan(0);
+		expect(bytes.metrics.layoutMs + bytes.metrics.exportMs).toBeCloseTo(
+			bytes.metrics.durationMs,
+		);
+		if (backend === 'Typst')
+			expect(bytes.metrics.exportMs).toBe(bytes.metrics.typstExportMs);
+		expect(bytes.metrics.renderPasses).toBe(1);
+		if (backend === 'Typst')
+			expect(bytes.metrics.typstCompilerCalls).toBeGreaterThanOrEqual(1);
+		else expect(bytes.metrics).not.toHaveProperty('typstCompilerCalls');
 		expect(new TextDecoder().decode(bytes.pdf.subarray(0, 5))).toBe('%PDF-');
 		expect(new Blob([bytes.pdf]).size).toBe(buffer.pdf?.byteLength);
+	});
+
+	it(`${backend} records the failed pass when a page factory throws`, async () => {
+		const renderer = new engine.Renderer();
+		renderer.addPage(() => {
+			throw new Error('Page factory failed');
+		});
+		const { pdf, diagnostics, metrics } = await renderer.toArrayBuffer();
+		expect(pdf).toBeNull();
+		expect(diagnostics.errors[0].message).toContain('Page factory failed');
+		expect(metrics.exportMs).toBe(0);
+		expect(metrics.layoutMs).toBe(metrics.durationMs);
+		expect(metrics.renderPasses).toBe(1);
+		expect(metrics.passes).toEqual([
+			{ durationMs: expect.any(Number), reasons: [] },
+		]);
 	});
 
 	it(`${backend} fragments Text by default without losing lines, and rejects avoid for the same text`, async () => {
@@ -187,9 +217,18 @@ for (const [backend, engine] of [
 		for (const breakInside of [undefined, 'avoid'] as const) {
 			const renderer = new engine.Renderer();
 			renderer.add(new Text(lines.join('\n'), { breakInside }));
-			const { pdf, diagnostics } = await renderer.toArrayBuffer();
+			const { pdf, diagnostics, totalPages, metrics } =
+				await renderer.toArrayBuffer();
+			expect(metrics.renderPasses).toBe(1);
+			expect(metrics.passes).toHaveLength(1);
+			expect(metrics.passes[0].reasons).toEqual([]);
+			expect(metrics.passes[0].durationMs).toBeGreaterThanOrEqual(0);
+			expect(metrics.passes[0].durationMs).toBeLessThanOrEqual(
+				metrics.durationMs,
+			);
 			if (breakInside === 'avoid') {
 				expect(pdf).toBeNull();
+				expect(totalPages).toBeNull();
 				expect(diagnostics.errors).toMatchObject([
 					{ code: 'vertical-overflow' },
 				]);
@@ -197,6 +236,7 @@ for (const [backend, engine] of [
 				assert(pdf, JSON.stringify(diagnostics.errors));
 				const { pages } = await extractPdfSnapshot(pdf);
 				expect(pages.length).toBeGreaterThan(1);
+				expect(totalPages).toBe(pages.length);
 				expect(
 					pages.flatMap(({ items }) =>
 						items.map(({ text }) => text).filter(Boolean),
@@ -580,8 +620,22 @@ for (const [backend, engine] of [
 		// Two blocks fit in 188 pt, only one in 158 pt.
 		for (const label of ['A', 'B', 'C'])
 			renderer.add(new Text(label, { height: 90 }));
-		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		const { pdf, diagnostics, metrics, totalPages } =
+			await renderer.toArrayBuffer();
 		assert(pdf, JSON.stringify(diagnostics.errors));
+		expect(metrics.renderPasses).toBe(2);
+		expect(metrics.passes.map(({ reasons }) => reasons)).toEqual([
+			[
+				{
+					type: 'footer-height',
+					pageNumber: 2,
+					previousHeight: 20,
+					requiredHeight: 50,
+				},
+			],
+			[],
+		]);
+		expect(totalPages).toBe(3);
 		const { pages } = await extractPdfSnapshot(pdf);
 		expect(
 			pages.map(({ items }) => items.map((item) => item.text).filter(Boolean)),
@@ -651,8 +705,20 @@ for (const [backend, engine] of [
 			new PageBreak(),
 			new Text('Second'),
 		);
-		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		const { pdf, diagnostics, metrics } = await renderer.toArrayBuffer();
 		assert(pdf, JSON.stringify(diagnostics.errors));
+		expect(metrics.passes.map(({ reasons }) => reasons)).toEqual([
+			[{ type: 'decoration-sample', decoration: 'footer' }],
+			[
+				{
+					type: 'footer-height',
+					pageNumber: 1,
+					previousHeight: 0,
+					requiredHeight: 20,
+				},
+			],
+			[],
+		]);
 		const { pages } = await extractPdfSnapshot(pdf);
 		expect(pages.map((page) => page.items.at(-1)?.text)).toEqual([
 			'Pages 2',

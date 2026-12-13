@@ -5,16 +5,17 @@ use std::fmt::Write;
 use std::sync::{LazyLock, OnceLock};
 
 use js_sys::{Array, ArrayTuple, Date, Error, JsString, Uint8Array};
+use serde_json::{Value, json};
 use typst::comemo::Track;
 use typst::diag::{FileError, FileResult, Severity, SourceDiagnostic};
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{
-    Bytes, Context, Datetime, Duration, LocatableSelector, Scope, StyleChain, Styles, Target,
+    Bytes, Content, Context, Datetime, Duration, LocatableSelector, Scope, StyleChain, Styles, Target,
     TargetElem,
 };
 use typst::introspection::{EmptyIntrospector, Introspector, Location, Locator, LocatorLink};
 use typst::layout::{Abs, Axes, Region, Size};
-use typst::model::ParElem;
+use typst::model::{ParElem, PdfMarkerTag};
 use typst::routines::SpanMode;
 use typst::syntax::{
     DiagSpan, FileId, RootedPath, Source, Span, SyntaxMode, VirtualPath, VirtualRoot,
@@ -29,12 +30,27 @@ use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 use wasm_bindgen::prelude::*;
 
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = performance)]
+    fn now() -> f64;
+}
+
 #[cfg(target_arch = "wasm32")]
 #[global_allocator]
 static ALLOCATOR: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
 
-static LIBRARY: LazyLock<LazyHash<Library>> =
-    LazyLock::new(|| LazyHash::new(Library::builder([typst_pdf::FORMAT]).build()));
+/// Apply the same PDF tag as Typst's outline to manually laid out entries.
+#[typst::foundations::func]
+fn pdf_lib_toc(body: Content) -> Content {
+    PdfMarkerTag::Outline(body)
+}
+
+static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(|| {
+    let mut library = Library::builder([typst_pdf::FORMAT]).build();
+    library.global.scope_mut().define_func::<pdf_lib_toc>();
+    LazyHash::new(library)
+});
 static MAIN: LazyLock<FileId> = LazyLock::new(|| {
     RootedPath::new(VirtualRoot::Project, VirtualPath::new("/main.typ").unwrap()).intern()
 });
@@ -249,13 +265,24 @@ impl Job<'_> {
             .output
             .map_err(|errors| self.diagnostics(&errors, &compiled.warnings))?;
         let Some(selector) = selector else {
+            let start = now();
             let exported = typst_pdf::pdf(&document, &PdfOptions::default());
+            let export_ms = JsValue::from(now() - start);
+            let mut warnings = compiled.warnings;
+            warnings.extend(exported.warnings);
             let pdf = exported.output.map_err(|errors| {
-                let mut warnings = compiled.warnings;
-                warnings.extend(exported.warnings);
-                self.diagnostics(&errors, &warnings)
+                let error = self.diagnostics(&errors, &warnings);
+                let _ = js_sys::Reflect::set(&error, &"typstExportMs".into(), &export_ms);
+                error
             })?;
-            return Ok(Uint8Array::from(pdf.as_slice()).into());
+            let bytes = Uint8Array::from(pdf.as_slice());
+            return Ok(Array::of4(
+                bytes.as_ref(),
+                &JsValue::from(document.pages().len()),
+                &self.details(&[], &warnings, &mut String::new()),
+                &export_ms,
+            )
+            .into());
         };
 
         // Evaluate the selector just as Typst's CLI does, then read the value
@@ -273,51 +300,80 @@ impl Job<'_> {
         js_sys::JSON::parse(&json)
     }
 
-    fn location(&self, span: impl Into<DiagSpan>) -> String {
+    fn note(
+        &self,
+        span: impl Into<DiagSpan>,
+        message: impl ToString,
+        kind: &str,
+        summary: &mut String,
+    ) -> Value {
+        let message = message.to_string();
+        let mut note = json!({"message": message});
         let span = span.into();
         let Some(id) = span.id() else {
-            return String::new();
+            let _ = write!(summary, "\n{kind}: {message}");
+            return note;
         };
         let path = id.vpath().get_with_slash();
-        self.range(span)
-            .and_then(|range| {
-                self.source(id)
-                    .ok()?
-                    .lines()
-                    .byte_to_line_column(range.start)
+        let _ = write!(summary, "\n{path}:");
+        let mut source = json!({"file": path.to_string()});
+        if let (Some(range), Ok(file)) = (self.range(span), self.source(id)) {
+            if let Some((line, column)) = file.lines().byte_to_line_column(range.start) {
+                let _ = write!(summary, "{}:{}:", line + 1, column + 1);
+                source["line"] = (line + 1).into();
+                source["column"] = (column + 1).into();
+            }
+            if let Some((line, column)) = file.lines().byte_to_line_column(range.end) {
+                source["endLine"] = (line + 1).into();
+                source["endColumn"] = (column + 1).into();
+            }
+        }
+        let _ = write!(summary, " {kind}: {message}");
+        note["source"] = source;
+        note
+    }
+
+    fn details(
+        &self,
+        errors: &[SourceDiagnostic],
+        warnings: &[SourceDiagnostic],
+        summary: &mut String,
+    ) -> JsValue {
+        if errors.is_empty() && warnings.is_empty() {
+            return Array::new().into();
+        }
+        let entries: Vec<_> = errors
+            .iter()
+            .chain(warnings)
+            .map(|d| {
+                let severity = match d.severity {
+                    Severity::Error => "error",
+                    Severity::Warning => "warning",
+                };
+                let mut entry = self.note(d.span, &d.message, severity, summary);
+                entry["code"] = format!("typst-{severity}").into();
+                entry["hints"] = d
+                    .hints
+                    .iter()
+                    .map(|h| self.note(h.span, &h.v, "hint", summary))
+                    .collect();
+                entry["trace"] = d
+                    .trace
+                    .iter()
+                    .map(|t| self.note(t.span, &t.v, "help", summary))
+                    .collect();
+                entry
             })
-            .map_or_else(
-                || format!("{path}: "),
-                |(line, column)| format!("{path}:{}:{}: ", line + 1, column + 1),
-            )
+            .collect();
+        js_sys::JSON::parse(&Value::Array(entries).to_string()).unwrap()
     }
 
     fn diagnostics(&self, errors: &[SourceDiagnostic], warnings: &[SourceDiagnostic]) -> Error {
         let mut message = String::from("Typst compilation failed:");
-        for diagnostic in errors.iter().chain(warnings) {
-            let severity = match diagnostic.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-            };
-            let _ = write!(
-                message,
-                "\n{}{severity}: {}",
-                self.location(diagnostic.span),
-                diagnostic.message
-            );
-            for hint in &diagnostic.hints {
-                let _ = write!(message, "\n{}hint: {}", self.location(hint.span), hint.v);
-            }
-            for tracepoint in &diagnostic.trace {
-                let _ = write!(
-                    message,
-                    "\n{}help: {}",
-                    self.location(tracepoint.span),
-                    tracepoint.v
-                );
-            }
-        }
-        Error::new(&message)
+        let details = self.details(errors, warnings, &mut message);
+        let error = Error::new(&message);
+        let _ = js_sys::Reflect::set(&error, &"typstDiagnostics".into(), &details);
+        error
     }
 }
 

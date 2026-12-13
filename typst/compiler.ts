@@ -7,6 +7,7 @@ import {
 } from '../shared/font-assets.ts';
 import { typstFontInfo } from '../shared/font-face.ts';
 import { loadFont, readLocalFile } from '../shared/font-source.ts';
+import type { Diagnostic } from '../shared/layout-diagnostics.ts';
 
 export { bundledFontFamily };
 
@@ -21,6 +22,14 @@ export interface TypstRendererOptions {
 export interface TypstDocumentOptions {
 	/** Virtual files referenced by /main.typ, for example { 'images/logo.png': bytes }. */
 	files?: Record<string, string | Uint8Array>;
+}
+
+interface CompileOptions extends TypstDocumentOptions {
+	metrics?: {
+		typstCompilerCalls: number;
+		typstCompilerMs: number;
+		typstExportMs: number;
+	};
 }
 
 let wasm: Promise<typeof import('./wasm/pkg/compiler.js')> | undefined;
@@ -103,16 +112,23 @@ export async function createCompiler(
 
 	function compile(
 		source: string,
-		document?: TypstDocumentOptions,
-	): Promise<Uint8Array>;
+		document?: CompileOptions,
+	): Promise<
+		[
+			pdf: Uint8Array,
+			totalPages: number,
+			warnings: Diagnostic[],
+			exportMs: number,
+		]
+	>;
 	function compile<T>(
 		source: string,
-		document: TypstDocumentOptions,
+		document: CompileOptions,
 		selector: string,
 	): Promise<T[]>;
 	async function compile(
 		source: string,
-		{ files = {} }: TypstDocumentOptions = {},
+		{ files = {}, metrics }: CompileOptions = {},
 		selector?: string,
 	) {
 		const virtualFiles = Object.entries(files).map(
@@ -131,9 +147,33 @@ export async function createCompiler(
 				return [path, typeof data === 'string' ? encoder.encode(data) : data];
 			},
 		);
-		return selector === undefined
-			? compiler.compile(source, virtualFiles)
-			: compiler.compile(source, virtualFiles, selector);
+		// The WASM call is synchronous. Keep counters on the render, since compilers are shared.
+		const start = performance.now();
+		let exportMs = 0;
+		try {
+			if (selector !== undefined)
+				return compiler.compile(source, virtualFiles, selector);
+			const result = compiler.compile(source, virtualFiles);
+			exportMs = result[3];
+			return result;
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				'typstExportMs' in error &&
+				typeof error.typstExportMs === 'number'
+			)
+				exportMs = error.typstExportMs;
+			throw error;
+		} finally {
+			if (metrics) {
+				metrics.typstCompilerCalls++;
+				metrics.typstCompilerMs += Math.max(
+					0,
+					performance.now() - start - exportMs,
+				);
+				metrics.typstExportMs += exportMs;
+			}
+		}
 	}
 	return {
 		compile,
@@ -167,10 +207,10 @@ export async function createCompiler(
 /** Create a reusable WASM renderer for trusted Typst source. */
 export async function createTypstRenderer(options?: TypstRendererOptions) {
 	const { compile } = await createCompiler(options);
-	return (
+	return async (
 		source: string,
 		document?: TypstDocumentOptions,
-	): Promise<Uint8Array> => compile(source, document);
+	): Promise<Uint8Array> => (await compile(source, document))[0];
 }
 
 const defaultCompilers = new Map<string, ReturnType<typeof createCompiler>>();
@@ -196,5 +236,6 @@ export async function renderTypst(
 	source: string,
 	options?: TypstDocumentOptions,
 ): Promise<Uint8Array> {
-	return (await getDefaultCompiler()).compile(source, options);
+	const { compile } = await getDefaultCompiler();
+	return (await compile(source, options))[0];
 }

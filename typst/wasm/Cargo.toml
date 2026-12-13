@@ -17,7 +17,9 @@ talc = "5.2.0"
 typst = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
 typst-eval = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
 typst-layout = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
+typst-library = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
 typst-pdf = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
+typst-utils = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
 wasm-bindgen = "=0.2.130"
 
 [profile.release]

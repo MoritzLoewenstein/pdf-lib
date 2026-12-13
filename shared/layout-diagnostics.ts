@@ -2,7 +2,19 @@ import type { ParsedImageBlock, ParsedLineBlock } from './delta.ts';
 import { isPercentage, nodeLengthKeys } from './length.ts';
 import { nodeSettings } from './node-settings.ts';
 
-export interface Diagnostic {
+export interface DiagnosticNote {
+	message: string;
+	/** Generated Typst source, with one-based positions when available. */
+	source?: {
+		file: string;
+		line?: number;
+		column?: number;
+		endLine?: number;
+		endColumn?: number;
+	};
+}
+
+export interface Diagnostic extends DiagnosticNote {
 	code:
 		| 'ambiguous-font-family'
 		| 'fallback-font-overridden'
@@ -14,8 +26,11 @@ export interface Diagnostic {
 		| 'invalid-nesting'
 		| 'invalid-page-break'
 		| 'empty-body-node'
+		| 'typst-warning'
+		| 'typst-error'
 		| 'render-failed';
-	message: string;
+	hints?: DiagnosticNote[];
+	trace?: DiagnosticNote[];
 	/** Location in the authored layout tree, when available. */
 	path?: string;
 }
@@ -25,18 +40,56 @@ export interface RenderDiagnostics {
 	warnings: Diagnostic[];
 }
 
+export type RelayoutReason =
+	| {
+			type: 'header-height' | 'footer-height';
+			pageNumber: number;
+			previousHeight: number;
+			requiredHeight: number;
+	  }
+	| { type: 'decoration-sample'; decoration: 'header' | 'footer' };
+
+export interface RenderPass {
+	durationMs: number;
+	/** What triggered another document layout attempt. */
+	reasons: RelayoutReason[];
+}
+
+export interface RenderMetrics {
+	/** Elapsed time from the start of rendering through PDF export. */
+	durationMs: number;
+	/** All render time outside PDF serialization, including preparation and downloads. */
+	layoutMs: number;
+	/** Time spent serializing the PDF, or zero if export never started. */
+	exportMs: number;
+	/** Document layout attempts, including failed attempts and retries. */
+	renderPasses: number;
+	passes: RenderPass[];
+	downloadCount: number;
+	/** Elapsed time with at least one image or font download active. */
+	downloadMs: number;
+	/** Typst only: compile calls for queries and PDF export, excluding direct font measurements. */
+	typstCompilerCalls?: number;
+	/** Compilation and queries, excluding PDF export. */
+	typstCompilerMs?: number;
+	typstExportMs?: number;
+}
+
 export interface RenderResult<
 	T extends ArrayBuffer | Uint8Array = ArrayBuffer,
 > {
 	pdf: T | null;
+	/** Physical pages in the exported PDF, or null when rendering failed. */
+	totalPages: number | null;
 	diagnostics: RenderDiagnostics;
+	metrics: RenderMetrics;
 }
 
 export function asUint8Array({
 	pdf,
-	diagnostics,
+	...result
 }: RenderResult): RenderResult<Uint8Array<ArrayBuffer>> {
-	return { pdf: pdf && new Uint8Array(pdf), diagnostics };
+	return { pdf: pdf && new Uint8Array(pdf), ...result };
 }
 
 export class LayoutFitError extends Error {

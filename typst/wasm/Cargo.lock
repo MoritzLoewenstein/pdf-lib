@@ -1387,7 +1387,9 @@ dependencies = [
  "typst",
  "typst-eval",
  "typst-layout",
+ "typst-library",
  "typst-pdf",
+ "typst-utils",
  "wasm-bindgen",
 ]
 

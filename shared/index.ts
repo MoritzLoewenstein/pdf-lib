@@ -9,7 +9,11 @@ export type { FontPreset } from './font-assets.ts';
 export type { HeadingLevel, HeadingStyle, Headings } from './headings.ts';
 export type {
 	Diagnostic,
+	DiagnosticNote,
+	RelayoutReason,
 	RenderDiagnostics,
+	RenderMetrics,
+	RenderPass,
 	RenderResult,
 } from './layout-diagnostics.ts';
 export { type Length, type Percentage, points } from './length.ts';

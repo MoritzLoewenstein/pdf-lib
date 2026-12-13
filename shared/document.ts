@@ -4,7 +4,9 @@ import {
 	inspectLayout,
 	LayoutFitError,
 	type LayoutNode,
+	type RelayoutReason,
 	type RenderDiagnostics,
+	type RenderMetrics,
 } from './layout-diagnostics.ts';
 import { type Length, points } from './length.ts';
 import { fixedMargin } from './margins.ts';
@@ -43,18 +45,31 @@ import type {
 import { DEFAULT_DECORATION_MARGIN } from './types.ts';
 
 type PageContent = Node | (() => Node | Promise<Node>);
-type Footer = Node | ((context: PageRenderContext) => Node);
+type Decoration = Node | ((context: PageRenderContext) => Node);
 
-export class FooterHeights {
+export class DecorationHeights {
 	#heights = new Map<string, number>();
-	needsLayout = false;
+	readonly reasons = new Map<string, RelayoutReason>();
+	readonly decoration: 'header' | 'footer';
 	canSample = true;
+
+	constructor(decoration: 'header' | 'footer') {
+		this.decoration = decoration;
+	}
+
+	get needsLayout() {
+		return this.reasons.size > 0;
+	}
+
+	beginPass() {
+		this.reasons.clear();
+	}
 
 	sample(key: string, height: number) {
 		this.#heights.set(key, height);
 	}
 
-	// A sample can be taller than every real footer. If it blocks pagination,
+	// A sample can be taller than every real decoration. If it blocks pagination,
 	// count pages once without it. Never discard an actual measurement.
 	discardSample(errors: RenderDiagnostics['errors']) {
 		if (!this.canSample || !this.#heights.size) return false;
@@ -74,12 +89,30 @@ export class FooterHeights {
 		return this.#heights.get(key) ?? 0;
 	}
 
-	reserve(key: string, height: number, laidOutHeight?: number) {
+	reserve(
+		key: string,
+		pageNumber: number,
+		height: number,
+		laidOutHeight?: number,
+	) {
+		// The first real measurement supersedes all provisional samples.
+		if (this.canSample) this.#heights.clear();
 		this.canSample = false;
-		const maximum = Math.max(this.get(key), height);
+		const previous = this.get(key);
+		const maximum = Math.max(previous, height);
 		this.#heights.set(key, maximum);
-		if (laidOutHeight !== undefined && maximum > laidOutHeight + 0.01)
-			this.needsLayout = true;
+		if (
+			laidOutHeight === undefined ||
+			Math.abs(maximum - laidOutHeight) <= 0.01
+		)
+			this.reasons.delete(key);
+		else if (height > previous || !this.reasons.has(key))
+			this.reasons.set(key, {
+				type: `${this.decoration}-height`,
+				pageNumber,
+				previousHeight: laidOutHeight,
+				requiredHeight: maximum,
+			});
 		return maximum;
 	}
 }
@@ -102,6 +135,8 @@ interface Layout {
 		marginTop?: number | 'auto';
 	};
 	measurementWidth?: number;
+	/** @internal */
+	measurementOnly: boolean;
 	readonly totalHeight: number;
 	prepareForRender(): Promise<void>;
 }
@@ -173,8 +208,8 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	}
 	/** @internal */
 	abstract hasFontFamily(name: string): boolean;
-	protected header?: { node: Node; options: HeaderOptions };
-	protected footer?: { node: Footer; options: FooterOptions };
+	protected header?: { node: Decoration; options: HeaderOptions };
+	protected footer?: { node: Decoration; options: FooterOptions };
 	protected end?: { node: Node; background?: EndOfDocumentBackground };
 
 	protected constructor(backend: Backend<N>, options: RendererOptions) {
@@ -203,11 +238,11 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		});
 		return this;
 	}
-	setHeader(node: Node, options: HeaderOptions = {}): this {
+	setHeader(node: Decoration, options: HeaderOptions = {}): this {
 		this.header = { node, options };
 		return this;
 	}
-	setFooter(node: Footer, options: FooterOptions = {}): this {
+	setFooter(node: Decoration, options: FooterOptions = {}): this {
 		this.footer = { node, options };
 		return this;
 	}
@@ -311,54 +346,74 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			return { size, content: create };
 		});
 	}
-	protected async renderWithFooters<T>(
+	protected async renderWithDecorations<T>(
 		diagnostics: RenderDiagnostics,
-		render: (heights: FooterHeights) => Promise<T>,
+		metrics: RenderMetrics,
+		render: (
+			header: DecorationHeights,
+			footer: DecorationHeights,
+		) => Promise<T>,
 	): Promise<T> {
-		const heights = new FooterHeights();
+		const header = new DecorationHeights('header');
+		const footer = new DecorationHeights('footer');
 		const warnings = diagnostics.warnings.length;
 		// Rebuild placements: splitting can consume nodes, and page counts can change.
-		for (let pass = 0; pass < 10; pass++) {
+		while (metrics.renderPasses < 10) {
+			metrics.renderPasses++;
 			this.activePageSize = this.pageSize;
 			diagnostics.warnings.length = warnings;
-			heights.needsLayout = false;
-			const result = await render(heights);
+			header.beginPass();
+			footer.beginPass();
+			const reasons: RelayoutReason[] = [];
+			const start = performance.now();
+			let result: T;
+			try {
+				result = await render(header, footer);
+			} finally {
+				metrics.passes.push({ durationMs: performance.now() - start, reasons });
+			}
 			if (diagnostics.errors.length) {
-				if (!heights.discardSample(diagnostics.errors)) return result;
+				for (const heights of [header, footer]) {
+					if (heights.discardSample(diagnostics.errors))
+						reasons.push({
+							type: 'decoration-sample',
+							decoration: heights.decoration,
+						});
+				}
+				if (!reasons.length) return result;
 				diagnostics.errors.length = 0;
-			} else if (!heights.needsLayout) return result;
+			} else {
+				reasons.push(...header.reasons.values(), ...footer.reasons.values());
+				if (!reasons.length) return result;
+			}
 		}
 		throw new LayoutFitError(
-			'Footer heights did not stabilize after 10 passes.',
+			'Document layout did not stabilize after 10 passes.',
 		);
 	}
 
-	protected placeFooter() {
-		const node = this.footer?.node;
+	protected placeDecoration(node: Decoration) {
 		return typeof node === 'function'
 			? (context: PageRenderContext) => this.place(node(context))
-			: node && this.place(node);
+			: this.place(node);
 	}
 	get #decorationEstimate() {
+		const estimate = (node: Decoration) => {
+			if (typeof node !== 'function') return this.place(node).totalHeight;
+			return this.place(node({ pageNumber: 1, totalPages: 1 })).totalHeight;
+		};
 		let height = 0;
 		if (this.header) {
 			const { node, options } = this.header;
 			height +=
 				points(options.marginBottom ?? DEFAULT_DECORATION_MARGIN) +
-				points(options.height ?? this.place(node).totalHeight);
+				points(options.height ?? estimate(node));
 		}
 		if (this.footer) {
 			const { node, options } = this.footer;
 			height +=
 				points(options.marginTop ?? DEFAULT_DECORATION_MARGIN) +
-				points(
-					options.height ??
-						this.place(
-							typeof node === 'function'
-								? node({ pageNumber: 1, totalPages: 1 })
-								: node,
-						).totalHeight,
-				);
+				points(options.height ?? estimate(node));
 		}
 		return height;
 	}
@@ -407,10 +462,10 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		);
 		if (diagnostics.errors.length)
 			throw new Error(diagnostics.errors[0].message);
-		if (available !== undefined) {
-			// Keep the width local to this placement for concurrent measurements.
-			if (node instanceof Page) layout.settings.width ??= available;
-			for (const entry of entries) entry.node.measurementWidth = available;
+		if (node instanceof Page) layout.settings.width ??= available;
+		for (const entry of entries) {
+			entry.node.measurementOnly = true;
+			if (available !== undefined) entry.node.measurementWidth = available;
 		}
 		await layout.prepareForRender();
 		const box = await this.measureBox(layout);

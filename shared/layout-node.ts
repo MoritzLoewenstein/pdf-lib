@@ -17,6 +17,8 @@ export abstract class LayoutNode<
 	warnings?: Diagnostic[];
 	/** @internal */
 	measurementWidth?: number;
+	/** @internal This placement only supplies dimensions, never artwork. */
+	measurementOnly = false;
 
 	constructor(input?: NodeSettings);
 	/** @internal */
