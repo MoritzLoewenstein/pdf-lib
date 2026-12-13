@@ -278,7 +278,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 				!!height,
 				allocation === undefined ? undefined : height,
 			));
-		const inner = withLink(content, parseLink(s.link));
+		const inner = withLink(content, parseLink(s.href));
 		const minHeight =
 			(!height || allocatedHeight) &&
 			!(this instanceof Row && !this.wraps.length && this.nodes.length)
@@ -301,7 +301,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 			!fill &&
 			!minHeight &&
 			(!height || allocation !== undefined) &&
-			!s.link;
+			!s.href;
 		// An unadorned paragraph or intrinsic stack can use its containing
 		// column or grid track directly, without another layout region.
 		if (
@@ -309,7 +309,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 			!this.minHeight &&
 			!frame &&
 			!fill &&
-			!s.link &&
+			!s.href &&
 			inset === '0pt' &&
 			this.breakAfter !== 'avoid' &&
 			!marginBottom
@@ -577,7 +577,7 @@ export class Column extends Node {
 			this.flowMarginBottom ||
 			this.breakAfter !== 'auto' ||
 			this.settings.backgroundColor ||
-			this.settings.link ||
+			this.settings.href ||
 			this.borderFrame() ||
 			typstInset(this.insets) !== inset ||
 			!this.children.length ||
@@ -604,7 +604,7 @@ export class Column extends Node {
 			this.splittable &&
 			!this.minHeight &&
 			!this.settings.fillLastPage &&
-			!this.settings.link &&
+			!this.settings.href &&
 			!this.settings.backgroundColor &&
 			this.breakAfter === 'auto' &&
 			this.width === this.renderer.contentWidth &&
@@ -1296,7 +1296,7 @@ export class Text extends Node {
 			s.writingMode === 'horizontal-tb' &&
 			(!s.alignContent || s.alignContent === 'start') &&
 			!s.headingLevel &&
-			!s.link &&
+			!s.href &&
 			!s.backgroundColor &&
 			typstInset(this.insets) === '0pt' &&
 			!this.flowMarginTop &&
@@ -1321,7 +1321,7 @@ export class Text extends Node {
 			s.fontFamily ||
 			s.language ||
 			s.headingLevel ||
-			s.link ||
+			s.href ||
 			s.writingMode !== 'horizontal-tb' ||
 			typstInset(this.insets) !== '0pt' ||
 			!this.text.trim()
@@ -1351,7 +1351,7 @@ export class Text extends Node {
 		if (
 			!this.text ||
 			s.headingLevel ||
-			s.link ||
+			s.href ||
 			s.writingMode !== 'horizontal-tb'
 		)
 			return;
@@ -1562,7 +1562,7 @@ export class RichTextFlow extends Node {
 					width: deltaDimension(a.width) ?? 'auto',
 					height: deltaDimension(a.height) ?? 'auto',
 					maxHeight: settings.image?.maxHeight,
-					link: a.link,
+					href: a.link,
 					alt: a.alt,
 				}),
 			);

@@ -108,7 +108,7 @@ export interface NodeSettings<
 	marginBottom?: Length;
 	fillLastPage?: boolean;
 	backgroundColor?: ColorInput | null;
-	link?: string | null;
+	href?: string;
 	/** Explicit height in points. Omit to size to content. */
 	height?: Height;
 	minHeight?: Length;

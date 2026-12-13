@@ -198,7 +198,7 @@ export class GridLayout extends Node {
 					if (
 						stack &&
 						!node.settings.backgroundColor &&
-						!node.settings.link &&
+						!node.settings.href &&
 						!node.borderFrame() &&
 						node.breakAfter === 'auto'
 					) {

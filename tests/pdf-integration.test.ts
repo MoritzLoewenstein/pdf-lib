@@ -542,7 +542,7 @@ testEngines(
 	async ({ engine }) => {
 		const renderer = new engine.Renderer().add(
 			new Text('SHORT', { color: '#286' }),
-			new Paragraph([{ text: 'LINK', link: 'https://example.com' }], {
+			new Paragraph([{ text: 'LINK', href: 'https://example.com' }], {
 				linkStyle: { color: '#286' },
 			}),
 			new Text('A', { color: '#ff000080' }),
@@ -1413,10 +1413,10 @@ it.each(['jsPDF', 'Typst'])(
 		renderer.add(new Text('https://example.org/plain'));
 		renderer.add(
 			new Text('FTP node', {
-				link: ' ftp://example.org/node ',
+				href: ' ftp://example.org/node ',
 			}),
 		);
-		renderer.add(new Text('Invalid node link', { link: '/relative' }));
+		renderer.add(new Text('Invalid node link', { href: '/relative' }));
 		renderer.add(
 			new Delta({
 				ops: [
@@ -1703,7 +1703,7 @@ testEngines(
 				new Paragraph(
 					[
 						{ text: 'https://example.org/disabled ' },
-						{ text: 'https://example.org/label', link: explicit },
+						{ text: 'https://example.org/label', href: explicit },
 					],
 					{ autoLinkBehavior: 'none' },
 				),
@@ -1944,12 +1944,12 @@ testEngines(
 	'$name applies link decorations unless the run overrides them',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer();
-		const link = 'https://example.com/';
+		const href = 'https://example.com/';
 		renderer.add(
 			new Paragraph(
 				[
-					{ text: 'aaaa', link },
-					{ text: 'bbbb', link, textDecorationLine: 'none' },
+					{ text: 'aaaa', href },
+					{ text: 'bbbb', href, textDecorationLine: 'none' },
 					{
 						text: 'cccc',
 						color: '#ff0000',
@@ -1965,7 +1965,7 @@ testEngines(
 		const { operations, links } = await firstPage(
 			new Uint8Array(await renderPdf(renderer)),
 		);
-		expect(links).toContain(link);
+		expect(links).toContain(href);
 		const strokes = pdfStrokes(operations);
 		expect(strokes.map((s) => s.color).sort()).toEqual([
 			'#0000ff',
@@ -4000,7 +4000,7 @@ testEngines(
 				'Start',
 				new UnorderedList(
 					[
-						[{ text: 'Ink', fontWeight: 'bold', link: url }],
+						[{ text: 'Ink', fontWeight: 'bold', href: url }],
 						new OrderedList(['Blue', 'Red']),
 						'Paper',
 					],
@@ -4198,7 +4198,7 @@ testEngines(
 				new Paragraph(
 					[
 						{ text: 'Rich', fontWeight: 'bold' },
-						{ text: ' link', link: 'https://example.org/' },
+						{ text: ' link', href: 'https://example.org/' },
 					],
 					settings,
 				),

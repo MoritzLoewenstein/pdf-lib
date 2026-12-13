@@ -236,7 +236,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 			joins,
 			roundedOuter,
 		);
-		const link = parseLink(this.settings.link);
+		const link = parseLink(this.settings.href);
 		if (link) {
 			this.renderer.doc.link(x, y, this.width, renderingHeight, {
 				url: link,

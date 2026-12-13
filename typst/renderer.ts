@@ -670,7 +670,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 					!(node instanceof Column || node instanceof Row) ||
 					node.settings.width === 'fit-content' ||
 					!node.layoutChildren.length ||
-					node.settings.link ||
+					node.settings.href ||
 					node.settings.backgroundColor ||
 					node.borderFrame()
 				)

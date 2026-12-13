@@ -26,7 +26,7 @@ export function validateListOptions(options: ListOptions) {
 
 export interface RichTextRun extends FontFaceOptions, LinkStyle {
 	text: string;
-	link?: string;
+	href?: string;
 }
 
 export type RichText = string | readonly RichTextRun[];
@@ -45,7 +45,7 @@ export function paragraphBlock(
 		segments: runs
 			.filter((run) => run.text.length)
 			.map(
-				({ text, color, fontWeight, fontStyle, textDecorationLine, link }) => ({
+				({ text, color, fontWeight, fontStyle, textDecorationLine, href }) => ({
 					text: text.replace(/\s*\r?\n\s*/g, ' '),
 					attributes: {
 						color,
@@ -53,7 +53,7 @@ export function paragraphBlock(
 						italic: fontStyle === 'italic',
 						underline: textDecorationLine?.includes('underline'),
 						strike: textDecorationLine?.includes('line-through'),
-						link,
+						link: href,
 					},
 				}),
 			),

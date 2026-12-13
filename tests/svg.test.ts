@@ -129,7 +129,7 @@ it('embeds Typst SVG vectors, node links and alt text without rasterizing', asyn
 		new Svg(source, {
 			width: 240,
 			height: 'auto',
-			link: 'https://example.org/node',
+			href: 'https://example.org/node',
 			alt: 'Vector artwork',
 		}),
 	);

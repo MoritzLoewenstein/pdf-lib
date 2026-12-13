@@ -141,7 +141,7 @@ it('jsPDF keeps wrapping, fonts and links independent across repeated cells', as
 			[
 				row(
 					[
-						{ text: 'Hello', fontWeight: 'bold', link: url },
+						{ text: 'Hello', fontWeight: 'bold', href: url },
 						{ text: ' world' },
 					],
 					'Hello world',
@@ -295,7 +295,7 @@ it.each(engines)(
 			row('Batch', 'Units'),
 			row('First', 'One'),
 			row(`Second ${'wrapped words '.repeat(5)}End`, [
-				{ text: 'Two', fontWeight: 'bold', link: url },
+				{ text: 'Two', fontWeight: 'bold', href: url },
 			]),
 			row('Third', 'Three'),
 		];
@@ -613,7 +613,7 @@ it.each(engines)(
 			new Cell('First spanning header', span),
 			new Cell('Item'),
 			new Cell('Second'),
-			new Cell([{ text: 'Open', link: url }], span),
+			new Cell([{ text: 'Open', href: url }], span),
 			new Cell('Third', span),
 			new Cell('End'),
 		];

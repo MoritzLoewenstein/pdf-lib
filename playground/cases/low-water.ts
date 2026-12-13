@@ -475,7 +475,7 @@ function foldout(width: number) {
 				},
 				{
 					text: 'official tide predictions.',
-					link: 'https://tidesandcurrents.noaa.gov/',
+					href: 'https://tidesandcurrents.noaa.gov/',
 					textDecorationLine: 'underline',
 				},
 			],
