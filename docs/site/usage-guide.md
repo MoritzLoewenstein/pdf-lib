@@ -88,14 +88,131 @@ Call `await renderer.addFont(source)` before measuring custom fonts. `measure()`
 
 - **`Renderer`** starts with `size: 'a4'`, 36 pt margins on all sides, and a 12 pt base font size. Set `margin` for all sides, then override individual sides, for example `{ margin: '15mm', marginBottom: '20mm' }`. `pageWidth` and `pageHeight` describe the active sheet in points. `contentWidth` and `contentHeight` exclude margins and reserved decorations. Before layout, automatic decoration heights are estimates.
 - **`size`** accepts `a3`, `a4`, `a5`, `b4`, `b5`, `jis-b4`, `jis-b5`, `letter`, `legal`, and `ledger`, optionally paired with `portrait` or `landscape` (for example, `'letter landscape'`). Orientation keywords alone use A4. Use `'100mm 150mm'` or `['100mm', '150mm']` for custom width and height, or one length for a square. Numbers are points; dimensions must be positive and no larger than 14,400 pt.
-- **`setHeader(node, { height, marginBottom })`** and **`setFooter(nodeOrFactory, { height, marginTop })`** reserve a 12 pt gap by default. Omit `height` to measure the decoration. A footer factory receives `{ pageNumber, totalPages }`. Pages with the same width and height share the tallest measured footer. If a footer grows, the renderer recalculates page breaks and page numbers, so page and footer factories may run more than once. An explicit `height` stays fixed and reports `vertical-overflow` if the footer does not fit.
+- **`setHeader(nodeOrFactory, { height, marginBottom })`** and **`setFooter(nodeOrFactory, { height, marginTop })`** reserve a 12 pt gap by default. Both factories receive `{ pageNumber, totalPages }`. Omit `height` to measure each decoration. Pages with the same dimensions share the tallest header and the tallest footer. If either differs from the estimate, the renderer recalculates page breaks and page numbers, so factories may run more than once. An explicit `height` stays fixed and reports `vertical-overflow` if the decoration does not fit. Repeating headers and footers can link to destinations with `href`, but defining an `id` inside them produces `invalid-reference`.
 - **`Page`** occupies one dedicated sheet and must be top-level. It arranges children like a column, with `gap`, `rowGap`, `alignItems` and `justifyContent`. `add(page)` and `addPage(page)` both use `page.settings.size` or inherit the renderer's size. `addPage(page, { size })` overrides that size for one placement. Ordinary flow resumes on a new sheet using the renderer's size.
 - **`addPage(() => node, { size })`** runs the factory with the selected page dimensions active. Set the size on `addPage()` because the factory cannot change it after layout starts. For example, `renderer.addPage(() => new Text('Plan', { width: renderer.contentWidth }), { size: 'a3 landscape' })`.
 - **`PageBreak`** starts a new page in the running flow. The default `skipIfEmpty: true` collapses weak breaks and avoids leading and trailing blank pages. Pass `false` for a strong break that preserves the empty page boundary. Breaks are only valid in document flow or in a chain of variable-height, breakable `Column` nodes—not inside rows, explicit pages, or decorations.
 - **`setEndOfDocument(node, background?)`** sets a separate closing node. Its optional background takes `backgroundColor` and border settings.
-- **`toUint8Array()`** and **`toArrayBuffer()`** return `{ pdf, diagnostics }` in Node.js and browsers. Pass the `Uint8Array` directly to Node's `writeFile()`. In browsers, either format works with `new Blob([pdf], { type: 'application/pdf' })`. An error produces `pdf: null`. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
+- **`toUint8Array()`** and **`toArrayBuffer()`** return `{ pdf, totalPages, diagnostics, metrics }` in Node.js and browsers. `totalPages` counts physical pages in the exported PDF. Pass the `Uint8Array` directly to Node's `writeFile()`. In browsers, either format works with `new Blob([pdf], { type: 'application/pdf' })`. On failure, `pdf` and `totalPages` are both `null`. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
 
 Use one renderer per document. Each jsPDF render rebuilds the pages, so put custom drawing in a [custom layout](./engines.md#custom-nodes) to run it on every render.
+
+### Custom downloads
+
+Both engines accept a top-level `fetch` function for HTTP(S) images, SVGs and custom fonts. It receives the original URL string, including relative paths on HTTP(S) pages, and returns a `Promise<Response>`. By default the renderer uses `globalThis.fetch`.
+
+```ts
+const renderer = new Renderer({
+	fetch: (url, init) =>
+		fetch(url, { ...init, signal: AbortSignal.timeout(10_000) }),
+});
+await renderer.addFont('https://example.org/regular.ttf');
+```
+
+The hook skips local files, data and blob URLs, bundled fonts and the Typst runtime. The renderer adds no concurrency limit. If you attach credentials, restrict them to trusted origins.
+
+Each renderer shares in-flight and completed image and font downloads for the same URL string, even across different `fontFamily` aliases. A failed request or invalid font metadata allows a retry. Use a new URL or renderer to refresh a cached resource. `measure()` skips fixed-size artwork but may need the source for intrinsic dimensions.
+
+Overlapping output calls on the same renderer share the pending render. Calling `toArrayBuffer()` after awaiting `toUint8Array()` starts a new render, runs factories again and reuses cached resources. To get both formats from one render, use `pdf.buffer` on the returned `Uint8Array` after checking for `null`.
+
+### Render metrics and diagnostics
+
+`metrics.durationMs` measures elapsed time through PDF export, excluding earlier `addFont()` and `measure()` calls. It splits into `layoutMs` (preparation, downloads, layout, retries and other work outside serialization) and `exportMs` (writing PDF bytes, zero if export never started). The timings below overlap these phases.
+
+- `renderPasses` counts document layout attempts, including failed attempts. Each entry in `passes` records `durationMs` and the `reasons` for another attempt. A stable pass has no reasons. `header-height` and `footer-height` identify the physical `pageNumber` that set a new maximum for its page size, with `previousHeight` and `requiredHeight` in points. `decoration-sample` identifies the `header` or `footer` whose initial estimate the renderer discarded. `link-label` identifies the `href` of an automatically sized link whose measured text dimensions changed.
+- `downloadCount` counts HTTP(S) requests the renderer starts for images and fonts, including failed attempts. Renderer cache hits, local files, inline data, blob URLs and the Typst runtime don't count. Sibling images can load in parallel, but rendering waits for required assets. `downloadMs` measures time with at least one request active, including reading response bodies. Two simultaneous 100 ms requests count as 100 ms.
+- Typst reports `typstCompilerCalls`, `typstCompilerMs` (compilation and queries) and `typstExportMs` (the same as `exportMs`). A flowing document with dynamic headers or footers can require a pagination query before export. The same renderer reuses the last page sizes when the generated body, compiler and assets are unchanged. It still runs the factories. Direct font measurements and Typst's internal layout iterations don't count as separate calls.
+
+Check `diagnostics.warnings` even when the PDF succeeds. Typst reports native warnings as `typst-warning` and errors as `typst-error`, retaining specific codes for recognized reference and overflow errors. When available, `source` gives the generated Typst file and one-based positions. `path` refers to the authored layout tree. `hints` and `trace` provide additional messages and optional source locations. Successful measurement queries don't contribute warnings to the exported document.
+
+## Contents and internal links
+
+Use `id` on the destination and `href: '#id'` on a box or a rich text run. IDs must be unique, nonempty and free of whitespace. `Link` accepts a string for internal and external links. For internal links it also accepts a factory returning a single line of text. The factory receives the original `href`, the heading `title` if available, the destination's physical `pageNumber` and the document's `totalPages`. A split destination points to its first fragment.
+
+Omit `width` or use `'fit-content'` to measure the factory's text. The initial call uses `pageNumber: 1` and `totalPages: 1`. A forward heading's `title` may still be undefined. The renderer repeats layout only if the resolved label changes the measured width or height. For example, `Page 1` can become `Page 9` in one pass when the font uses equal-width digits. Typst batches all changed labels into one measurement query per pass. Keep factories deterministic: the renderer reports an error if layout hasn't stabilized after ten passes.
+
+Set an explicit `width` to reserve space without calling the factory for an estimate. After pagination, the renderer checks the resolved label against the inner width. If it doesn't fit, rendering reports `horizontal-overflow` without retrying. For `writingMode: 'sideways-lr'`, the label runs vertically, so exceeding the inner height produces `vertical-overflow`.
+
+```ts
+import {
+	H1,
+	H2,
+	Link,
+	PageBreak,
+	TableOfContents,
+	Text,
+} from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
+
+const renderer = new Renderer();
+renderer.setHeader(
+	({ pageNumber, totalPages }) => new Text(`${pageNumber} / ${totalPages}`),
+);
+renderer.add(
+	new H1('Contents', { id: null, breakAfter: 'avoid' }),
+	new TableOfContents({ id: 'contents', depth: 2 }),
+	new PageBreak(),
+	new H1('Getting started'),
+	new Link('Website', { href: 'https://example.com' }),
+	new Link(
+		({ title, pageNumber }) => `${title ?? 'Setup'} (p. ${pageNumber})`,
+		{
+			href: '#setup',
+		},
+	),
+	new PageBreak(),
+	new H2('Installation', { id: 'setup' }),
+	new Text('Back to the first chapter', { href: '#getting-started' }),
+	new Text('Back to contents', { href: '#contents' }),
+);
+const { pdf, diagnostics } = await renderer.toArrayBuffer();
+```
+
+Put `TableOfContents` in the document flow so it can span pages. Add a separate heading with `id: null` to keep it out of the list. The default factory keeps each title and page number together, with `gridTemplateColumns: ['1fr', 40]` and `rowGap: 4`. Widen the second column if the page number produces `horizontal-overflow`. Add a `PageBreak` after the contents if the next chapter should start on a new page.
+
+An automatic contents list collects body headings, including Quill headings, in reading order. `depth` filters the list, defaulting to all six levels. Use `new H2('Aside', { id: null })` to skip a heading without assigning a slug. An omitted or `undefined` ID generates a slug only with an automatic contents list. Slugs keep Unicode letters and digits, lowercase the title and replace punctuation or whitespace with hyphens. Repeated headings get `-2`, `-3`, etc. Explicit IDs take priority even when declared later. Duplicate explicit IDs or missing targets produce `invalid-reference`.
+
+Headings before the list count. Headings inside a contents grid, in repeating decorations or in `setEndOfDocument()` do not. A closing node can still define an explicit destination. Keep contents factories deterministic: they can run again if a grid or cell ID conflicts with a generated slug.
+
+To choose labels and order yourself, pass an array as the first argument: `new TableOfContents([{ title: 'Install', href: '#setup' }], { rowGap: 6 })`. Manual lists do not generate IDs. Give each destination an explicit ID unless an automatic list already generates one. An omitted `level` defaults to 1.
+
+For a custom layout, return a `Grid` with one row per entry. Typst tags the contents as `TOC` and each row as `TOCI`. A `Table` would tell screen readers to expect tabular data, so the factory rejects it. The factory receives all entries before pagination. Use a `Link` factory for page numbers, which become available after pagination.
+
+```ts
+import {
+	Cell,
+	Grid,
+	Link,
+	TableOfContents,
+	type TableOfContentsFactory,
+} from '@moritzloewenstein/pdf-lib';
+
+const factory: TableOfContentsFactory = ({ entries }) => {
+	const chapters = entries.filter(({ level }) => level <= 2);
+	if (!chapters.length) return null;
+	return new Grid(
+		chapters.flatMap(({ title, href, level }) => [
+			new Cell(new Link(title, { href, paddingLeft: (level - 1) * 12 })),
+			new Cell(
+				new Link(({ pageNumber }) => `p. ${pageNumber}`, {
+					href,
+					width: '100%',
+					textAlign: 'right',
+				}),
+			),
+		]),
+		{ gridTemplateColumns: ['1fr', 56], cellBorderWidth: 0, rowGap: 6 },
+	);
+};
+
+const automatic = new TableOfContents(factory);
+const manual = new TableOfContents(
+	[{ title: 'Install', href: '#setup' }],
+	factory,
+);
+```
+
+Only the automatic default layout accepts `depth`, for example `new TableOfContents({ depth: 2, rowGap: 6 })`. Custom factories control filtering and set `id`, spacing and columns on the returned `Grid`. If the source is empty, the renderer skips the factory. Return `null` to omit the list after filtering.
 
 ## Common box settings
 
@@ -105,7 +222,7 @@ Use one renderer per document. Each jsPDF render rebuilds the pages, so put cust
 
 **Size and spacing.** `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
 
-**Paint and links.** Set `backgroundColor` and `border`, for example `'2pt solid #555'`. `borderWidth`, `borderColor` and `borderStyle` override the shorthand. Per-side settings apply last, for example `borderBottom: 'none'`. A solid border defaults to 1 pt black. `borderRadius` rounds the background and border without clipping content; corner-specific values take precedence. Explicit `link` targets are checked for URL syntax, not vetted by scheme; apply an allowlist if accepting untrusted targets.
+**Paint and links.** Set `backgroundColor` and `border`, for example `'2pt solid #555'`. `borderWidth`, `borderColor` and `borderStyle` override the shorthand. Per-side settings apply last, for example `borderBottom: 'none'`. A solid border defaults to 1 pt black. `borderRadius` rounds the background and border without clipping content; corner-specific values take precedence. Use `href` for local fragments or absolute URLs on nodes and rich text runs. Quill Delta operations use `attributes.link`. External URLs are checked for syntax, not vetted by scheme; apply an allowlist if accepting untrusted targets.
 
 **Colors.** Use `#RGB`, `#RRGGBB`, `#RRGGBBAA` or a readonly RGB/RGBA tuple. RGB channels range from 0 to 255. Tuple alpha accepts opacity from 0 to 1 or a byte above 1 through 255. For example, `[255, 0, 0, 0.5]` and `'#ff000080'` both give roughly half-transparent red.
 

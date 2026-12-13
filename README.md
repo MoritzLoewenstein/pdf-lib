@@ -32,7 +32,9 @@ await writeFile('report.pdf', pdf);
 
 Both engines accept the [same reusable nodes](docs/site/usage-guide.md#reuse-components). To switch engines, change only the `Renderer` import.
 
-Both engines support `toUint8Array()` and `toArrayBuffer()` in Node.js and browsers. A render error returns `pdf: null`. Warnings alone do not prevent output.
+Both engines support `toUint8Array()` and `toArrayBuffer()` in Node.js and browsers. Each returns `{ pdf, totalPages, diagnostics, metrics }`. A render error sets `pdf` and `totalPages` to `null`. Warnings alone do not prevent output.
+
+For longer reports, add a [linked table of contents](docs/site/usage-guide.md#contents-and-internal-links) and use header or footer factories for page numbers. [Render metrics](docs/site/usage-guide.md#render-metrics-and-diagnostics) show where time went and why layout repeated.
 
 ## Choose an import
 

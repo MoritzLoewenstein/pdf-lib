@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Upgrading from 3.1.0
+
+- **Breaking:** Replace `link` with `href` on nodes and rich text runs. Omit `href` instead of passing `null`. Quill Delta still uses `attributes.link`.
+- If you host the Typst WASM file separately, deploy the new compiler alongside the JavaScript. The compiler now returns page counts and diagnostics and supports tagged contents lists.
+
+### Navigation and pagination
+
+- Set `id: 'intro'` on a destination and `href: '#intro'` on a link. `Link` accepts a fixed label or a factory that receives the destination page, document page count, fragment and optional heading title. An explicit width skips the initial factory call and reports overflow if the resolved text is too wide.
+- `TableOfContents` spans pages and links titles and page numbers. Use automatic heading collection or supply entries, with either the default layout or a custom `Grid` factory. Automatic lists generate heading IDs; set `id: null` to exclude a heading. Typst tags the list and its entries for screen readers.
+- `setHeader()` now accepts the same `{ pageNumber, totalPages }` factory as `setFooter()`. Both reserve space per page size and recalculate page breaks when measured heights differ from estimates. Repeating decorations can contain links but cannot define destinations.
+
+### Rendering and resources
+
+- Both output methods return `totalPages` and `metrics` alongside `pdf` and `diagnostics`. Metrics include layout and export timings, render passes and retry reasons, download counts and elapsed download time. Typst also reports compiler calls and timings, native warnings and errors, and source locations, hints and traces when available.
+- Both renderers accept a custom `fetch` for remote images, SVGs and fonts. They can load sibling images concurrently, reuse downloads across renders on the same renderer and retry failed requests. Fixed-size images no longer need a download for `measure()`.
+- jsPDF keeps page streams compressed on subsequent exports after drawing images. Typst can reuse pagination for unchanged documents with dynamic headers or footers.
+
 ## 3.1.0
 
 ### Upgrading from 3.0.0
