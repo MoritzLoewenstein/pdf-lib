@@ -49,6 +49,67 @@ const grid = (node: Node) => new Grid([new Cell(node)], single);
 
 describe('Typst grid height groups', () => {
 	const tracks = { ...single, cellBorderWidth: 0, cell: { padding: 0 } };
+
+	it.each([
+		[1, 8, 1],
+		[2, 0, 1],
+		[2, 8, 2],
+	])(
+		'counts gaps only between zero-height rows (%i rows, %i pt gap)',
+		async (count, rowGap, expectedPages) => {
+			const cells = Array.from(
+				{ length: count },
+				() => new Cell(new Text('Zero', { fontSize: 0 })),
+			);
+			const result = await new Typst({ language: 'en' })
+				.add(
+					new Grid(cells, { ...tracks, rowGap }),
+					new PageBreak(),
+					new Text('End'),
+				)
+				.toArrayBuffer();
+			expect(await pages(result)).toHaveLength(expectedPages);
+			expect(result.diagnostics.warnings.map(({ code }) => code)).toEqual(
+				expectedPages === 1 ? ['empty-body-node'] : [],
+			);
+		},
+	);
+
+	it('checks the full unbreakable stack with collapsed margins and fractional tracks', async () => {
+		const caption = new Text('Caption', { marginBottom: 8 });
+		const { height } = await new Typst().measure(caption);
+		const panel = (limit: number) =>
+			new Column(
+				[
+					caption,
+					new Text('', { marginBottom: 40 }),
+					new Grid(
+						[
+							new Cell(new Node({ height: 20 })),
+							new Cell(new Node({ height: 17.5 })),
+						],
+						{
+							...tracks,
+							gridTemplateRows: [25, 'auto'],
+							rowGap: 3.25,
+							marginTop: 5,
+						},
+					),
+				],
+				{ height: limit, paddingTop: 7, paddingBottom: 9, gap: 2 },
+			);
+		const required = 7 + height + 8 + 2 + 25 + 3.25 + 17.5 + 9;
+		const fit = await new Typst().add(panel(required)).toArrayBuffer();
+		assert(fit.pdf, JSON.stringify(fit.diagnostics.errors));
+		const overflow = await new Typst()
+			.add(panel(required - 0.02))
+			.toArrayBuffer();
+		expect(overflow.pdf).toBeNull();
+		expect(overflow.diagnostics.errors).toMatchObject([
+			{ code: 'vertical-overflow', path: 'body[0][0]' },
+		]);
+	});
+
 	function card(
 		label: string,
 		{

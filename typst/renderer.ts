@@ -773,7 +773,11 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		const limits = heightLimits(entries, height);
 		const nodes = limits.map(({ node }) => node);
 		await this.#measureLabels(nodes, 'fontBox');
-		const flexHeights = await this.#flexHeights(nodes);
+		const heights = await this.#flexHeights(nodes);
+		const gridChecks: {
+			entry: (typeof limits)[number];
+			height: () => number | undefined;
+		}[] = [];
 		for (const entry of limits) {
 			if (entry.breakable) checkHeight(entry, 0, this.#diagnostics.errors);
 		}
@@ -824,6 +828,12 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 					}
 				}
 			}
+			// Cell probes resolve both emptiness and the full height of ordinary grids.
+			if (node instanceof GridLayout && (breakable || node.canSumRows)) {
+				if (!breakable && !inCell)
+					gridChecks.push({ entry, height: () => heights.get(node) });
+				return [];
+			}
 			const height =
 				(!breakable && (!inCell || node.fixedHeight >= 0)) ||
 				node.layoutContent === undefined ||
@@ -837,6 +847,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 					!node.minHeight &&
 					node.fixedHeight < 0
 				) {
+					heights.set(node, node.intrinsicSize.height);
 					checkHeight(
 						entry,
 						node.intrinsicSize.height,
@@ -851,10 +862,40 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				(!(node instanceof Text) ||
 					parent instanceof Row ||
 					(!parent && node.maxWidth > this.contentWidth));
-			const known = flexHeights.get(node);
+			const known = heights.get(node);
 			if (height && !width && known !== undefined) {
 				if (!breakable) checkHeight(entry, known, this.#diagnostics.errors);
 				return [];
+			}
+			if (
+				!breakable &&
+				!inCell &&
+				!width &&
+				node instanceof Column &&
+				node.constructor === Column &&
+				!node.needsHeight &&
+				!node.minHeight
+			) {
+				// Capture visible siblings before checkFit resolves empty auto tracks.
+				const children = node.layoutChildren.filter(
+					(child) => !child.emptyFlowBox,
+				);
+				if (
+					children.some((child) => child instanceof GridLayout) &&
+					children.every((child) =>
+						child instanceof GridLayout
+							? child.canSumRows
+							: child instanceof Text &&
+								child.fixedHeight < 0 &&
+								!child.settings.linkFactory,
+					)
+				) {
+					gridChecks.push({
+						entry,
+						height: () => node.measuredStackHeight(children, heights),
+					});
+					return [];
+				}
 			}
 			return height || width ? [{ ...entry, height, width }] : [];
 		});
@@ -996,6 +1037,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				// Reuse only complete, nonfragmenting text layouts. A fitted column
 				// can shrink after preflight, changing the available line width.
 				if (entry.height && !entry.breakable && node.fixedHeight < 0) {
+					if (node instanceof Text) heights.set(node, height);
 					const parent = entry.parent;
 					if (
 						node instanceof Text &&
@@ -1030,6 +1072,15 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		for (const { node, path, limit, breakable, cells } of grids) {
 			const error = node.checkFit(cells, sizes, cellSizes, limit, breakable);
 			if (error) this.#diagnostics.errors.push({ ...error, path });
+			else if (!breakable) {
+				const height = node.measuredHeight;
+				if (height !== undefined) heights.set(node, height);
+			}
+		}
+		for (const { entry, height } of gridChecks) {
+			const resolved = height();
+			if (resolved !== undefined)
+				checkHeight(entry, resolved, this.#diagnostics.errors);
 		}
 		checkWidths(
 			entries,

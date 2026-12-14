@@ -226,9 +226,26 @@ export class GridLayout extends Node {
 	get splittable(): boolean {
 		return true;
 	}
+	/** @internal Contents entries use separate outline paragraphs, not a single grid. */
+	get canSumRows() {
+		return !this.#contents;
+	}
+	get measuredHeight() {
+		const rows = this.#rowHeights;
+		if (!rows) return undefined;
+		return rows.reduce(
+			(sum, row) => sum + row,
+			this.totalInsetY + (rows.length - 1) * this.#tracks.rowGap,
+		);
+	}
 	protected get hasBodyContent() {
+		if (this.#rowHeights)
+			return (
+				this.#rowHeights.some((height) => height > 0) ||
+				(this.#rowHeights.length > 1 && this.#tracks.rowGap > 0)
+			);
 		// A fixed track or vertical cell inset guarantees positive height,
-		// even when all cells are empty. Leave zero-inset auto rows to Typst.
+		// even before cell measurements are available.
 		const { rows, cellRows } = this.#tracks;
 		if (
 			rows.some((row) => row !== 'auto') ||

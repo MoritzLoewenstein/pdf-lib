@@ -594,6 +594,19 @@ export class Column extends Node {
 			),
 		);
 	}
+	/** @internal An invalid cell can leave its grid without a measured height. */
+	measuredStackHeight(
+		children: readonly Node[],
+		heights: ReadonlyMap<Node, number>,
+	) {
+		let total = this.totalInsetY;
+		for (const [i, child] of children.entries()) {
+			const height = heights.get(child);
+			if (height === undefined) return;
+			total += height + this.#gapBefore(child, children[i - 1]);
+		}
+		return total;
+	}
 	protected get hasBodyContent() {
 		return this.children.some((node) => !node.emptyFlowBox);
 	}
