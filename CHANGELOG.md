@@ -1,14 +1,16 @@
 # Changelog
 
-## Unreleased
+## 3.3.0
 
-### Page numbers and startup
+### Inline references and page numbers
 
-- Both engines now accept `Page.number()` and `Page.total()` in header and footer `Text` arrays and styled `Paragraph` runs. The current page defaults to the digit count of the total (`01 / 10`). Use `Page.number({ minDigits: 1 })` for unpadded numbers. Existing header and footer factories still work.
+- Use `Ref.title('#intro')` and `Ref.page('#intro')` for plain text or `Ref.titleLink('#intro')` and `Ref.pageLink('#intro')` for clickable references. Pass a reference directly to `Text`, combine it with strings in an array, or use it in a `Paragraph` run.
+- Both engines resolve static heading titles before measuring forward references. Long titles wrap, and title links stay clickable across lines.
+- Both engines now accept `Ref.page()` and `Ref.pages()` in header and footer `Text` nodes and styled `Paragraph` runs. The current page defaults to the digit count of the total (`01 / 10`). Use `Ref.page({ minDigits: 1 })` for unpadded numbers. Existing header and footer factories still work.
+
+### Startup and rendering performance
+
 - Import `init` from `@moritzloewenstein/pdf-lib/typst` to warm up the compiler and default upright font before the first render. Call `await init()` in Node.js or `await init({ wasmUrl })` in a browser. Initialization remains optional.
-
-### Rendering performance
-
 - Typst can resolve inline page numbers during layout and collect link destinations in the same query as pagination. It also uses bundled font metrics for eligible text runs even when the document includes custom fonts.
 - Typst reuses nested measurement markup, skips decorative overlays in body measurements and derives eligible grid, row and column heights from known dimensions. It still checks children for overflow.
 - Both engines reuse rounded border geometry. Typst precomputes curves in JavaScript when the box dimensions are known.

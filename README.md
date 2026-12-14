@@ -16,10 +16,16 @@ Save as `report.mjs` and run `node report.mjs` to create `report.pdf`:
 
 ```js
 import { writeFile } from 'node:fs/promises';
-import { H1, Paragraph } from '@moritzloewenstein/pdf-lib';
+import { H1, Paragraph, Ref, Text } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const report = new Renderer({ title: 'Monthly report', language: 'en' });
+report.setFooter(
+	new Text([Ref.page(), ' / ', Ref.pages()], {
+		textAlign: 'right',
+		width: '100%',
+	}),
+);
 report.add(
 	new H1('Monthly report'),
 	new Paragraph('Revenue increased by 12%.'),
@@ -34,9 +40,9 @@ Both engines accept the [same reusable nodes](docs/site/usage-guide.md#reuse-com
 
 Both engines support `toUint8Array()` and `toArrayBuffer()` in Node.js and browsers. Each returns `{ pdf, totalPages, diagnostics, metrics }`. A render error sets `pdf` and `totalPages` to `null`. Warnings alone do not prevent output.
 
-For longer reports, add a [linked table of contents](docs/site/usage-guide.md#contents-and-internal-links). Use a header or footer factory for page numbers in version 3.2.0 or when the layout changes by page.
+For longer reports, add a [linked table of contents](docs/site/usage-guide.md#contents-and-internal-links) or use [inline cross-references](docs/site/usage-guide.md#inline-cross-references). For example, `new Text(Ref.titleLink('#intro'))` displays the heading with `id: 'intro'` as a clickable title. Use `Ref.title('#intro')` for plain text.
 
-On `main`, you can use `Page.number()` and `Page.total()` for [inline page numbers](docs/site/usage-guide.md#inline-page-numbers) and [warm up Typst](docs/site/usage-guide.md#warm-up-typst-before-the-first-render) before the first request. [Render metrics](docs/site/usage-guide.md#render-metrics-and-diagnostics) show where time went and why layout repeated.
+Use [inline page numbers](docs/site/usage-guide.md#inline-page-numbers) in headers and footers, or a factory when the layout changes by page. You can [warm up Typst](docs/site/usage-guide.md#warm-up-typst-before-the-first-render) before the first request. [Render metrics](docs/site/usage-guide.md#render-metrics-and-diagnostics) show where time went and why layout repeated.
 
 ## Choose an import
 

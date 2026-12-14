@@ -4,7 +4,7 @@ The [usage guide](site/usage-guide.md) describes the public contract. The engine
 
 ## Shared rules
 
-- [Page fields](../shared/page-field.ts) format header and footer counters. [Document](../shared/document.ts) resolves them per page for jsPDF and for layouts that need the actual label to determine their size. Typst can use native counters for bounded labels.
+- [Inline references](../shared/reference.ts) use the heading registry in [Document](../shared/document.ts) for titles. Typst reads the physical page from the destination's location. jsPDF resolves destinations after drawing and repeats layout if a label changed. Header and footer counters use native Typst counters when their boxes permit it.
 - [Border geometry](../shared/borders.ts) supplies both engines with corner arcs and joins. Typst uses precomputed curves for fixed dimensions and computes the final coordinates during layout for flexible boxes.
 - [Node settings](../shared/node-settings.ts), [page margins](../shared/renderer.ts) and [page sizes](../shared/page-size.ts) resolve absolute lengths to PDF points. Both engines measure, paginate and draw in points. Only image metadata uses intrinsic pixel dimensions.
 - [Layout diagnostics](../shared/layout-diagnostics.ts) check tree ownership, geometry and fit. These checks concern layout boxes, not every painted glyph or custom drawing. See [diagnostic tests](../tests/layout-diagnostics.test.ts) and [page breaks](../tests/page-break.test.ts).

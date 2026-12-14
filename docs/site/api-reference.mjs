@@ -124,7 +124,7 @@ function engineApi(program, entry) {
 			type,
 			SignatureKind.Construct,
 		);
-		if (!signatures.length) continue;
+		if (!signatures.length && exported.name !== 'Ref') continue;
 		const lines = [];
 		const shapes = new Set();
 		const options = new Set();
@@ -164,11 +164,13 @@ function engineApi(program, entry) {
 		}
 		for (const method of type.getProperties()) {
 			const member = method.valueDeclaration;
-			if (!member || !ts.isMethodDeclaration(member)) continue;
-			const signature = checker.getSignatureFromDeclaration(member);
-			lines.push(
-				`${exported.name}.${method.name}${checker.signatureToString(signature, member)}`,
-			);
+			if (!member || method.name === 'prototype') continue;
+			const methodType = checker.getTypeOfSymbolAtLocation(method, member);
+			for (const signature of methodType.getCallSignatures()) {
+				lines.push(
+					`${exported.name}.${method.name}${checker.signatureToString(signature, member)}`,
+				);
+			}
 		}
 		constructors.set(exported.name, {
 			text: lines.join('\n'),
@@ -199,7 +201,7 @@ function engineApi(program, entry) {
 			'Measurement',
 			'MeasureOptions',
 			'PaddingSettings',
-			'PageField',
+			'Reference',
 			'PageMargins',
 			'PageNumberOptions',
 			'ParagraphContent',

@@ -60,7 +60,7 @@ For jsPDF, change only the `Renderer` import to `@moritzloewenstein/pdf-lib/jspd
 
 ### Warm up Typst before the first render
 
-Typst loads on demand. The unreleased `init()` helper lets you move startup work out of the first PDF request. In Node.js:
+Typst loads on demand. Call `init()` at startup to move compiler initialization out of the first PDF request. In Node.js:
 
 ```ts
 import { init, Renderer } from '@moritzloewenstein/pdf-lib/typst';
@@ -117,30 +117,49 @@ Use one renderer per document. Each jsPDF render rebuilds the pages, so put cust
 
 ### Inline page numbers
 
-These helpers are available on `main`. For version 3.2.0, use a [footer factory](#build-a-document).
-
-Use `Page.number()` and `Page.total()` in headers and footers. They count physical pages from 1 across page sizes. By default, the current number has as many digits as the total: `1 / 5`, `01 / 10`, `001 / 100`. Pass `Page.number({ minDigits: 1 })` to disable padding or `Page.number({ minDigits: 3 })` for at least three digits. `minDigits` accepts integers from 1 to 21. Longer numbers are never truncated.
+Use `Ref.page()` and `Ref.pages()` in headers and footers. They count physical pages from 1 across page sizes. By default, the current number has as many digits as the total: `1 / 5`, `01 / 10`, `001 / 100`. Pass `Ref.page({ minDigits: 1 })` to disable padding or `Ref.page({ minDigits: 3 })` for at least three digits. `minDigits` accepts integers from 1 to 21. Longer numbers are never truncated.
 
 ```ts
-import { Page, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
+import { Ref, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
 
 renderer.setHeader(
 	new Paragraph([
 		{ text: 'Page ' },
-		{ text: Page.number({ minDigits: 1 }), fontWeight: 'bold' },
+		{ text: Ref.page({ minDigits: 1 }), fontWeight: 'bold' },
 		{ text: ' of ' },
-		{ text: Page.total() },
+		{ text: Ref.pages() },
 	]),
 );
 renderer.setFooter(
-	new Text([Page.number(), ' / ', Page.total()], {
+	new Text([Ref.page(), ' / ', Ref.pages()], {
 		width: '100%',
 		textAlign: 'right',
 	}),
 );
 ```
 
-Reserve enough width for the complete label on one line. In a row, give `Text` an explicit width so Typst can resolve the numbers during layout without a separate pagination query. Keep a factory when the layout itself changes by page. Page fields in body nodes produce `invalid-nesting`. Quill Delta does not accept page fields as embeds.
+Reserve enough width for the complete label on one line. In a row, give `Text` an explicit width so Typst can resolve the numbers during layout without a separate pagination query. Keep a factory when the layout itself changes by page. `Ref.page()` and `Ref.pages()` in body nodes produce `invalid-nesting`.
+
+### Inline cross-references
+
+Pass a single reference directly to `Text` with its usual settings, for example `new Text(Ref.titleLink('#intro'), { fontWeight: 'bold', width: '100%' })`. Use an array to combine references with other text.
+
+Use `Ref.title('#intro')` for a heading's title and `Ref.page('#intro')` for the physical page where a node with `id: 'intro'` starts. Both insert plain text. Use `Ref.titleLink('#intro')` or `Ref.pageLink('#intro')` to make that value clickable. All four work in the body, headers and footers, even when the destination appears later. Both page variants accept the same `minDigits` option as the current page.
+
+```ts
+import { H1, Paragraph, Ref, Text } from '@moritzloewenstein/pdf-lib';
+
+renderer.add(
+	new Text(['See ', Ref.titleLink('#intro'), ' on page ', Ref.page('#intro')]),
+	new H1('Introduction', { id: 'intro' }),
+	new Paragraph([
+		{ text: 'Back to page ' },
+		{ text: Ref.pageLink('#intro', { minDigits: 1 }), fontWeight: 'bold' },
+	]),
+);
+```
+
+`Text` and `Paragraph` can wrap a title across lines. With `Ref.titleLink()`, every line of the title stays clickable. Labels with only page numbers and literal text still need to fit on one line. Missing destinations and titles on non-headings produce `invalid-reference`. Use `Link` for custom labels. Quill Delta does not accept references as embeds.
 
 ### Custom downloads
 
