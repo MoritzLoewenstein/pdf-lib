@@ -231,6 +231,23 @@ export function getDefaultCompiler(
 	return compiler;
 }
 
+let warmup: Promise<void> | undefined;
+
+/** Warm up Typst and the default upright font before the first document. */
+export function init({ wasmUrl }: Pick<TypstRendererOptions, 'wasmUrl'> = {}) {
+	warmup ??= loadWasm(wasmUrl)
+		.then(async () => {
+			const { compile } = await getDefaultCompiler(defaultFontPreset, 'normal');
+			// Exercise text layout and PDF export, which are still cold after WASM loads.
+			await compile(`#set text(font: "${bundledFontFamily}")\nHello`);
+		})
+		.catch((error) => {
+			warmup = undefined;
+			throw error;
+		});
+	return warmup;
+}
+
 /** Compile Typst source using the default renderer. For a browser WASM URL, use createTypstRenderer. */
 export async function renderTypst(
 	source: string,

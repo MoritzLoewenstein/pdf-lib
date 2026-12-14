@@ -6,10 +6,10 @@ import * as typst from '../typst.ts';
 
 it('keeps engine exports separate from the shared document API', () => {
 	const names = ['CustomNode', 'LayoutNode', 'Renderer'];
-	for (const engine of [jspdf, typst]) {
-		expect(Object.keys(engine).sort()).toEqual(names);
-	}
-	for (const name of names) expect(shared).not.toHaveProperty(name);
+	expect(Object.keys(jspdf).sort()).toEqual(names);
+	expect(Object.keys(typst).sort()).toEqual([...names, 'init']);
+	for (const name of [...names, 'init'])
+		expect(shared).not.toHaveProperty(name);
 });
 
 it('blocks deep imports of implementation files', () => {

@@ -9,7 +9,7 @@ Use Node.js 26 or newer or a browser with `Uint8Array.fromBase64()` support for 
 | Import suffix | What it provides                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
 | No suffix     | Shared nodes, settings, types and `points()` without loading either renderer.                          |
-| `/typst`      | Typst's `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode`.                                  |
+| `/typst`      | Typst's `Renderer`, `RendererOptions`, `CustomNode`, `LayoutNode` and optional `init()`.               |
 | `/jspdf`      | jsPDF's `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode`.                                  |
 | `/typst-util` | [Raw Typst compilation and Quill Delta conversion](#raw-typst-and-deltatotypst), without the node API. |
 
@@ -57,6 +57,24 @@ if (pdf === null) console.error(diagnostics.errors);
 ```
 
 For jsPDF, change only the `Renderer` import to `@moritzloewenstein/pdf-lib/jspdf`. In browsers, provide the compiler's emitted WASM URL as `new Renderer({ wasmUrl })` when using Typst ([Vite example below](#raw-typst-and-deltatotypst)). The [Playground](./playground.html) combines the shared exports and selected engine in its `pdf` namespace.
+
+### Warm up Typst before the first render
+
+Typst loads on demand. To move startup work out of the first PDF request, call `init()` during application startup. In Node.js:
+
+```ts
+import { init, Renderer } from '@moritzloewenstein/pdf-lib/typst';
+
+await init();
+// Later, create a fresh renderer for each request.
+const renderer = new Renderer();
+```
+
+In a browser, pass the [emitted WASM URL](#raw-typst-and-deltatotypst) to `await init({ wasmUrl })` before the first render. You can then use `new Renderer()` without repeating the URL. The first successful WASM load sets the URL for that module instance.
+
+`init()` loads the default upright font, compiles a one-word PDF, and discards it. This shifts work to startup, so skip `init()` in scripts that render immediately.
+
+Repeated calls share one promise, and you can retry after a failure. Other fonts and styles still load on demand. Warmup runs on the calling thread, so schedule it outside time-sensitive UI work.
 
 ### Reuse components
 

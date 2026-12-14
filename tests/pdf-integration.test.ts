@@ -1431,6 +1431,19 @@ it('jsPDF justifies rotated wrapped lines to the padded height except the last',
 	}
 });
 
+it('shares Typst warmup without adding content to the first document', async () => {
+	const ready = typst.init();
+	expect(typst.init()).toBe(ready);
+	await ready;
+	expect(typst.init()).toBe(ready);
+	const renderer = new Renderer();
+	renderer.add(new Text('Report'));
+	const { pdf, metrics } = await renderer.toUint8Array();
+	assert(pdf);
+	expect((await firstPage(pdf)).text).toEqual(['Report']);
+	expect(metrics.typstCompilerCalls).toBe(1);
+});
+
 it('compiles handwritten Typst and resolves virtual includes per export', async () => {
 	const source = '#include "sections/intro.typ"';
 	const [first, second] = await Promise.all([

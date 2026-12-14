@@ -8,5 +8,6 @@ export class CustomNode extends Custom<LayoutNode> {
 		super(LayoutNode, create);
 	}
 }
+export { init } from './typst/compiler.ts';
 export type { RendererOptions } from './typst/renderer.ts';
 export { Renderer } from './typst/renderer.ts';
