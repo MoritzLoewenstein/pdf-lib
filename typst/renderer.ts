@@ -177,6 +177,15 @@ export class Renderer extends Document<Node> {
 	get language() {
 		return this.options.language;
 	}
+	/** @internal */
+	get usesLatinDirection() {
+		const { language } = this;
+		return (
+			!language ||
+			(/^[a-z]{2,3}$/i.test(language) &&
+				new Intl.Locale(language).maximize().script === 'Latn')
+		);
+	}
 	get headings() {
 		return this.options.headings;
 	}
@@ -775,6 +784,9 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 	) {
 		const limits = heightLimits(entries, height);
 		const nodes = limits.map(({ node }) => node);
+		// Wait until enclosing grids have captured their final cell markup.
+		for (const node of nodes)
+			if (node instanceof GridLayout) await node.prepareLinkProbes();
 		await this.#measureLabels(nodes, 'fontBox');
 		const heights = await this.#flexHeights(nodes);
 		const derivedChecks: {

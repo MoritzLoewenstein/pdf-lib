@@ -80,6 +80,31 @@ it('Typst resolves body links during pagination and refreshes their labels on ca
 	expect((await read(repeat))[0].text).toContain('See 2/2');
 });
 
+it('Typst keeps nested grid links and their resolved labels after measuring cells', async () => {
+	const href = '#last';
+	const inner = new Grid(
+		[
+			new Cell(new Link('Chapter', { href, paddingLeft: 8 })),
+			new Cell(
+				new Link(({ pageNumber }) => `p. ${pageNumber}`, {
+					href,
+					width: '100%',
+					textAlign: 'right',
+				}),
+			),
+		],
+		{ gridTemplateColumns: ['1fr', 60] },
+	);
+	const renderer = new typst.Renderer({ language: 'en' }).add(
+		new Grid([new Cell(inner)], { gridTemplateColumns: ['1fr'] }),
+		new PageBreak(),
+		new Text('End', { id: 'last' }),
+	);
+	const [first] = await read(await renderer.toArrayBuffer());
+	expect(first.text).toEqual(['Chapter', 'p. 2']);
+	expect(first.links).toEqual([2, 2]);
+});
+
 for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],

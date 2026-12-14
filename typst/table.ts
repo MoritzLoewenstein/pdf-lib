@@ -109,6 +109,7 @@ export class GridLayout extends Node {
 	readonly #element: 'table' | 'grid';
 	readonly #children: Node[];
 	readonly #sources: string[] = [];
+	readonly #probes: string[] = [];
 	readonly #stacks: (
 		| { height: number; padding?: Node['insets'] }
 		| undefined
@@ -177,6 +178,7 @@ export class GridLayout extends Node {
 		this.#cellWidths = cellWidths;
 		this.#rowHeights = undefined;
 		if (!this.#children.length) return;
+		const leftToRight = this.renderer.usesLatinDirection;
 		for (const [i, row] of this.#tracks.cellRows.entries()) {
 			for (const [j, { child }] of row.entries()) {
 				if (child === undefined) continue;
@@ -189,8 +191,25 @@ export class GridLayout extends Node {
 				await body.prepareForRender();
 				const height = stackHeight(body, body.width);
 				this.#stacks[child] = height === undefined ? undefined : { height };
-				// A top-aligned, indivisible cell already contains a full-width column.
 				const [node] = body.layoutChildren;
+				// A plain left-aligned label has no visible right edge. Let the
+				// cell constrain it instead of measuring its intrinsic width.
+				if (
+					node instanceof Text &&
+					leftToRight &&
+					node.settings.width === 'fit-content' &&
+					node.settings.textAlign === 'left' &&
+					node.settings.writingMode === 'horizontal-tb' &&
+					!node.settings.alignSelf &&
+					!node.settings.language &&
+					!node.settings.linkFactory &&
+					!node.settings.headingLevel &&
+					!node.settings.backgroundColor &&
+					!node.borderFrame()
+				) {
+					node.settings.width = '100%';
+				}
+				// A top-aligned, indivisible cell already contains a full-width column.
 				if (
 					this.#tracks.alignItems === 'start' &&
 					node instanceof Column &&
@@ -216,11 +235,33 @@ export class GridLayout extends Node {
 					this.#sources[child] = await node.toTypst();
 					return;
 				}
-				// Align the cell box, not the contents of its fixed-height descendants.
-				this.#sources[child] =
-					`#block(breakable: false)[#align(top)[${await body.toTypst()}]]`;
+				this.#sources[child] = await this.#cellSource(body);
 			}),
 		);
+	}
+
+	async #cellSource(body: Node) {
+		// Align the cell box, not the contents of its fixed-height descendants.
+		return `#block(breakable: false)[#align(top)[${await body.toTypst()}]]`;
+	}
+
+	/** @internal Both parent and cell probes need only the link sample. */
+	async prepareLinkProbes() {
+		for (const [child, body] of this.#children.entries()) {
+			const [node] = body.layoutChildren;
+			if (
+				!(node instanceof Text) ||
+				!node.settings.href ||
+				node.measurementOnly
+			)
+				continue;
+			node.measurementOnly = true;
+			try {
+				this.#probes[child] = await this.#cellSource(body);
+			} finally {
+				node.measurementOnly = false;
+			}
+		}
 	}
 
 	get splittable(): boolean {
@@ -330,7 +371,9 @@ export class GridLayout extends Node {
 					)
 						return quoted(content);
 					const source =
-						child === undefined ? cellBody(content) : this.#sources[child];
+						child === undefined
+							? cellBody(content)
+							: (this.#probes[child] ?? this.#sources[child]);
 					const args = [
 						colSpan > 1 && `colspan: ${colSpan}`,
 						sides !== defaultInset && `inset: ${sides}`,
@@ -391,7 +434,7 @@ export class GridLayout extends Node {
 					const height = this.#stacks[child]?.height;
 					if (height !== undefined) return { width, height };
 					return measure(
-						`(measure(block(width: ${width}pt)[${this.#sources[child]}]).height / 1pt, 0)`,
+						`(measure(block(width: ${width}pt)[${this.#probes[child] ?? this.#sources[child]}]).height / 1pt, 0)`,
 					);
 				}
 				const size = typeof content === 'string' && natural?.get(content);
@@ -463,5 +506,6 @@ export class GridLayout extends Node {
 				};
 		}
 		this.#rowHeights = tracks;
+		this.#probes.length = 0;
 	}
 }

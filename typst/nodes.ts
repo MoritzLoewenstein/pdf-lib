@@ -335,7 +335,9 @@ export class Node extends LayoutNode<Renderer, Node> {
 		// Columns and text can also render directly in page boxes, cells and stacks.
 		const anchor =
 			this instanceof Column || this instanceof Text ? '' : this.anchor;
-		const inner = anchor + withLink(content, parseLink(s.href));
+		const inner =
+			anchor +
+			(this.measurementOnly ? content : withLink(content, parseLink(s.href)));
 		const minHeight =
 			(!height || allocatedHeight) &&
 			!(this instanceof Row && !this.wraps.length && this.nodes.length)
@@ -1047,13 +1049,7 @@ export class Row extends Node {
 		}
 		if (Math.abs(width - this.innerWidth) > 1e-8) return;
 		// Grid follows the document language; stack requires an explicit direction.
-		const { language } = this.renderer;
-		if (
-			language &&
-			(!/^[a-z]{2,3}$/i.test(language) ||
-				new Intl.Locale(language).maximize().script !== 'Latn')
-		)
-			return;
+		if (!this.renderer.usesLatinDirection) return;
 		return labels;
 	}
 	get fittedLabel() {
@@ -1497,7 +1493,12 @@ export class Text extends Node {
 				width,
 			);
 		}
-		if (mode !== 'measure' && s.linkFactory && s.href) {
+		if (
+			!this.measurementOnly &&
+			mode !== 'measure' &&
+			s.linkFactory &&
+			s.href
+		) {
 			const id = s.href.slice(1);
 			// Built-in contents numbers can stay in Typst without a JS callback pass.
 			const index =
