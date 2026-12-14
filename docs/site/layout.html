@@ -4,6 +4,47 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="color-scheme" content="dark">
+	<script>
+		// Resolve the theme before the stylesheet can paint the page.
+		const systemDark = matchMedia('(prefers-color-scheme: dark)');
+		const key = 'pdf-lib-color-mode';
+		let mode = 'system';
+		try {
+			const saved = localStorage.getItem(key);
+			if (saved === 'dark' || saved === 'light') mode = saved;
+		} catch {
+			// The control still works when browser storage is unavailable.
+		}
+
+		function applyMode() {
+			document.documentElement.dataset.theme =
+				mode === 'system' ? (systemDark.matches ? 'dark' : 'light') : mode;
+		}
+		applyMode();
+		systemDark.addEventListener('change', applyMode);
+
+		document.addEventListener('DOMContentLoaded', () => {
+			const modes = document.querySelectorAll('.color-modes button');
+			function updateButtons() {
+				for (const button of modes) {
+					button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+				}
+			}
+			updateButtons();
+			for (const button of modes) {
+				button.addEventListener('click', () => {
+					mode = button.dataset.mode;
+					applyMode();
+					updateButtons();
+					try {
+						localStorage.setItem(key, mode);
+					} catch {
+						// The selection applies for this page even if it cannot be saved.
+					}
+				});
+			}
+		});
+	</script>
 	<title>pdf-lib</title>
 	<link rel="icon" type="image/svg+xml" sizes="any" href="./favicon.svg">
 	<link rel="stylesheet" href="./site.css">
