@@ -89,6 +89,7 @@ type LabelProbe = {
 };
 type HeightProbe = LabelProbe & { source: string };
 type HeightCheck = HeightProbe & { entry: Parameters<typeof checkHeight>[0] };
+type LinkDestination = [index: number, pageNumber: number, totalPages: number];
 
 // Share identical expressions within one query while retaining each placement's index.
 function measurementBatch() {
@@ -125,6 +126,7 @@ export class Renderer extends Document<Node> {
 		compiler: ReturnType<typeof createCompiler>;
 		assetId: number;
 		keys: string[];
+		destinations: LinkDestination[];
 	};
 	#metrics?: Required<RenderMetrics>;
 	#placement?: string[];
@@ -1535,29 +1537,41 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		// Page and decoration factories can introduce the first font after the probes.
 		const source = () =>
 			`${documentSettings}${this.#textDefaults}#let pdf-lib-final = true\n#let pdf-lib-labels = (${labels.join('')})\n#let pdf-lib-pages = (${pages.join('')})\n${templates.join('\n')}`;
+		let destinations: LinkDestination[] | undefined;
 		if ((headerFactory || footerFactory) && !pages.length) {
-			// Only reuse page sizes. Factories can change even when the body is identical.
+			// Cache layout metadata, never the text returned by a factory.
 			const body = source();
 			const compiler = this.#loadCompiler();
+			const linkCount = this.#links.length;
 			if (
 				this.#pagination?.source !== body ||
 				this.#pagination.compiler !== compiler ||
 				this.#pagination.assetId !== this.#assetId
 			) {
-				const keys = await this.#query<string>(
+				const markers = await this.#query<string | LinkDestination>(
 					body,
 					{ files: await this.#files() },
-					'<pdf-lib-page>',
+					linkCount
+						? 'selector(<pdf-lib-page>).or(<pdf-lib-link>)'
+						: '<pdf-lib-page>',
 				);
 				this.#pagination = {
 					source: body,
 					compiler,
 					assetId: this.#assetId,
-					keys,
+					keys: markers.filter((marker) => typeof marker === 'string'),
+					destinations: markers.filter((marker) => typeof marker !== 'string'),
 				};
 			}
 			await prepareDecorations(this.#pagination.keys, true);
 			if (headerHeights.needsLayout || footerHeights.needsLayout) return null;
+			// Dynamic decorations can introduce links or load additional font faces.
+			if (
+				linkCount &&
+				this.#links.length === linkCount &&
+				this.#loadCompiler() === compiler
+			)
+				destinations = this.#pagination.destinations;
 		}
 		if (this.#diagnostics.errors.length) return null;
 		const { compile: compiler, overrides } = await this.#loadCompiler();
@@ -1571,7 +1585,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		const files = await this.#files();
 		if (this.#links.length) {
 			// Only invoke factories that made it into the paginated document, not measurement probes.
-			const destinations = await this.#query<[number, number, number]>(
+			destinations ??= await this.#query<LinkDestination>(
 				source(),
 				{ files },
 				'<pdf-lib-link>',

@@ -53,6 +53,33 @@ async function read({ pdf, diagnostics }: RenderResult) {
 	}
 }
 
+it('Typst resolves body links during pagination and refreshes their labels on cache hits', async () => {
+	const renderer = new typst.Renderer();
+	let label = 'Go';
+	renderer.setFooter(({ pageNumber }) => new Text(`Footer ${pageNumber}`));
+	renderer.add(
+		new Link(
+			({ pageNumber, totalPages }) => `${label} ${pageNumber}/${totalPages}`,
+			{
+				href: '#last',
+				width: 100,
+			},
+		),
+		new PageBreak(),
+		new Text('End', { id: 'last' }),
+	);
+	const first = await renderer.toArrayBuffer();
+	expect(first.metrics.typstCompilerCalls).toBe(3);
+	expect((await read(first))[0]).toMatchObject({
+		text: ['Go 2/2', 'Footer 1'],
+		links: [2],
+	});
+	label = 'See';
+	const repeat = await renderer.toArrayBuffer();
+	expect(repeat.metrics.typstCompilerCalls).toBe(2);
+	expect((await read(repeat))[0].text).toContain('See 2/2');
+});
+
 for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],
