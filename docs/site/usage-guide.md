@@ -37,7 +37,7 @@ npm install svg2pdf.js@^2.9.0
 ### Build a document
 
 ```ts
-import { H1, Page, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
+import { H1, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer({ title: 'Quarterly report', language: 'en' });
@@ -48,7 +48,9 @@ renderer.add(
 		{ text: '12%', fontWeight: 'bold' },
 	]),
 );
-renderer.setFooter(new Text([Page.number(), ' / ', Page.total()]));
+renderer.setFooter(
+	({ pageNumber, totalPages }) => new Text(`${pageNumber} / ${totalPages}`),
+);
 
 const { pdf, diagnostics } = await renderer.toArrayBuffer();
 if (pdf === null) console.error(diagnostics.errors);
@@ -58,7 +60,7 @@ For jsPDF, change only the `Renderer` import to `@moritzloewenstein/pdf-lib/jspd
 
 ### Warm up Typst before the first render
 
-Typst loads on demand. To move startup work out of the first PDF request, call `init()` during application startup. In Node.js:
+Typst loads on demand. The unreleased `init()` helper lets you move startup work out of the first PDF request. In Node.js:
 
 ```ts
 import { init, Renderer } from '@moritzloewenstein/pdf-lib/typst';
@@ -115,23 +117,30 @@ Use one renderer per document. Each jsPDF render rebuilds the pages, so put cust
 
 ### Inline page numbers
 
+These helpers are available on `main`. For version 3.2.0, use a [footer factory](#build-a-document).
+
 Use `Page.number()` and `Page.total()` in headers and footers. They count physical pages from 1 across page sizes. By default, the current number has as many digits as the total: `1 / 5`, `01 / 10`, `001 / 100`. Pass `Page.number({ minDigits: 1 })` to disable padding or `Page.number({ minDigits: 3 })` for at least three digits. `minDigits` accepts integers from 1 to 21. Longer numbers are never truncated.
 
 ```ts
 import { Page, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
 
-renderer.setHeader(new Paragraph([
-	{ text: 'Page ' },
-	{ text: Page.number({ minDigits: 1 }), fontWeight: 'bold' },
-	{ text: ' of ' },
-	{ text: Page.total() },
-]));
-renderer.setFooter(new Text([Page.number(), ' / ', Page.total()], {
-	width: '100%', textAlign: 'right',
-}));
+renderer.setHeader(
+	new Paragraph([
+		{ text: 'Page ' },
+		{ text: Page.number({ minDigits: 1 }), fontWeight: 'bold' },
+		{ text: ' of ' },
+		{ text: Page.total() },
+	]),
+);
+renderer.setFooter(
+	new Text([Page.number(), ' / ', Page.total()], {
+		width: '100%',
+		textAlign: 'right',
+	}),
+);
 ```
 
-Reserve enough width for the complete label on one line. In a row, give `Text` an explicit width so Typst can resolve the numbers during layout without a separate pagination query. Keep a factory when the layout itself changes by page. Page fields in body nodes produce `invalid-nesting`.
+Reserve enough width for the complete label on one line. In a row, give `Text` an explicit width so Typst can resolve the numbers during layout without a separate pagination query. Keep a factory when the layout itself changes by page. Page fields in body nodes produce `invalid-nesting`. Quill Delta does not accept page fields as embeds.
 
 ### Custom downloads
 

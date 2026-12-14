@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Page numbers and startup
+
+- Both engines now accept `Page.number()` and `Page.total()` in header and footer `Text` arrays and styled `Paragraph` runs. The current page defaults to the digit count of the total (`01 / 10`). Use `Page.number({ minDigits: 1 })` for unpadded numbers. Existing header and footer factories still work.
+- Import `init` from `@moritzloewenstein/pdf-lib/typst` to warm up the compiler and default upright font before the first render. Call `await init()` in Node.js or `await init({ wasmUrl })` in a browser. Initialization remains optional.
+
+### Rendering performance
+
+- Typst can resolve inline page numbers during layout and collect link destinations in the same query as pagination. It also uses bundled font metrics for eligible text runs even when the document includes custom fonts.
+- Typst reuses nested measurement markup, skips decorative overlays in body measurements and derives eligible grid, row and column heights from known dimensions. It still checks children for overflow.
+- Both engines reuse rounded border geometry. Typst precomputes curves in JavaScript when the box dimensions are known.
+
 ## 3.2.0
 
 ### Upgrading from 3.1.0

@@ -34,7 +34,9 @@ Both engines accept the [same reusable nodes](docs/site/usage-guide.md#reuse-com
 
 Both engines support `toUint8Array()` and `toArrayBuffer()` in Node.js and browsers. Each returns `{ pdf, totalPages, diagnostics, metrics }`. A render error sets `pdf` and `totalPages` to `null`. Warnings alone do not prevent output.
 
-For longer reports, add a [linked table of contents](docs/site/usage-guide.md#contents-and-internal-links) and use header or footer factories for page numbers. [Render metrics](docs/site/usage-guide.md#render-metrics-and-diagnostics) show where time went and why layout repeated.
+For longer reports, add a [linked table of contents](docs/site/usage-guide.md#contents-and-internal-links). Use a header or footer factory for page numbers in version 3.2.0 or when the layout changes by page.
+
+On `main`, you can use `Page.number()` and `Page.total()` for [inline page numbers](docs/site/usage-guide.md#inline-page-numbers) and [warm up Typst](docs/site/usage-guide.md#warm-up-typst-before-the-first-render) before the first request. [Render metrics](docs/site/usage-guide.md#render-metrics-and-diagnostics) show where time went and why layout repeated.
 
 ## Choose an import
 
