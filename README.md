@@ -61,6 +61,24 @@ npm install jspdf@^4.2.1 @depup/pdf-lib__standard-fonts@1.0.0-depup.0
 
 For vector SVG with jsPDF, also install `svg2pdf.js@^2.9.0` and render in a browser. For SVG in Node.js, use Typst.
 
+## Rendering performance
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/render-time-dark.svg">
+  <img src="images/render-time.svg" alt="Median total warm render time in milliseconds for Typst and jsPDF across the shared playground examples, by release.">
+</picture>
+
+Each round times `toUint8Array()` across the [playground examples](playground/cases) common to all releases. The benchmark excludes startup and document construction. It uses each release’s examples, so the 3.3 result includes the switch to inline `Ref` counters.
+
+### Individual examples
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/render-time-examples-dark.svg">
+  <img src="images/render-time-examples.svg" alt="Median warm render time in milliseconds for Typst and jsPDF on each example in the latest benchmarked release.">
+</picture>
+
+Typography first appeared in 3.3, so it only appears in the per-example comparison. Run [`pnpm run benchmark:charts`](playground/README.md#release-benchmarks) to regenerate both charts.
+
 ## Develop locally
 
 For the same toolchain as CI, use Node.js from [.node-version](.node-version) and pnpm from [package.json](package.json). Run `pnpm install --frozen-lockfile`. In an orb, `.agents/setup` installs both the toolchain and dependencies.

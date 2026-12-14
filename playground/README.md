@@ -2,7 +2,7 @@
 
 Use this folder for manual PDF rendering tests without touching production build output.
 
-Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version). The scripts run TypeScript directly. [Build the compiler](../README.md#rebuild-the-bundled-engines) before running Typst cases or the benchmark. jsPDF cases run without it.
+Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version). The scripts run TypeScript directly. [Build the compiler](../README.md#rebuild-the-bundled-engines) before running local Typst cases or `pnpm run benchmark`. The release benchmarks use the published compilers.
 
 ## Commands
 
@@ -39,6 +39,25 @@ Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version
 
 Open the two versions of a case side by side and follow the checks printed in the
 PDF. Compare the stated behaviors, not pixel equality between the engines.
+
+## Release benchmarks
+
+Run `pnpm run benchmark:charts` from the repository root after `pnpm install`.
+Use a full Git checkout with `tar` and access to the npm registry. The script
+downloads the pinned releases, verifies their SHA-512 hashes and extracts the
+matching cases and assets from Git. It uses the checkout’s installed dependencies.
+
+Each engine and release runs in two separate Node.js processes, reversing the
+order on the second pass. Each process warms up for two rounds, then measures
+five rounds with rotating case order. Each case builds a fresh document before
+timing `toUint8Array()`. The release chart takes the median of round totals for
+shared cases. The second chart shows each case’s median for the last release.
+
+The command writes light and dark SVGs to `images/`. To redraw them from
+`playground/output/benchmarks.json` without timing again, run
+`node playground/render-charts.ts`. To include a new release, append its version,
+source commit and npm `dist.integrity` digest (without `sha512-`) to
+[benchmark-releases.ts](benchmark-releases.ts).
 
 ## Layout showcase: Orbit After Dark
 
