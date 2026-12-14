@@ -3816,6 +3816,22 @@ it('checks explicit Typst page bodies against their own widths and heights', asy
 	]);
 });
 
+it('checks repeated nested Typst labels against each column width', async () => {
+	const renderer = new Renderer({ margin: 0 });
+	const label = new Text('Station Station', { fontSize: 12 });
+	const columns = [110, 50, 110].map(
+		(width) => new Column([label], { width, height: 24 }),
+	);
+	renderer.addPage(new Page([new Row(columns, { width: 270 })]));
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	expect(pdf).toBeNull();
+	const middle = 'explicitPage[1].children[0].children[1]';
+	expect(diagnostics.errors).toMatchObject([
+		{ code: 'vertical-overflow', path: middle },
+		{ code: 'vertical-overflow', path: `${middle}.children[0]` },
+	]);
+});
+
 it('keeps different line heights separate when measuring the same wrapped Typst label', async () => {
 	const renderer = new Renderer({ margin: 0 });
 	// At 12 pt two lines fit in 40 pt with normal leading, but not at double spacing.

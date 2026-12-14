@@ -163,6 +163,8 @@ export function typstInset(inset: ReturnType<typeof boxInsets>) {
 }
 
 export class Node extends LayoutNode<Renderer, Node> {
+	/** @internal Share nested blocks only inside the current measurement query. */
+	measurementBlock?: (source: string) => string;
 	/** @internal Natural sizes from this placement's preflight. */
 	flexHeight?: number;
 	/** @internal */
@@ -393,13 +395,18 @@ export class Node extends LayoutNode<Renderer, Node> {
 			!stretchCell &&
 			height !== '1fr' &&
 			(height || !this.splittable);
+		// The rounded overlay uses place(), so it cannot change a probe's size.
+		const paint =
+			customPaint && !this.measurementBlock
+				? `#{ ${roundedBorderPaint(borders, radii, fill)} }`
+				: '';
 		let block = customPaint
 			? `context {
 				let w = ${width}
 				let content = block(width: w, inset: ${inset}, spacing: 0pt, breakable: false${height ? `, height: ${height}` : ''})[\n${sized}\n]
 				let h = ${allocatedHeight ? `if ${allocatedHeight} == auto { measure(content).height } else { ${allocatedHeight} }` : (height ?? 'measure(content).height')}
 				block(width: w${flow})[
-					#{ ${roundedBorderPaint(borders, radii, fill)} }
+					${paint}
 					#content
 				]
 			}`
@@ -418,12 +425,17 @@ export class Node extends LayoutNode<Renderer, Node> {
 			);
 			block = `if ${allocatedHeight} == auto [${flowing}] else [#${block}]`;
 		}
-		if (!measureFit) return `${gap}#${block}`;
-		const cap = r.length(
-			Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
-		);
-		const fittedWidth = `calc.min(${cap}, measure(block(inset: ${inset}, fitted-body)).width)`;
-		return `${gap}#context { let fitted-body = [${inner}]; let fitted-width = ${fittedWidth}; ${block} }`;
+		if (measureFit) {
+			const cap = r.length(
+				Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
+			);
+			const fittedWidth = `calc.min(${cap}, measure(block(inset: ${inset}, fitted-body)).width)`;
+			block = `context { let fitted-body = [${inner}]; let fitted-width = ${fittedWidth}; ${block} }`;
+		}
+		// Allocated heights refer to bindings local to the enclosing flex item.
+		if (this.measurementBlock && !allocatedHeight)
+			return gap + this.measurementBlock(`#${block}`);
+		return `${gap}#${block}`;
 	}
 
 	borderFrame(radii = borderRadii(this.settings)): string {

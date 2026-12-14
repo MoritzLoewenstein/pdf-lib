@@ -850,6 +850,17 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 					node.layoutContent !== undefined &&
 					!node.settings.flexGrow,
 			);
+		// A parent probe embeds its children's blocks. Share the markup, not the
+		// dimensions: each placement still measures at its own available width.
+		const blocks = measurementBatch();
+		const reference = (source: string) =>
+			`#pdf-lib-probe-${blocks.measure(source)}`;
+		if (!defer) {
+			const measured = new Set(probes.map(({ node }) => node));
+			for (const { node, parent } of probes)
+				if (parent && measured.has(parent) && shareable(node))
+					node.measurementBlock = reference;
+		}
 		const sources = await Promise.all(
 			probes.map(async (entry) => {
 				const { node, parent, height, width } = entry;
@@ -865,7 +876,13 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				(${height ? `measure(block(width: ${available}, body)).height / 1pt` : '0'}, ${width ? 'measure(body).width / 1pt' : '0'})
 			}`;
 			}),
-		);
+		).finally(() => {
+			for (const { node } of probes)
+				if (node.measurementBlock === reference)
+					node.measurementBlock = undefined;
+		});
+		for (const [source, index] of blocks.expressions)
+			prefix += `#let pdf-lib-probe-${index} = [${source}]\n`;
 		if (defer) {
 			for (const [i, entry] of probes.entries())
 				pending.push({
