@@ -19,6 +19,44 @@ import * as jspdf from '../jspdf.ts';
 import * as typst from '../typst.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
 
+it('Typst checks nested column contents and the tallest fixed track independently', async () => {
+	for (const height of [60, 61, 90]) {
+		const chart = new Row(
+			[
+				new Column([new Text('A')], { flex: 1, height: 40 }),
+				new Column(
+					[
+						new Text('B', { height: 30, marginTop: 'auto', marginBottom: 4 }),
+						new Text('C', { height: 20, marginTop: 5 }),
+					],
+					{ flex: 1, height, alignItems: 'stretch', gap: 2, padding: 2 },
+				),
+			],
+			{ width: 180, alignItems: 'start', paddingTop: 5, paddingBottom: 6 },
+		);
+		const { pdf, diagnostics } = await new typst.Renderer({
+			size: [200, 120],
+			margin: 10,
+		})
+			.add(new Page([chart]))
+			.toUint8Array();
+		if (height === 61) {
+			assert(pdf, JSON.stringify(diagnostics.errors));
+		} else {
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors).toContainEqual(
+				expect.objectContaining({
+					code: 'vertical-overflow',
+					path:
+						height === 60
+							? 'explicitPage[1].children[0].children[1]'
+							: 'explicitPage[1]',
+				}),
+			);
+		}
+	}
+});
+
 it('jsPDF wraps a vertical footer using the explicit sheet height before painting', async () => {
 	const renderer = new jspdf.Renderer({ size: [300, 800], margin: 20 });
 	const label = 'ABCDE '.repeat(9).trim();

@@ -104,6 +104,8 @@ function measurementBatch() {
 }
 
 export class Renderer extends Document<Node> {
+	/** @internal Nested and wrapped rows also emit markup during body probes. */
+	measuringBody = false;
 	private readonly options: RendererOptions;
 	#header?: {
 		node: Decoration;
@@ -774,7 +776,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		const nodes = limits.map(({ node }) => node);
 		await this.#measureLabels(nodes, 'fontBox');
 		const heights = await this.#flexHeights(nodes);
-		const gridChecks: {
+		const derivedChecks: {
 			entry: (typeof limits)[number];
 			height: () => number | undefined;
 		}[] = [];
@@ -831,7 +833,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			// Cell probes resolve both emptiness and the full height of ordinary grids.
 			if (node instanceof GridLayout && (breakable || node.canSumRows)) {
 				if (!breakable && !inCell)
-					gridChecks.push({ entry, height: () => heights.get(node) });
+					derivedChecks.push({ entry, height: () => heights.get(node) });
 				return [];
 			}
 			const height =
@@ -867,20 +869,47 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				if (!breakable) checkHeight(entry, known, this.#diagnostics.errors);
 				return [];
 			}
+			// Fixed tracks determine the row height; each child still needs its
+			// own natural-height check for overflow inside that allocation.
+			if (
+				!breakable &&
+				!width &&
+				!inCell &&
+				node instanceof Row &&
+				node.hasFixedColumns
+			) {
+				checkHeight(entry, node.height, this.#diagnostics.errors);
+				return [];
+			}
 			if (
 				!breakable &&
 				!inCell &&
 				!width &&
 				node instanceof Column &&
 				node.constructor === Column &&
-				!node.needsHeight &&
 				!node.minHeight
 			) {
 				// Capture visible siblings before checkFit resolves empty auto tracks.
 				const children = node.layoutChildren.filter(
 					(child) => !child.emptyFlowBox,
 				);
-				if (
+				// In an unbounded natural-height probe auto margins take no space.
+				// Keep independent explicit pages in the shared deferred batch.
+				const fixedStack =
+					(!pending || node.settings.flexGrow) &&
+					node.fixedHeight >= 0 &&
+					node.settings.width !== 'fit-content' &&
+					children.length > 0 &&
+					children.every(
+						(child) =>
+							child instanceof Text &&
+							child.constructor === Text &&
+							child.settings.width !== 'fit-content' &&
+							!child.settings.linkFactory &&
+							!child.settings.flexGrow,
+					);
+				const gridStack =
+					!node.needsHeight &&
 					children.some((child) => child instanceof GridLayout) &&
 					children.every((child) =>
 						child instanceof GridLayout
@@ -888,9 +917,9 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 							: child instanceof Text &&
 								child.fixedHeight < 0 &&
 								!child.settings.linkFactory,
-					)
-				) {
-					gridChecks.push({
+					);
+				if (fixedStack || gridStack) {
+					derivedChecks.push({
 						entry,
 						height: () => node.measuredStackHeight(children, heights),
 					});
@@ -903,6 +932,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		// Keep flex bases, fragmentation, empty boxes and local templates synchronous.
 		const defer =
 			pending &&
+			!derivedChecks.length &&
 			!limits.some(({ node }) => node instanceof GridLayout) &&
 			probes.every(
 				({ node, width, breakable }) =>
@@ -922,6 +952,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				if (parent && measured.has(parent) && shareable(node))
 					node.measurementBlock = reference;
 		}
+		this.measuringBody = true;
 		const sources = await Promise.all(
 			probes.map(async (entry) => {
 				const { node, parent, height, width } = entry;
@@ -938,6 +969,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			}`;
 			}),
 		).finally(() => {
+			this.measuringBody = false;
 			for (const { node } of probes)
 				if (node.measurementBlock === reference)
 					node.measurementBlock = undefined;
@@ -1077,7 +1109,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				if (height !== undefined) heights.set(node, height);
 			}
 		}
-		for (const { entry, height } of gridChecks) {
+		for (const { entry, height } of derivedChecks) {
 			const resolved = height();
 			if (resolved !== undefined)
 				checkHeight(entry, resolved, this.#diagnostics.errors);

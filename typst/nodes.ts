@@ -432,7 +432,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 			(height || !this.splittable);
 		// The rounded overlay uses place(), so it cannot change a probe's size.
 		const paint =
-			customPaint && !this.measurementBlock
+			customPaint && !r.measuringBody && !this.measurementOnly
 				? `#{ ${roundedBorderPaint(borders, radii, fill, this.paintTemplates, boxWidth, boxHeight)} }`
 				: '';
 		let block = customPaint
@@ -601,7 +601,8 @@ export class Column extends Node {
 	) {
 		let total = this.totalInsetY;
 		for (const [i, child] of children.entries()) {
-			const height = heights.get(child);
+			const height =
+				child.fixedHeight >= 0 ? child.fixedHeight : heights.get(child);
 			if (height === undefined) return;
 			total += height + this.#gapBefore(child, children[i - 1]);
 		}
@@ -969,6 +970,25 @@ export class Row extends Node {
 			: Math.max(0, ...this.nodes.map((node) => node.totalHeight));
 		return Math.max(this.minHeight, height + this.totalInsetY);
 	}
+	/** @internal Fixed columns set the track height independently of their contents. */
+	get hasFixedColumns(): boolean {
+		return (
+			this.constructor === Row &&
+			this.settings.width !== 'fit-content' &&
+			!this.wraps.length &&
+			this.nodes.length > 1 &&
+			this.nodes.every(
+				(child) =>
+					child instanceof Column &&
+					child.constructor === Column &&
+					child.settings.width !== 'fit-content' &&
+					child.fixedHeight > 0 &&
+					!child.flowMarginTop &&
+					!child.flowMarginBottom &&
+					!this.needsCellHeight(child),
+			)
+		);
+	}
 	protected get hasBodyContent() {
 		return this.nodes.some((node) => !node.emptyFlowBox);
 	}
@@ -1088,6 +1108,8 @@ export class Row extends Node {
 		bounded = false,
 		allocation?: string,
 	): Promise<string> {
+		if (this.renderer.measuringBody && !bounded && this.hasFixedColumns)
+			return `#block(height: ${this.renderer.length(this.height - this.totalInsetY)})`;
 		if (this.wraps.length) {
 			const cards = !bounded && this.cardGrid();
 			if (cards) return cards;
@@ -1184,17 +1206,20 @@ export class Row extends Node {
 				: undefined;
 			// Only a nonfragmenting cell exposes its final height to layout().
 			// Grid also calls the overlay while probing its unbounded natural size.
+			const hasOverlay = frame || (rounded && stretchBorder && fill);
 			const overlay =
-				rounded && stretchBorder && (fill || frame)
-					? `#layout(size => {
+				this.renderer.measuringBody || this.measurementOnly
+					? ''
+					: rounded && stretchBorder && (fill || frame)
+						? `#layout(size => {
 					let (width: w, height: h) = size
 					if w / 1pt < calc.inf and h / 1pt < calc.inf {
 						${nativeRounding(borders, radii) ? `place(top + left, rect(width: w, height: h, fill: ${fill || 'none'}, ${frame || `stroke: none, radius: ${typstRadius(radii)}`}))` : roundedBorderPaint(borders, radii, fill, this.paintTemplates)}
 					}
 				})\n`
-					: frame
-						? `#layout(size => place(top + left, rect(width: size.width, height: size.height, ${frame})))\n`
-						: '';
+						: frame
+							? `#layout(size => place(top + left, rect(width: size.width, height: size.height, ${frame})))\n`
+							: '';
 			const fillHeight =
 				this.needsCellHeight(node) ||
 				(stretch && node instanceof Image && !!node.settings.objectFit);
@@ -1207,7 +1232,7 @@ export class Row extends Node {
 					? node.textLayout(node.lines, compact ? 'inline' : 'auto')
 					: await node.toTypst(
 							false,
-							overlay ? 'frame' : stretch,
+							hasOverlay ? 'frame' : stretch,
 							undefined,
 							node.flowMarginBottom,
 							node.flowMarginTop,
