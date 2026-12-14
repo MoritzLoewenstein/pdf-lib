@@ -117,6 +117,7 @@ export class Renderer extends Document<Node> {
 	#assets = new Map<string, Promise<{ name: string; bytes: Uint8Array }>>();
 	#assetId = 0;
 	#fonts: Uint8Array[] = [];
+	#bundledFamilyOverridden = false;
 	#availableFamilies = new Set<string>();
 	#families = new FontFamilies();
 	#styles: BundledStyles = 'none';
@@ -221,8 +222,22 @@ export class Renderer extends Document<Node> {
 		return this.options.fontPreset !== 'none';
 	}
 	/** @internal */
-	get usesBundledFontsOnly() {
-		return this.useBundledFonts && this.#fonts.length === 0;
+	isBundledFont(family: string) {
+		return (
+			this.useBundledFonts &&
+			!this.#bundledFamilyOverridden &&
+			family.toLowerCase() === bundledFontFamily.toLowerCase()
+		);
+	}
+	/** @internal */
+	paragraphFont(name?: string) {
+		// Leading measures the paragraph's base H, independently of styled runs.
+		const fontFamily = this.fontFamily(name);
+		return {
+			fontFamily,
+			useBundledFonts: this.useBundledFonts,
+			bundledBase: this.isBundledFont(fontFamily),
+		};
 	}
 	#requireStyle(style: Exclude<BundledStyles, 'none'>) {
 		if (
@@ -265,6 +280,8 @@ export class Renderer extends Document<Node> {
 		const face = await this.#families.load(source, options, this.downloads);
 		this.#families.add(face);
 		if (this.#fonts.includes(face.bytes)) return;
+		this.#bundledFamilyOverridden ||=
+			face.typstFamily.toLowerCase() === bundledFontFamily.toLowerCase();
 		this.#availableFamilies.add(face.typstFamily.toLowerCase());
 		this.#fonts.push(face.bytes);
 		this.#compiler = undefined;
@@ -279,12 +296,16 @@ export class Renderer extends Document<Node> {
 			this.useBundledFonts && this.#styles !== 'none'
 				? bundledFontFamily
 				: this.#families.baseFamily();
+		const text = (
+			name: string,
+			bundled: boolean,
+		) => `#let ${name}(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
+${typstParagraphs('#body', 'justified', 'factor', bundled ? 'size' : undefined)}]\n`;
 		return `#set text(${font ? `font: ${quoted(font)}, ` : ''}top-edge: "ascender", bottom-edge: "descender"${this.language ? `, ${typstLanguage(this.language)}` : ''})
 #set block(spacing: 0pt)
 #let pdf-lib-final = false
 #let pdf-lib-labels = ()
-#let pdf-lib-text(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
-${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 'size' : undefined)}]\n`;
+${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length || !this.useBundledFonts ? text('pdf-lib-custom-text', false) : ''}`;
 	}
 
 	#widthBatch?: { items: Node[]; ready: Promise<void> };
@@ -306,7 +327,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 	async #measureLabels(
 		...[items, mode]: [Node[], 'width' | 'fontBox'] | [LabelProbe[], 'height']
 	) {
-		if (!this.usesBundledFontsOnly || this.language)
+		if (!this.useBundledFonts || this.language)
 			return mode === 'height' ? [] : items;
 		const remaining: Node[] = [];
 		const groups = new Map<
@@ -331,7 +352,6 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 				continue;
 			}
 			const { fontSize, fontWeight, fontStyle } = node.settings;
-			this.#requireStyle(fontStyle ?? 'normal');
 			if (mode === 'fontBox') {
 				node.fontBox = (fontSize ?? this.fontSize) * bundledFontBoxEm;
 				if (
@@ -663,7 +683,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 	// Horizontal stacks cannot fragment. Only substitute them when the entire
 	// text layout starts on a fresh page and fits at its actual track widths.
 	async #fitStacks(nodes: Node[], available: number) {
-		if (!this.usesBundledFontsOnly || this.language) return;
+		if (!this.useBundledFonts || this.language) return;
 		const probes: LabelProbe[] = [];
 		const pages: { sheet: Column; rows: Row[] }[] = [];
 		for (const [i, sheet] of nodes.entries()) {
@@ -903,11 +923,10 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 		const indices = sources.map(measure);
 		const textCells = measurementBatch();
 		const labels = new Set<string>();
-		if (this.usesBundledFontsOnly && !this.language) {
+		if (!this.language && this.useBundledFonts) {
 			for (const { node } of limits)
 				if (node instanceof GridLayout) node.collectLabels(labels);
 		}
-		if (labels.size) this.#requireStyle('normal');
 		const natural = labels.size
 			? (await this.#loadCompiler()).measureLabels(labels, this.fontSize)
 			: undefined;
@@ -1040,7 +1059,7 @@ ${typstParagraphs('#body', 'justified', 'factor', this.usesBundledFontsOnly ? 's
 	// the actual width; a paragraph that might fragment needs native pagination.
 	async #paragraphPages(nodes: Node[]) {
 		if (
-			!this.usesBundledFontsOnly ||
+			!this.useBundledFonts ||
 			this.language ||
 			nodes.length < 3 ||
 			nodes.length % 2 !== 1 ||

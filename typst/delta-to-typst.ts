@@ -153,7 +153,7 @@ const listBodyRule = `#let pdf-lib-item(body) = layout(size => {
 
 type ParagraphOptions = DeltaToTypstOptions & {
 	useBundledFonts?: boolean;
-	usesBundledFontsOnly?: boolean;
+	bundledBase?: boolean;
 };
 
 export function paragraphStyle(
@@ -185,7 +185,8 @@ export function paragraphStyle(
 		headingStyle?: ReturnType<typeof resolveHeadingStyle>,
 	) {
 		const baseSize = headingStyle?.fontSize ?? fontSize;
-		return autoLinkSegments(block.segments, options.autoLinkBehavior)
+		let bundled = options.bundledBase && !fallbackFont;
+		const body = autoLinkSegments(block.segments, options.autoLinkBehavior)
 			.map(({ text, attributes: run, autoLink }) => {
 				const style: string[] = [];
 				const link = parseLink(run.link);
@@ -199,7 +200,10 @@ export function paragraphStyle(
 					styledLink ? decoration : undefined,
 				);
 				const family = resolveFont?.(face) ?? font;
-				if (family !== font) style.push(`font: ${fonts(family)}`);
+				if (family !== font) {
+					bundled = false;
+					style.push(`font: ${fonts(family)}`);
+				}
 				if (face.fontWeight === 'bold') style.push('weight: "bold"');
 				else if (headingStyle) style.push('weight: "regular"');
 				if (face.fontStyle === 'italic') style.push('style: "italic"');
@@ -228,6 +232,7 @@ export function paragraphStyle(
 				);
 			})
 			.join('');
+		return { body, bundled };
 	}
 	function wrap(body: string) {
 		const align =
@@ -241,7 +246,7 @@ export function paragraphStyle(
 						body,
 						justify,
 						options.lineHeight,
-						options.usesBundledFontsOnly ? fontSize : undefined,
+						options.bundledBase ? fontSize : undefined,
 					);
 		return `${style}\n#set align(${align})\n${paragraph}`;
 	}
@@ -318,7 +323,7 @@ export function deltaSource(
 			heading && !isList
 				? resolveHeadingStyle(heading, fontSize, options.headings?.[heading])
 				: undefined;
-		const body = runs(block, headingStyle);
+		const { body, bundled } = runs(block, headingStyle);
 
 		if (isList) {
 			gap(trailingMargin);
@@ -347,6 +352,7 @@ export function deltaSource(
 			// Formatting boundaries are not word breaks.
 			const text = block.segments.map((segment) => segment.text).join('');
 			const fits =
+				bundled &&
 				!listDepth &&
 				/^[ -~À-ÿ]+$/.test(text) &&
 				text.split(' ').every((word) => word.length <= budget);

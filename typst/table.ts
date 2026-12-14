@@ -22,9 +22,7 @@ function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 		{
 			...richTextSettings({ fontSize: renderer.fontSize }),
 			lineHeight: renderer.lineHeight,
-			useBundledFonts: renderer.useBundledFonts,
-			usesBundledFontsOnly: renderer.usesBundledFontsOnly,
-			fontFamily: renderer.fontFamily(),
+			...renderer.paragraphFont(),
 			language: renderer.language,
 			autoLinkBehavior: renderer.autoLinkBehavior,
 		},
@@ -33,7 +31,7 @@ function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 	return {
 		wrap,
 		cellBody: (content: RichText) =>
-			isEmptyCell(content) ? '' : runs(paragraphBlock(content)),
+			isEmptyCell(content) ? '' : runs(paragraphBlock(content)).body,
 	};
 }
 
@@ -308,8 +306,10 @@ export class GridLayout extends Node {
 						colSpan === 1 &&
 						sides === defaultInset &&
 						child === undefined &&
-						renderer.usesBundledFontsOnly &&
-						plainLabel(content)
+						plainLabel(content) &&
+						renderer.isBundledFont(
+							renderer.fontFamily(undefined, {}, this.warnings),
+						)
 					)
 						return quoted(content);
 					const source =
@@ -352,6 +352,7 @@ export class GridLayout extends Node {
 	}
 
 	collectLabels(labels: Set<string>) {
+		if (!this.renderer.paragraphFont().bundledBase) return;
 		for (const row of this.#tracks.cellRows) {
 			for (const { content, child } of row) {
 				if (child === undefined && plainLabel(content)) labels.add(content);

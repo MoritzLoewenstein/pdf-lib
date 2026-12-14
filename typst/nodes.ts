@@ -1351,13 +1351,15 @@ export class Text extends Node {
 	get plainParagraph() {
 		const s = this.settings;
 		if (
-			s.fontFamily ||
 			s.language ||
 			s.headingLevel ||
 			s.href ||
 			s.writingMode !== 'horizontal-tb' ||
 			typstInset(this.insets) !== '0pt' ||
-			!this.text.trim()
+			!this.text.trim() ||
+			!this.renderer.isBundledFont(
+				this.renderer.fontFamily(s.fontFamily, s, this.warnings),
+			)
 		)
 			return undefined;
 		// An aligned ancestor positions the natural-width block, not its lines.
@@ -1475,8 +1477,11 @@ export class Text extends Node {
 				: `(${quoted(font)}, ${quoted(bundledFontFamily)})`;
 		const factor =
 			s.lineHeight === undefined ? '' : `, factor: ${s.lineHeight}`;
+		const macro = this.renderer.isBundledFont(font)
+			? 'pdf-lib-text'
+			: 'pdf-lib-custom-text';
 		const paragraph = (body: string) => {
-			const source = `#pdf-lib-text(${family}, ${this.renderer.length(this.#fontSize)}, ${typstColor(s.color) ?? 'black'}, ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'}, ${s.textAlign === 'justify'}${factor})[${body}]`;
+			const source = `#${macro}(${family}, ${this.renderer.length(this.#fontSize)}, ${typstColor(s.color) ?? 'black'}, ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'}, ${s.textAlign === 'justify'}${factor})[${body}]`;
 			return s.language
 				? `#text(${typstLanguage(s.language)})[${source}]`
 				: source;
@@ -1739,9 +1744,7 @@ export class RichTextFlow extends Node {
 			const { runs, wrap } = paragraphStyle(
 				{
 					...settings,
-					useBundledFonts: r.useBundledFonts,
-					usesBundledFontsOnly: r.usesBundledFontsOnly,
-					fontFamily: r.fontFamily(settings.fontFamily),
+					...r.paragraphFont(settings.fontFamily),
 					lineHeight: settings.lineHeight ?? r.lineHeight,
 					autoLinkBehavior: settings.autoLinkBehavior ?? r.autoLinkBehavior,
 				},
@@ -1751,7 +1754,7 @@ export class RichTextFlow extends Node {
 				const children =
 					block.sublists?.map(({ list }) => sublist(list, settings)).join('') ??
 					'';
-				return `[#pdf-lib-item[${runs(block) || '#text("")'}]${children}]`;
+				return `[#pdf-lib-item[${runs(block).body || '#text("")'}]${children}]`;
 			});
 			const indent =
 				paddingLeft ?? Math.max(0, 18 - points(parent.fontSize ?? r.fontSize));
@@ -1773,9 +1776,7 @@ export class RichTextFlow extends Node {
 		return deltaSource(
 			this.blocks,
 			{
-				useBundledFonts: r.useBundledFonts,
-				usesBundledFontsOnly: r.usesBundledFontsOnly,
-				fontFamily: r.fontFamily(s.fontFamily),
+				...r.paragraphFont(s.fontFamily),
 				fallbackFont: s.fallbackFont && r.fontFamily(s.fallbackFont),
 				fontSize: s.fontSize,
 				language: s.language,
@@ -1803,7 +1804,7 @@ export class RichTextFlow extends Node {
 			true,
 			(face) => r.fontFamily(s.fontFamily, face, this.warnings),
 			(child) => sublist(child, s),
-			r.usesBundledFontsOnly ? this.innerWidth : 0,
+			this.innerWidth,
 		);
 	}
 }

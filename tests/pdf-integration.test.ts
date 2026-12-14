@@ -2233,14 +2233,14 @@ it('Typst prioritizes a supplied Source Sans 3 face via addFont', async () => {
 testEngines(
 	'$name gives an explicit Source Sans 3 alias priority only for the registered face',
 	async ({ engine }) => {
-		const renderer = new engine.Renderer({ fontSize: 20 });
+		const renderer = new engine.Renderer({ fontSize: 20, lineHeight: 2 });
 		const options = { fontFamily: 'Source Sans 3' };
 		await renderer.addFont(
 			new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href,
 			options,
 		);
-		renderer.add(new Text('M', options));
-		renderer.add(new Text('M', { ...options, fontWeight: 'bold' }));
+		renderer.add(new Text('M\nM', options));
+		renderer.add(new Text('M\nM', { ...options, fontWeight: 'bold' }));
 		const { pdf, diagnostics } = await renderer.toArrayBuffer();
 		assert(pdf);
 		expect(diagnostics.warnings.map((w) => w.code)).toEqual([
@@ -2248,8 +2248,14 @@ testEngines(
 		]);
 		const { items } = await firstPage(new Uint8Array(pdf));
 		const words = items.filter((item) => item.str === 'M');
+		expect(words).toHaveLength(4);
 		expect(words[0].width).toBeCloseTo(17.26, 1);
-		expect(words[1].width).toBeCloseTo(15.24, 1);
+		expect(words[2].width).toBeCloseTo(15.24, 1);
+		for (const i of [0, 2])
+			expect(words[i].transform[5] - words[i + 1].transform[5]).toBeCloseTo(
+				40,
+				2,
+			);
 	},
 );
 
