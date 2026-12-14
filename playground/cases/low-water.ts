@@ -13,6 +13,7 @@ import {
 	Row,
 	Table,
 	Text,
+	type TextContent,
 	type TextSettings,
 	UnorderedList,
 } from '../../index.ts';
@@ -27,7 +28,7 @@ const vermilion = '#ed5639';
 const rust = '#ac351f';
 const paper = '#fff9ec';
 const number = (n: number) => String(n).padStart(2, '0');
-const label = (text: string, settings: TextSettings = {}) =>
+const label = (text: TextContent, settings: TextSettings = {}) =>
 	new Text(text, {
 		fontWeight: 'bold',
 		fontSize: 10,
@@ -500,19 +501,21 @@ export const lowWaterCase: PdfTestCase = {
 			{ marginBottom: 14 },
 		);
 		renderer.setFooter(
-			({ pageNumber, totalPages }) =>
-				new Row(
-					[
-						label('GREBE POINT     /     NORTH SHORE', { color: teal }),
-						label(`${number(pageNumber)}    /    ${number(totalPages)}`),
-					],
-					{
-						width: Math.floor(renderer.contentWidth),
-						paddingTop: 7,
-						borderTop: '1pt solid #145963',
-						alignItems: 'start',
-					},
-				),
+			new Row(
+				[
+					label('GREBE POINT     /     NORTH SHORE', { color: teal }),
+					label([Page.number(), '    /    ', Page.total()], {
+						width: 80,
+						textAlign: 'right',
+					}),
+				],
+				{
+					width: '100%',
+					paddingTop: 7,
+					borderTop: '1pt solid #145963',
+					alignItems: 'start',
+				},
+			),
 			{ marginTop: 12 },
 		);
 		renderer.add(

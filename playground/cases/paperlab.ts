@@ -1,13 +1,15 @@
 import {
 	type ColorInput,
 	Column,
+	Page,
 	Row,
 	Text,
+	type TextContent,
 	type TextSettings,
 } from '../../index.ts';
 import type { Renderer } from './types.ts';
 
-export function label(text: string, settings: TextSettings = {}) {
+export function label(text: TextContent, settings: TextSettings = {}) {
 	return new Text(text, {
 		fontSize: 11,
 		fontWeight: 'bold',
@@ -33,19 +35,21 @@ export function paperlab(
 		{ marginBottom: 13 },
 	);
 	renderer.setFooter(
-		({ pageNumber, totalPages }) =>
-			new Row(
-				[
-					label('PAPERLAB     +     PDF-LIB', { color: accent }),
-					label(`${pageNumber}   /   ${totalPages}`),
-				],
-				{
-					width,
-					paddingTop: 8,
-					borderTop: `1pt solid ${accent}`,
-					alignItems: 'start',
-				},
-			),
+		new Row(
+			[
+				label('PAPERLAB     +     PDF-LIB', { color: accent }),
+				label([Page.number(), '   /   ', Page.total()], {
+					width: 80,
+					textAlign: 'right',
+				}),
+			],
+			{
+				width,
+				paddingTop: 8,
+				borderTop: `1pt solid ${accent}`,
+				alignItems: 'start',
+			},
+		),
 		{ marginTop: 12 },
 	);
 	return width;
