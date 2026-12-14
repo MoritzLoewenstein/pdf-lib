@@ -11,17 +11,24 @@ import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { points } from '../shared/length.ts';
 import { fixedMargin } from '../shared/margins.ts';
 import type { Resolved } from '../shared/node-settings.ts';
-import { pageOverflow } from '../shared/page-field.ts';
 import {
 	loadHyphenation,
 	loadParagraphLayout,
 	wrapHyphenatedText,
 } from '../shared/paragraph-layout.ts';
+import { pageOverflow } from '../shared/reference.ts';
 import type { TextSettings } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
 import { canEncode, warnMissingGlyph } from './font.ts';
+import { addLink } from './Navigation.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
+
+interface LineLink {
+	href: string;
+	start: number;
+	end: number;
+}
 
 interface TextBox {
 	x: number;
@@ -36,7 +43,14 @@ interface TextBox {
  */
 export class Text extends Node {
 	declare settings: Resolved<TextSettings, 'color'>;
-	#text: string;
+	readonly #literal: string;
+	get #text() {
+		return (
+			this.settings.pageParts?.map((part) => part.text).join('') ??
+			this.#literal
+		);
+	}
+	#lineLinks?: LineLink[][];
 	#lines: string[] = [];
 	#dimensions?: { w: number; h: number };
 	#wordSpacing?: number[];
@@ -49,7 +63,7 @@ export class Text extends Node {
 		this.#inheritBottomMargin = settings.marginBottom === undefined;
 		this.#usesAvailableWidth =
 			settings.width === undefined && settings.textAlign === 'justify';
-		this.#text = text;
+		this.#literal = text;
 	}
 
 	protected onAttach(renderer: Renderer) {
@@ -121,16 +135,53 @@ export class Text extends Node {
 			this.innerWidth > 0
 		) {
 			await this.#justifyParagraphs();
+			this.#mapLineLinks();
 			this.#dimensions = this.#measureLines();
 		} else {
 			this.#splitLines();
 		}
 		if (
 			this.settings.pageParts &&
+			!this.settings.wrapReferences &&
 			(this.#lines.length > 1 ||
 				this.#lineWidth([this.#text]) > this.innerWidth + 0.01)
 		)
 			throw new LayoutFitError(pageOverflow, 'horizontal-overflow');
+	}
+
+	#mapLineLinks() {
+		const parts = this.settings.pageParts;
+		if (!parts?.some((part) => part.href)) return;
+		// Wrapping can discard spaces and insert hyphens. Track the source
+		// run across line breaks, keeping literal prefixes outside each link.
+		const source = this.#text;
+		let pos = 0;
+		let part = 0;
+		let limit = parts[0].text.length;
+		this.#lineLinks = this.#lines.map((line) => {
+			const links: LineLink[] = [];
+			let active: LineLink | undefined;
+			for (let i = 0; i < line.length; i++) {
+				if (/\s/.test(line[i])) continue;
+				while (pos < source.length && /\s/.test(source[pos])) pos++;
+				if (line[i] === '-' && source[pos] !== '-') {
+					if (active) active.end = i + 1;
+					continue;
+				}
+				while (pos >= limit && part + 1 < parts.length) {
+					limit += parts[++part].text.length;
+					active = undefined;
+				}
+				const href = parts[part].href;
+				if (active) active.end = i + 1;
+				else if (href) {
+					active = { href, start: i, end: i + 1 };
+					links.push(active);
+				}
+				pos++;
+			}
+			return links;
+		});
 	}
 
 	async #justifyParagraphs(): Promise<void> {
@@ -194,6 +245,7 @@ export class Text extends Node {
 			splitLimit = width;
 		}
 		this.#lines = this.#wrapText(this.#text, splitLimit);
+		this.#mapLineLinks();
 		this.#dimensions = this.#measureLines();
 	}
 
@@ -364,6 +416,7 @@ export class Text extends Node {
 			const last = i === parts.length - 1;
 			const part = new Text(lines.join('\n'), {
 				...this.settings,
+				pageParts: undefined,
 				width: this.width,
 				breakInside: 'avoid',
 				marginTop: i === 0 ? this.settings.marginTop : 0,
@@ -372,6 +425,7 @@ export class Text extends Node {
 				fillLastPage: last && this.settings.fillLastPage,
 			}).attach(this.renderer);
 			part.#lines = lines;
+			part.#lineLinks = this.#lineLinks?.slice(offset, offset + lines.length);
 			part.#dimensions = part.#measureLines();
 			part.#wordSpacing = this.#wordSpacing?.slice(
 				offset,
@@ -489,9 +543,13 @@ export class Text extends Node {
 			innerWidth: this.innerWidth,
 			renderedHeight: this.renderedAtHeight ?? this.height,
 		};
-		const { linkFactory, linkSample, href } = this.settings;
-		if (linkFactory && href) {
-			const id = href.slice(1);
+		const {
+			linkFactory,
+			linkSample,
+			linkTarget = this.settings.href,
+		} = this.settings;
+		if (linkFactory && linkTarget) {
+			const id = linkTarget.slice(1);
 			this.renderer.navigation.defer(
 				this.renderer.doc,
 				id,
@@ -608,6 +666,29 @@ export class Text extends Node {
 		if (rotated) textX += ascent;
 		else textY += ascent;
 		const { doc } = this.renderer;
+		if (this.#lineLinks) {
+			const align = this.settings.textAlign;
+			const factor = align === 'right' ? 1 : align === 'center' ? 0.5 : 0;
+			for (const [i, links] of this.#lineLinks.entries()) {
+				const left = factor
+					? textX - doc.getTextWidth(lines[i]) * factor
+					: textX;
+				const spacing = this.#wordSpacing?.[i] ?? 0;
+				const advance = (text: string) =>
+					doc.getTextWidth(text) +
+					spacing * (text.match(/[ \u00a0]/g)?.length ?? 0);
+				for (const { href, start, end } of links) {
+					addLink(
+						this.renderer,
+						href,
+						left + advance(lines[i].slice(0, start)),
+						textY - ascent + lineAdvance * i,
+						advance(lines[i].slice(start, end)),
+						lineAdvance,
+					);
+				}
+			}
+		}
 		if (this.#wordSpacing) {
 			for (const [i, line] of lines.entries()) {
 				const baseline = textY + i * lineAdvance;

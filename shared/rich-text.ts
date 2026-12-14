@@ -2,7 +2,7 @@ import type { ParsedLineBlock } from './delta.ts';
 import { LayoutFitError } from './layout-diagnostics.ts';
 import { points } from './length.ts';
 import type { OrderedList, UnorderedList } from './nodes.ts';
-import type { PageField } from './page-field.ts';
+import type { Reference } from './reference.ts';
 import type {
 	FontFaceOptions,
 	LinkStyle,
@@ -33,7 +33,7 @@ export interface RichTextRun extends FontFaceOptions, LinkStyle {
 export type RichText = string | readonly RichTextRun[];
 export type ParagraphContent =
 	| string
-	| readonly (Omit<RichTextRun, 'text'> & { text: string | PageField })[];
+	| readonly (Omit<RichTextRun, 'text'> & { text: string | Reference })[];
 
 /** A nested list belongs to the preceding text item. */
 export type ListItem = RichText | OrderedList | UnorderedList;

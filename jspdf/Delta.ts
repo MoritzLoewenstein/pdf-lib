@@ -16,12 +16,12 @@ import { fitImageSize } from '../shared/image-size.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { pointSettings, points } from '../shared/length.ts';
 import { type Resolved, richTextSettings } from '../shared/node-settings.ts';
-import { pageOverflow } from '../shared/page-field.ts';
 import {
 	loadHyphenation,
 	loadParagraphLayout,
 	wrapHyphenatedText,
 } from '../shared/paragraph-layout.ts';
+import { pageOverflow } from '../shared/reference.ts';
 import {
 	nestedListSettings,
 	paragraphBlock,

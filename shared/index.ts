@@ -49,12 +49,13 @@ export {
 	Text,
 	UnorderedList,
 } from './nodes.ts';
-export type {
-	PageField,
-	PageNumberOptions,
-	TextContent,
-} from './page-field.ts';
 export type { PageOptions, PageSize } from './page-size.ts';
+export {
+	type PageNumberOptions,
+	Ref,
+	type Reference,
+	type TextContent,
+} from './reference.ts';
 export type { PageRenderContext } from './renderer.ts';
 export type {
 	ListItem,

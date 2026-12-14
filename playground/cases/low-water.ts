@@ -10,6 +10,7 @@ import {
 	Page,
 	PageBreak,
 	Paragraph,
+	Ref,
 	Row,
 	Table,
 	Text,
@@ -504,7 +505,7 @@ export const lowWaterCase: PdfTestCase = {
 			new Row(
 				[
 					label('GREBE POINT     /     NORTH SHORE', { color: teal }),
-					label([Page.number(), '    /    ', Page.total()], {
+					label([Ref.page(), '    /    ', Ref.pages()], {
 						width: 80,
 						textAlign: 'right',
 					}),

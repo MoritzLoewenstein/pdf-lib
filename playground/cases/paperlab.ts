@@ -1,7 +1,7 @@
 import {
 	type ColorInput,
 	Column,
-	Page,
+	Ref,
 	Row,
 	Text,
 	type TextContent,
@@ -38,7 +38,7 @@ export function paperlab(
 		new Row(
 			[
 				label('PAPERLAB     +     PDF-LIB', { color: accent }),
-				label([Page.number(), '   /   ', Page.total()], {
+				label([Ref.page(), '   /   ', Ref.pages()], {
 					width: 80,
 					textAlign: 'right',
 				}),

@@ -21,6 +21,7 @@ import {
 	PageBreak,
 	Paragraph,
 	points,
+	Ref,
 	type RichText,
 	Row,
 	type RowSettings,
@@ -80,15 +81,15 @@ testEngines(
 		renderer.setHeader(
 			new Paragraph([
 				{ text: 'P' },
-				{ text: Page.number({ minDigits: 1 }), fontWeight: 'bold' },
+				{ text: Ref.page({ minDigits: 1 }), fontWeight: 'bold' },
 				{ text: '/' },
-				{ text: Page.total() },
+				{ text: Ref.pages() },
 			]),
 		);
 		renderer.setFooter(
 			new Row([
-				new Text(['T', Page.number(), '/', Page.total()], { width: 100 }),
-				new Text(['N', Page.number({ minDigits: 3 }), '/', Page.total()], {
+				new Text(['T', Ref.page(), '/', Ref.pages()], { width: 100 }),
+				new Text(['N', Ref.page({ minDigits: 3 }), '/', Ref.pages()], {
 					width: 100,
 				}),
 			]),
@@ -118,7 +119,7 @@ testEngines(
 testEngines(
 	'$name rejects misplaced and overflowing page fields',
 	async ({ engine }) => {
-		const field = Page.number({ minDigits: 4 });
+		const field = Ref.page({ minDigits: 4 });
 		const body = await new engine.Renderer()
 			.add(new Text([field]))
 			.toArrayBuffer();
@@ -138,7 +139,7 @@ testEngines(
 
 it('resolves a static page counter without a Typst pagination query', async () => {
 	const renderer = new Renderer();
-	renderer.setFooter(new Text([Page.number(), '/', Page.total()]));
+	renderer.setFooter(new Text([Ref.page(), '/', Ref.pages()]));
 	renderer.add(new Text('One'), new PageBreak(), new Text('Two'));
 	const { pdf, metrics } = await renderer.toArrayBuffer();
 	assert(pdf);
@@ -148,7 +149,7 @@ it('resolves a static page counter without a Typst pagination query', async () =
 
 it('requires an integer minimum page digit count', () => {
 	for (const minDigits of [1.5, 0, -1, NaN, Infinity])
-		expect(() => Page.number({ minDigits })).toThrow(/minDigits/);
+		expect(() => Ref.page({ minDigits })).toThrow(/minDigits/);
 });
 
 testEngines(

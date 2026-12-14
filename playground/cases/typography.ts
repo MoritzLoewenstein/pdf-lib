@@ -8,6 +8,7 @@ import {
 	Link,
 	PageBreak,
 	Paragraph,
+	Ref,
 	type RichText,
 	Row,
 	TableOfContents,
@@ -131,9 +132,8 @@ export const typographyCase: PdfTestCase = {
 											}),
 										),
 										new Cell(
-											new Link(({ pageNumber }) => String(pageNumber), {
+											new Text(Ref.pageLink(href, { minDigits: 1 }), {
 												...style,
-												href,
 												color: berry,
 												width: '100%',
 												textAlign: 'right',

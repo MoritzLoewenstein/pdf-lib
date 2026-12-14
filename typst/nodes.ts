@@ -1298,13 +1298,19 @@ export class Text extends Node {
 	declare settings: Resolved<TextSettings>;
 	intrinsicSize?: { width: number; height: number };
 	fontBox?: number;
-	private readonly text: string;
+	readonly #literal: string;
+	private get text() {
+		return (
+			this.settings.pageParts?.map((part) => part.text).join('') ??
+			this.#literal
+		);
+	}
 
 	#inheritBottomMargin: boolean;
 	constructor(text: string, settings: TextSettings = {}) {
 		super(textSettings(settings));
 		this.#inheritBottomMargin = settings.marginBottom === undefined;
-		this.text = text;
+		this.#literal = text;
 	}
 	protected onAttach(renderer: Renderer) {
 		applyTextDefaults(this.settings, renderer, this.#inheritBottomMargin);
@@ -1488,10 +1494,20 @@ export class Text extends Node {
 				s.width === 'fit-content'
 					? Math.min(this.maxWidth, this.availableWidth) - this.totalInsetX
 					: this.innerWidth;
-			literal = pageLabelSource(
-				s.pageParts.map(pageExpression).join(' + '),
-				width,
-			);
+			const body = s.pageParts
+				.map(({ text, href, pageField }) => {
+					const value = pageField
+						? `#(${pageExpression(pageField)})`
+						: text
+								.split(/\r?\n/)
+								.map((line) => `#${quoted(line)}`)
+								.join('#linebreak()');
+					return withLink(value, href ?? null);
+				})
+				.join('');
+			literal = s.wrapReferences
+				? `#context [${body}]`
+				: pageLabelSource(`[${body}]`, width);
 		}
 		if (
 			!this.measurementOnly &&

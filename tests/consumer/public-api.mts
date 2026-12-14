@@ -14,6 +14,7 @@ import {
 	Page,
 	type PageMargins,
 	Paragraph,
+	Ref,
 	Row,
 	Table,
 	TableOfContents,
@@ -46,14 +47,29 @@ new Typst({ pdfStandard: 'ua-2' });
 new JsPDF({ pdfStandard: 'ua-1' });
 const ops = [{ insert: 'Hello' }] as const;
 deltaToTypst(new Delta({ ops }).operations);
-new Typst().setFooter(new Text([Page.number(), ' / ', Page.total()]));
+new Typst().setFooter(new Text([Ref.page(), ' / ', Ref.pages()]));
+new Text(Ref.titleLink('#intro'), { fontWeight: 'bold', width: '100%' });
+new Text([Ref.title('#intro'), ' ', Ref.page('#intro', { minDigits: 3 })]);
+new Text([
+	Ref.titleLink('#intro'),
+	' ',
+	Ref.pageLink('#intro', { minDigits: 3 }),
+]);
+// @ts-expect-error A page link requires a destination.
+Ref.pageLink();
+// @ts-expect-error Title links require a fragment.
+Ref.titleLink('intro');
+// @ts-expect-error References require a fragment.
+Ref.page('intro');
+// @ts-expect-error Use pageLink to opt into linking.
+Ref.page('#intro', { link: false });
 new JsPDF().setHeader(
-	new Paragraph([{ text: Page.number({ minDigits: 1 }), fontWeight: 'bold' }]),
+	new Paragraph([{ text: Ref.page({ minDigits: 1 }), fontWeight: 'bold' }]),
 );
 // @ts-expect-error Page fields are not Delta embeds.
-new Delta([{ insert: Page.number() }]);
+new Delta([{ insert: Ref.page() }]);
 // @ts-expect-error Omit minDigits for automatic padding.
-Page.number({ minDigits: 'auto' });
+Ref.page({ minDigits: 'auto' });
 const paragraph = new Paragraph('Hello');
 // @ts-expect-error Parsed layout data is internal.
 paragraph.blocks;

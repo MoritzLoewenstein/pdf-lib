@@ -29,8 +29,8 @@ import {
 	points,
 } from '../shared/length.ts';
 import { alignment } from '../shared/node-settings.ts';
-import { pageOverflow } from '../shared/page-field.ts';
 import type { PageDimensions } from '../shared/page-size.ts';
+import { pageOverflow } from '../shared/reference.ts';
 import type {
 	PageRenderContext,
 	RendererOptions as SharedRendererOptions,

@@ -12,6 +12,7 @@ import {
 	Link,
 	PageBreak,
 	Paragraph,
+	Ref,
 	type RenderResult,
 	Row,
 	TableOfContents,
@@ -105,10 +106,150 @@ it('Typst keeps nested grid links and their resolved labels after measuring cell
 	expect(first.links).toEqual([2, 2]);
 });
 
+it('Typst pads destination pages without a separate pagination query', async () => {
+	const renderer = new typst.Renderer().add(
+		new Text([Ref.page('#next'), '/', Ref.pageLink('#next')]),
+		new PageBreak(),
+		new Text('Next', { id: 'next' }),
+	);
+	for (let i = 2; i < 10; i++) renderer.add(new PageBreak(), new Text('Body'));
+	const result = await renderer.toArrayBuffer();
+	const [first] = await read(result);
+	expect(first.text.join('')).toBe('02/02');
+	expect(first.links).toEqual([2]);
+	expect(result.metrics.typstCompilerCalls).toBe(1);
+});
+
 for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],
 ] as const) {
+	it(`${backend} accepts standalone references with Text settings`, async () => {
+		const renderer = new engine.Renderer();
+		renderer.setHeader(new Text(Ref.page({ minDigits: 2 })));
+		renderer.setFooter(new Text(Ref.pages()));
+		renderer.add(
+			new Text(Ref.titleLink('#intro'), { fontWeight: 'bold', width: 85 }),
+			new Text(Ref.pageLink('#intro', { minDigits: 3 }), { width: 60 }),
+			new PageBreak(),
+			new H1('Introduction', { id: 'intro' }),
+		);
+		const [first, second] = await read(await renderer.toArrayBuffer());
+		expect(first.text).toEqual(
+			expect.arrayContaining(['01', 'Introduction', '002', '2']),
+		);
+		expect(first.links).toEqual([2, 2]);
+		expect(second.text).toEqual(expect.arrayContaining(['02', '2']));
+		expect(second.links).toEqual([]);
+	});
+	it(`${backend} measures forward titles once and links each wrapped line`, async () => {
+		const title = 'Fields and forests near the river';
+		const ref = Ref.titleLink('#intro');
+		const settings = { width: 85, textAlign: 'right' } as const;
+		const result = await new engine.Renderer()
+			.add(
+				new Text(['See ', ref, ' now'], settings),
+				new Paragraph(
+					[
+						{ text: 'See ' },
+						{ text: ref, fontWeight: 'bold' },
+						{ text: ' now' },
+					],
+					settings,
+				),
+				new PageBreak(),
+				new H1(title, { id: 'intro' }),
+			)
+			.toArrayBuffer();
+		const [first] = await read(result);
+		expect(result.metrics.renderPasses).toBe(1);
+		expect(first.text.join('').replaceAll(' ', '')).toBe(
+			`See${title}now`.replaceAll(' ', '').repeat(2),
+		);
+		expect(first.links).toEqual([2, 2, 2, 2, 2, 2]);
+	});
+	it(`${backend} resolves a title from a page factory before measuring the reference`, async () => {
+		let calls = 0;
+		const renderer = new engine.Renderer().add(new Text(Ref.title('#intro')));
+		renderer.addPage(() => {
+			calls++;
+			return new H1('Introduction', { id: 'intro' });
+		});
+		const [first] = await read(await renderer.toArrayBuffer());
+		expect(first.text).toEqual(['Introduction']);
+		expect(first.links).toEqual([]);
+		expect(calls).toBe(1);
+	});
+	it(`${backend} keeps plain and linked references to the same heading independent`, async () => {
+		const result = await new engine.Renderer()
+			.add(
+				new Text([Ref.title('#intro'), '/', Ref.titleLink('#intro')]),
+				new Text(Ref.page('#intro', { minDigits: 3 }), { width: 60 }),
+				new PageBreak(),
+				new Paragraph([
+					{ text: Ref.titleLink('#intro') },
+					{ text: '/' },
+					{ text: Ref.title('#intro') },
+					{ text: '/' },
+					{ text: Ref.page('#intro') },
+				]),
+				new PageBreak(),
+				new H1('Intro', { id: 'intro' }),
+			)
+			.toArrayBuffer();
+		const [first, second] = await read(result);
+		expect(first.text.join('')).toBe('Intro/Intro003');
+		expect(first.links).toEqual([3]);
+		expect(second.text.join('')).toBe('Intro/Intro/3');
+		expect(second.links).toEqual([3]);
+	});
+	it(`${backend} links inline titles and page numbers to their own destinations`, async () => {
+		const renderer = new engine.Renderer();
+		renderer.add(
+			new Text(
+				[
+					'See ',
+					Ref.titleLink('#chapter'),
+					' p. ',
+					Ref.pageLink('#chapter', { minDigits: 3 }),
+					' or ',
+					Ref.pageLink('#end'),
+				],
+				{ id: 'start', width: '100%' },
+			),
+		);
+		renderer.addPage(() => new H1('Chapter', { id: 'chapter' }));
+		renderer.addPage(
+			new Paragraph(
+				[
+					{ text: Ref.titleLink('#chapter'), fontWeight: 'bold' },
+					{ text: ' back to ' },
+					{ text: Ref.pageLink('#start'), fontStyle: 'italic' },
+				],
+				{ id: 'end' },
+			),
+		);
+		const pages = await read(await renderer.toArrayBuffer());
+		expect(pages[0].text.join('').replaceAll(' ', '')).toBe(
+			'SeeChapterp.002or3',
+		);
+		expect(pages[0].links.sort()).toEqual([2, 2, 3]);
+		expect(pages[2].text.join('').replaceAll(' ', '')).toBe('Chapterbackto1');
+		expect(pages[2].links.sort()).toEqual([1, 2]);
+	});
+	it(`${backend} rejects missing destinations and titles on non-headings`, async () => {
+		for (const ref of [
+			Ref.page('#missing'),
+			Ref.pageLink('#missing'),
+			Ref.title('#body'),
+			Ref.titleLink('#body'),
+		]) {
+			const result = await new engine.Renderer()
+				.add(new Text([ref]), new Text('Body', { id: 'body' }))
+				.toArrayBuffer();
+			expect(result.diagnostics.errors[0]?.code).toBe('invalid-reference');
+		}
+	});
 	it(`${backend} links every title and number across multiple contents pages`, async () => {
 		const renderer = new engine.Renderer({
 			size: [310, 240],

@@ -155,6 +155,10 @@ export class Renderer extends Document<Node> {
 	}: RendererOptions = {}) {
 		super(
 			{
+				deferPage: (id, resolve) =>
+					this.navigation.defer(this.doc, id, ({ pageNumber }) =>
+						resolve({ pageNumber, totalPages: this.doc.getNumberOfPages() }),
+					),
 				Node,
 				Column,
 				Row,

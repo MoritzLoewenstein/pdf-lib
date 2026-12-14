@@ -33,12 +33,17 @@ import {
 	Text,
 	UnorderedList,
 } from './nodes.ts';
-import { formatPage, type TextContent } from './page-field.ts';
 import {
 	type PageDimensions,
 	type PageOptions,
 	pageDimensions,
 } from './page-size.ts';
+import {
+	formatPage,
+	type Reference,
+	type ReferencePart,
+	type TextContent,
+} from './reference.ts';
 import {
 	type PageRenderContext,
 	pageMargins,
@@ -171,6 +176,7 @@ interface Layout {
 }
 
 type Backend<N extends Layout> = {
+	deferPage?: (id: string, resolve: (page: PageRenderContext) => void) => void;
 	onCustomNode?: () => void;
 	Node: new (settings: NodeSettings) => N;
 	Text: new (text: string, settings: Text['settings']) => N;
@@ -287,6 +293,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 
 	protected abstract attach(layout: N): N;
 	readonly #titles = new Map<string, string>();
+	readonly #titleParts = new Map<`#${string}`, ReferencePart>();
 	#destinations?: Map<string, LinkContext>;
 	/** @internal */
 	readonly changedLinks = new Set<`#${string}`>();
@@ -336,6 +343,52 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			decoration.needsPage = true;
 			return { pageNumber: 1, totalPages: 1 };
 		}
+		function resolve(part: string | Reference, native: boolean): ReferencePart {
+			if (typeof part === 'string') return { text: part };
+			const first = { pageNumber: 1, totalPages: 1 };
+			if (part.field === 'title') {
+				const { href } = part;
+				let value = defaults.#titleParts.get(href);
+				if (!value) {
+					const id = href.slice(1);
+					const title =
+						defaults.#titles.get(id) ?? defaults.#destinations?.get(id)?.title;
+					value = { text: title ?? ' ' };
+					defaults.#titleParts.set(href, value);
+				}
+				// Share the forward title, but keep the link local to this occurrence.
+				return part.role === 'link'
+					? {
+							get text() {
+								return value.text;
+							},
+							href,
+						}
+					: value;
+			}
+			if (part.field === 'pageNumber' && part.href) {
+				const target = part.href;
+				const href = part.role === 'link' ? target : undefined;
+				const id = target.slice(1);
+				const text = formatPage(part, defaults.#destinations?.get(id) ?? first);
+				if (!engine.deferPage) return { text, href, pageField: part };
+				engine.deferPage(id, ({ pageNumber, totalPages }) => {
+					const actual = defaults.linkText(
+						(page) => formatPage(part, page),
+						id,
+						pageNumber,
+						totalPages,
+					);
+					if (text !== actual) defaults.changedLinks.add(target);
+				});
+				return { text, href };
+			}
+			const page = fieldContext(native);
+			return {
+				text: formatPage(part, page ?? first),
+				pageField: page ? undefined : part,
+			};
+		}
 		function build(node: Node): N {
 			const headings = contentsGrid ? undefined : bodyHeadings;
 			if ('id' in node.settings && node.settings.id != null) {
@@ -373,27 +426,69 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			}
 			if (node instanceof Text) {
 				const { linkFactory, href, width } = node.settings;
-				const content: TextContent = node.text;
+				const input: TextContent = node.text;
+				const content =
+					typeof input === 'object' && 'field' in input ? [input] : input;
 				if (
 					typeof content !== 'string' &&
 					content.some((part) => typeof part !== 'string')
 				) {
-					const singleLine =
+					const wrapReferences = content.some(
+						(part) => typeof part !== 'string' && part.field === 'title',
+					);
+					const inline =
 						node.settings.writingMode !== 'sideways-lr' &&
-						!content.some(
-							(part) => typeof part === 'string' && /[\r\n]/.test(part),
-						);
+						(wrapReferences ||
+							!content.some(
+								(part) => typeof part === 'string' && /[\r\n]/.test(part),
+							));
 					const intrinsic =
 						ancestors.length &&
 						(width === undefined || width === 'fit-content');
-					const page = fieldContext(singleLine && !intrinsic);
-					const sample = page ?? { pageNumber: 1, totalPages: 1 };
-					const label = content
-						.map((part) => formatPage(part, sample))
-						.join('');
-					return new engine.Text(label, {
+					// A standalone number in a fixed box can be painted after pagination
+					// like a Link factory, without repeating the whole jsPDF layout.
+					const only = content[0];
+					if (
+						engine.deferPage &&
+						inline &&
+						!href &&
+						width !== undefined &&
+						width !== 'fit-content' &&
+						content.length === 1 &&
+						typeof only !== 'string' &&
+						only.field === 'pageNumber' &&
+						only.href
+					)
+						return new engine.Text('0', {
+							...node.settings,
+							href: only.role === 'link' ? only.href : undefined,
+							linkTarget: only.href,
+							linkFactory: (page) => formatPage(only, page),
+						});
+					const parts = content.map((part) =>
+						resolve(part, inline && !intrinsic),
+					);
+					if (
+						(!inline &&
+							content.some(
+								(part) =>
+									typeof part !== 'string' && 'href' in part && part.href,
+							)) ||
+						(href && parts.some((part) => part.href))
+					)
+						throw new LayoutFitError(
+							'Inline references require horizontal text without an enclosing link. Only title labels can wrap.',
+							'invalid-nesting',
+						);
+					if (!inline)
+						return new engine.Text(
+							parts.map((part) => part.text).join(''),
+							node.settings,
+						);
+					return new engine.Text('', {
 						...node.settings,
-						pageParts: singleLine ? (page ? [label] : content) : undefined,
+						pageParts: parts,
+						wrapReferences,
 					});
 				}
 				if (
@@ -446,21 +541,27 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 				validateListOptions(node.settings);
 				const paragraph = node.blocks[0];
 				if (paragraph?.type === 'line' && paragraph.pageLabel) {
-					const page = fieldContext(true);
-					if (page) {
-						const segments = paragraph.segments.map((run) =>
-							run.pageField
-								? {
-										text: formatPage(run.pageField, page),
-										attributes: run.attributes,
-									}
-								: run,
-						);
-						return new engine.RichTextFlow(
-							[{ ...paragraph, segments }],
-							node.settings,
-						);
-					}
+					const segments = paragraph.segments.map((run) => {
+						if (!run.pageField) return run;
+						const part = resolve(run.pageField, true);
+						const { href, pageField } = part;
+						return {
+							get text() {
+								return part.text;
+							},
+							pageField,
+							attributes: href
+								? { ...run.attributes, link: href }
+								: run.attributes,
+						};
+					});
+					const pageLabel = !paragraph.segments.some(
+						(run) => run.pageField?.field === 'title',
+					);
+					return new engine.RichTextFlow(
+						[{ ...paragraph, segments, pageLabel }],
+						node.settings,
+					);
 				}
 				if (node instanceof Delta && headings) {
 					const blocks = node.blocks.map((block) => {
@@ -570,8 +671,11 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			return { size, content: create };
 		});
 		const closing = this.end && this.place(this.end.node, links);
-		// A contents grid needs the titles from explicit pages before pagination.
-		if (links.contents.length) {
+		// Resolve forward titles before either engine measures the placed nodes.
+		const missingTitle = [...this.#titleParts.keys()].some(
+			(href) => !this.#titles.has(href.slice(1)),
+		);
+		if (links.contents.length || missingTitle) {
 			for (const entry of entries) {
 				if ('size' in entry && typeof entry.content === 'function') {
 					this.activePageSize = entry.size;
@@ -584,7 +688,11 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 				}
 			}
 			this.activePageSize = this.pageSize;
-			links.populate(groups.flat(), this.#titles);
+			if (links.contents.length) links.populate(groups.flat(), this.#titles);
+		}
+		for (const [href, part] of this.#titleParts) {
+			const title = this.#titles.get(href.slice(1));
+			if (title) part.text = title;
 		}
 		return { entries, closing };
 	}
@@ -608,14 +716,36 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			header.beginPass();
 			footer.beginPass();
 			this.changedLinks.clear();
+			this.#titleParts.clear();
 			this.#destinations = destinations;
 			const reasons: RelayoutReason[] = [];
 			const start = performance.now();
 			let result: T;
 			try {
 				result = await render(header, footer);
+				// A lazy page or decoration can introduce a reference after placeBody.
+				for (const [href, part] of this.#titleParts) {
+					const id = href.slice(1);
+					const title = this.#titles.get(id);
+					if (!title)
+						throw new LayoutFitError(
+							`No heading title for ${href}.`,
+							'invalid-reference',
+						);
+					if (title !== part.text) {
+						this.changedLinks.add(href);
+						destinations.set(id, {
+							href,
+							pageNumber: 1,
+							totalPages: 1,
+							...destinations.get(id),
+							title,
+						});
+					}
+				}
 			} finally {
 				this.#destinations = undefined;
+				this.#titleParts.clear();
 				this.#titles.clear();
 				metrics.passes.push({ durationMs: performance.now() - start, reasons });
 			}
