@@ -15,12 +15,17 @@ export function borderRadii(settings: BorderSettings): number[] {
 
 /** Split the corner where the line between the outer and inner box corners
  * meets the outer arc. Reuse that angle on the inner arc to join the two. */
-export function borderJoinAngles(widths: readonly number[]): number[] {
+function borderJoinAngles(
+	widths: readonly number[],
+	matching: number,
+): number[] {
 	return widths.map((next, i) => {
 		const previous = widths[(i + 3) % 4];
-		const length = Math.hypot(previous, next);
 		const start = Math.PI + (i * Math.PI) / 2;
-		if (!length) return start + Math.PI / 4;
+		if (previous === next || matching & (1 << i)) return start + Math.PI / 4;
+		if (!previous) return start;
+		if (!next) return start + Math.PI / 2;
+		const length = Math.hypot(previous, next);
 		const x = previous / length;
 		const y = next / length;
 		const distance = 1 / (x + y + Math.sqrt(2 * x * y));
@@ -29,7 +34,7 @@ export function borderJoinAngles(widths: readonly number[]): number[] {
 }
 
 /** Two clockwise arc segments form each side, on opposite ends of its straight edge. */
-export function roundedSideArcs(side: number, joins: readonly number[]) {
+function roundedSideArcs(side: number, joins: readonly number[]) {
 	const next = (side + 1) % 4;
 	const tangent = ((3 + side) * Math.PI) / 2;
 	const arc = (corner: number, from: number, to: number) => {
@@ -52,6 +57,96 @@ export function roundedSideArcs(side: number, joins: readonly number[]) {
 		arc(side, joins[side], tangent),
 		arc(next, tangent, joins[next] + (next === 0 ? 2 * Math.PI : 0)),
 	];
+}
+
+function unitArcs(widths: number[], matching: number, key: string) {
+	const joins = borderJoinAngles(widths, matching);
+	const outer = widths.map((_, i) => roundedSideArcs(i, joins));
+	// Trace the inner edge backwards to close the band between the curves.
+	const inner = outer.map((side, i) => {
+		if (!widths[i]) return [];
+		return side
+			.map(({ corner, points }) => ({ corner, points: [...points].reverse() }))
+			.reverse();
+	});
+	return { outer, inner, widths, key };
+}
+
+const borderless = unitArcs([0, 0, 0, 0], 0, 'none');
+const arcCache = new Map<string, typeof borderless>();
+
+/** Only the boundary between different paints needs a width-dependent join. */
+export function borderArcs(edges: ReturnType<typeof resolveBorders>['top'][]) {
+	if (!edges.some(Boolean)) return borderless;
+	let matching = 0;
+	const widths = edges.map((edge, i) => {
+		const previous = edges[(i + 3) % 4];
+		if (
+			edge &&
+			previous &&
+			edge.width !== previous.width &&
+			edge.opacity === previous.opacity &&
+			edge.color.every((c, j) => c === previous.color[j])
+		)
+			matching |= 1 << i;
+		return edge?.width ?? 0;
+	});
+	const key = `${widths.join(',')}:${matching}`;
+	let arcs = arcCache.get(key);
+	if (!arcs) {
+		arcs = unitArcs(widths, matching, key);
+		// Bound retained geometry for long-lived renderers with arbitrary widths.
+		if (arcCache.size >= 64) arcCache.clear();
+		arcCache.set(key, arcs);
+	}
+	return arcs;
+}
+
+/** Scale all outer corners together, then fit the inset ellipses on each axis. */
+export function roundedBorder(
+	width: number,
+	height: number,
+	requested: readonly number[],
+	{ outer, inner, widths }: ReturnType<typeof borderArcs>,
+	x = 0,
+	y = 0,
+) {
+	const [tl, tr, br, bl] = requested;
+	const scale = Math.min(
+		1,
+		Math.max(0, width) / (Math.max(tl + tr, bl + br) || 1),
+		Math.max(0, height) / (Math.max(tl + bl, tr + br) || 1),
+	);
+	const radii = requested.map((radius) => radius * scale);
+	function sides(arcs: typeof outer, [t, r, b, l]: readonly number[]) {
+		const w = Math.max(0, width - l - r);
+		const h = Math.max(0, height - t - b);
+		const rx = radii.map((radius, i) =>
+			Math.max(0, radius - (i === 1 || i === 2 ? r : l)),
+		);
+		const ry = radii.map((radius, i) => Math.max(0, radius - (i >= 2 ? b : t)));
+		const maxX = Math.max(rx[0] + rx[1], rx[2] + rx[3]);
+		const maxY = Math.max(ry[0] + ry[3], ry[1] + ry[2]);
+		const sx = maxX > w ? w / maxX : 1;
+		const sy = maxY > h ? h / maxY : 1;
+		return arcs.map((side) =>
+			side.map(({ corner, points }) => {
+				const a = rx[corner] * sx;
+				const b = ry[corner] * sy;
+				const cx = x + l + (corner === 1 || corner === 2 ? w - a : a);
+				const cy = y + t + (corner >= 2 ? h - b : b);
+				return {
+					corner,
+					curved: !!(a || b),
+					points: points.map(([px, py]) => [cx + a * px, cy + b * py]),
+				};
+			}),
+		);
+	}
+	return {
+		outer: sides(outer, [0, 0, 0, 0]),
+		inner: widths.some(Boolean) ? sides(inner, widths) : [],
+	};
 }
 
 function stroke(width: number, color: unknown) {

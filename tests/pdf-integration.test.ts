@@ -3341,7 +3341,11 @@ testEngines(
 				borderTopRightRadius: 0,
 				borderBottomRightRadius: 12,
 			},
-			{ borderBottomLeftRadius: 18 },
+			{
+				borderBottomLeftRadius: 18,
+				backgroundColor: '#ff0',
+				borderRight: '3pt solid #0f0',
+			},
 			{
 				borderRadius: 15,
 				border: '3pt solid #00f',
@@ -3399,6 +3403,21 @@ testEngines(
 		uniformRow.add(new Node({ ...uniformBorder, height: 20 }));
 		uniformRow.add(new Node({ width: 90, height: 44 }));
 		renderer.add(uniformRow);
+		// Reuse the same dimensions with matching, translucent and distinct paints.
+		for (const borderTop of [
+			'9pt solid #00f',
+			'9pt solid #0000ff80',
+			'9pt solid #0f0',
+		] as const)
+			renderer.add(
+				new Node({
+					...corners[4],
+					width: 100,
+					height: 46,
+					borderTop,
+					backgroundColor: '#ff0',
+				}),
+			);
 		renderer.add(new PageBreak());
 		const fragmentBorder: NodeSettings = {
 			width: 100,
@@ -3458,7 +3477,8 @@ testEngines(
 			expect(pixel(30, 157)).toEqual([255, 255, 255]); // Inherited radius …
 			expect(pixel(33, 154)).toEqual([0, 255, 255]); // … only a small bottom-left curve.
 			expect(pixel(32, 201)).toEqual([255, 255, 255]); // Bottom left only, no global default.
-			expect(pixel(127, 201)).toEqual([0, 0, 255]); // No rounding on the opposite corner.
+			expect(pixel(80, 180)).toEqual([255, 255, 0]);
+			expect(pixel(127, 201)).toEqual([0, 255, 0]); // No rounding on the opposite corner.
 			expect(pixel(34, 211)).toEqual([255, 0, 0]); // Thick top extends further around the corner.
 			expect(pixel(32, 214)).toEqual([0, 0, 255]); // Thin left still owns the rest of the join.
 			expect(pixel(32, 260)).toEqual([255, 0, 0]); // No left border: top continues to the tangent.
@@ -3472,6 +3492,11 @@ testEngines(
 				for (const channel of pixel(80, y))
 					expect(channel).toBeCloseTo(127.5, -1);
 			}
+			expect(pixel(80, 430)).toEqual([0, 0, 255]);
+			for (const channel of pixel(34, 479))
+				expect(channel).toBeCloseTo(127.5, -1);
+			expect(pixel(34, 525)).toEqual([0, 255, 0]);
+			expect(pixel(80, 540)).toEqual([255, 255, 0]);
 			expect(pdf.numPages).toBe(4);
 			for (const [pageNumber, content] of [
 				[2, ['FIRST', 'SECOND']],

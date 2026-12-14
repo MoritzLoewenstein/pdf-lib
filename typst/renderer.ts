@@ -1456,6 +1456,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			if (this.#diagnostics.errors.length) return null;
 			if (!explicit && !this.#end) await this.#fitStacks(nodes, bodyHeight);
 			for (const { node, parent } of layout) {
+				node.paintTemplates = layouts;
 				if (
 					!parent &&
 					node instanceof Column &&

@@ -1,6 +1,7 @@
-/** Section-local functions for native rows and cells with varying labels and widths. */
+/** Section-local functions for repeated layout and paint operations. */
 export class LayoutTemplates {
 	readonly definitions: string[] = [];
+	readonly roundedBorders = new Map<string, string>();
 	readonly #names = new Map<string, string>();
 
 	repeat(source: string) {

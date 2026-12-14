@@ -1,10 +1,10 @@
 import type { GState, jsPDF } from 'jspdf';
 import {
-	borderJoinAngles,
+	borderArcs,
 	borderRadii,
 	boxInsets,
 	resolveBorders,
-	roundedSideArcs,
+	roundedBorder,
 } from '../shared/borders.ts';
 import { LayoutNode } from '../shared/layout-node.ts';
 import { fixedMargin } from '../shared/margins.ts';
@@ -18,47 +18,18 @@ export function setOpacity(doc: jsPDF, opacity: number) {
 	doc.setGState(new GraphicsState({ opacity, 'stroke-opacity': opacity }));
 }
 
-// Trace the inner side backwards to fill the band between the two curves.
-function roundedSides(
+function traceArcs(
 	doc: jsPDF,
-	x: number,
-	y: number,
-	width: number,
-	height: number,
-	radii: readonly number[],
-	joins: readonly number[],
-	[t, r, b, l]: readonly number[],
+	arcs: ReturnType<typeof roundedBorder>['outer'][number],
+	move = true,
 ) {
-	const w = Math.max(0, width - l - r);
-	const h = Math.max(0, height - t - b);
-	const rx = radii.map((radius, i) =>
-		Math.max(0, radius - (i === 1 || i === 2 ? r : l)),
-	);
-	const ry = radii.map((radius, i) => Math.max(0, radius - (i >= 2 ? b : t)));
-	const maxX = Math.max(rx[0] + rx[1], rx[2] + rx[3]);
-	const maxY = Math.max(ry[0] + ry[3], ry[1] + ry[2]);
-	const sx = maxX > w ? w / maxX : 1;
-	const sy = maxY > h ? h / maxY : 1;
-	return (side: number, reverse = false, move = true) => {
-		const arcs = roundedSideArcs(side, joins);
-		if (reverse) arcs.reverse();
-		for (const { corner, points } of arcs) {
-			if (reverse) points.reverse();
-			const right = corner === 1 || corner === 2;
-			const bottom = corner >= 2;
-			const a = rx[corner] * sx;
-			const b = ry[corner] * sy;
-			const cx = x + l + (right ? w - a : a);
-			const cy = y + t + (bottom ? h - b : b);
-			const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = points.map(
-				([px, py]) => [cx + a * px, cy + b * py],
-			);
-			if (move && !reverse) doc.moveTo(x0, y0);
-			else doc.lineTo(x0, y0);
-			if (a || b) doc.curveTo(x1, y1, x2, y2, x3, y3);
-			move = false;
-		}
-	};
+	for (const { points, curved } of arcs) {
+		const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = points;
+		if (move) doc.moveTo(x0, y0);
+		else doc.lineTo(x0, y0);
+		if (curved) doc.curveTo(x1, y1, x2, y2, x3, y3);
+		move = false;
+	}
 }
 
 /**
@@ -192,51 +163,24 @@ export class Node extends LayoutNode<Renderer, Node> {
 		this.#renderedAtHeight = renderingHeight;
 		const { doc } = this.renderer;
 		const width = this.width;
-		const requested = borderRadii(this.settings);
-		const [tl, tr, br, bl] = requested;
-		const scale = Math.min(
-			1,
-			Math.max(0, width) / (Math.max(tl + tr, bl + br) || 1),
-			Math.max(0, renderingHeight) / (Math.max(tl + bl, tr + br) || 1),
-		);
-		const radii = requested.map((radius) => radius * scale);
+		const radii = borderRadii(this.settings);
 		const edges = Object.values(resolveBorders(this.settings));
-		const widths = edges.map((edge) => edge?.width ?? 0);
-		const joins = borderJoinAngles(widths);
-		const roundedOuter = radii.some((radius) => radius > 0)
-			? roundedSides(
-					doc,
-					x,
-					y,
-					width,
-					renderingHeight,
-					radii,
-					joins,
-					[0, 0, 0, 0],
-				)
-			: undefined;
+		const rounded =
+			width > 0 && renderingHeight > 0 && radii.some((radius) => radius > 0)
+				? roundedBorder(width, renderingHeight, radii, borderArcs(edges), x, y)
+				: undefined;
 		if (this.settings.backgroundColor != null) {
 			const color = convertColor(this.settings.backgroundColor);
 			this.renderer.doc.setFillColor(color[0], color[1], color[2]);
 			if (color[3] !== undefined) setOpacity(doc, color[3]);
-			if (roundedOuter) {
-				for (let side = 0; side < 4; side++)
-					roundedOuter(side, false, side === 0);
+			if (rounded) {
+				for (const [i, side] of rounded.outer.entries())
+					traceArcs(doc, side, i === 0);
 				doc.close().fill();
 			} else doc.rect(x, y, width, renderingHeight, 'F');
 			if (color[3] !== undefined) setOpacity(doc, 1);
 		}
-		this.#renderBorder(
-			x,
-			y,
-			width,
-			renderingHeight,
-			radii,
-			edges,
-			widths,
-			joins,
-			roundedOuter,
-		);
+		this.#renderBorder(x, y, width, renderingHeight, edges, rounded);
 		if (this.settings.id)
 			this.renderer.navigation.mark(doc, this.settings.id, y);
 		const href = parseLink(this.settings.href);
@@ -248,15 +192,12 @@ export class Node extends LayoutNode<Renderer, Node> {
 		y: number,
 		width: number,
 		height: number,
-		radii: readonly number[],
 		edges: ReturnType<typeof resolveBorders>['top'][],
-		widths: readonly number[],
-		joins: readonly number[],
-		roundedOuter?: ReturnType<typeof roundedSides>,
+		rounded?: ReturnType<typeof roundedBorder>,
 	) {
 		if (!edges.some(Boolean)) return;
 		const { doc } = this.renderer;
-		const [t, r, b, l] = widths;
+		const [t, r, b, l] = edges.map((edge) => edge?.width ?? 0);
 		const outer = [
 			[x, y],
 			[x + width, y],
@@ -269,18 +210,15 @@ export class Node extends LayoutNode<Renderer, Node> {
 			[x + width - r, y + height - b],
 			[x + l, y + height - b],
 		];
-		const roundedInner = roundedOuter
-			? roundedSides(doc, x, y, width, height, radii, joins, widths)
-			: undefined;
 		doc.saveGraphicsState();
 		for (const [i, edge] of edges.entries()) {
 			if (!edge) continue;
 			const next = (i + 1) % edges.length;
 			doc.setFillColor(...edge.color);
 			setOpacity(doc, edge.opacity);
-			if (roundedOuter && roundedInner) {
-				roundedOuter(i);
-				roundedInner(i, true);
+			if (rounded) {
+				traceArcs(doc, rounded.outer[i]);
+				traceArcs(doc, rounded.inner[i], false);
 			} else {
 				doc.moveTo(outer[i][0], outer[i][1]);
 				for (const [px, py] of [outer[next], inner[next], inner[i]])

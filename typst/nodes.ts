@@ -1,9 +1,9 @@
 import {
-	borderJoinAngles,
+	borderArcs,
 	borderRadii,
 	boxInsets,
 	resolveBorders,
-	roundedSideArcs,
+	roundedBorder,
 } from '../shared/borders.ts';
 import {
 	pageLabel,
@@ -84,48 +84,80 @@ function nativeRounding(
 	);
 }
 
-// Here w/h are the actual Typst box dimensions, not layout estimates from JS.
 function roundedBorderPaint(
 	borders: ReturnType<typeof resolveBorders>,
 	radii: readonly number[],
 	fill: string | undefined | false,
+	templates?: LayoutTemplates,
+	width?: number | string,
+	height?: number | string,
 ): string {
 	const edges = Object.values(borders);
-	const widths = edges.map((edge) => edge?.width ?? 0);
-	const joins = borderJoinAngles(widths);
-	const arcs = edges.map((_, i) => roundedSideArcs(i, joins));
-	const path = (
-		arcs: ReturnType<typeof roundedSideArcs>,
-		box: string,
-		move: boolean,
-	) =>
+	const arcs = borderArcs(edges);
+	const paints = [
+		fill || 'none',
+		...edges.map((edge) =>
+			edge ? typstColor([...edge.color, edge.opacity]) : 'none',
+		),
+	];
+	// Fitted and stretched boxes can still depend on Typst's layout context.
+	const fixed = typeof width === 'number' && typeof height === 'number';
+	const corners = fixed
+		? ''
+		: `(${radii.map((radius) => `${radius}pt`).join(', ')})`;
+	const colors = `(${paints.join(', ')})`;
+	const args = fixed ? colors : `w, h, ${corners}, ${colors}`;
+	const key = `${!!fill}:${arcs.key}:${fixed ? [width, height, ...radii].join(',') : 'dynamic'}`;
+	const cached = templates?.roundedBorders.get(key);
+	if (cached) return `${cached}(${args})`;
+	const body = fixed
+		? roundedShapes(roundedBorder(width, height, radii, arcs), !!fill, true)
+		: roundedGeometry(arcs, !!fill);
+	if (!templates)
+		return `${fixed ? '' : `let radii = ${corners}\n`}let colors = ${colors}\n${body}`;
+	const name = `pdf-lib-rounded-${templates.roundedBorders.size}`;
+	templates.roundedBorders.set(key, name);
+	templates.definitions.push(
+		`#let ${name}(${fixed ? 'colors' : 'w, h, radii, colors'}) = {${body}}\n`,
+	);
+	return `${name}(${args})`;
+}
+
+function roundedShapes(
+	{ outer, inner }: Pick<ReturnType<typeof borderArcs>, 'outer' | 'inner'>,
+	filled: boolean,
+	fixed: boolean,
+) {
+	const path = (arcs: (typeof outer)[number], box: string, move: boolean) =>
 		arcs
 			.map(({ corner, points }, i) => {
-				const [start, a, b, end] = points.map(
-					([x, y]) => `${box}(${corner}, ${x.toFixed(10)}, ${y.toFixed(10)})`,
+				const [start, a, b, end] = points.map(([x, y]) =>
+					fixed
+						? `(${+x.toFixed(10)}pt,${+y.toFixed(10)}pt)`
+						: `${box}(${corner}, ${x.toFixed(10)}, ${y.toFixed(10)})`,
 				);
 				return `curve.${i === 0 && move ? 'move' : 'line'}(${start}), curve.cubic(${a}, ${b}, ${end}),`;
 			})
 			.join('\n');
-	const shape = (color: string, path: string) =>
-		`place(top + left, curve(fill: ${color}, stroke: none, ${path} curve.close(mode: "straight")))`;
-	const shapes = fill ? [shape(fill, path(arcs.flat(), 'outer', true))] : [];
-	for (const [i, edge] of edges.entries()) {
-		const color = edge && typstColor([...edge.color, edge.opacity]);
-		if (!color) continue;
-		const inside = arcs[i]
-			.map(({ corner, points }) => ({ corner, points: [...points].reverse() }))
-			.reverse();
+	const shape = (index: number, path: string) =>
+		`place(top + left, curve(fill: colors.at(${index}), stroke: none, ${path} curve.close(mode: "straight")))`;
+	const shapes = filled ? [shape(0, path(outer.flat(), 'outer', true))] : [];
+	for (const [i, inside] of inner.entries()) {
+		if (!inside.length) continue;
 		shapes.push(
 			shape(
-				color,
-				`${path(arcs[i], 'outer', true)} ${path(inside, 'inner', false)}`,
+				i + 1,
+				`${path(outer[i], 'outer', true)} ${path(inside, 'inner', false)}`,
 			),
 		);
 	}
+	return shapes.join('\n');
+}
+
+// Here w/h are the actual Typst box dimensions, not layout estimates from JS.
+function roundedGeometry(arcs: ReturnType<typeof borderArcs>, filled: boolean) {
 	return `
-		let (t, r, b, l) = (${widths.map((width) => `${width}pt`).join(', ')})
-		let radii = (${radii.map((radius) => `${radius}pt`).join(', ')})
+		let (t, r, b, l) = (${arcs.widths.map((width) => `${width}pt`).join(', ')})
 		let fit(available, needed) = if needed > available { available / needed } else { 1 }
 		let horizontal(a) = calc.max(a.at(0) + a.at(1), a.at(2) + a.at(3))
 		let vertical(a) = calc.max(a.at(0) + a.at(3), a.at(1) + a.at(2))
@@ -146,7 +178,7 @@ function roundedBorderPaint(
 			let (px, py) = point(i, x, y, iw, ih, rx.at(i) * sx, ry.at(i) * sy)
 			(px + l, py + t)
 		}
-		${shapes.join('\n')}
+		${roundedShapes(arcs, filled, false)}
 	`;
 }
 
@@ -163,6 +195,8 @@ export function typstInset(inset: ReturnType<typeof boxInsets>) {
 }
 
 export class Node extends LayoutNode<Renderer, Node> {
+	/** @internal Only final section markup can reference its paint definitions. */
+	paintTemplates?: LayoutTemplates;
 	/** @internal Share nested blocks only inside the current measurement query. */
 	measurementBlock?: (source: string) => string;
 	/** @internal Natural sizes from this placement's preflight. */
@@ -276,13 +310,15 @@ export class Node extends LayoutNode<Renderer, Node> {
 		const { settings: s, renderer: r } = this;
 		const allocatedHeight =
 			typeof allocation === 'string' ? allocation : undefined;
-		const height =
-			(typeof allocation === 'number' ? r.length(allocation) : allocation) ??
+		const boxHeight =
+			allocation ??
 			(last && s.fillLastPage
 				? '1fr'
 				: this.fixedHeight >= 0 && !measureNaturalHeight
-					? `${this.fixedHeight}pt`
+					? this.fixedHeight
 					: undefined);
+		const height =
+			typeof boxHeight === 'number' ? r.length(boxHeight) : boxHeight;
 		const fit = s.width === 'fit-content' && !(this instanceof Page);
 		const borders = this.borders;
 		const inset = typstInset(this.insets);
@@ -359,15 +395,14 @@ export class Node extends LayoutNode<Renderer, Node> {
 		const sized = minHeight
 			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${fitted}], [#block(width: 0pt, height: ${minHeight}pt)])`
 			: fitted;
-		const width = fit
+		const boxWidth = fit
 			? natural
 				? 'auto'
-				: this.fittedWidth === undefined
-					? 'fitted-width'
-					: r.length(this.fittedWidth)
+				: (this.fittedWidth ?? 'fitted-width')
 			: stretchCell
 				? '100%'
-				: r.length(this.width);
+				: this.width;
+		const width = typeof boxWidth === 'number' ? r.length(boxWidth) : boxWidth;
 		// Keep a full-size matte where Typst's native fill doesn't match the
 		// outer silhouette (square translucent strokes or unequal rounding).
 		const separateFill =
@@ -398,7 +433,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 		// The rounded overlay uses place(), so it cannot change a probe's size.
 		const paint =
 			customPaint && !this.measurementBlock
-				? `#{ ${roundedBorderPaint(borders, radii, fill)} }`
+				? `#{ ${roundedBorderPaint(borders, radii, fill, this.paintTemplates, boxWidth, boxHeight)} }`
 				: '';
 		let block = customPaint
 			? `context {
@@ -1141,7 +1176,7 @@ export class Row extends Node {
 					? `#layout(size => {
 					let (width: w, height: h) = size
 					if w / 1pt < calc.inf and h / 1pt < calc.inf {
-						${nativeRounding(borders, radii) ? `place(top + left, rect(width: w, height: h, fill: ${fill || 'none'}, ${frame || `stroke: none, radius: ${typstRadius(radii)}`}))` : roundedBorderPaint(borders, radii, fill)}
+						${nativeRounding(borders, radii) ? `place(top + left, rect(width: w, height: h, fill: ${fill || 'none'}, ${frame || `stroke: none, radius: ${typstRadius(radii)}`}))` : roundedBorderPaint(borders, radii, fill, this.paintTemplates)}
 					}
 				})\n`
 					: frame
