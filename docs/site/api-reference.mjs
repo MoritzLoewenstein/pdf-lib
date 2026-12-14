@@ -39,7 +39,11 @@ const indent = (source) => source.replace(/^/gm, '  ');
 
 function signatureText(name, parameters) {
 	const args = parameters.map((parameter) => {
-		const type = parameter.type?.getText();
+		const declared = parameter.type?.getText();
+		const generic = parameter.parent.parent.typeParameters?.find(
+			(p) => p.name.getText() === declared,
+		);
+		const type = generic?.constraint?.getText() ?? declared;
 		// Show argument names, not the implementation's internal destructuring.
 		const label =
 			parameter.name.kind === SyntaxKind.Identifier
@@ -73,6 +77,7 @@ function optionFields(checker, type) {
 		const comments = (getLeadingCommentRanges(text, member.pos) ?? [])
 			.map(({ pos, end }) => text.slice(pos, end))
 			.filter((comment) => comment.startsWith('/**'));
+		if (comments.some((comment) => comment.includes('@internal'))) return [];
 		const declared = checker.getTypeAtLocation(member.type);
 		// Avoid exposing private aliases such as Typst's Orientation.
 		const alias = resolved.aliasSymbol?.declarations?.[0];
@@ -157,6 +162,14 @@ function engineApi(program, entry) {
 				}
 			}
 		}
+		for (const method of type.getProperties()) {
+			const member = method.valueDeclaration;
+			if (!member || !ts.isMethodDeclaration(member)) continue;
+			const signature = checker.getSignatureFromDeclaration(member);
+			lines.push(
+				`${exported.name}.${method.name}${checker.signatureToString(signature, member)}`,
+			);
+		}
 		constructors.set(exported.name, {
 			text: lines.join('\n'),
 			shape: [...shapes].join('\n'),
@@ -186,11 +199,15 @@ function engineApi(program, entry) {
 			'Measurement',
 			'MeasureOptions',
 			'PaddingSettings',
+			'PageField',
 			'PageMargins',
+			'PageNumberOptions',
+			'ParagraphContent',
 			'RGBAColor',
 			'RGBColor',
 			'RichText',
 			'RichTextRun',
+			'TextContent',
 		].map((name) => {
 			const symbol = originalSymbol(
 				checker,

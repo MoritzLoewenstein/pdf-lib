@@ -56,6 +56,8 @@ import { parseLink } from '../shared/util.ts';
 import {
 	deltaSource,
 	firstTarget,
+	pageExpression,
+	pageLabelSource,
 	paragraphStyle,
 	quoted,
 	targetLabel,
@@ -1485,6 +1487,16 @@ export class Text extends Node {
 	) {
 		const s = this.settings;
 		let literal = lines.map((line) => `#${quoted(line)}`).join('#linebreak()');
+		if (mode !== 'measure' && s.pageParts) {
+			const width =
+				s.width === 'fit-content'
+					? Math.min(this.maxWidth, this.availableWidth) - this.totalInsetX
+					: this.innerWidth;
+			literal = pageLabelSource(
+				s.pageParts.map(pageExpression).join(' + '),
+				width,
+			);
+		}
 		if (mode !== 'measure' && s.linkFactory && s.href) {
 			const id = s.href.slice(1);
 			// Built-in contents numbers can stay in Typst without a JS callback pass.

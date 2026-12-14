@@ -46,6 +46,14 @@ new Typst({ pdfStandard: 'ua-2' });
 new JsPDF({ pdfStandard: 'ua-1' });
 const ops = [{ insert: 'Hello' }] as const;
 deltaToTypst(new Delta({ ops }).operations);
+new Typst().setFooter(new Text([Page.number(), ' / ', Page.total()]));
+new JsPDF().setHeader(
+	new Paragraph([{ text: Page.number({ minDigits: 1 }), fontWeight: 'bold' }]),
+);
+// @ts-expect-error Page fields are not Delta embeds.
+new Delta([{ insert: Page.number() }]);
+// @ts-expect-error Omit minDigits for automatic padding.
+Page.number({ minDigits: 'auto' });
 const paragraph = new Paragraph('Hello');
 // @ts-expect-error Parsed layout data is internal.
 paragraph.blocks;

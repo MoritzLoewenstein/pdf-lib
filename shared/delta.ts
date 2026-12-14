@@ -1,6 +1,7 @@
 import type { HeadingLevel } from './headings.ts';
 import { points } from './length.ts';
 import type { OrderedList, UnorderedList } from './nodes.ts';
+import type { PageField } from './page-field.ts';
 import type {
 	AutoLinkBehavior,
 	ColorInput,
@@ -59,8 +60,13 @@ export interface QuillDelta {
 export interface ParsedLineBlock {
 	type: 'line';
 	id?: string;
+	pageLabel?: boolean;
 	sublists?: { index: number; list: OrderedList | UnorderedList }[];
-	segments: { text: string; attributes: DeltaAttributes }[];
+	segments: {
+		text: string;
+		pageField?: PageField;
+		attributes: DeltaAttributes;
+	}[];
 	attributes: DeltaAttributes;
 }
 

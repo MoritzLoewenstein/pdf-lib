@@ -6,7 +6,18 @@ import {
 } from './delta.ts';
 import { points } from './length.ts';
 import { validateMargins } from './margins.ts';
-import { type ListItem, paragraphBlock, type RichText } from './rich-text.ts';
+import {
+	type PageField,
+	type PageNumberOptions,
+	pageDigits,
+	type TextContent,
+} from './page-field.ts';
+import {
+	type ListItem,
+	type ParagraphContent,
+	paragraphBlock,
+	type RichText,
+} from './rich-text.ts';
 import {
 	type Cell,
 	type GridSettings,
@@ -91,6 +102,15 @@ export class Row extends Container {
 	}
 }
 export class Page extends Container {
+	static number(options: PageNumberOptions = {}): PageField {
+		const minDigits = pageDigits(options);
+		return minDigits === undefined
+			? { field: 'pageNumber' }
+			: { field: 'pageNumber', minDigits };
+	}
+	static total(): PageField {
+		return { field: 'totalPages' };
+	}
 	declare readonly settings: Readonly<PageSettings>;
 	constructor(settings?: PageSettings);
 	constructor(children: readonly Node[], settings?: PageSettings);
@@ -109,16 +129,16 @@ export class PageBreak extends Node {
 	}
 }
 
-export class Text extends Node {
+export class Text<T extends TextContent = string> extends Node {
 	declare readonly settings: Readonly<TextSettings>;
-	readonly text: string;
-	constructor(text: string, settings: TextSettings = {}) {
+	readonly text: T;
+	constructor(text: T, settings: TextSettings = {}) {
 		super({
 			marginTop: settings.marginTop,
 			marginBottom: settings.marginBottom,
 		});
 		this.settings = settings;
-		this.text = text;
+		this.text = typeof text === 'string' ? text : structuredClone(text);
 	}
 }
 export type HeadingSettings = Omit<TextSettings, 'headingLevel'>;
@@ -194,9 +214,11 @@ export class Delta extends RichTextFlow {
 		this.operations = operations;
 	}
 }
-export class Paragraph extends RichTextFlow<ParagraphSettings> {
-	readonly content: RichText;
-	constructor(content: RichText, settings: ParagraphSettings = {}) {
+export class Paragraph<
+	T extends ParagraphContent = RichText,
+> extends RichTextFlow<ParagraphSettings> {
+	readonly content: T;
+	constructor(content: T, settings: ParagraphSettings = {}) {
 		if (typeof content !== 'string') content = structuredClone(content);
 		super([paragraphBlock(content)], settings);
 		this.content = content;

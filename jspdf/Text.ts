@@ -11,6 +11,7 @@ import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { points } from '../shared/length.ts';
 import { fixedMargin } from '../shared/margins.ts';
 import type { Resolved } from '../shared/node-settings.ts';
+import { pageOverflow } from '../shared/page-field.ts';
 import {
 	loadHyphenation,
 	loadParagraphLayout,
@@ -124,6 +125,12 @@ export class Text extends Node {
 		} else {
 			this.#splitLines();
 		}
+		if (
+			this.settings.pageParts &&
+			(this.#lines.length > 1 ||
+				this.#lineWidth([this.#text]) > this.innerWidth + 0.01)
+		)
+			throw new LayoutFitError(pageOverflow, 'horizontal-overflow');
 	}
 
 	async #justifyParagraphs(): Promise<void> {

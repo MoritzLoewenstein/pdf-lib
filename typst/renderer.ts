@@ -29,6 +29,7 @@ import {
 	points,
 } from '../shared/length.ts';
 import { alignment } from '../shared/node-settings.ts';
+import { pageOverflow } from '../shared/page-field.ts';
 import type { PageDimensions } from '../shared/page-size.ts';
 import type {
 	PageRenderContext,
@@ -1190,12 +1191,12 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		);
 		if (this.header)
 			this.#header = {
-				node: this.placeDecoration(this.header.node),
+				node: this.placeDecoration(this.header.node, true),
 				options: pointSettings(this.header.options, 'height', 'marginBottom'),
 			};
 		if (this.footer)
 			this.#footer = {
-				node: this.placeDecoration(this.footer.node),
+				node: this.placeDecoration(this.footer.node, true),
 				options: pointSettings(this.footer.options, 'height', 'marginTop'),
 			};
 		if (closing)
@@ -1799,6 +1800,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 					);
 					const overflow = [
 						listOverflow,
+						pageOverflow,
 						referenceOverflow,
 						referenceVerticalOverflow,
 					].find((reason) =>

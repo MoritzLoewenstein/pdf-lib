@@ -16,6 +16,7 @@ import { fitImageSize } from '../shared/image-size.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { pointSettings, points } from '../shared/length.ts';
 import { type Resolved, richTextSettings } from '../shared/node-settings.ts';
+import { pageOverflow } from '../shared/page-field.ts';
 import {
 	loadHyphenation,
 	loadParagraphLayout,
@@ -626,6 +627,11 @@ export class RichTextFlow extends Node {
 		let lastWordEnd = 0;
 
 		const pushLine = (wrapped = false): void => {
+			if (
+				block.pageLabel &&
+				(units.length || lineWidth > availableTextWidth + 0.01)
+			)
+				throw new LayoutFitError(pageOverflow, 'horizontal-overflow');
 			if (wrapped && gaps.length > 0) {
 				const extra =
 					(availableTextWidth - (lineWidth - trailingWidth)) / gaps.length;

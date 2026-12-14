@@ -2,6 +2,7 @@ import type { ParsedLineBlock } from './delta.ts';
 import { LayoutFitError } from './layout-diagnostics.ts';
 import { points } from './length.ts';
 import type { OrderedList, UnorderedList } from './nodes.ts';
+import type { PageField } from './page-field.ts';
 import type {
 	FontFaceOptions,
 	LinkStyle,
@@ -30,23 +31,29 @@ export interface RichTextRun extends FontFaceOptions, LinkStyle {
 }
 
 export type RichText = string | readonly RichTextRun[];
+export type ParagraphContent =
+	| string
+	| readonly (Omit<RichTextRun, 'text'> & { text: string | PageField })[];
 
 /** A nested list belongs to the preceding text item. */
 export type ListItem = RichText | OrderedList | UnorderedList;
 
 export function paragraphBlock(
-	content: RichText,
+	content: ParagraphContent,
 	attributes: ParsedLineBlock['attributes'] = {},
 ): ParsedLineBlock {
 	const runs = typeof content === 'string' ? [{ text: content }] : content;
 	return {
 		type: 'line',
 		attributes,
+		pageLabel: runs.some((run) => typeof run.text !== 'string'),
 		segments: runs
-			.filter((run) => run.text.length)
+			.filter((run) => run.text !== '')
 			.map(
 				({ text, color, fontWeight, fontStyle, textDecorationLine, href }) => ({
-					text: text.replace(/\s*\r?\n\s*/g, ' '),
+					...(typeof text === 'string'
+						? { text: text.replace(/\s*\r?\n\s*/g, ' ') }
+						: { text: '', pageField: text }),
 					attributes: {
 						color,
 						bold: fontWeight === 'bold',

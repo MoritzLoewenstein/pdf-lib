@@ -20,6 +20,11 @@ import {
 } from '../shared/headings.ts';
 import { type Length, points } from '../shared/length.ts';
 import type { OrderedList, UnorderedList } from '../shared/nodes.ts';
+import {
+	type PageField,
+	pageDigits,
+	pageOverflow,
+} from '../shared/page-field.ts';
 import { validateListOptions } from '../shared/rich-text.ts';
 import {
 	type AutoLinkBehavior,
@@ -63,6 +68,18 @@ export interface DeltaToTypstOptions extends ListOptions {
 export function quoted(value: string): string {
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: Escape control characters before inserting text into Typst source.
 	return `"${value.replace(/["\\\x00-\x1f\x7f-\x9f\u2028\u2029]/g, (char) => `\\u{${char.charCodeAt(0).toString(16)}}`)}"`;
+}
+
+export function pageExpression(part: string | PageField): string {
+	if (typeof part === 'string') return quoted(part);
+	const total = 'str(counter(page).final().first())';
+	if (part.field === 'totalPages') return total;
+	const digits = pageDigits(part) ?? `${total}.len()`;
+	return `{ let n = str(here().page()); "0" * calc.max(0, ${digits} - n.len()) + n }`;
+}
+
+export function pageLabelSource(expression: string, width: number) {
+	return `#context { let value = ${expression}; if measure(value).width > ${width + 0.01}pt { panic("${pageOverflow}") }; value }`;
 }
 
 export function targetLabel(id: string) {
@@ -187,7 +204,7 @@ export function paragraphStyle(
 		const baseSize = headingStyle?.fontSize ?? fontSize;
 		let bundled = options.bundledBase && !fallbackFont;
 		const body = autoLinkSegments(block.segments, options.autoLinkBehavior)
-			.map(({ text, attributes: run, autoLink }) => {
+			.map(({ text, pageField, attributes: run, autoLink }) => {
 				const style: string[] = [];
 				const link = parseLink(run.link);
 				const styledLink = link !== null && autoLink !== 'linkUnstyled';
@@ -214,7 +231,9 @@ export function paragraphStyle(
 					run.color ?? (styledLink ? linkColor : undefined),
 				);
 				if (color) style.push(`fill: ${color}`);
-				const literal = quoted(text.replace(/\r/g, ''));
+				const literal = pageField
+					? `(${pageExpression(pageField)})`
+					: quoted(text.replace(/\r/g, ''));
 				const plain = style.length
 					? `#text(${style.join(', ')}, ${literal})`
 					: `#${literal}`;
@@ -323,7 +342,10 @@ export function deltaSource(
 			heading && !isList
 				? resolveHeadingStyle(heading, fontSize, options.headings?.[heading])
 				: undefined;
-		const { body, bundled } = runs(block, headingStyle);
+		const { body: content, bundled } = runs(block, headingStyle);
+		const body = block.pageLabel
+			? pageLabelSource(`[${content}]`, bundledWidth)
+			: content;
 
 		if (isList) {
 			gap(trailingMargin);

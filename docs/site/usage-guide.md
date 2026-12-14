@@ -37,7 +37,7 @@ npm install svg2pdf.js@^2.9.0
 ### Build a document
 
 ```ts
-import { H1, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
+import { H1, Page, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer({ title: 'Quarterly report', language: 'en' });
@@ -48,9 +48,7 @@ renderer.add(
 		{ text: '12%', fontWeight: 'bold' },
 	]),
 );
-renderer.setFooter(
-	({ pageNumber, totalPages }) => new Text(`${pageNumber} / ${totalPages}`),
-);
+renderer.setFooter(new Text([Page.number(), ' / ', Page.total()]));
 
 const { pdf, diagnostics } = await renderer.toArrayBuffer();
 if (pdf === null) console.error(diagnostics.errors);
@@ -114,6 +112,26 @@ Call `await renderer.addFont(source)` before measuring custom fonts. `measure()`
 - **`toUint8Array()`** and **`toArrayBuffer()`** return `{ pdf, totalPages, diagnostics, metrics }` in Node.js and browsers. `totalPages` counts physical pages in the exported PDF. Pass the `Uint8Array` directly to Node's `writeFile()`. In browsers, either format works with `new Blob([pdf], { type: 'application/pdf' })`. On failure, `pdf` and `totalPages` are both `null`. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
 
 Use one renderer per document. Each jsPDF render rebuilds the pages, so put custom drawing in a [custom layout](./engines.md#custom-nodes) to run it on every render.
+
+### Inline page numbers
+
+Use `Page.number()` and `Page.total()` in headers and footers. They count physical pages from 1 across page sizes. By default, the current number has as many digits as the total: `1 / 5`, `01 / 10`, `001 / 100`. Pass `Page.number({ minDigits: 1 })` to disable padding or `Page.number({ minDigits: 3 })` for at least three digits. `minDigits` accepts integers from 1 to 21. Longer numbers are never truncated.
+
+```ts
+import { Page, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
+
+renderer.setHeader(new Paragraph([
+	{ text: 'Page ' },
+	{ text: Page.number({ minDigits: 1 }), fontWeight: 'bold' },
+	{ text: ' of ' },
+	{ text: Page.total() },
+]));
+renderer.setFooter(new Text([Page.number(), ' / ', Page.total()], {
+	width: '100%', textAlign: 'right',
+}));
+```
+
+Reserve enough width for the complete label on one line. In a row, give `Text` an explicit width so Typst can resolve the numbers during layout without a separate pagination query. Keep a factory when the layout itself changes by page. Page fields in body nodes produce `invalid-nesting`.
 
 ### Custom downloads
 

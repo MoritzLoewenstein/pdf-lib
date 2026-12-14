@@ -1,6 +1,7 @@
 import type { LinkFactory } from './contents.ts';
 import type { HeadingLevel, Headings } from './headings.ts';
 import type { Length, Percentage } from './length.ts';
+import type { PageField } from './page-field.ts';
 import type { PageOptions } from './page-size.ts';
 
 export type RGBColor = readonly [number, number, number];
@@ -171,6 +172,8 @@ export interface TextSettings
 	linkFactory?: LinkFactory;
 	/** @internal */
 	linkSample?: string;
+	/** @internal */
+	pageParts?: readonly (string | PageField)[];
 	language?: string;
 	fontSize?: Length;
 	/** Unitless baseline spacing, with a minimum of the font box height. */

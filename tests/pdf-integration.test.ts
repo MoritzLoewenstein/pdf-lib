@@ -74,6 +74,84 @@ async function firstPage(data: Uint8Array) {
 }
 
 testEngines(
+	'$name resolves inline page fields in repeating decorations',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer();
+		renderer.setHeader(
+			new Paragraph([
+				{ text: 'P' },
+				{ text: Page.number({ minDigits: 1 }), fontWeight: 'bold' },
+				{ text: '/' },
+				{ text: Page.total() },
+			]),
+		);
+		renderer.setFooter(
+			new Row([
+				new Text(['T', Page.number(), '/', Page.total()], { width: 100 }),
+				new Text(['N', Page.number({ minDigits: 3 }), '/', Page.total()], {
+					width: 100,
+				}),
+			]),
+		);
+		for (let i = 0; i < 10; i++) {
+			if (i) renderer.add(new PageBreak());
+			renderer.add(new Text('Body'));
+		}
+		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+		expect(pages).toHaveLength(10);
+		for (const { pageNumber, items } of pages) {
+			const text = items
+				.map((item) => item.text)
+				.join('')
+				.replace(/\s/g, '');
+			expect(text).toContain(`P${pageNumber}/10`);
+			expect(text).toContain(
+				`T${pageNumber === 10 ? '10' : `0${pageNumber}`}/10`,
+			);
+			expect(text).toContain(
+				`N${pageNumber === 10 ? '010' : `00${pageNumber}`}/10`,
+			);
+		}
+	},
+);
+
+testEngines(
+	'$name rejects misplaced and overflowing page fields',
+	async ({ engine }) => {
+		const field = Page.number({ minDigits: 4 });
+		const body = await new engine.Renderer()
+			.add(new Text([field]))
+			.toArrayBuffer();
+		expect(body.diagnostics.errors[0]?.code).toBe('invalid-nesting');
+		for (const footer of [
+			new Text([field], { width: 6 }),
+			new Paragraph([{ text: field }], { width: 6 }),
+		]) {
+			const result = await new engine.Renderer()
+				.setFooter(footer)
+				.add(new Text('Body'))
+				.toArrayBuffer();
+			expect(result.diagnostics.errors[0]?.code).toBe('horizontal-overflow');
+		}
+	},
+);
+
+it('resolves a static page counter without a Typst pagination query', async () => {
+	const renderer = new Renderer();
+	renderer.setFooter(new Text([Page.number(), '/', Page.total()]));
+	renderer.add(new Text('One'), new PageBreak(), new Text('Two'));
+	const { pdf, metrics } = await renderer.toArrayBuffer();
+	assert(pdf);
+	expect(metrics.typstCompilerCalls).toBe(1);
+	expect((await firstPage(new Uint8Array(pdf))).text).toContain('1/2');
+});
+
+it('requires an integer minimum page digit count', () => {
+	for (const minDigits of [1.5, 0, -1, NaN, Infinity])
+		expect(() => Page.number({ minDigits })).toThrow(/minDigits/);
+});
+
+testEngines(
 	'$name inherits line height and applies local overrides',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({ fontSize: 10, lineHeight: 2 });

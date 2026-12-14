@@ -33,6 +33,7 @@ import {
 	Text,
 	UnorderedList,
 } from './nodes.ts';
+import { formatPage, type TextContent } from './page-field.ts';
 import {
 	type PageDimensions,
 	type PageOptions,
@@ -55,6 +56,11 @@ import { DEFAULT_DECORATION_MARGIN } from './types.ts';
 
 type PageContent = Node | (() => Node | Promise<Node>);
 type Decoration = Node | ((context: PageRenderContext) => Node);
+type DecorationLayout = {
+	page?: PageRenderContext;
+	native?: boolean;
+	needsPage?: boolean;
+};
 
 export class DecorationHeights {
 	#heights = new Map<string, number>();
@@ -313,12 +319,23 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		root: Node,
 		links?: DocumentLinks,
 		bodyHeadings?: HeadingTarget[],
-		decoration = false,
+		decoration?: DecorationLayout,
 	): N {
 		const engine = this.#backend;
 		const defaults = this;
 		const ancestors: Node[] = [];
 		let contentsGrid: Grid | undefined;
+		function fieldContext(canUseNative: boolean) {
+			if (!decoration)
+				throw new LayoutFitError(
+					'Page fields require a header or footer.',
+					'invalid-nesting',
+				);
+			if (decoration.page) return decoration.page;
+			if (decoration.native && canUseNative) return;
+			decoration.needsPage = true;
+			return { pageNumber: 1, totalPages: 1 };
+		}
 		function build(node: Node): N {
 			const headings = contentsGrid ? undefined : bodyHeadings;
 			if ('id' in node.settings && node.settings.id != null) {
@@ -356,6 +373,29 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			}
 			if (node instanceof Text) {
 				const { linkFactory, href, width } = node.settings;
+				const content: TextContent = node.text;
+				if (
+					typeof content !== 'string' &&
+					content.some((part) => typeof part !== 'string')
+				) {
+					const singleLine =
+						node.settings.writingMode !== 'sideways-lr' &&
+						!content.some(
+							(part) => typeof part === 'string' && /[\r\n]/.test(part),
+						);
+					const intrinsic =
+						ancestors.length &&
+						(width === undefined || width === 'fit-content');
+					const page = fieldContext(singleLine && !intrinsic);
+					const sample = page ?? { pageNumber: 1, totalPages: 1 };
+					const label = content
+						.map((part) => formatPage(part, sample))
+						.join('');
+					return new engine.Text(label, {
+						...node.settings,
+						pageParts: singleLine ? (page ? [label] : content) : undefined,
+					});
+				}
 				if (
 					linkFactory &&
 					href &&
@@ -375,11 +415,12 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 						linkSample,
 					});
 				}
-				const layout = new engine.Text(node.text, node.settings);
+				const text = typeof content === 'string' ? content : content.join('');
+				const layout = new engine.Text(text, node.settings);
 				const level = node.settings.headingLevel;
 				const { id } = node.settings;
-				if (level && id !== null && node.text.trim()) {
-					const title = node.text.trim();
+				if (level && id !== null && text.trim()) {
+					const title = text.trim();
 					if (links && id) defaults.#titles.set(id, title);
 					headings?.push({
 						title,
@@ -403,6 +444,24 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			}
 			if (node instanceof RichTextFlow) {
 				validateListOptions(node.settings);
+				const paragraph = node.blocks[0];
+				if (paragraph?.type === 'line' && paragraph.pageLabel) {
+					const page = fieldContext(true);
+					if (page) {
+						const segments = paragraph.segments.map((run) =>
+							run.pageField
+								? {
+										text: formatPage(run.pageField, page),
+										attributes: run.attributes,
+									}
+								: run,
+						);
+						return new engine.RichTextFlow(
+							[{ ...paragraph, segments }],
+							node.settings,
+						);
+					}
+				}
 				if (node instanceof Delta && headings) {
 					const blocks = node.blocks.map((block) => {
 						if (block.type !== 'line' || block.attributes.list) return block;
@@ -582,18 +641,30 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		);
 	}
 
-	protected placeDecoration(node: Decoration) {
-		const place = (value: Node) =>
-			this.place(value, undefined, undefined, true);
-		return typeof node === 'function'
-			? (context: PageRenderContext) => place(node(context))
-			: place(node);
+	protected placeDecoration(node: Decoration, native = false) {
+		const perPage = (page: PageRenderContext) =>
+			this.place(
+				typeof node === 'function' ? node(page) : node,
+				undefined,
+				undefined,
+				{ page },
+			);
+		if (typeof node === 'function') return perPage;
+		const decoration: DecorationLayout = { native };
+		const layout = this.place(node, undefined, undefined, decoration);
+		return decoration.needsPage ? perPage : layout;
 	}
 	get #decorationEstimate() {
 		const estimate = (node: Decoration, slot: 'header' | 'footer') => {
-			if (typeof node !== 'function') return this.place(node).totalHeight;
+			const page = { pageNumber: 1, totalPages: 1 };
 			const sample = () =>
-				this.place(node({ pageNumber: 1, totalPages: 1 })).totalHeight;
+				this.place(
+					typeof node === 'function' ? node(page) : node,
+					undefined,
+					undefined,
+					{ page },
+				).totalHeight;
+			if (typeof node !== 'function') return sample();
 			return this.#earlyPage
 				? this.#earlyPage[slot].forPageFactory(
 						this.activePageSize.join(','),

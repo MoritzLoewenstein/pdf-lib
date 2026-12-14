@@ -49,9 +49,19 @@ export {
 	Text,
 	UnorderedList,
 } from './nodes.ts';
+export type {
+	PageField,
+	PageNumberOptions,
+	TextContent,
+} from './page-field.ts';
 export type { PageOptions, PageSize } from './page-size.ts';
 export type { PageRenderContext } from './renderer.ts';
-export type { ListItem, RichText, RichTextRun } from './rich-text.ts';
+export type {
+	ListItem,
+	ParagraphContent,
+	RichText,
+	RichTextRun,
+} from './rich-text.ts';
 export {
 	Cell,
 	type CellDefaults,
