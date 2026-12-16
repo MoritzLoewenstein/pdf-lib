@@ -1,10 +1,260 @@
 import { positionFractions } from '../shared/image-size.ts';
+import { alignment } from '../shared/node-settings.ts';
 import { isPlainCell } from '../shared/table.ts';
 import type { Width } from './computations.ts';
 import { quoted } from './delta-to-typst.ts';
 import { Column, Image, Node, Row, Svg, Text, typstInset } from './nodes.ts';
 import { relativeWidth } from './remote-flex.ts';
-import { GridBase } from './table.ts';
+import { GridBase, type Track } from './table.ts';
+
+// A lone left-aligned label can wrap against the row itself. Measure at that
+// same width so vertical flex also gets the right basis for multi-line labels.
+export function flexLabelHeight(row: Row) {
+	const [label] = row.nodes;
+	if (
+		!row.settings.flexGrow ||
+		!(row.parent instanceof Column) ||
+		row.parent.fixedHeight < 0 ||
+		row.dynamicWidth ||
+		row.settings.width === 'fit-content' ||
+		row.minHeight ||
+		row.fixedHeight >= 0 ||
+		row.settings.justifyContent === 'center' ||
+		row.settings.justifyContent === 'end' ||
+		row.nodes.length !== 1 ||
+		!(label instanceof Text) ||
+		!label.plainText ||
+		label.fontBox === undefined ||
+		label.settings.textAlign !== 'left' ||
+		label.settings.width !== 'fit-content' ||
+		label.settings.flexBasis !== undefined ||
+		label.settings.flexGrow ||
+		label.maxWidth < row.innerWidth ||
+		row.innerWidth <= 0
+	)
+		return;
+	const text = label.plainLabel;
+	if (!text) return;
+	const height = row.renderer.labels
+		?.measure(text, label.settings, row.innerWidth)
+		.points('height');
+	if (height)
+		return row.totalInsetY ? `(${height} + ${row.totalInsetY}pt)` : height;
+}
+
+// One uncapped zero-basis grower takes exactly the space left by its siblings.
+// Absolute tracks also let a plain column omit the surrounding width block.
+export function textGrid(row: Row) {
+	const { columnGap, flexWrap, width } = row.settings;
+	if (
+		row.dynamicWidth ||
+		width === 'fit-content' ||
+		flexWrap === 'wrap' ||
+		!row.splittable ||
+		row.minHeight ||
+		row.nodes.length < 2 ||
+		(row.parent && !(row.parent instanceof Column)) ||
+		row.settings.flexGrow ||
+		row.settings.fillLastPage ||
+		!row.nodes.every(
+			(node): node is Text =>
+				node instanceof Text &&
+				node.plainText &&
+				node.splittable &&
+				node.compactParagraph &&
+				alignment(row.settings.alignItems, node.settings.alignSelf) ===
+					'stretch',
+		)
+	)
+		return;
+	const grower = row.nodes.findIndex((node) => node.settings.flexGrow);
+	if (grower < 0) return;
+	const grow = row.nodes[grower];
+	if (
+		row.nodes.some(
+			(node, i) =>
+				i !== grower &&
+				(node.settings.flexGrow || node.settings.flexBasis !== undefined),
+		) ||
+		grow.settings.flexBasis ||
+		grow.maxWidth < row.innerWidth ||
+		(grow.settings.flexBasis === undefined &&
+			grow.settings.width !== 'fit-content')
+	)
+		return;
+	const tracks: string[] = [];
+	const definitions: string[] = [];
+	let remaining = `${row.innerWidth - (row.nodes.length - 1) * columnGap}pt`;
+	for (const [i, node] of row.nodes.entries()) {
+		if (i === grower) {
+			tracks.push('free');
+			continue;
+		}
+		if (node.settings.width === 'fit-content') {
+			const size = labelSize(node);
+			if (!size) return;
+			definitions.push(
+				`#let w${i} = calc.min(${Math.min(row.innerWidth, node.maxWidth)}pt, ${size.points('width')})`,
+			);
+			tracks.push(`w${i}`);
+		} else if (typeof node.settings.width === 'number')
+			tracks.push(`${node.width}pt`);
+		else return;
+		remaining += ` - ${tracks[i]}`;
+	}
+	const cells = row.nodes.map(
+		(node) => `[${node.textLayout(node.lines, 'inline')}]`,
+	);
+	return `#[#set text(costs: (widow: 0%, orphan: 0%))
+#set par(leading: 0pt)
+${definitions.join('\n')}
+#let free = ${remaining}
+#assert(free > 0pt, message: "No width remains for flex item ${grower + 1}")
+#grid(columns: (${tracks.join(', ')}), column-gutter: ${columnGap}pt, ${cells.join(', ')})]`;
+}
+
+// A cell is indivisible. With a definite containing width we can decide once,
+// before layout, whether its labels need a wrapping grid or just a stack.
+export function cellStack(row: Row) {
+	const { labels } = row.renderer;
+	const column = row.parent;
+	const s = row.settings;
+	if (
+		!labels ||
+		!(column instanceof Column) ||
+		column.dynamicWidth ||
+		!(column.parent?.parent instanceof GridBase) ||
+		column.settings.alignItems ||
+		column.needsHeight ||
+		s.width !== 'fit-content' ||
+		s.flexWrap === 'wrap' ||
+		s.alignSelf ||
+		s.href ||
+		s.backgroundColor ||
+		row.fixedHeight >= 0 ||
+		row.minHeight ||
+		row.flowMarginBottom ||
+		row.breakAfter !== 'auto' ||
+		typstInset(row.insets) !== '0pt' ||
+		row.borderFrame() ||
+		!row.nodes.length ||
+		row.innerWidth <= 0
+	)
+		return;
+	const sizes: string[] = [];
+	const indices: number[] = [];
+	const items: string[] = [];
+	for (const node of row.nodes) {
+		const align = alignment(s.alignItems, node.settings.alignSelf);
+		if (
+			!(node instanceof Text) ||
+			!node.plainText ||
+			!node.compactParagraph ||
+			node.settings.width !== 'fit-content' ||
+			node.settings.flexGrow ||
+			node.settings.flexBasis !== undefined ||
+			node.maxWidth < row.innerWidth ||
+			(align !== 'start' && align !== 'stretch')
+		)
+			return;
+		const measured = labelSize(node);
+		if (!measured) return;
+		const { ref, index } = measured.width;
+		sizes.push(`pdf-lib-computed.${ref}.at(i${indices.length})`);
+		indices.push(index);
+		items.push(`[${node.textLayout(node.lines, 'inline')}]`);
+	}
+	const gap = `${s.columnGap}pt`;
+	// Share the width, gap and font groups across cards with different labels.
+	const fn = `(${indices.map((_, i) => `i${i}`).join(',')}) = fit(${row.innerWidth}pt, ${gap}, (${sizes.join(',')},))`;
+	let name = labels.stackFunctions.get(fn);
+	if (!name) {
+		name = `f${labels.stackFunctions.size}`;
+		labels.stackFunctions.set(fn, name);
+	}
+	const expression = `${name}(${indices.join(',')})`;
+	let index = labels.stacks.get(expression);
+	if (index === undefined) {
+		index = labels.stacks.size;
+		labels.stacks.set(expression, index);
+	}
+	return {
+		index,
+		source: `#pdf-lib-stack(${index}, ${gap}, (${items.join(',')},))`,
+	};
+}
+
+// A length is the single-line height. Otherwise keep the capped tracks for
+// the wrapping grid and leave the enclosing row's height automatic.
+export function gridSource({
+	stacks,
+	stackFunctions,
+	rowFunctions,
+}: import('./computations.ts').LabelBatch) {
+	const rows = [...rowFunctions]
+		.map(([body, name]) => `#let ${name}(r) = ${body}\n`)
+		.join('');
+	if (!stacks.size) return rows;
+	return `${rows}#let pdf-lib-stacks = {
+  let fit(limit, gap, sizes) = {
+    let widths = sizes.map(s => s.width * 1pt)
+    if widths.sum() + gap * (sizes.len() - 1) <= limit {
+      calc.max(..sizes.map(s => s.height)) * 1pt
+    } else { widths.map(w => calc.min(limit, w)) }
+  }
+  ${[...stackFunctions].map(([fn, name]) => `let ${name}${fn}`).join('\n  ')}
+  (${[...stacks.keys()].join(',')},)
+}
+#let pdf-lib-stack(index, gap, items) = {
+  let size = pdf-lib-stacks.at(index)
+  if type(size) == array { grid(columns: size, column-gutter: gap, ..items) }
+  else { stack(dir: ltr, spacing: gap, ..items) }
+}
+#let pdf-lib-track(cells) = {
+  let height = 0pt
+  for cell in cells {
+    let total = cell.first()
+    for index in cell.slice(1) {
+      let size = pdf-lib-stacks.at(index)
+      if type(size) == array { return auto }
+      total += size
+    }
+    height = calc.max(height, total)
+  }
+  height
+}
+`;
+}
+
+// Without growth or wrapping, a fitted row's natural width is just the sum
+// of the capped labels and gaps. No packing pass is needed at either width.
+function labelTracks(row: Row, width: string) {
+	if (
+		row.settings.flexWrap === 'wrap' ||
+		!row.nodes.length ||
+		!row.nodes.every(
+			(node) =>
+				node instanceof Text &&
+				node.plainText &&
+				node.settings.width === 'fit-content' &&
+				!node.settings.flexGrow &&
+				node.settings.flexBasis === undefined &&
+				typeof node.settings.maxWidth !== 'string' &&
+				!node.settings.pageParts,
+		)
+	)
+		return;
+	const tracks: string[] = [];
+	for (const node of row.nodes) {
+		const label = node instanceof Text && labelSize(node);
+		if (!label) return;
+		tracks.push(
+			`calc.min(${width}, ${node.maxWidth}pt, ${label.points('width')})`,
+		);
+	}
+	return tracks;
+}
+
 export function sourceWidth(
 	item: Node,
 	available: string,
@@ -33,6 +283,11 @@ export function sourceWidth(
 	}
 	const inset = item.insets.left + item.insets.right;
 	if (!(item instanceof Row || item instanceof Column)) return limit;
+	if (item instanceof Row) {
+		const tracks = labelTracks(item, 'inner');
+		if (tracks)
+			return `{ let inner = ${limit} - ${inset}pt; calc.min(inner, ${tracks.join(' + ')} + ${(tracks.length - 1) * item.settings.columnGap}pt) + ${inset}pt }`;
+	}
 	if (
 		item.layoutChildren.some(
 			({ settings: child }) =>
@@ -127,7 +382,18 @@ export function rowSource(
 		}
 		fit = `(cells: (${row.remoteFit.join(', ')},), width: region.width, bottom: ${row.renderer.pageHeight - bottom}pt - below, height: ${row.renderer.pageHeight - inset}pt - above - below, links: ${links})`;
 	}
-	return `#layout(region => pdf-lib-row(${sourceLines(row, 'region.width')}, (${cells.map((cell) => `(track, split-row, row-height) => ${cell}`).join(', ')},), ${columnGap}pt, ${rowGap}pt, ${quoted(justifyContent ?? 'space-between')}, ${minimum}pt, ${fixed}, ${fit}))`;
+	const tracks =
+		!row.dynamicWidth &&
+		row.settings.flexWrap !== 'wrap' &&
+		row.nodes.length &&
+		row.nodes.every((node) => !node.dynamicWidth)
+			? row.nodes.map((node) => `${node.width}pt`)
+			: row.settings.width === 'fit-content' &&
+				labelTracks(row, 'region.width');
+	const lines = tracks
+		? `((start: 0, widths: (${tracks.join(', ')},)),)`
+		: sourceLines(row, 'region.width');
+	return `#layout(region => pdf-lib-row(${lines}, (${cells.map((cell) => `(track, split-row, row-height) => ${cell}`).join(', ')},), ${columnGap}pt, ${rowGap}pt, ${quoted(justifyContent ?? 'space-between')}, ${minimum}pt, ${fixed}, ${fit}))`;
 }
 /** @internal Page fields and styled spans need their final Typst context. */
 export function labelSize(label: Text, constrained = false) {
@@ -212,6 +478,63 @@ export async function imageSource(
 	return `#{${setup}; let ih = ${fitHeight}; let iw = ih * ${ratio}; block(width: w, height: h, clip: iw > w or ih > h)[#place(top + left, dx: (w - iw) * ${px}, dy: (h - ih) * ${py})[${image}]]}`;
 }
 export class GridLayout extends GridBase {
+	protected trackList(tracks: Track[]) {
+		const first = tracks[0];
+		if (
+			typeof first !== 'string' &&
+			tracks.every(
+				(track): track is Exclude<Track, string> =>
+					typeof track !== 'string' && track.name === first.name,
+			)
+		)
+			return `(${tracks.map((track) => track.tuple).join(',')},).map(${first.name})`;
+		return `(${tracks.map((track) => (typeof track === 'string' ? track : `${track.name}(${track.tuple})`)).join(', ')},)`;
+	}
+	protected autoTrack(index: number) {
+		if (this.dynamicWidth || this.contents) return;
+		const row = this.tracks.cellRows[index];
+		const { labels, language } = this.renderer;
+		if (
+			labels &&
+			!language &&
+			row.every(
+				(cell, j): cell is typeof cell & { content: string } =>
+					cell.child === undefined &&
+					isPlainCell(cell.content) &&
+					this.cellWidths[index][j] > 0,
+			) &&
+			this.renderer.paragraphFont().bundledBase
+		) {
+			// Rows with the same widths and insets differ only in their label indices.
+			const indices: number[] = [];
+			const heights = row.map(({ content, inset }, j) => {
+				const { ref, index: id } = labels.measure(
+					content,
+					{},
+					this.cellWidths[index][j],
+				).width;
+				indices.push(id);
+				return `${inset.top + inset.bottom} + pdf-lib-computed.${ref}.at(r.at(${j})).height`;
+			});
+			const body = `calc.max(${heights.join(',')}) * 1pt`;
+			const functions = labels.rowFunctions;
+			let name = functions.get(body);
+			if (!name) {
+				name = `pdf-lib-height-${functions.size}`;
+				functions.set(body, name);
+			}
+			return { name, tuple: `(${indices.join(',')},)` };
+		}
+		const cells: string[] = [];
+		for (const { child, inset } of row) {
+			const stack = child === undefined ? undefined : this.stacks[child];
+			if (!stack?.sizes) return;
+			cells.push(
+				`(${stack.height + inset.top + inset.bottom}pt, ${stack.sizes.join(',')})`,
+			);
+		}
+		return `pdf-lib-track((${cells.join(',')},))`;
+	}
 	sourceWidth(available: string) {
 		const { width, maxWidth, fractionSum } = this.tracks;
 		if (!fractionSum) return `${this.width}pt`;

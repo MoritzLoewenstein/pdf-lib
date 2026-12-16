@@ -41,7 +41,7 @@ import {
 	typstColor,
 } from './delta-to-typst.ts';
 import { type RendererOptions, TypstDocument } from './document.ts';
-import { cellMeasurement, GridLayout, shareable } from './local-table.ts';
+import { cellMeasurement, GridLayout } from './local-table.ts';
 import {
 	Column,
 	Image,
@@ -53,6 +53,7 @@ import {
 	Svg,
 	Text,
 } from './nodes.ts';
+import { shareable } from './table.ts';
 import { LayoutTemplates } from './templates.ts';
 
 type LabelProbe = {
@@ -152,37 +153,7 @@ export class Renderer extends TypstDocument {
 		await prepareRow(item.nodes, item, item.settings, Node, (items) =>
 			this.fitRowItems(items),
 		);
-		item.wraps = [];
-		if (item.settings.flexWrap !== 'wrap') return;
-		let used = 0;
-		for (const node of item.nodes) {
-			const previousRow = item.wraps.at(-1);
-			if (
-				!previousRow ||
-				used + item.settings.columnGap + node.width > item.innerWidth + 1e-8
-			) {
-				const row = new Row({
-					...item.settings,
-					width: item.innerWidth,
-					minHeight: 0,
-					height:
-						typeof item.settings.height === 'number'
-							? item.settings.height
-							: undefined,
-					flexWrap: 'nowrap',
-					paddingLeft: 0,
-					paddingRight: 0,
-					paddingTop: 0,
-					paddingBottom: 0,
-				}).attach(this);
-				item.wraps.push(row);
-				used = 0;
-			}
-			const row = item.wraps[item.wraps.length - 1];
-			used += node.width + (row.nodes.length ? item.settings.columnGap : 0);
-			row.nodes.push(node);
-		}
-		if (item.wraps.length === 1) item.wraps = [];
+		item.wrap();
 	}
 
 	protected fontsChanged() {

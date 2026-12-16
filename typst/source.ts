@@ -1,19 +1,22 @@
 import { cachedResource, isRemote } from '../shared/download.ts';
+import { prepareRow } from '../shared/flex.ts';
 import { bundledFontFamily, defaultFontPreset } from '../shared/font-preset.ts';
 import { loadFont } from '../shared/font-source.ts';
 import { alignment } from '../shared/node-settings.ts';
 import type { Node as AuthoredNode } from '../shared/nodes.ts';
 import type { FontFaceOptions } from '../shared/types.ts';
 import { LabelBatch } from './computations.ts';
-import { quoted, typstColor } from './delta-to-typst.ts';
+import { bundledFontBoxEm, quoted, typstColor } from './delta-to-typst.ts';
 import {
 	imageDimensions,
 	type RendererOptions,
 	TypstDocument,
 } from './document.ts';
-import { type Column, Row, Text } from './nodes.ts';
+import { Column, Node, Row, Text } from './nodes.ts';
 import { flexSource } from './remote-flex.ts';
 import * as remote from './remote-layout.ts';
+import { GridBase, shareable } from './table.ts';
+import { LayoutTemplates } from './templates.ts';
 
 export class SourceDocument extends TypstDocument {
 	readonly #delegateResources: boolean;
@@ -179,6 +182,30 @@ export class SourceDocument extends TypstDocument {
 		);
 	}
 	async prepareRow(row: Row) {
+		row.cellStack = remote.cellStack(row);
+		if (row.cellStack) return;
+		row.flexLabelHeight = remote.flexLabelHeight(row);
+		if (row.flexLabelHeight) return;
+		// Only intrinsic siblings need the worker's widths before distributing space.
+		if (
+			!row.dynamicWidth &&
+			row.settings.width !== 'fit-content' &&
+			!(row.remoteFit && row.settings.flexWrap === 'wrap') &&
+			row.nodes.every(({ settings: s, insets }) => {
+				if (s.width === 'auto') return false;
+				// Keep the worker's overflow check for zero-basis items with an inset.
+				if (s.flexGrow && !s.flexBasis && (insets.left || insets.right))
+					return false;
+				return (
+					s.width !== 'fit-content' || s.flexGrow || s.flexBasis !== undefined
+				);
+			})
+		) {
+			await prepareRow(row.nodes, row, row.settings, Node);
+			if (row.remoteFit) row.nativeFlex = true;
+			else row.wrap();
+			return;
+		}
 		if (
 			row.remoteFit ||
 			row.dynamicWidth ||
@@ -189,6 +216,8 @@ export class SourceDocument extends TypstDocument {
 					s.flexGrow || s.flexBasis !== undefined || s.width === undefined,
 			)
 		) {
+			row.textGrid = remote.textGrid(row);
+			if (row.textGrid) return;
 			row.nativeFlex = true;
 			if (row.settings.width === 'fit-content') row.dynamicWidth = true;
 			await Promise.all(
@@ -251,16 +280,47 @@ export class SourceDocument extends TypstDocument {
 						}
 						if (this.diagnostics.errors.length)
 							throw new Error(this.diagnostics.errors[0].message);
-						for (const { node, breakable } of layout) {
+						const templates = new LayoutTemplates();
+						const grids: GridBase[] = [];
+						for (const { node, breakable, parent } of layout) {
+							if (node instanceof GridBase) grids.push(node);
+							if (
+								!parent &&
+								(node instanceof Column || node instanceof Row) &&
+								(shareable(node) ||
+									(node.constructor === Column &&
+										node.layoutChildren.every((child) =>
+											child instanceof GridBase
+												? !child.layoutChildren.length
+												: shareable(child),
+										)))
+							)
+								node.templates = templates;
+							if (
+								!this.language &&
+								node instanceof Text &&
+								node.plainLabel &&
+								!node.settings.pageParts
+							)
+								node.fontBox =
+									(node.settings.fontSize ?? this.fontSize) * bundledFontBoxEm;
 							if (!breakable || !(node instanceof Row)) continue;
+							if (
+								node.nodes.every(
+									(child) => child.fixedHeight >= 0 && !child.settings.href,
+								)
+							)
+								continue;
 							const cells = node.nodes.map((child) =>
 								node.needsCellHeight(child),
 							);
 							if (cells.includes(true)) node.remoteFit = cells;
 						}
 						await Promise.all(nodes.map((node) => node.prepareForRender()));
+						GridBase.shareCells(grids, templates);
 						const last = index === sections.length - 1;
 						let body = await this.body(nodes, explicit, last);
+						body = templates.definitions.join('') + body;
 						if (last && this.placedEnd) {
 							await this.placedEnd.node.prepareForRender();
 							body += await this.closing(this.placedEnd);
@@ -282,7 +342,7 @@ export class SourceDocument extends TypstDocument {
 							: '';
 					return {
 						computations: labels.calls,
-						source: `${standard}${documentSettings}${computed}${this.textDefaults}#let pdf-lib-final = true\n${pages.some((page) => page.includes('pdf-lib-lines(')) ? flexSource : ''}${pages.join('\n')}`,
+						source: `${standard}${documentSettings}${computed}${this.textDefaults}#let pdf-lib-final = true\n${remote.gridSource(labels)}${pages.some((page) => /pdf-lib-(lines|row)\(/.test(page)) ? flexSource : ''}${pages.join('\n')}`,
 						files: this.#files,
 						resources: this.#resources,
 						...(await this.#fontFiles()),

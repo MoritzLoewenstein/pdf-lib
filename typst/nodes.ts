@@ -396,7 +396,11 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 			if (
 				inColumn &&
 				this instanceof Row &&
-				(this.fitsPage || this.stackLabels() || this.hasFixedTextTracks())
+				(this.cellStack ||
+					this.textGrid ||
+					this.fitsPage ||
+					this.stackLabels() ||
+					this.hasFixedTextTracks())
 			)
 				return gap + inner;
 		}
@@ -829,7 +833,7 @@ export class Column extends Node {
 			minimum,
 			bounded,
 			grow,
-			this.settings.justifyContent,
+			this,
 			allocation,
 		);
 	}
@@ -919,6 +923,11 @@ export class Row extends Node {
 	templates?: LayoutTemplates;
 	/** @internal Native text measurements proved this row fits on the current page. */
 	fitsPage = false;
+	/** @internal A grid cell can use the same worker measurements for content and height. */
+	cellStack?: { source: string; index: number };
+	/** @internal Precomputed remote row layouts for definite containing widths. */
+	flexLabelHeight?: string;
+	textGrid?: string;
 	// A lone full-width column sets the row's natural height itself. There is
 	// no sibling to stretch against, and no need for a grid to fragment it.
 	private flowsDirectly(node: Node) {
@@ -949,6 +958,21 @@ export class Row extends Node {
 	private needsTrackHeight(node: Node) {
 		// Plain, top-aligned text can flow directly in the grid without knowing the track height.
 		if (!this.minHeight && node instanceof Text && node.plainText) return false;
+		// The grid paints a rectangular fill across the whole track. Padding
+		// alone doesn't require a second pass to stretch the text block.
+		if (
+			this.renderer.remote &&
+			!this.minHeight &&
+			node instanceof Text &&
+			node.splittable &&
+			!node.minHeight &&
+			!node.settings.href &&
+			node.settings.writingMode === 'horizontal-tb' &&
+			(!node.settings.alignContent || node.settings.alignContent === 'start') &&
+			!node.borderFrame() &&
+			!borderRadii(node.settings).some((radius) => radius > 0)
+		)
+			return false;
 		if (this.flowsDirectly(node)) return false;
 		// An unpainted column with no vertical distribution uses only its natural height.
 		if (
@@ -1036,6 +1060,38 @@ export class Row extends Node {
 	async prepareForRender() {
 		return this.renderer.prepareRow(this);
 	}
+	/** @internal Group resolved tracks into lines. */
+	wrap() {
+		this.wraps = [];
+		if (this.settings.flexWrap !== 'wrap') return;
+		let used = 0;
+		const width = this.innerWidth;
+		for (const node of this.nodes) {
+			let row = this.wraps.at(-1);
+			const childWidth = node.width;
+			if (!row || used + this.settings.columnGap + childWidth > width + 1e-8) {
+				row = new Row({
+					...this.settings,
+					width,
+					minHeight: 0,
+					height:
+						typeof this.settings.height === 'number'
+							? this.settings.height
+							: undefined,
+					flexWrap: 'nowrap',
+					paddingLeft: 0,
+					paddingRight: 0,
+					paddingTop: 0,
+					paddingBottom: 0,
+				}).attach(this.renderer);
+				this.wraps.push(row);
+				used = 0;
+			}
+			used += childWidth + (row.nodes.length ? this.settings.columnGap : 0);
+			row.nodes.push(node);
+		}
+		if (this.wraps.length === 1) this.wraps = [];
+	}
 	remainingWidth(tracks = this.nodes) {
 		return (
 			this.innerWidth -
@@ -1088,6 +1144,7 @@ export class Row extends Node {
 	}
 	get fittedLabel() {
 		const [only] = this.nodes;
+		if (this.flexLabelHeight && only instanceof Text) return only;
 		if (
 			this.nodes.length === 1 &&
 			only instanceof Text &&
@@ -1154,6 +1211,12 @@ export class Row extends Node {
 			);
 		}
 		if (!this.nodes.length) return '';
+		if (this.cellStack) return this.cellStack.source;
+		if (this.textGrid && !bounded) {
+			const templates =
+				this.parent instanceof Column ? this.parent.templates : this.templates;
+			return templates ? templates.use(this.textGrid) : this.textGrid;
+		}
 		const flow = !bounded && this.splittable && !this.renderer.measuringBody;
 		const costs = flow ? '#set text(costs: (widow: 0%, orphan: 0%))\n' : '';
 		if (!this.nativeFlex && !bounded && this.flowsDirectly(this.nodes[0])) {
@@ -1317,7 +1380,9 @@ export class Row extends Node {
 				linkFragments,
 				allocation,
 			);
-			return costs ? `#[${costs}${body}]` : body;
+			const grid =
+				this.templates && !allocation ? this.templates.use(body) : body;
+			return costs ? `#[${costs}${grid}]` : grid;
 		}
 		// A flexible spacer track has a gutter on each side.
 		const gutter = spread

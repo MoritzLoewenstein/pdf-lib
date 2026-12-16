@@ -157,6 +157,89 @@ it('measures wrapped text at the width left by an intrinsic sibling, gap and pad
 	);
 });
 
+it('allocates padded vertical flex rows using the label height at its wrapping width', async () => {
+	const here = new LocalRenderer();
+	const there = new remote.Renderer();
+	const column = { width: 170, height: 190, padding: 8, gap: 5 };
+	const label = { flex: 1, padding: 6, alignItems: 'center' } as const;
+	for (const text of [
+		'Short',
+		'A station name that spans several lines at this width',
+	]) {
+		here.add(
+			new local.Column(
+				[
+					new local.Row([new local.Text(text)], label),
+					new local.Text('Reviewed', { flex: 2 }),
+				],
+				column,
+			),
+		);
+		there.add(
+			new remote.Column(
+				[
+					new remote.Row([new remote.Text(text)], label),
+					new remote.Text('Reviewed', { flex: 2 }),
+				],
+				column,
+			),
+		);
+	}
+	const upload = await readUpload(there);
+	expect(upload.computations.m0.args.width).toBe(142);
+	expect(upload.source).not.toContain('measure(item');
+	expect(upload.source).not.toContain('#layout(size =>');
+	const [pdf] = await compileUpload(upload);
+	expect(await extractPdfSnapshot(pdf.slice().buffer)).toEqual(
+		await extractPdfSnapshot(await renderPdf(here)),
+	);
+});
+
+it('shares nested rows with an uncapped grower between unequal intrinsic siblings', async () => {
+	const here = new LocalRenderer();
+	const there = new remote.Renderer();
+	const row = { width: 290, gap: 7 };
+	const body = 'A longer description that wraps in the remaining space.';
+	const labels = ['A', 'Longer label', 'Third', 'D'];
+	here.add(
+		new local.Column(
+			labels.map(
+				(text, i) =>
+					new local.Row(
+						[
+							new local.Text(text),
+							new local.Text(body, { flex: 1 }),
+							new local.Text(String(i)),
+						],
+						row,
+					),
+			),
+		),
+	);
+	there.add(
+		new remote.Column(
+			labels.map(
+				(text, i) =>
+					new remote.Row(
+						[
+							new remote.Text(text),
+							new remote.Text(body, { flex: 1 }),
+							new remote.Text(String(i)),
+						],
+						row,
+					),
+			),
+		),
+	);
+	const upload = await readUpload(there);
+	expect(upload.source).not.toContain('pdf-lib-lines(');
+	expect(upload.source).toContain('#let pdf-lib-layout-');
+	const [pdf] = await compileUpload(upload);
+	expect(await extractPdfSnapshot(pdf.slice().buffer)).toEqual(
+		await extractPdfSnapshot(await renderPdf(here)),
+	);
+});
+
 it('keeps page fields and unsupported typography in Typst', async () => {
 	const upload = await readUpload(
 		new remote.Renderer({ language: 'de' }).setFooter(
@@ -521,6 +604,121 @@ it('packs measured labels and redistributes capped widths before laying out nest
 	);
 });
 
+it('preserves cell arguments and capped tracks across repeated and wrapped layouts', async () => {
+	const here = new LocalRenderer();
+	const there = new remote.Renderer();
+	const labels = ['same', 'same', 'short', 'a longer label', 'last', 'end'];
+	const grid = { gridTemplateColumns: [150, 150] };
+	const row = { width: 250, gap: 5, flexWrap: 'wrap' } as const;
+	const tracks = [
+		{ flex: 2, flexBasis: 60, maxWidth: 80 },
+		{ flex: 1, flexBasis: 80 },
+		{ flex: 1, flexBasis: 140 },
+	];
+	here.add(
+		new local.Grid(
+			labels.map((label) => new local.Cell(new local.Text(label))),
+			grid,
+		),
+		new local.Row(
+			tracks.map((s, i) => new local.Text(String(i), s)),
+			row,
+		),
+	);
+	there.add(
+		new remote.Grid(
+			labels.map((label) => new remote.Cell(new remote.Text(label))),
+			grid,
+		),
+		new remote.Row(
+			tracks.map((s, i) => new remote.Text(String(i), s)),
+			row,
+		),
+	);
+	const upload = await readUpload(there);
+	expect(upload.source).not.toContain('pdf-lib-lines(');
+	const [pdf] = await compileUpload(upload);
+	expect(await extractPdfSnapshot(pdf.slice().buffer)).toEqual(
+		await extractPdfSnapshot(await renderPdf(here)),
+	);
+});
+
+it('sizes grid tracks from fitted labels and lets a wrapped cell expand its row', async () => {
+	const here = new LocalRenderer();
+	const there = new remote.Renderer();
+	const grid = { gridTemplateColumns: [132, 165], gap: 7 };
+	const row = { width: 'fit-content', gap: 4 } as const;
+	const card = { padding: 6, gap: 3 };
+	const bar = { width: '70%', height: 6, backgroundColor: '#006357' } as const;
+	const labels = [
+		'A',
+		'B',
+		'Long enough to wrap across several lines in this narrow cell',
+		'C',
+		'A',
+		'D',
+	];
+	const sizes = labels.map((_, i) => ({ fontSize: i % 2 ? 19 : 11 }));
+	here.add(
+		new local.Grid(
+			labels.map(
+				(label, i) =>
+					new local.Cell(
+						new local.Column(
+							[
+								new local.Row([new local.Text(label, sizes[i])], row),
+								new local.Row(
+									[
+										new local.Text('Plot'),
+										new local.Text(String(i), { fontWeight: 'bold' }),
+									],
+									row,
+								),
+								new local.Node(bar),
+							],
+							card,
+						),
+					),
+			),
+			grid,
+		),
+		new local.Text('After grid'),
+	);
+	there.add(
+		new remote.Grid(
+			labels.map(
+				(label, i) =>
+					new remote.Cell(
+						new remote.Column(
+							[
+								new remote.Row([new remote.Text(label, sizes[i])], row),
+								new remote.Row(
+									[
+										new remote.Text('Plot'),
+										new remote.Text(String(i), { fontWeight: 'bold' }),
+									],
+									row,
+								),
+								new remote.Node(bar),
+							],
+							card,
+						),
+					),
+			),
+			grid,
+		),
+		new remote.Text('After grid'),
+	);
+	const upload = await readUpload(there);
+	expect(upload.source).toContain('rows: (pdf-lib-track(');
+	expect(upload.source).not.toContain('pdf-lib-row(');
+	const [pdf, , warnings] = await compileUpload(upload);
+	expect(warnings).toEqual([]);
+	expect(await extractPdfSnapshot(pdf.slice().buffer)).toEqual(
+		await extractPdfSnapshot(await renderPdf(here)),
+	);
+});
+
 it('fails the standalone compile when a growing item has no inner width', async () => {
 	const renderer = new remote.Renderer().add(
 		new remote.Row(
@@ -555,6 +753,71 @@ it('leaves reserved height checks to the standalone compile', async () => {
 	const upload = await readUpload(renderer);
 	await expect(compileUpload(upload)).rejects.toThrow(
 		'Header exceeds reserved height',
+	);
+});
+
+it('paginates wrapped table rows with asymmetric padding and repeating headers', async () => {
+	const options = { size: [240, 180], margin: 10 } as const;
+	const table = { gridTemplateColumns: [70, 150], headerRows: 1 };
+	const long = 'Continue along the river and turn left at the station';
+	const entries = Array.from({ length: 10 }, (_, i) => [
+		i ? `Stop ${i}` : 'Stop',
+		i % 2 ? long : 'Route',
+	]).flat();
+	const padding = (i: number) =>
+		i % 2 ? { paddingBottom: 8 } : { paddingTop: 11 };
+	const here = new LocalRenderer(options).add(
+		new local.Table(
+			entries.map((text, i) => new local.Cell(text, padding(i))),
+			table,
+		),
+	);
+	const there = new remote.Renderer(options).add(
+		new remote.Table(
+			entries.map((text, i) => new remote.Cell(text, padding(i))),
+			table,
+		),
+	);
+	const upload = await readUpload(there);
+	expect(upload.computations.m1.args.labels).toEqual(['Route', long]);
+	const [pdf] = await compileUpload(upload);
+	const snapshot = await extractPdfSnapshot(pdf.slice().buffer);
+	expect(snapshot.pageCount).toBeGreaterThan(1);
+	expect(snapshot).toEqual(await extractPdfSnapshot(await renderPdf(here)));
+});
+
+it('keeps unmeasured rows unbreakable next to measured table rows', async () => {
+	const options = { size: [240, 128], margin: 10 } as const;
+	const table = { gridTemplateColumns: [70, 150] };
+	const entries = [
+		'A',
+		'First',
+		'B',
+		'Second',
+		'C',
+		'Third',
+		'D',
+		'One\nTwo\nThree',
+		'E',
+		'Last',
+	];
+	const here = new LocalRenderer(options).add(
+		new local.Table(
+			entries.map((text) => new local.Cell(text)),
+			table,
+		),
+	);
+	const there = new remote.Renderer(options).add(
+		new remote.Table(
+			entries.map((text) => new remote.Cell(text)),
+			table,
+		),
+	);
+	const upload = await readUpload(there);
+	expect(upload.source).toContain('cell("D")');
+	const [pdf] = await compileUpload(upload);
+	expect(await extractPdfSnapshot(pdf.slice().buffer)).toEqual(
+		await extractPdfSnapshot(await renderPdf(here)),
 	);
 });
 

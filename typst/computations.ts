@@ -24,6 +24,9 @@ export interface LabelCall {
 
 export class LabelBatch {
 	readonly calls: Record<string, LabelCall> = {};
+	readonly rowFunctions = new Map<string, string>();
+	readonly stackFunctions = new Map<string, string>();
+	readonly stacks = new Map<string, number>();
 	#groups = new Map<string, { id: string; indices: Map<string, number> }>();
 
 	#defaults: TypstDocument;

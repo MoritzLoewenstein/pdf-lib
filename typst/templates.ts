@@ -13,7 +13,7 @@ export class LayoutTemplates {
 		// Only process built-in markup. quoted() encodes embedded quotes as
 		// Unicode escapes, so consume whole strings before looking for lengths.
 		const body = source.replace(
-			/#?"[^"]*"|(?<=width: )\d+(?:\.\d+)?pt/g,
+			/#?"[^"]*"|(?<=width: )\d+(?:\.\d+)?pt|(?<=\.at\()\d+(?=\)\.width)|(?<=pdf-lib-stack\()\d+/g,
 			(token) => {
 				if (token.startsWith('"')) return token;
 				const text = token.startsWith('#');
