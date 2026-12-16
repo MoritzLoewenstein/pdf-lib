@@ -12,6 +12,7 @@ describe('loadImageBytes', () => {
 		async (source) => {
 			expect(rasterInfo(await loadImageBytes(source))).toEqual({
 				format: 'PNG',
+				orientation: 1,
 				width: 1216,
 				height: 192,
 			});
@@ -94,6 +95,7 @@ describe('rasterInfo', () => {
 			);
 			expect(rasterInfo(bytes.subarray(1))).toEqual({
 				format: 'JPEG',
+				orientation: 1,
 				width: 772,
 				height: 258,
 			});
@@ -102,29 +104,23 @@ describe('rasterInfo', () => {
 
 	it('rejects truncated PNG headers and zero dimensions', async () => {
 		const bytes = await loadImageBytes(logo.href);
-		expect(() => rasterInfo(bytes.subarray(0, 23))).toThrow(
-			'Invalid PNG image data.',
-		);
+		expect(() => rasterInfo(bytes.subarray(0, 23))).toThrow(/invalid png/i);
+		bytes.fill(0, 20, 24);
+		expect(() => rasterInfo(bytes)).toThrow('Invalid image metadata.');
 		bytes.fill(0, 16, 20);
-		expect(() => rasterInfo(bytes)).toThrow('Invalid PNG image data.');
+		expect(() => rasterInfo(bytes)).toThrow(/invalid png/i);
 	});
 
-	it.each([
-		'ff',
-		'ffe10001',
-		'ffc0000b08',
-		'ffc00002080102030401',
-		'ffda',
-		'ffd9',
-	])('rejects malformed JPEG segments: %s', (hex) => {
-		expect(() => rasterInfo(Buffer.from(`ffd8${hex}`, 'hex'))).toThrow(
-			'Failed to parse JPEG dimensions.',
-		);
-	});
+	it.each(['ff', 'ffe10001', 'ffc0000b08', 'ffda', 'ffd9'])(
+		'rejects JPEGs without readable dimensions: %s',
+		(hex) => {
+			expect(() => rasterInfo(Buffer.from(`ffd8${hex}`, 'hex'))).toThrow(
+				/jpg/i,
+			);
+		},
+	);
 
 	it('rejects unknown formats', () => {
-		expect(() => rasterInfo(new Uint8Array())).toThrow(
-			'Only PNG and JPEG are supported.',
-		);
+		expect(() => rasterInfo(new Uint8Array())).toThrow('Unsupported file type');
 	});
 });

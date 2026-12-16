@@ -79,7 +79,9 @@ Validate the result with a PDF/UA-1 checker such as veraPDF. Review reading orde
 
 ## Images and SVG
 
-In Node.js, both engines load PNG and JPEG images from local paths and `file:`, HTTP(S), `data:` or `blob:` URLs. Both detect the format from the image bytes. Use `Image` for raster images and `Svg` for vector artwork.
+Use `Image` for JPEG, PNG, WebP and GIF in both engines. jsPDF also accepts BMP. Both engines detect the format from the bytes and honor JPEG EXIF orientation when sizing and drawing images. In Node.js, use local paths or `file:`, HTTP(S), `data:` or `blob:` URLs. Use `Svg` for vector artwork.
+
+jsPDF converts WebP, GIF and BMP to JPEG, so it loses transparency and uses only the first frame of animated GIFs. Use PNG for transparency across engines. jsPDF embeds original JPEG bytes, including any EXIF metadata. Strip sensitive metadata such as GPS coordinates before sharing the PDF.
 
 Typst fits SVG artwork proportionally inside its viewport. jsPDF follows the SVG's `preserveAspectRatio`. Use the node's `href` for a clickable graphic across engines. Internal SVG links may be lost, and neither engine turns `<title>` or `<desc>` into PDF alternative text automatically.
 

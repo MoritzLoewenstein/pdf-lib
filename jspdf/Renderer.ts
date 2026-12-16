@@ -285,20 +285,15 @@ export class Renderer extends Document<Node> {
 
 	#loadRaster(url: string): Promise<RasterImage> {
 		return cachedResource(this.#rasters, url, async () => {
-			let bytes = await loadImageBytes(
+			const bytes = await loadImageBytes(
 				url,
 				(status) => `Failed to load image from URL: ${url} (${status})`,
 				this.downloads,
 			);
-			if (
-				typeof Image !== 'undefined' &&
-				bytes[0] === 0xff &&
-				bytes[1] === 0xd8
-			)
-				bytes = await this.#prepareBrowserJpeg(
-					new Blob([new Uint8Array(bytes)]),
-				);
-			return { bytes, ...rasterInfo(bytes) };
+			const info = rasterInfo(bytes);
+			if (!['JPEG', 'PNG', 'WEBP', 'GIF', 'BMP'].includes(info.format))
+				throw new Error(`Unsupported jsPDF image format: ${info.format}.`);
+			return { bytes, ...info };
 		});
 	}
 
@@ -315,31 +310,8 @@ export class Renderer extends Document<Node> {
 	async getImageDimensions(
 		url: string,
 	): Promise<{ width: number; height: number }> {
-		// Measure the same oriented bytes that we draw.
 		const { width, height } = await this.#loadRaster(url);
 		return { width, height };
-	}
-
-	async #prepareBrowserJpeg(blob: Blob): Promise<Uint8Array> {
-		// Temporary workaround until jsPDF handles JPEG EXIF orientation: https://github.com/parallax/jsPDF/pull/4025
-		const bitmap = await createImageBitmap(blob, {
-			imageOrientation: 'from-image',
-		});
-		try {
-			const canvas = document.createElement('canvas');
-			canvas.width = bitmap.width;
-			canvas.height = bitmap.height;
-			const context = canvas.getContext('2d');
-			if (!context) throw new Error('Could not prepare JPEG for PDF export');
-			context.drawImage(bitmap, 0, 0);
-			const jpeg = await new Promise<Blob | null>((resolve) =>
-				canvas.toBlob(resolve, 'image/jpeg'),
-			);
-			if (!jpeg) throw new Error('Could not encode JPEG for PDF export');
-			return new Uint8Array(await jpeg.arrayBuffer());
-		} finally {
-			bitmap.close();
-		}
 	}
 
 	/** @internal */
@@ -350,8 +322,36 @@ export class Renderer extends Document<Node> {
 		width: number,
 		height: number,
 	): Promise<this> {
-		const { bytes, format } = await this.#loadRaster(url);
-		this.doc.addImage(bytes, format, x, y, width, height, url, 'FAST');
+		const { bytes, format, orientation } = await this.#loadRaster(url);
+		const { doc } = this;
+		if (orientation === 1) {
+			doc.addImage(bytes, format, x, y, width, height, url, 'FAST');
+			return this;
+		}
+
+		// Map the unit image at the PDF's bottom-left origin into the target box.
+		const pageHeight = doc.internal.pageSize.getHeight();
+		const top = pageHeight - y;
+		const bottom = top - height;
+		const right = x + width;
+		const transforms: Record<number, Parameters<typeof doc.Matrix>> = {
+			2: [-width, 0, 0, height, right, bottom],
+			3: [-width, 0, 0, -height, right, top],
+			4: [width, 0, 0, -height, x, top],
+			5: [0, -height, -width, 0, right, top],
+			6: [0, -height, width, 0, x, top],
+			7: [0, height, width, 0, x, bottom],
+			8: [0, height, -width, 0, right, bottom],
+		};
+		doc.saveGraphicsState();
+		try {
+			doc.setCurrentTransformationMatrix(
+				doc.Matrix(...transforms[orientation]),
+			);
+			doc.addImage(bytes, format, 0, pageHeight - 1, 1, 1, url, 'FAST');
+		} finally {
+			doc.restoreGraphicsState();
+		}
 		return this;
 	}
 

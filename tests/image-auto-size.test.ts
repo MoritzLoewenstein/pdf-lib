@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Delta, Image as Raster } from '../index.ts';
 import { Image } from '../jspdf/Image.ts';
 import { Renderer } from '../jspdf/Renderer.ts';
+import { Renderer as TypstRenderer } from '../typst/renderer.ts';
 
 interface ImageFixture {
 	path: string;
@@ -71,34 +72,92 @@ function createRendererMock(fixtures: ImageFixture[]) {
 }
 
 describe('Image loading', () => {
+	// 2x1 JPEG, deliberately labelled as a PNG.
+	const jpeg =
+		'data:image/png;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAIBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+
+	it.each([
+		['GIF', 'R0lGODdhBAACAIEAAP8AAAAAAAAAAAAAACwAAAAABAACAAAIBwABCBwoMCAAOw=='],
+		['WebP', 'UklGRhwAAABXRUJQVlA4TA8AAAAvA0AAAAcQ/Y/+ByKi/wEA'],
+		[
+			'BMP',
+			'Qk1OAAAAAAAAADYAAAAoAAAABAAAAAIAAAABABgAAAAAABgAAADEDgAAxA4AAAAAAAAAAAAAAAD/AAD/AAD/AAD/AAD/AAD/AAD/AAD/',
+		],
+	])(
+		'detects and renders %s from bytes in supported engines',
+		async (format, data) => {
+			const source = `data:application/octet-stream;base64,${data}`;
+			for (const renderer of [new Renderer(), new TypstRenderer()]) {
+				if (format === 'BMP' && renderer instanceof TypstRenderer) {
+					await expect(renderer.getImageDimensions(source)).rejects.toThrow(
+						'Unsupported Typst image format: BMP',
+					);
+					continue;
+				}
+				expect(await renderer.getImageDimensions(source)).toEqual({
+					width: 4,
+					height: 2,
+				});
+				renderer.add(new Raster(source, { width: 40, height: 'auto' }));
+				const { pdf, diagnostics } = await renderer.toArrayBuffer();
+				expect(diagnostics.errors).toEqual([]);
+				expect(pdf).not.toBeNull();
+			}
+		},
+	);
+
+	it('rejects formats that image-meta recognizes but jsPDF cannot embed', async () => {
+		const ppm =
+			'data:image/png;base64,UDYKNCAyCjI1NQr/AAD/AAD/AAD/AAD/AAD/AAD/AAD/AAA=';
+		await expect(new Renderer().getImageDimensions(ppm)).rejects.toThrow(
+			'Unsupported jsPDF image format: PNM',
+		);
+	});
+
+	it.each([1, 2, 3, 4, 5, 6, 7, 8, 9])(
+		'measures JPEG EXIF orientation %i in both engines',
+		async (orientation) => {
+			// Insert an APP1 segment with a single big-endian TIFF orientation entry.
+			const bytes = Buffer.concat([
+				Buffer.from(
+					'ffd8ffe100224578696600004d4d002a000000080001011200030000000100',
+					'hex',
+				),
+				Buffer.from([orientation, 0, 0, 0, 0, 0, 0]),
+				Buffer.from(jpeg.split(',')[1], 'base64').subarray(2),
+			]);
+			const source = `data:image/jpeg;base64,${bytes.toString('base64')}`;
+			const expected =
+				orientation >= 5 && orientation <= 8
+					? { width: 1, height: 2 }
+					: { width: 2, height: 1 };
+			const renderer = new Renderer();
+			for (const engine of [renderer, new TypstRenderer()])
+				expect(await engine.getImageDimensions(source)).toEqual(expected);
+			const matrix = vi.spyOn(renderer.doc, 'Matrix');
+			await renderer.renderImage(source, 13, 17, 40, 80);
+			if (orientation === 6)
+				expect(matrix).toHaveBeenCalledWith(
+					0,
+					-80,
+					40,
+					0,
+					13,
+					renderer.doc.internal.pageSize.getHeight() - 17,
+				);
+			expect(
+				Buffer.from(renderer.doc.output('arraybuffer')).includes(bytes),
+			).toBe(true);
+		},
+	);
+
 	it.each(['node', 'browser'])(
 		'infers background, Image and Delta formats from bytes in %s',
 		async (runtime) => {
-			// 2x1 JPEG, deliberately labelled as a PNG.
-			const jpeg =
-				'data:image/png;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAIBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
 			const png = `data:image/jpeg;base64,${readFileSync(LOGO.path, 'base64')}`;
 			const renderer = new Renderer({ backgroundImage: jpeg });
 			const addImage = vi.spyOn(renderer.doc, 'addImage');
-			if (runtime === 'browser') {
-				vi.stubGlobal('Image', class {});
-				vi.stubGlobal('createImageBitmap', async () => ({
-					width: 2,
-					height: 1,
-					close() {},
-				}));
-				vi.stubGlobal('document', {
-					createElement: () => ({
-						getContext: () => ({ drawImage() {} }),
-						toBlob: async (done: BlobCallback) =>
-							done(await (await fetch(jpeg)).blob()),
-					}),
-				});
-				vi.spyOn(renderer, 'getImageDimensions').mockResolvedValue({
-					width: 2,
-					height: 1,
-				});
-			}
+			if (runtime === 'browser') vi.stubGlobal('Image', class {});
 			try {
 				renderer.add(
 					new Raster(png, { width: 20, height: 10 }),

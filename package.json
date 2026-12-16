@@ -113,6 +113,7 @@
 	"dependencies": {
 		"@xmldom/xmldom": "^0.9.12",
 		"fast-justify": "0.0.2",
-		"hyphen": "1.14.1"
+		"hyphen": "1.14.1",
+		"image-meta": "0.3.1"
 	}
 }

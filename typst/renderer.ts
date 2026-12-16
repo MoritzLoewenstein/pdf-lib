@@ -505,18 +505,10 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		source: string,
 	): Promise<{ width: number; height: number }> {
 		const { bytes } = await this.#asset(source);
-		try {
-			const { width, height } = rasterInfo(bytes);
-			return { width, height };
-		} catch (error) {
-			if (typeof createImageBitmap !== 'function') throw error;
-			const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
-			try {
-				return { width: bitmap.width, height: bitmap.height };
-			} finally {
-				bitmap.close();
-			}
-		}
+		const { format, width, height } = rasterInfo(bytes);
+		if (!['JPEG', 'PNG', 'WEBP', 'GIF'].includes(format))
+			throw new Error(`Unsupported Typst image format: ${format}.`);
+		return { width, height };
 	}
 
 	/** @internal */
