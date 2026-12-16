@@ -6,12 +6,13 @@ Start with a `Renderer`, add nodes in reading order, and render. Use this guide 
 
 Use Node.js 26 or newer or a browser with `Uint8Array.fromBase64()` support for decoding embedded assets.
 
-| Import suffix | What it provides                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------ |
-| No suffix     | Shared nodes, settings, types and `points()` without loading either renderer.                          |
-| `/typst`      | Typst's `Renderer`, `RendererOptions`, `CustomNode`, `LayoutNode` and optional `init()`.               |
-| `/jspdf`      | jsPDF's `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode`.                                  |
-| `/typst-util` | [Raw Typst compilation and Quill Delta conversion](#raw-typst-and-deltatotypst), without the node API. |
+| Import suffix   | What it provides                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------ |
+| No suffix       | Shared nodes, settings, types and `points()` without loading either renderer.                          |
+| `/typst`        | Typst's `Renderer`, `RendererOptions`, `CustomNode`, `LayoutNode` and optional `init()`.               |
+| `/typst-remote` | [Remote renderer and nodes](#render-typst-on-a-server) for a self-hosted Typst service (experimental). |
+| `/jspdf`        | jsPDF's `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode`.                                  |
+| `/typst-util`   | [Raw Typst compilation and Quill Delta conversion](#raw-typst-and-deltatotypst), without the node API. |
 
 ### Install for Typst
 
@@ -471,6 +472,56 @@ new Svg(logo, {
 ```
 
 Flex images default to `'contain'`. In a row, the logo above starts at 60 pt and shares the remaining space. Its box keeps the allocated width even when `maxHeight` limits the artwork. Without flex or an explicit fit, raster images stretch and SVGs retain their native viewport behavior.
+
+## Render Typst on a server
+
+Use the experimental `/typst-remote` import when you want Typst output without loading WASM or bundled fonts on the client. [Run the render service](https://github.com/MoritzLoewenstein/pdf-lib/tree/main/server#run-with-docker-compose) and create an API key in its dashboard. Keep private keys on your backend. Anyone who can read a browser key can use its quota and saved files.
+
+Import **all nodes and the renderer** from `/typst-remote`, including nodes inside reusable components. `toFormData()` prepares the request. Your code decides where to send it. Let `fetch` set the multipart boundary.
+
+```ts
+import { Renderer, Ref, Text } from '@moritzloewenstein/pdf-lib/typst-remote';
+
+export async function renderPdf(origin: string, apiKey: string) {
+	const report = new Renderer({ title: 'Monthly report' });
+	report.setFooter(new Text([Ref.page(), ' / ', Ref.pages()]));
+	report.add(new Text('Hello, world!'));
+	const response = await fetch(new URL('/v1/render', origin), {
+		method: 'POST',
+		headers: { Authorization: `Bearer ${apiKey}` },
+		body: await report.toFormData(),
+	});
+	if (response.status === 422) {
+		const { code, message } = await response.json();
+		throw new Error(`${code}: ${message}`);
+	}
+	if (!response.ok) throw new Error(`Render failed: ${response.status}`);
+	return response.blob();
+}
+```
+
+The worker measures labels and compiles the PDF in one request. Use `Ref` instead of pagination callbacks. A footer can have a separate first page: `report.setFooter(new Text(Ref.page()), { firstPage: new Text('Cover') })`. Use local `/typst` if you need `measure()`, custom layout nodes or page counts in JavaScript before rendering.
+
+### Reuse fonts and images
+
+By default, the client downloads URL resources and uploads their bytes. For recurring assets, save files under **Files** on the API key. The following helper sends only their names. Remote `addFont()` registers a font synchronously. The worker reads the font family, and the first registered family becomes the default.
+
+```ts
+import {
+	Image,
+	keyFile,
+	Renderer,
+} from '@moritzloewenstein/pdf-lib/typst-remote';
+
+export function addBranding(report: Renderer) {
+	report.addFont(keyFile('Inter-Variable.ttf'));
+	report.add(new Image(keyFile('logo.png'), { width: 120, height: 40 }));
+}
+```
+
+For automatic raster sizing, save the result of `rasterInfo(bytes)` at upload time and pass it as `info` on `Image`. Orientation defaults to `1`. Give saved SVGs fixed dimensions.
+
+For HTTPS assets, `new Renderer({ delegateResources: true })` lets the worker download from resource origins configured on the API key. URLs include their query strings. If the client needs raster dimensions and you omit `info`, it requests the first 4 KiB and may download the full image. Browser requests still need CORS access.
 
 ## Raw Typst and deltaToTypst
 

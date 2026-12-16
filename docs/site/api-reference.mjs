@@ -335,6 +335,7 @@ export function apiReference() {
 		].join('\n'),
 		'## API constructors',
 		'Import nodes and shared types from `@moritzloewenstein/pdf-lib`. Import `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode` from `/jspdf` or `/typst`. Signatures and options are generated from these entry points.',
+		'For [remote Typst rendering](./usage-guide.md#render-typst-on-a-server), import the renderer and nodes together from `/typst-remote`. The local signatures below include methods and callbacks that the remote renderer cannot use.',
 		'Only `/typst` exports `init(options?: { wasmUrl?: string | URL }): Promise<void>`. See [Warm up Typst before the first render](./usage-guide.md#warm-up-typst-before-the-first-render).',
 		...constructors.map(({ markdown }) => markdown),
 		'## Shared value types',

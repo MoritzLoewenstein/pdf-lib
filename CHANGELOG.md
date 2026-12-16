@@ -1,11 +1,12 @@
 # Changelog
 
-## 3.4.0 (unreleased)
+## 3.4.0
 
 ### Experimental remote Typst rendering
 
 - Import the renderer and nodes from `@moritzloewenstein/pdf-lib/typst-remote`. `await renderer.toFormData()` prepares one multipart request without loading a compiler or bundled fonts. Use `Ref` for page numbers and destinations. Keep `/typst` for JavaScript measurements and pagination callbacks.
 - The self-hosted render service compiles PDFs with native Typst. Each API key controls allowed origins, resource limits, quotas and reusable files. The service reports layout and font errors with HTTP 422 and a JSON error code.
+- Use `keyFile('logo.png')` to reuse a file saved for an API key. Set `delegateResources: true` to let the service fetch images and fonts from HTTPS origins allowed by the key. The client uploads resources by default.
 - Pass `info` to a remote `Image` to supply known raster dimensions. Orientation defaults to 1. This avoids a metadata request when the service loads the image.
 
 ### Upgrading from 3.3.0

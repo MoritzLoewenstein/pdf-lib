@@ -2,6 +2,8 @@
 
 Choose **Typst** for native typesetting, tagged content or vector SVG in Node.js. Choose **jsPDF** for direct drawing or to avoid downloading the Typst compiler in a browser. Both accept the same document nodes from the package root, but line breaks and page counts can differ. Compare your document in the [Playground](./playground.html).
 
+To use Typst without downloading its compiler in the browser, [render on a server](./usage-guide.md#render-typst-on-a-server) with the experimental `/typst-remote` entry point. It has its own nodes and sends document content to a service you host. Choose one of the two local renderers below if the document must stay on the device.
+
 | Feature        | Typst (`/typst`)                                                                           | jsPDF (`/jspdf`)                                                                       |
 | -------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
 | Setup          | Bundled WASM compiler. Pass `wasmUrl` in browsers. Compilation runs on the calling thread. | Install the [jsPDF peers](./usage-guide.md#install-for-jspdf). No Typst compiler.      |
