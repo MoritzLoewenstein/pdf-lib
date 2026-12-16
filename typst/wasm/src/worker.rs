@@ -377,6 +377,12 @@ impl Worker {
         let mut warnings = compiled.warnings;
         warnings.extend(exported.warnings);
         typst::comemo::evict(10);
+        if warnings
+            .iter()
+            .any(|w| w.message.starts_with("unknown font family:"))
+        {
+            return Err("missing-font-family".into());
+        }
         Ok(Rendered {
             pdf: exported.output.map_err(|e| messages(&e))?,
             warnings: warnings.into_iter().collect(),

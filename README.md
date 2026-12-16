@@ -104,7 +104,7 @@ report.add(new Image(keyFile('logo.png'), { width: 120, height: 40 }));
 const form = await report.toFormData();
 ```
 
-For automatic raster sizing, pass `info: rasterInfo(bytes)` from the same import. You can compute and store this metadata at upload or build time and reuse it without the original bytes. Its width and height already account for JPEG orientation. Saved SVGs need fixed dimensions.
+For automatic raster sizing, pass `info: rasterInfo(bytes)` from the same import. You can compute and store this metadata at upload or build time and reuse it without the original bytes. Its width and height already account for JPEG orientation. If you supply the metadata yourself, `orientation` defaults to `1` (no rotation or reflection). Saved SVGs need fixed dimensions.
 
 By default the browser uploads all resources. `delegateResources: true` sends HTTPS image and font URLs, including query parameters, to the render host. It grants no permissions. Configure allowed origins on the server alongside the API key. Only delegate resources that the host can access without browser credentials.
 
@@ -152,7 +152,7 @@ Use `Ref.pageLink('#revenue')` instead of a destination callback. Typst measures
 
 The generator batches plain horizontal bundled labels for default or English documents, including eligible fixed grid cells, static decorations and vertical flex bases. Measurements that depend on rich markup, custom typography, pagination, wrapping rows or a region known only during layout stay in Typst. The generated Typst packs rows using the bases and gaps, and distributes each line's free space by grow weight. When an item reaches `maxWidth`, the remaining items share its excess. Nested rows and columns use the resulting widths. These are pdf-lib's flex rules, not browser CSS: there is no `flex-shrink`.
 
-TypeScript cannot inspect captured variables, recover erased settings, or prove that dynamic trees fit. Untyped JavaScript, casts and `any` can bypass type checks. The standalone compile checks for missing flex space, fixed grid row overflow and reserved decoration heights. The prototype does not reproduce all local overflow, fragmentation, empty-content or diagnostic behavior. Use `/typst` when you need those checks or exact measurements in JavaScript.
+TypeScript cannot inspect captured variables, recover erased settings, or prove that dynamic trees fit. Untyped JavaScript, casts and `any` can bypass type checks. The service rejects unknown font families and checks available flex space, dedicated pages, fixed heights, text cell widths and reserved decoration heights. [HTTP 422 responses](server/README.md) include a `code` and `message`. This experimental renderer does not reproduce all local overflow, fragmentation, empty-content or diagnostic behavior. Use `/typst` when you need those checks or exact measurements in JavaScript.
 
 ## Rendering performance
 

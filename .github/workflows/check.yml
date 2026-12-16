@@ -29,3 +29,56 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm build
       - run: pnpm run typecheck:consumer
+
+  native:
+    # Reuse the exact WASM build from check for local PDF comparisons.
+    needs: check
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: npm install --global "pnpm@$(node -p 'require("./package.json").devEngines.packageManager.version')"
+      - run: pnpm install --frozen-lockfile
+      - uses: $/.github/actions/build-typst
+      - run: pnpm build
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            server/target/release
+            typst/wasm/target/release
+          key: native-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/Cargo.*', 'typst/wasm/Cargo.*', 'typst/wasm/rust-toolchain.toml') }}
+      - name: Test and build the native worker and server
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+        run: |
+          toolchain=$(awk -F'"' '/^channel/ {print $2}' typst/wasm/rust-toolchain.toml)
+          rustup toolchain install "$toolchain" --profile minimal
+          export RUSTUP_TOOLCHAIN="$toolchain"
+          cargo test --release --locked --manifest-path typst/wasm/Cargo.toml --lib
+          cargo build --release --locked --manifest-path typst/wasm/Cargo.toml --example pdf-worker
+          cargo test --release --locked --manifest-path server/Cargo.toml
+          cargo build --release --locked --manifest-path server/Cargo.toml
+      - run: node server/check.mjs
+
+  container:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the production image and verify startup with the data bind mount
+        run: |
+          umask 077
+          mkdir data
+          export PDF_UID=$(id -u) PDF_GID=$(id -g) PUBLIC_ORIGIN=http://localhost:8080
+          export INITIAL_EMAIL=ci@example.org INITIAL_PASSWORD=$(openssl rand -hex 32) SERVER_SECRET=$(openssl rand -hex 32)
+          trap 'docker compose down' EXIT
+          docker compose up --build -d
+          curl --fail --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/health
+          test -s data/db.sqlite

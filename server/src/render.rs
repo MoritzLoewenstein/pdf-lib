@@ -15,10 +15,8 @@ use tokio::{
 };
 
 const BUSY: Error = Error(Status::SERVICE_UNAVAILABLE, "Render queue full");
-const REJECTED: Error = Error(
-    Status::UNPROCESSABLE_ENTITY,
-    "Invalid manifest, resource or Typst document",
-);
+const REJECTED: Error = Error(Status::UNPROCESSABLE_ENTITY, "invalid-document");
+const RESOURCE: Error = Error(Status::UNPROCESSABLE_ENTITY, "invalid-resource");
 const LARGE: Error = Error(Status::PAYLOAD_TOO_LARGE, "Job too large");
 const TIMEOUT: Error = Error(Status::GATEWAY_TIMEOUT, "Render timed out");
 struct Key {
@@ -92,7 +90,7 @@ async fn resource(app: &App, k: &Key, raw: &str, available: usize) -> Result<Vec
                 |r| r.get::<_, Option<Vec<u8>>>(0),
             )
             .optional()?
-            .ok_or(REJECTED)?
+            .ok_or(RESOURCE)?
             .ok_or(LARGE);
     }
     let url = url::Url::parse(raw).map_err(|_| DENIED)?;
@@ -109,7 +107,7 @@ async fn resource(app: &App, k: &Key, raw: &str, available: usize) -> Result<Vec
     let host = url.domain().ok_or(DENIED)?;
     let addr = tokio::net::lookup_host((host, url.port().unwrap_or(443)))
         .await
-        .map_err(|_| REJECTED)?
+        .map_err(|_| RESOURCE)?
         .find(|s| match s.ip() {
             IpAddr::V4(ip) => {
                 let [a, b, c, _] = ip.octets();
@@ -133,19 +131,19 @@ async fn resource(app: &App, k: &Key, raw: &str, available: usize) -> Result<Vec
         .resolve(host, addr)
         .build()
         .map_err(|_| INTERNAL)?;
-    let response = client.get(url).send().await.map_err(|_| REJECTED)?;
+    let response = client.get(url).send().await.map_err(|_| RESOURCE)?;
     read_resource(response, available.min(k.fetch_mib << 20)).await
 }
 
 async fn read_resource(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
     if response.status() != Status::OK {
-        return Err(REJECTED);
+        return Err(RESOURCE);
     }
     if response.content_length().is_some_and(|n| n > limit as u64) {
         return Err(LARGE);
     }
     let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| REJECTED)? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| RESOURCE)? {
         if data.len() + chunk.len() > limit {
             return Err(LARGE);
         }
@@ -211,6 +209,19 @@ impl Process {
         }
         let mut buf = vec![0; n];
         r.read_exact(&mut buf).await.map_err(|_| REJECTED)?;
+        if let Some(code) = buf.strip_prefix(b"!") {
+            return Err(Error(
+                Status::UNPROCESSABLE_ENTITY,
+                match code {
+                    b"invalid-manifest" => "invalid-manifest",
+                    b"invalid-resource" => "invalid-resource",
+                    b"horizontal-overflow" => "horizontal-overflow",
+                    b"vertical-overflow" => "vertical-overflow",
+                    b"missing-font-family" => "missing-font-family",
+                    _ => "invalid-document",
+                },
+            ));
+        }
         Ok(buf)
     }
     async fn prepare(&mut self, k: &Key, job: &Job) -> Result<Vec<String>> {
@@ -428,7 +439,31 @@ pub async fn render(
             .into_response(),
         Err(e) => {
             pool.errors.fetch_add(1, Relaxed);
-            e.into_response()
+            if e.0 == Status::UNPROCESSABLE_ENTITY {
+                let message = match e.1 {
+                    "invalid-manifest" => {
+                        "Check the manifest version, font preset and permitted resource origins."
+                    }
+                    "invalid-resource" => "Check saved files, remote URLs and uploaded fonts.",
+                    "horizontal-overflow" => {
+                        "Content exceeds the available width. Widen the track or shorten the text."
+                    }
+                    "vertical-overflow" => {
+                        "Content exceeds the available height. Increase the height or allow pagination."
+                    }
+                    "missing-font-family" => {
+                        "Register the requested font family or correct its alias."
+                    }
+                    _ => "Check the Typst source, measurement inputs and image formats.",
+                };
+                (
+                    e.0,
+                    axum::Json(serde_json::json!({"code":e.1, "message":message})),
+                )
+                    .into_response()
+            } else {
+                e.into_response()
+            }
         }
     };
     if r.status() == Status::TOO_MANY_REQUESTS {

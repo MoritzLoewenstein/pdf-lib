@@ -13,6 +13,7 @@ import {
 	rasterInfo,
 	Text,
 } from '../dist/typst-remote.js';
+import { checkParity } from './parity.mjs';
 
 const origin = 'http://127.0.0.1:18788';
 const client = 'https://reports.example.org';
@@ -95,13 +96,17 @@ async function pdf(key, body, expected = 200, caller = client) {
 		body,
 		headers: { authorization: `Bearer ${key}`, origin: caller },
 	});
-	assert.equal(res.status, expected);
 	const buf = Buffer.from(await res.arrayBuffer());
+	assert.equal(
+		res.status,
+		expected,
+		res.ok ? 'Unexpected PDF' : buf.toString(),
+	);
 	if (expected === 200) {
 		assert.equal(res.headers.get('access-control-allow-origin'), client);
 		assert.equal(buf.subarray(0, 5).toString(), '%PDF-');
 	}
-	return { ms: performance.now() - start, bytes: buf.length };
+	return { ms: performance.now() - start, bytes: buf.length, body: buf };
 }
 async function check(cookie) {
 	const page = async (path) =>
@@ -147,11 +152,17 @@ async function check(cookie) {
 	const sizes = results.map((result) => result.bytes);
 	await pdf(key, body, 429);
 	const second = await makeKey(cookie, 'Distinct');
-	await pdf(second, body, 422);
+	assert.equal(
+		JSON.parse((await pdf(second, body, 422)).body).code,
+		'invalid-resource',
+	);
 	const external = await new Renderer({ delegateResources: true })
 		.add(new Image('https://example.org/logo.png'))
 		.toFormData();
-	await pdf(second, external, 422);
+	assert.equal(
+		JSON.parse((await pdf(second, external, 422)).body).code,
+		'invalid-manifest',
+	);
 	const good = await new Renderer().add(new Text('Hello')).toFormData();
 	await pdf(second, good);
 	assert.equal((await request('/metrics')).status, 401);
@@ -361,6 +372,10 @@ async function check(cookie) {
 		303,
 	);
 	await pdf(rotated, good, 403);
+	const parityKey = await makeKey(cookie, 'Parity');
+	await checkParity(
+		async (body, status) => (await pdf(parityKey, body, status)).body,
+	);
 	console.log(
 		'Verified registration by invite, recovery, session invalidation, origin and rate limits, key-scoped files, native PDFs, scrape, rotation and revocation.',
 	);

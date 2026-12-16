@@ -332,17 +332,23 @@ export class SourceDocument extends TypstDocument {
 							nodes.some((node) => node.hasFlowBreak)
 						)
 							continue;
-						if (explicit) body = `#block(breakable: false)[${body}]`;
+						if (explicit)
+							body = `#{
+	let sheet = block(breakable: false)[${body}]
+	assert(measure(sheet, width: ${this.contentWidth}pt).height <= ${this.pageHeight + 0.01}pt - above - below, message: "vertical-overflow: explicit page ${index + 1}")
+	sheet
+}`;
 						pages.push(await this.#sourcePage(body, background, firstFooter));
 					}
 					const standard = pdfStandard ? '#set pdf(standard: "ua-1")\n' : '';
+					const grids = remote.gridSource(labels);
 					const computed =
 						this.hasCustomFonts || Object.keys(labels.calls).length
 							? '#let pdf-lib-computed = json("computed.json")\n'
 							: '';
 					return {
 						computations: labels.calls,
-						source: `${standard}${documentSettings}${computed}${this.textDefaults}#let pdf-lib-final = true\n${remote.gridSource(labels)}${pages.some((page) => /pdf-lib-(lines|row)\(/.test(page)) ? flexSource : ''}${pages.join('\n')}`,
+						source: `${standard}${documentSettings}${computed}${this.textDefaults}#let pdf-lib-final = true\n${grids}${pages.some((page) => /pdf-lib-(lines|row)\(/.test(page)) ? flexSource : ''}${pages.join('\n')}`,
 						files: this.#files,
 						resources: this.#resources,
 						...(await this.#fontFiles()),

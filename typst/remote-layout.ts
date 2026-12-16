@@ -186,14 +186,22 @@ export function cellStack(row: Row) {
 
 // A length is the single-line height. Otherwise keep the capped tracks for
 // the wrapping grid and leave the enclosing row's height automatic.
-export function gridSource({
-	stacks,
-	stackFunctions,
-	rowFunctions,
-}: import('./computations.ts').LabelBatch) {
-	const rows = [...rowFunctions]
-		.map(([body, name]) => `#let ${name}(r) = ${body}\n`)
-		.join('');
+export function gridSource(labels: import('./computations.ts').LabelBatch) {
+	const { stacks, stackFunctions, rowFunctions, cellWidths } = labels;
+	// Like local cellMeasurement, probe just beyond the edge because Typst
+	// clamps overfull lines. Keep the original width for wrapping and height.
+	let checks = '';
+	for (const [width, texts] of cellWidths) {
+		const indices = [...texts].map(
+			(text) => labels.measure(text, {}, width + 0.05).width,
+		);
+		checks += `#assert((${indices.map((x) => x.index).join(',')},).all(i => pdf-lib-computed.${indices[0].ref}.at(i).width <= ${width + 0.01}), message: "horizontal-overflow: table cell")\n`;
+	}
+	const rows =
+		checks +
+		[...rowFunctions]
+			.map(([body, name]) => `#let ${name}(r) = ${body}\n`)
+			.join('');
 	if (!stacks.size) return rows;
 	return `${rows}#let pdf-lib-stacks = {
   let fit(limit, gap, sizes) = {
@@ -477,7 +485,38 @@ export async function imageSource(
 	const image = await r.image(source, 'iw', 'ih', 'stretch', alt);
 	return `#{${setup}; let ih = ${fitHeight}; let iw = ih * ${ratio}; block(width: w, height: h, clip: iw > w or ih > h)[#place(top + left, dx: (w - iw) * ${px}, dy: (h - ih) * ${py})[${image}]]}`;
 }
+// Probe inside the box so the width already excludes its borders and padding.
+export function checkHeight(node: Node, content: string) {
+	const height = node.fixedHeight - node.totalInsetY;
+	// In reading coordinates a spine wraps against the physical height.
+	if (node instanceof Text && node.settings.writingMode === 'sideways-lr') {
+		const text = node.textLayout(node.lines, 'measure');
+		return `#layout(region => { let label = [${text}]; assert(measure(label, width: ${height}pt).height <= region.width + 0.01pt, message: "horizontal-overflow: rotated text"); assert(measure(label, width: ${height + 0.05}pt).width <= ${height + 0.01}pt, message: "vertical-overflow: rotated text"); [${content}] })`;
+	}
+	return `#layout(region => { let body = [${content}]; assert(measure(body, width: region.width).height <= ${height + 0.01}pt, message: "vertical-overflow: fixed height"); body })`;
+}
+
 export class GridLayout extends GridBase {
+	protected probeWidth(i: number, j: number) {
+		const { content } = this.tracks.cellRows[i][j];
+		const { labels } = this.renderer;
+		const width = this.cellWidths[i][j];
+		if (
+			!this.dynamicWidth &&
+			width > 0 &&
+			labels &&
+			!this.renderer.language &&
+			isPlainCell(content) &&
+			this.renderer.paragraphFont().bundledBase
+		) {
+			const texts = labels.cellWidths.get(width) ?? new Set<string>();
+			texts.add(content);
+			labels.cellWidths.set(width, texts);
+			return;
+		}
+		return (body: string) =>
+			`#layout(cell => { let value = [${body}]; assert(measure(value, width: cell.width + 0.05pt).width <= cell.width + 0.01pt, message: "horizontal-overflow: ${this.element} row ${i + 1}, cell ${j + 1}"); value })`;
+	}
 	protected trackList(tracks: Track[]) {
 		const first = tracks[0];
 		if (

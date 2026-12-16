@@ -312,6 +312,10 @@ export class GridBase extends Node {
 				.map((cell, j) => {
 					const { content, child, colSpan } = cell;
 					const sides = cellInset(cell);
+					const probeWidth =
+						child === undefined &&
+						!isEmptyCell(content) &&
+						this.probeWidth?.(i, j);
 					// Implicit cells are unbreakable only on definite tracks. Authored
 					// remote tracks must still pass the overflow check below.
 					const plain =
@@ -323,6 +327,7 @@ export class GridBase extends Node {
 						);
 					if (
 						plain &&
+						!probeWidth &&
 						!perCellStroke &&
 						colSpan === 1 &&
 						sides === defaultInset &&
@@ -349,7 +354,11 @@ export class GridBase extends Node {
 					// Typst makes implicit cells unbreakable on fixed tracks.
 					if (this.rowHeights && !args.length && !direction && source)
 						return `[${body}]`;
-					const value = source ? direction + body : '';
+					const value = probeWidth
+						? probeWidth(direction + body)
+						: source
+							? direction + body
+							: '';
 					const track = rows[i];
 					const checked =
 						track !== 'auto' && this.checkCell
@@ -382,6 +391,10 @@ export class GridBase extends Node {
 	}
 
 	protected trackList?(tracks: Track[]): string;
+	protected probeWidth?(
+		i: number,
+		j: number,
+	): ((body: string) => string) | undefined;
 	protected autoTrack?(index: number): Track | undefined;
 	protected checkCell?(
 		value: string,

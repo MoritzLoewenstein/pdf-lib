@@ -60,7 +60,7 @@ fn job(input: &mut impl Read) -> Result<Vec<u8>, String> {
     let header = frame(input)?;
     let (origins, fields): (Vec<&str>, Vec<&str>) =
         serde_json::from_slice(&header).map_err(|_| "header")?;
-    let manifest = Manifest::parse(&frame(input)?, &origins)?;
+    let manifest = Manifest::parse(&frame(input)?, &origins).map_err(|_| "invalid-manifest")?;
     let urls: Vec<_> = manifest.urls().collect();
     if urls.len() > 32 {
         return Err("resource limit".into());
@@ -83,12 +83,42 @@ fn job(input: &mut impl Read) -> Result<Vec<u8>, String> {
         downloads.insert(url.to_owned(), frame(input)?);
     }
     let fallback = preset(&manifest);
-    let (worker, assets) = manifest.resolve(assets, uploads, downloads, fallback)?;
+    let (worker, assets) = manifest
+        .resolve(assets, uploads, downloads, fallback)
+        .map_err(|_| "invalid-resource")?;
     Ok(worker.render(source, assets, Some(&calls))?.pdf)
+}
+// A failed frame starts with ! rather than a URL array or %PDF. Never echo
+// arbitrary Typst diagnostics: they can contain document text or asset URLs.
+fn failure(message: &str) -> &'static [u8] {
+    match message {
+        "invalid-manifest" => b"!invalid-manifest",
+        "invalid-resource" => b"!invalid-resource",
+        "missing-font-family" => b"!missing-font-family",
+        _ if message.contains("horizontal-overflow") || message.contains("No width remains") => {
+            b"!horizontal-overflow"
+        }
+        _ if message.contains("vertical-overflow")
+            || message.contains("exceeds track height")
+            || message.contains("exceeds reserved height")
+            || message.contains("leave no body space") =>
+        {
+            b"!vertical-overflow"
+        }
+        _ => b"!invalid-document",
+    }
 }
 fn main() {
     let mut input = std::io::stdin().lock();
-    while let Ok(bytes) = job(&mut input) {
-        send(&bytes)
+    loop {
+        match job(&mut input) {
+            Ok(bytes) => send(&bytes),
+            Err(error) => {
+                if error != "closed" {
+                    send(failure(&error));
+                }
+                break;
+            }
+        }
     }
 }

@@ -343,7 +343,16 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 		// Columns and text can also render directly in page boxes, cells and stacks.
 		const anchor =
 			this instanceof Column || this instanceof Text ? '' : this.anchor;
-		const inner = anchor + content;
+		let inner = anchor + content;
+		if (
+			r.remote &&
+			this.fixedHeight >= 0 &&
+			height &&
+			allocation === undefined &&
+			content &&
+			!(this instanceof Image)
+		)
+			inner = r.remote.checkHeight(this, inner);
 		const minHeight =
 			(!height || allocatedHeight) &&
 			!(this instanceof Row && !this.wraps.length && this.nodes.length)

@@ -74,6 +74,19 @@ Uploaded images and fonts, referenced saved files and URL downloads share the tw
 
 The 25-second request deadline includes upload, queueing, fetches and worker time. Fetches run sequentially and do not consume the worker time budget. Hard caps are 24 MiB multipart input and 32 MiB PDF output. A full queue returns 503, exceeding the key's file limits returns 413, an invalid document or missing file 422, and a timeout 504.
 
+For HTTP 422, branch on the JSON `code`. The `message` gives a suggested fix without echoing the document, resource URLs or raw compiler output. Other status codes may return plain text.
+
+| Code                  | What to check                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `invalid-manifest`    | Manifest version, preset and resource origins                                                                 |
+| `invalid-resource`    | Saved filenames, downloads and font data                                                                      |
+| `missing-font-family` | Registered families and aliases. The worker rejects unknown families instead of silently substituting a font. |
+| `horizontal-overflow` | Available width, including space for unbreakable text in table cells                                          |
+| `vertical-overflow`   | Heights of dedicated pages, boxes, grid rows and decorations                                                  |
+| `invalid-document`    | Other compilation errors, including invalid source or measurement inputs                                      |
+
+Deploy the worker and server together. The worker sends a failure code in place of the normal resource list or PDF when it rejects a job.
+
 Open **Files** to upload a font or logo (8 MiB including form overhead, 32 MiB stored per key). Use `keyFile('logo.png')` in the client. The server resolves names using the authenticated key ID. Replacing a name affects future renders; revoking the key deletes its files and dashboard totals. Treat all saved assets as readable by anyone with the key.
 
 ## Retention and operations
