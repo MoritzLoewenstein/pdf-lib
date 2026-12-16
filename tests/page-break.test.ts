@@ -306,12 +306,11 @@ for (const [backend, engine] of [
 					}).add(column),
 				);
 			} else {
-				const Container = kind === 'Column' ? Column : Row;
-				renderer.add(
-					new Container({
-						breakInside: kind === 'auto Row' ? 'auto' : 'avoid',
-					}).add(marker),
-				);
+				const container =
+					kind === 'Column'
+						? new Column({ breakInside: 'avoid' })
+						: new Row({ breakInside: kind === 'auto Row' ? 'auto' : 'avoid' });
+				renderer.add(container.add(marker));
 			}
 			const { pdf, diagnostics } = await renderer.toArrayBuffer();
 			expect(pdf).toBeNull();

@@ -53,8 +53,8 @@ import type {
 import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import {
 	bundledFontBoxEm,
-	listOverflow,
 	quoted,
+	textOverflow,
 	typstColor,
 	typstImageAlt,
 	typstLanguage,
@@ -82,7 +82,13 @@ export interface RendererOptions
 	pdfStandard?: 'ua-1';
 }
 type Decoration = Node | ((context: PageRenderContext) => Node);
-type PageContent = Node | (() => Node | Promise<Node>);
+type Section = {
+	size: PageDimensions;
+	explicit: boolean;
+	nodes: Node[];
+	layout: ReturnType<typeof inspectLayout<Node>>;
+	factory?: () => Node | Promise<Node>;
+};
 type LabelProbe = {
 	width: number;
 	node: Node;
@@ -549,7 +555,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 	}
 
 	async #decoration(node: Node, path: string, prefix: string, sample = false) {
-		const entries = this.#inspect(node, path, false);
+		const entries = this.#inspect(node, path);
 		if (this.#diagnostics.errors.length) return '';
 		if (sample) for (const entry of entries) entry.node.measurementOnly = true;
 		await node.prepareForRender();
@@ -611,15 +617,21 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 
 	#ignoredBodyNodes = new WeakSet<Node>();
 	#nativeEmptyNodes = new WeakSet<Node>();
-	#inspect(node: Node, path: string, flow: boolean, singlePage = false) {
+	#inspect(
+		node: Node,
+		path: string,
+		mode: 'flow' | 'page' | 'decoration' = 'decoration',
+		layoutPath = path,
+	) {
 		return inspectLayout(
 			node,
 			path,
-			flow,
+			mode === 'flow',
 			{ Column, Page, PageBreak },
 			this.#diagnostics,
 			this,
-			singlePage,
+			mode === 'page',
+			layoutPath,
 		);
 	}
 
@@ -773,6 +785,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		height: number,
 		prefix: string,
 		pending?: HeightCheck[],
+		bodyBottom?: number,
 	) {
 		const limits = heightLimits(entries, height);
 		const nodes = limits.map(({ node }) => node);
@@ -785,8 +798,15 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			entry: (typeof limits)[number];
 			height: () => number | undefined;
 		}[] = [];
+		const wrappedCells = new Set<Node>();
 		for (const entry of limits) {
 			if (entry.breakable) checkHeight(entry, 0, this.#diagnostics.errors);
+			// If one cell needs the track height, any sibling can determine it.
+			if (!(entry.node instanceof Row)) continue;
+			for (const line of entry.node.wraps) {
+				if (!line.nodes.some((child) => line.needsCellHeight(child))) continue;
+				for (const child of line.nodes) wrappedCells.add(child);
+			}
 		}
 		const { expressions, measure } = measurementBatch();
 		// Cell probes already measure the full, indivisible subtree. In tree order,
@@ -844,7 +864,12 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			const height =
 				(!breakable && (!inCell || node.fixedHeight >= 0)) ||
 				node.layoutContent === undefined ||
-				(breakable && parent instanceof Row && parent.needsCellHeight(node));
+				// A taller, non-stretched sibling can also force a row to fragment.
+				(breakable &&
+					node instanceof Row &&
+					!node.wraps.length &&
+					node.nodes.some((child) => node.needsCellHeight(child))) ||
+				(breakable && wrappedCells.has(node));
 			if (node instanceof Text && node.fittedWidth !== undefined) {
 				widths.set(node, node.fittedWidth - 0.01);
 				if (!height) return [];
@@ -1096,14 +1121,32 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 						node.flexHeight = height;
 				}
 				// A nonbreaking grid cell can stretch, but cannot span pages.
-				if (
-					entry.breakable &&
-					height > entry.limit &&
-					(node instanceof Column || node instanceof Row)
-				)
-					node.fragmented = true;
+				if (entry.breakable && height > entry.limit) node.fragmented = true;
+				if (entry.height && (node instanceof Row || wrappedCells.has(node)))
+					heights.set(node, height);
 				if (!entry.breakable)
 					checkHeight(entry, height, this.#diagnostics.errors);
+			}
+		}
+		for (const { node, breakable, limit } of limits) {
+			if (bodyBottom === undefined) break;
+			if (!breakable || !(node instanceof Row)) continue;
+			node.gridPageHeight = limit - node.totalInsetY;
+			for (const line of node.wraps) line.gridPageHeight = node.gridPageHeight;
+			if (node.fragmented) continue;
+			// The grid starts inside the row's top inset, after all ancestor top insets.
+			let bottom = bodyBottom - node.insets.bottom;
+			for (let parent = node.parent; parent; parent = parent.parent)
+				bottom -= parent.insets.bottom;
+			const height = heights.get(node);
+			if (height !== undefined)
+				node.latestGridStart = bottom - height + node.totalInsetY;
+			for (const line of node.wraps) {
+				if (!wrappedCells.has(line.nodes[0])) continue;
+				const tallest = Math.max(
+					...line.nodes.map((child) => heights.get(child) ?? child.totalHeight),
+				);
+				line.latestGridStart = bottom - tallest;
 			}
 		}
 		for (const { node, path, limit, breakable, cells } of grids) {
@@ -1221,55 +1264,55 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			'renderer',
 			this.#diagnostics.errors,
 		);
+		// Input errors refer to document entries; layout errors refer to sections.
+		const sections: Section[] = [];
+		const newFlow = (): Section => ({
+			size: this.pageSize,
+			explicit: false,
+			nodes: [],
+			layout: [],
+		});
+		let flow = newFlow();
 		for (const [i, entry] of entries.entries()) {
-			if (entry instanceof Node) this.#inspect(entry, `body[${i}]`, true);
-			else if (entry.content instanceof Node)
-				this.#inspect(entry.content, `explicitPage[${i + 1}]`, false, true);
+			if (entry instanceof Node) {
+				const path = `body[${sections.length}][${flow.nodes.length}]`;
+				flow.nodes.push(entry);
+				const tree = this.#inspect(entry, `body[${i}]`, 'flow', path);
+				for (const item of tree) flow.layout.push(item);
+				continue;
+			}
+			if (flow.nodes.length) {
+				sections.push(flow);
+				flow = newFlow();
+			}
+			const page: Section = {
+				size: entry.size,
+				explicit: true,
+				nodes: [],
+				layout: [],
+			};
+			sections.push(page);
+			if (typeof entry.content === 'function') page.factory = entry.content;
+			else {
+				page.nodes.push(entry.content);
+				page.layout = this.#inspect(
+					entry.content,
+					`explicitPage[${i + 1}]`,
+					'page',
+					`explicitPage[${sections.length}]`,
+				);
+			}
 		}
+		if (flow.nodes.length || !sections.length || this.#end) sections.push(flow);
 		if (this.#header?.node instanceof Node)
-			this.#inspect(this.#header.node, 'header', false);
+			this.#inspect(this.#header.node, 'header');
 		if (this.#footer?.node instanceof Node)
-			this.#inspect(this.#footer.node, 'footer', false);
-		if (this.#end) this.#inspect(this.#end.node, 'endOfDocument', false);
+			this.#inspect(this.#footer.node, 'footer');
+		if (this.#end) this.#inspect(this.#end.node, 'endOfDocument');
 		if (this.#diagnostics.errors.length) return null;
 		const background = this.options.backgroundImage
 			? await this.image(this.options.backgroundImage, '100%', '100%')
 			: '';
-		const sections: {
-			size: PageDimensions;
-			content: PageContent[];
-			explicit: boolean;
-		}[] = [];
-		let flow: Node[] = [];
-		for (const entry of entries) {
-			if (entry instanceof Node) {
-				flow.push(entry);
-				continue;
-			}
-			if (flow.length)
-				sections.push({
-					size: this.pageSize,
-					content: flow,
-					explicit: false,
-				});
-			flow = [];
-			sections.push({
-				size: entry.size,
-				content: [entry.content],
-				explicit: true,
-			});
-		}
-		if (
-			flow.length ||
-			!sections.length ||
-			(this.#end && sections.at(-1)?.explicit)
-		) {
-			sections.push({
-				size: this.pageSize,
-				content: flow,
-				explicit: false,
-			});
-		}
 
 		const metadata = [
 			title === undefined ? '' : `title: text(${quoted(title)})`,
@@ -1290,7 +1333,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		const fixedPages = sections.every((section) => section.explicit);
 		const paragraphs =
 			(headerFactory || footerFactory) && sections.length === 1 && !this.#end
-				? await this.#paragraphPages(flow)
+				? await this.#paragraphPages(flow.nodes)
 				: undefined;
 		const measureHeights = async (probes: (HeightProbe | undefined)[]) => {
 			const labels = probes.filter((probe): probe is HeightProbe => {
@@ -1488,7 +1531,8 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		}
 		const templates: string[] = [];
 		const pending: HeightCheck[] = [];
-		for (const [index, { size, content, explicit }] of sections.entries()) {
+		for (const [index, section] of sections.entries()) {
+			const { size, nodes, explicit, factory } = section;
 			const key = size.join(',');
 			this.activePageSize = size;
 			const { head, foot, top, bottom } = decorationFor(key);
@@ -1501,30 +1545,22 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				this.#diagnostics.errors,
 			);
 			if (this.#diagnostics.errors.length) return null;
-			const nodes: Node[] = [];
-			for (const entry of content) {
-				if (typeof entry === 'function') {
-					this.#explicitPageMargins = pageMargins;
-					try {
-						const node = await entry();
-						this.#inspect(node, `pageFactory[${index}]`, false, true);
-						nodes.push(node);
-					} finally {
-						this.#explicitPageMargins = undefined;
-					}
-				} else {
-					nodes.push(entry);
+			if (factory) {
+				this.#explicitPageMargins = pageMargins;
+				try {
+					nodes.push(await factory());
+				} finally {
+					this.#explicitPageMargins = undefined;
 				}
+				section.layout = this.#inspect(
+					nodes[0],
+					`pageFactory[${index}]`,
+					'page',
+					`explicitPage[${index + 1}]`,
+				);
 			}
+			const { layout } = section;
 			const isLast = index === sections.length - 1;
-			const layout = nodes.flatMap((node, i) =>
-				this.#inspect(
-					node,
-					explicit ? `explicitPage[${index + 1}]` : `body[${index}][${i}]`,
-					!explicit,
-					explicit,
-				),
-			);
 			if (this.#diagnostics.errors.length) return null;
 			await Promise.all(nodes.map((node) => node.prepareForRender()));
 			const descendants = nodes.flatMap((node) => node.bodyDescendants);
@@ -1540,6 +1576,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				bodyHeight,
 				prefix + layouts.definitions.join(''),
 				explicit && sections.length > 1 ? pending : undefined,
+				this.pageHeight - bottom,
 			);
 			if (this.#diagnostics.errors.length) return null;
 			if (!explicit && !this.#end) await this.#fitStacks(nodes, bodyHeight);
@@ -1605,7 +1642,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			if (isLast && this.#end) {
 				await this.#end.node.prepareForRender();
 				await this.#checkLayout(
-					this.#inspect(this.#end.node, 'endOfDocument', false),
+					this.#inspect(this.#end.node, 'endOfDocument'),
 					bodyHeight,
 					prefix,
 				);
@@ -1803,7 +1840,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 						/label `<pdf-lib-target:(.*?)>` does not exist/,
 					);
 					const overflow = [
-						listOverflow,
+						textOverflow,
 						pageOverflow,
 						referenceOverflow,
 						referenceVerticalOverflow,

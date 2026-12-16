@@ -9,8 +9,14 @@ const pointsPerUnit = {
 };
 
 type Unit = keyof typeof pointsPerUnit;
-type UnitLength = `${number}${Unit}`;
+type UnitLength = '0' | `${number}${Unit}`;
 export type Length = number | UnitLength;
+type Pair = `${UnitLength} ${UnitLength}`;
+export type Gap = Length | Pair | readonly [Length, Length];
+export type BoxLengths =
+	| Gap
+	| `${Pair} ${Pair}`
+	| readonly [Length, Length, Length, Length];
 export type Percentage = `${number}%`;
 
 export function isPercentage(value: unknown): value is Percentage {
@@ -30,13 +36,54 @@ export function relativePoints(value: number | Percentage, available: number) {
 /** Resolve an absolute length into PDF points. Invalid input becomes NaN. */
 export function points(value: number | string): number {
 	if (typeof value === 'number') return value;
+	if (typeof value !== 'string') return NaN;
+	if (value === '0') return 0;
 	const match =
-		/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(pt|px|mm|cm|in|pc|q)$/i.exec(
+		/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(pt|px|mm|cm|in|pc|q)$/i.exec(
 			value,
 		);
 	return match
 		? Number(match[1]) * pointsPerUnit[match[2].toLowerCase() as Unit]
 		: NaN;
+}
+
+function lengthValues(
+	value: BoxLengths,
+	name: 'padding' | 'borderRadius' | 'gap' | 'margin',
+): readonly number[] {
+	if (typeof value === 'number') return [value];
+	const parts = typeof value === 'string' ? value.trim().split(/\s+/) : value;
+	if (typeof value === 'string' && parts.length === 1)
+		return [points(parts[0])];
+	if (parts.length !== 2 && (name === 'gap' || parts.length !== 4))
+		throw new RangeError(
+			`${name} requires ${name === 'gap' ? 'one or two' : 'one, two or four'} lengths.`,
+		);
+	const values = parts.map(points);
+	if (values.some((n) => !Number.isFinite(n) || n < 0))
+		throw new RangeError(`${name} requires finite nonnegative lengths.`);
+	return values;
+}
+
+export function boxValues(
+	value: BoxLengths | undefined,
+	name: 'padding' | 'borderRadius' | 'margin',
+	fallback?: number,
+) {
+	if (value === undefined)
+		return fallback === undefined
+			? []
+			: [fallback, fallback, fallback, fallback];
+	const values = lengthValues(value, name);
+	// A single radius is already the fallback for every corner. Validate it once.
+	if (name === 'borderRadius' && values.length === 1) return values;
+	const [a, b = a, c = a, d = b] = values;
+	return [a, b, c, d];
+}
+
+export function gapValues(value: Gap = 0) {
+	const [row, column = row] = lengthValues(value, 'gap');
+	return [row, column];
 }
 
 export const nodeLengthKeys = [
@@ -66,7 +113,9 @@ export const nodeLengthKeys = [
 ] as const;
 
 export type PointSettings<T, K> = {
-	[P in keyof T]: P extends K ? Exclude<T[P], UnitLength> : T[P];
+	[P in keyof T]: P extends K
+		? Exclude<T[P], UnitLength | `${string} ${string}` | readonly Length[]>
+		: T[P];
 };
 
 /** Normalize selected settings without converting keywords or unrelated strings. */
@@ -75,10 +124,13 @@ export function pointSettings<T extends object, K extends keyof T>(
 	...keys: K[]
 ): PointSettings<T, K> {
 	const result = { ...settings };
-	for (const key of keys) {
-		const value = settings[key];
+	// Most nodes specify only a few of the possible length properties.
+	const selected: readonly (keyof T)[] = keys;
+	for (const key in result) {
+		const value = result[key];
 		if (
 			typeof value === 'string' &&
+			selected.includes(key) &&
 			!(
 				(key === 'width' || key === 'maxWidth' || key === 'flexBasis') &&
 				isPercentage(value)
@@ -89,7 +141,7 @@ export function pointSettings<T extends object, K extends keyof T>(
 				(value === 'auto' || value === 'fit-content')
 			)
 		)
-			Object.assign(result, { [key]: points(value) });
+			Reflect.set(result, key, points(value));
 	}
 	return result as PointSettings<T, K>;
 }

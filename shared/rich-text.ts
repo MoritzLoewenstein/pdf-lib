@@ -1,6 +1,7 @@
-import type { ParsedLineBlock } from './delta.ts';
+import { decorationLines, type ParsedLineBlock } from './delta.ts';
 import { LayoutFitError } from './layout-diagnostics.ts';
-import { points } from './length.ts';
+import { boxValues, points } from './length.ts';
+import { validateMargins } from './margins.ts';
 import type { OrderedList, UnorderedList } from './nodes.ts';
 import type { Reference } from './reference.ts';
 import type {
@@ -8,7 +9,20 @@ import type {
 	LinkStyle,
 	ListOptions,
 	ListSettings,
+	ParagraphStyle,
 } from './types.ts';
+
+export function paragraphMargins(
+	style?: ParagraphStyle,
+	defaults?: ParagraphStyle,
+) {
+	const marginTop = points(style?.marginTop ?? defaults?.marginTop ?? 0);
+	const marginBottom = points(
+		style?.marginBottom ?? defaults?.marginBottom ?? 0,
+	);
+	validateMargins(marginTop, marginBottom);
+	return { marginTop, marginBottom };
+}
 
 export function validateListOptions(options: ListOptions) {
 	for (const kind of ['orderedList', 'unorderedList'] as const) {
@@ -52,14 +66,19 @@ export function paragraphBlock(
 			.map(
 				({ text, color, fontWeight, fontStyle, textDecorationLine, href }) => ({
 					...(typeof text === 'string'
-						? { text: text.replace(/\s*\r?\n\s*/g, ' ') }
+						? {
+								text: text
+									.replace(/\s*\r?\n\s*/g, ' ')
+									.replaceAll('\t', '    '),
+							}
 						: { text: '', pageField: text }),
 					attributes: {
 						color,
 						bold: fontWeight === 'bold',
 						italic: fontStyle === 'italic',
-						underline: textDecorationLine?.includes('underline'),
-						strike: textDecorationLine?.includes('line-through'),
+						...(textDecorationLine === undefined
+							? {}
+							: decorationLines(textDecorationLine)),
 						link: href,
 					},
 				}),
@@ -84,6 +103,6 @@ export function nestedListSettings(
 		autoLinkBehavior: child.autoLinkBehavior ?? parent.autoLinkBehavior,
 		linkStyle: { ...parent.linkStyle, ...child.linkStyle },
 		gap: child.gap ?? parent.gap,
-		paddingLeft: child.paddingLeft ?? child.padding,
+		paddingLeft: child.paddingLeft ?? boxValues(child.padding, 'padding')[3],
 	};
 }

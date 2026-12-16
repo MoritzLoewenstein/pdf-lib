@@ -36,43 +36,62 @@ export class Row extends Node {
 	split(startingY: number, extraMargin = 0): Row[] {
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
 		const freshY = this.renderer.totalPageMargins + extraMargin;
-		if (!this.splittable || this.flowHeight <= pageHeight - freshY)
+		if (!this.splittable || this.flowHeight <= pageHeight - startingY)
 			return [this];
 		const insets = this.totalInsetY;
+		const remaining = pageHeight - startingY - insets;
+		const fresh = pageHeight - freshY - insets;
+		if (fresh <= 0) return [this];
+		// Only the insets repeat. Preflight guarantees the minimum fits a fresh page.
+		const continues = remaining > 0 && this.minHeight > remaining + insets;
+		const minimum = continues
+			? [remaining + insets, this.minHeight - remaining]
+			: [this.minHeight];
+		const fragment = (index: number, count: number, tall = false) => {
+			const last = index === count - 1;
+			const part = new Row({
+				...this.settings,
+				flexWrap: 'nowrap',
+				breakInside: tall ? 'auto' : 'avoid',
+				minHeight: minimum[index] ?? 0,
+				marginTop: index === 0 ? this.settings.marginTop : 0,
+				marginBottom: last ? this.settings.marginBottom : 0,
+			}).attach(this.renderer);
+			part.endsPage = !last || this.endsPage;
+			return part;
+		};
 		if (this.wraps.length) {
-			const fresh = pageHeight - freshY - insets;
 			const groups: Row[][] = [];
-			let remaining = pageHeight - startingY - insets;
+			let space = remaining;
 			let group: Row[] = [];
 			for (const line of this.wraps) {
-				if (group.length) remaining -= this.settings.rowGap;
-				if (line.height > remaining) {
-					if (group.length) groups.push(group);
-					group = [];
-					remaining = fresh;
+				if (group.length) space -= this.settings.rowGap;
+				for (const part of line.split(
+					pageHeight - space,
+					extraMargin + insets,
+				)) {
+					if (part.height > space || group.at(-1)?.endsPage) {
+						if (group.length) groups.push(group);
+						group = [];
+						space = fresh;
+					}
+					group.push(part);
+					space -= part.height;
 				}
-				group.push(line);
-				remaining -= line.height;
 			}
 			if (group.length) groups.push(group);
+			if (continues && groups.length === 1 && groups[0][0].height <= remaining)
+				groups.push([]);
+			if (groups.length === 1 && this.flowHeight <= pageHeight - freshY)
+				return [this];
 			return groups.map((lines, i) => {
-				const last = i === groups.length - 1;
 				const tall = lines.length === 1 && lines[0].height > fresh;
-				const part = new Row({
-					...this.settings,
-					flexWrap: 'nowrap',
-					breakInside: tall ? 'auto' : 'avoid',
-					marginTop: i === 0 ? this.settings.marginTop : 0,
-					marginBottom: last ? this.settings.marginBottom : 0,
-				}).attach(this.renderer);
+				const part = fragment(i, groups.length, tall);
 				if (tall) part.addNodes(lines[0].nodes);
 				else part.wraps = lines.map((line) => line.setParent(part));
-				part.endsPage = !last;
 				return part;
 			});
 		}
-		if (pageHeight - freshY - insets <= 0) return [this];
-		const remaining = pageHeight - startingY - insets;
 		// An intact cell that needs more room moves the first fragment to a fresh page.
 		const start = this.nodes.some(
 			(node) =>
@@ -86,46 +105,51 @@ export class Row extends Node {
 				node.splittable &&
 				node.fixedHeight < 0 &&
 				node.flowHeight > pageHeight - start - insets
-					? node.split(start + insets, extraMargin + insets)
+					? node.split(start + insets, extraMargin + insets, true)
 					: [node];
 			return parts.length ? parts : [node];
 		});
-		const count = Math.max(0, ...columns.map((parts) => parts.length));
+		// A minimum-height row can continue below its last line of text.
+		const count = Math.max(
+			continues && columns.every((parts) => parts[0].flowHeight <= remaining)
+				? 2
+				: 0,
+			...columns.map((parts) => parts.length),
+		);
 		if (count <= 1) return [this];
-		return Array.from({ length: count }, (_, i) => {
-			const part = new Row({
-				...this.settings,
-				flexWrap: 'nowrap',
-				breakInside: 'avoid',
-				marginTop: i === 0 ? this.settings.marginTop : 0,
-			})
-				.attach(this.renderer)
-				.addNodes(
-					columns.map((parts, column) => {
-						if (parts[i]) return parts[i];
-						const source = this.nodes[column];
-						return new Node({
-							width: source.width,
-							alignSelf: 'stretch',
-							backgroundColor: source.settings.backgroundColor,
-							border: source.settings.border,
-							borderWidth: source.settings.borderWidth,
-							borderColor: source.settings.borderColor,
-							borderStyle: source.settings.borderStyle,
-							borderRadius: source.settings.borderRadius,
-							borderTopLeftRadius: source.settings.borderTopLeftRadius,
-							borderTopRightRadius: source.settings.borderTopRightRadius,
-							borderBottomRightRadius: source.settings.borderBottomRightRadius,
-							borderBottomLeftRadius: source.settings.borderBottomLeftRadius,
-							borderTop: source.settings.borderTop,
-							borderRight: source.settings.borderRight,
-							borderBottom: source.settings.borderBottom,
-							borderLeft: source.settings.borderLeft,
-						});
-					}),
-				);
-			part.endsPage = i < count - 1 || this.endsPage;
-			return part;
+		return Array.from({ length: count }, (_, i) =>
+			fragment(i, count).addNodes(
+				columns.map(
+					(parts, column) => parts[i] ?? this.#emptyCell(this.nodes[column]),
+				),
+			),
+		);
+	}
+
+	// A finished cell keeps its decoration on subsequent fragments, but not its anchor.
+	#emptyCell(source: Node) {
+		return new Node({
+			width: source.width,
+			alignSelf: 'stretch',
+			href:
+				alignment(this.settings.alignItems, source.settings.alignSelf) ===
+				'stretch'
+					? source.settings.href
+					: undefined,
+			backgroundColor: source.settings.backgroundColor,
+			border: source.settings.border,
+			borderWidth: source.settings.borderWidth,
+			borderColor: source.settings.borderColor,
+			borderStyle: source.settings.borderStyle,
+			borderRadius: source.settings.borderRadius,
+			borderTopLeftRadius: source.settings.borderTopLeftRadius,
+			borderTopRightRadius: source.settings.borderTopRightRadius,
+			borderBottomRightRadius: source.settings.borderBottomRightRadius,
+			borderBottomLeftRadius: source.settings.borderBottomLeftRadius,
+			borderTop: source.settings.borderTop,
+			borderRight: source.settings.borderRight,
+			borderBottom: source.settings.borderBottom,
+			borderLeft: source.settings.borderLeft,
 		});
 	}
 
@@ -165,14 +189,10 @@ export class Row extends Node {
 				this.minHeight,
 			);
 		}
-		const maxNodeHeight =
-			this.nodes.length > 0
-				? Math.max(
-						...this.nodes.map((node) =>
-							Math.max(node.height, node.fixedHeight),
-						),
-					)
-				: 0;
+		const maxNodeHeight = Math.max(
+			0,
+			...this.nodes.map((node) => node.flowHeight),
+		);
 		return Math.max(maxNodeHeight + this.totalInsetY, this.minHeight);
 	}
 
@@ -263,7 +283,12 @@ export class Row extends Node {
 					? offset(align, height - node.flowHeight)
 					: 0;
 			try {
-				await node.render(x + (this.insets.left + left) + shift, childY + top);
+				await node.render(
+					x + (this.insets.left + left) + shift,
+					childY + top,
+					false,
+					true,
+				);
 			} finally {
 				node.fixedHeight = fixedHeight;
 			}

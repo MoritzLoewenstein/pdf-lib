@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as jspdf from '#jspdf';
@@ -36,7 +38,7 @@ const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
 const observation =
 	'The field team recorded slope, drainage, vegetation, and access from the north. Repeat visits show how seasonal water and changing light affect the route.';
 
-async function benchmark(
+async function measure(
 	name: string,
 	{ Renderer }: PdfTestEngine,
 	workload: (typeof workloads)[number],
@@ -234,20 +236,117 @@ async function benchmark(
 	} finally {
 		await task.destroy();
 	}
+	return {
+		pages: expectedPages,
+		bytes,
+		build: built - start,
+		render: end - built,
+		rss: (after.rss - before.rss) / 2 ** 20,
+		heap: (after.heapUsed - before.heapUsed) / 2 ** 20,
+	};
+}
+
+type Sample = Awaited<ReturnType<typeof measure>>;
+const roundsPerProcess = 4;
+const warmups = 2;
+
+async function run(name: string, offset: number) {
+	assert(name === 'jsPDF' || name === 'Typst');
+	const engine = name === 'jsPDF' ? jspdf : typst;
+	const cold =
+		engine === typst
+			? await measure(
+					name,
+					engine,
+					'text',
+					observation.replace('north', 'south'),
+				)
+			: undefined;
+	const rounds = [];
+	for (let round = -warmups; round < roundsPerProcess; round++) {
+		const samples: Record<string, Sample> = {};
+		let repeat: Sample | undefined;
+		let total = 0;
+		// Each workload occupies every position once across the measured rounds.
+		// Only the explicit repeat renders the same document back to back.
+		for (let i = 0; i < workloads.length; i++) {
+			const workload =
+				workloads[(i + offset + round + workloads.length) % workloads.length];
+			const sample = await measure(name, engine, workload);
+			samples[workload] = sample;
+			total += sample.render;
+			if (engine === typst && workload === 'text')
+				repeat = await measure(name, engine, workload);
+		}
+		if (round >= 0) rounds.push({ samples, repeat, total });
+	}
+	return { cold, rounds };
+}
+
+function median(values: number[]) {
+	const sorted = values.sort((a, b) => a - b);
+	const mid = Math.floor(sorted.length / 2);
+	return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function timing(times: number[]) {
+	const ms = median(times);
+	const mad = median(times.map((t) => Math.abs(t - ms)));
+	return `${ms.toFixed(2)} ms render, MAD ${((100 * mad) / ms).toFixed(1)}% (n=${times.length})`;
+}
+
+function report(label: string, samples: Sample[]) {
+	const value = (key: keyof Sample) => median(samples.map((s) => s[key]));
 	console.log(
-		`${name} / ${workload}: ${expectedPages} pages, ${bytes} bytes, ${(built - start).toFixed(1)} ms build, ${(end - built).toFixed(1)} ms render, RSS change ${((after.rss - before.rss) / 2 ** 20).toFixed(1)} MiB, heap change ${((after.heapUsed - before.heapUsed) / 2 ** 20).toFixed(1)} MiB`,
+		`${label}: ${samples[0].pages} pages, ${value('bytes')} bytes, ${value('build').toFixed(2)} ms build, ${timing(samples.map((s) => s.render))}, RSS change ${value('rss').toFixed(1)} MiB, heap change ${value('heap').toFixed(1)} MiB`,
 	);
 }
 
-for (const workload of workloads) await benchmark('jsPDF', jspdf, workload);
-// Separate compiler startup, new content, and an exact repeat of the same source.
-await benchmark(
-	'Typst cold',
-	typst,
-	'text',
-	observation.replace('north', 'south'),
-);
-await benchmark('Typst warm', typst, 'text');
-await benchmark('Typst repeat', typst, 'text');
-for (const workload of workloads.slice(1))
-	await benchmark('Typst warm', typst, workload);
+function benchmark() {
+	type Run = Awaited<ReturnType<typeof run>>;
+	const results: Record<string, Run[]> = { jsPDF: [], Typst: [] };
+	const engines = Object.keys(results);
+	for (let offset = 0; offset < workloads.length; offset += roundsPerProcess) {
+		for (const name of engines) {
+			const json = execFileSync(
+				process.execPath,
+				[import.meta.filename, name, String(offset)],
+				{ encoding: 'utf8' },
+			);
+			results[name].push(JSON.parse(json));
+		}
+		engines.reverse();
+	}
+	for (const [name, runs] of Object.entries(results)) {
+		const rounds = runs.flatMap((r) => r.rounds);
+		const label = name === 'Typst' ? 'Typst warm' : name;
+		if (name === 'Typst') {
+			report(
+				'Typst cold / text',
+				runs.flatMap((r) => r.cold ?? []),
+			);
+			report(
+				'Typst repeat / text',
+				rounds.flatMap((r) => r.repeat ?? []),
+			);
+		}
+		for (const workload of workloads)
+			report(
+				`${label} / ${workload}`,
+				rounds.map((r) => r.samples[workload]),
+			);
+		console.log(`${label} total: ${timing(rounds.map((r) => r.total))}`);
+	}
+	const output = new URL('./output/', import.meta.url);
+	mkdirSync(output, { recursive: true });
+	writeFileSync(
+		new URL('benchmark.json', output),
+		JSON.stringify({ node: process.versions.node, warmups, results }, null, 2),
+	);
+}
+
+if (process.argv[2])
+	console.log(
+		JSON.stringify(await run(process.argv[2], Number(process.argv[3]))),
+	);
+else benchmark();

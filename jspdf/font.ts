@@ -1,7 +1,28 @@
+import type { FontNames } from '@depup/pdf-lib__standard-fonts';
 import type { Diagnostic } from '../shared/layout-diagnostics.ts';
 import type { Renderer } from './Renderer.ts';
 
 export type PdfFont = ReturnType<Renderer['doc']['getFont']>;
+
+export function fontMetrics(
+	renderer: Renderer,
+	size: number,
+	factor = renderer.lineHeight,
+) {
+	const font = renderer.doc.getFont();
+	const bounds = font.isStandardFont
+		? renderer.standardFonts?.Font.load(font.postScriptName as FontNames)
+				.FontBBox
+		: undefined;
+	const ascent = ((bounds?.[3] ?? font.metadata.ascender ?? 800) * size) / 1000;
+	const descent =
+		(-(bounds?.[1] ?? font.metadata.decender ?? -200) * size) / 1000;
+	return {
+		ascent,
+		descent,
+		lineAdvance: Math.max(size * factor, ascent + descent),
+	};
+}
 
 export function warnMissingGlyph(warnings?: Diagnostic[]) {
 	if (warnings && !warnings.some((w) => w.code === 'missing-glyph')) {

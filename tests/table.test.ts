@@ -121,17 +121,20 @@ async function pdfPages(
 	}
 }
 
-it('Typst keeps literal cell text separate from automatic links and line breaks', async () => {
-	const url = 'https://example.org/open';
-	const literal = 'A "quote" #pagebreak() [B]';
-	const [{ items, links }] = await pdfPages(
-		await renderTable('Typst', [row(literal, url, 'First\nSecond')], {
-			gridTemplateColumns: [190, 170, 130],
-		}),
-	);
-	expect(items.map(({ str }) => str)).toEqual([literal, url, 'First Second']);
-	expect(links).toEqual([url]);
-});
+it.each(engines)(
+	'%s keeps literal cell text separate from automatic links and line breaks',
+	async (engine) => {
+		const url = 'https://example.org/open';
+		const literal = 'A "quote" #pagebreak() [B]';
+		const [{ items, links }] = await pdfPages(
+			await renderTable(engine, [row(literal, url, 'First\nSecond')], {
+				gridTemplateColumns: [190, 170, 130],
+			}),
+		);
+		expect(items.map(({ str }) => str)).toEqual([literal, url, 'First Second']);
+		expect(links).toEqual([url]);
+	},
+);
 
 it('jsPDF keeps wrapping, fonts and links independent across repeated cells', async () => {
 	const url = 'https://example.org/';
@@ -171,7 +174,7 @@ it.each(engines)(
 				await renderCells(
 					engine,
 					[
-						new Cell('A', { padding: 2, paddingLeft: 0 }),
+						new Cell('A', { padding: [2, '4pt'], paddingLeft: 0 }),
 						new Cell('B', { paddingTop: 0 }),
 						new Cell('C', { paddingLeft: 8 }),
 						new Cell('', { colSpan: 3, paddingTop: 7, paddingBottom: 13 }),
@@ -180,7 +183,7 @@ it.each(engines)(
 						gridTemplateColumns: ['1fr', '1fr', '1fr'],
 						gridTemplateRows: [60, 'auto'],
 						width: 236,
-						padding: '10pt',
+						padding: '10pt 10pt 10pt 0',
 						paddingLeft: 16,
 						cell: { paddingTop: 9, paddingRight: 5 },
 						cellBorderWidth: 1,
@@ -188,8 +191,8 @@ it.each(engines)(
 					0,
 					grid,
 					{
-						gridCell: { padding: 3, paddingLeft: 12 },
-						tableCell: { padding: 6, paddingLeft: 18 },
+						gridCell: { padding: [3, 12] },
+						tableCell: { padding: '6pt 18pt' },
 						columns: [{ width: 247, padding: '11pt', paddingRight: 0 }],
 					},
 				),
@@ -573,6 +576,28 @@ it.each(engines)(
 
 it('validates complete rows, track counts, and Table-only headers', () => {
 	const cells = [new Cell('Name'), new Cell('Value')];
+	for (const invalid of [
+		{ padding: ['4pt'] },
+		{ gap: [4] },
+		{ padding: [1, 2, 3] },
+		{ padding: '1pt 2pt 3pt' },
+		{ gap: [1, 2, 3, 4] },
+	]) {
+		expect(
+			() =>
+				new Grid(cells, { gridTemplateColumns: '1fr', ...invalid } as never),
+		).toThrow(/lengths/);
+	}
+	expect(() => new Grid(cells, { gridTemplateColumns: '1fr 0fr' })).toThrow(
+		/fractions/,
+	);
+	expect(
+		() =>
+			new Table(cells, {
+				gridTemplateColumns: '1fr 1fr',
+				gridTemplateRows: 'auto 24pt',
+			}),
+	).toThrow(/gridTemplateRows/);
 	expect(
 		() =>
 			new Table([...cells, new Cell('Missing cell')], {

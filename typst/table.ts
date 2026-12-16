@@ -2,20 +2,16 @@ import type { Diagnostic } from '../shared/layout-diagnostics.ts';
 import { richTextSettings } from '../shared/node-settings.ts';
 import { type Grid, Table } from '../shared/nodes.ts';
 import { paragraphBlock, type RichText } from '../shared/rich-text.ts';
-import { type GridTracks, gridGeometry, isEmptyCell } from '../shared/table.ts';
+import {
+	type GridTracks,
+	gridGeometry,
+	isEmptyCell,
+	isPlainCell,
+} from '../shared/table.ts';
 import { paragraphStyle, quoted } from './delta-to-typst.ts';
 import { Column, Node, Row, Text, typstInset } from './nodes.ts';
 import type { Renderer } from './renderer.ts';
 import type { LayoutTemplates } from './templates.ts';
-
-// Keep line normalization and automatic links on the rich-text path.
-function plainLabel(content: RichText): content is string {
-	return (
-		typeof content === 'string' &&
-		!isEmptyCell(content) &&
-		!/[\r\n\u2028\u2029]|:\/\//.test(content)
-	);
-}
 
 function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 	const { runs, wrap } = paragraphStyle(
@@ -364,7 +360,7 @@ export class GridLayout extends Node {
 						colSpan === 1 &&
 						sides === defaultInset &&
 						child === undefined &&
-						plainLabel(content) &&
+						isPlainCell(content) &&
 						renderer.isBundledFont(
 							renderer.fontFamily(undefined, {}, this.warnings),
 						)
@@ -415,7 +411,7 @@ export class GridLayout extends Node {
 		if (!this.renderer.paragraphFont().bundledBase) return;
 		for (const row of this.#tracks.cellRows) {
 			for (const { content, child } of row) {
-				if (child === undefined && plainLabel(content)) labels.add(content);
+				if (child === undefined && isPlainCell(content)) labels.add(content);
 			}
 		}
 	}

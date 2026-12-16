@@ -2,8 +2,7 @@ import type { GState, jsPDF } from 'jspdf';
 import {
 	borderArcs,
 	borderRadii,
-	boxInsets,
-	resolveBorders,
+	type resolveBorders,
 	roundedBorder,
 } from '../shared/borders.ts';
 import { LayoutNode } from '../shared/layout-node.ts';
@@ -40,20 +39,6 @@ export class Node extends LayoutNode<Renderer, Node> {
 	/** @internal Continue a generated layout fragment on a new page. */
 	endsPage = false;
 	#renderedAtHeight: number | null = null;
-
-	protected get insets() {
-		return boxInsets(this.settings);
-	}
-
-	protected get totalInsetX(): number {
-		const { left, right } = this.insets;
-		return left + right;
-	}
-
-	get totalInsetY(): number {
-		const { top, bottom } = this.insets;
-		return top + bottom;
-	}
 
 	get height(): number {
 		return Math.max(this.minHeight, this.totalInsetY);
@@ -110,10 +95,6 @@ export class Node extends LayoutNode<Renderer, Node> {
 		return this.height + this.settings.marginBottom;
 	}
 
-	get innerWidth(): number {
-		return this.width - this.totalInsetX;
-	}
-
 	get isSplittable(): boolean {
 		return false;
 	}
@@ -164,7 +145,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 		const { doc } = this.renderer;
 		const width = this.width;
 		const radii = borderRadii(this.settings);
-		const edges = Object.values(resolveBorders(this.settings));
+		const edges = Object.values(this.borders);
 		const rounded =
 			width > 0 && renderingHeight > 0 && radii.some((radius) => radius > 0)
 				? roundedBorder(width, renderingHeight, radii, borderArcs(edges), x, y)

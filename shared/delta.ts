@@ -28,6 +28,22 @@ export interface DeltaAttributes {
 	[key: string]: unknown;
 }
 
+export function decorationLines(value: TextDecorationLine) {
+	switch (value) {
+		case 'none':
+			return { underline: false, strike: false };
+		case 'underline':
+			return { underline: true, strike: false };
+		case 'line-through':
+			return { underline: false, strike: true };
+		case 'underline line-through':
+		case 'line-through underline':
+			return { underline: true, strike: true };
+		default:
+			throw new Error(`Invalid textDecorationLine: ${value}`);
+	}
+}
+
 export function runStyle(
 	run: DeltaAttributes,
 	heading?: FontFaceOptions,
@@ -36,11 +52,13 @@ export function runStyle(
 	const bold = run.bold ?? heading?.fontWeight === 'bold';
 	const italic =
 		run.cursive === true || (run.italic ?? heading?.fontStyle === 'italic');
+	const lines =
+		decoration === undefined ? undefined : decorationLines(decoration);
 	return {
 		fontWeight: bold ? 'bold' : 'normal',
 		fontStyle: italic ? 'italic' : 'normal',
-		underline: run.underline ?? decoration?.includes('underline') ?? false,
-		strike: run.strike ?? decoration?.includes('line-through') ?? false,
+		underline: run.underline ?? lines?.underline ?? false,
+		strike: run.strike ?? lines?.strike ?? false,
 	} as const;
 }
 
@@ -82,7 +100,8 @@ export function autoLinkSegments(
 ): (ParsedLineBlock['segments'][number] & {
 	autoLink?: Exclude<AutoLinkBehavior, 'none'>;
 })[] {
-	if (behavior === 'none') return segments;
+	if (behavior === 'none' || !segments.some(({ text }) => text.includes('://')))
+		return segments;
 	return segments.flatMap((segment) => {
 		const { text, attributes } = segment;
 		if (attributes.link !== undefined) return [segment];
@@ -166,7 +185,7 @@ export function parseDeltaBlocks(
 			const text =
 				afterImage && insert.startsWith('\n') ? insert.slice(1) : insert;
 			if (insert.length > 0) afterImage = false;
-			const parts = text.split('\n');
+			const parts = text.replaceAll('\t', '    ').split('\n');
 			for (const [index, part] of parts.entries()) {
 				if (part.length > 0) segments.push({ text: part, attributes });
 				if (index < parts.length - 1) pushLine(attributes);

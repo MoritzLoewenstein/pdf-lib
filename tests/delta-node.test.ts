@@ -16,13 +16,12 @@ function createRendererMock(pageHeight = 1000) {
 			fontSize = value;
 		}),
 		getFontSize: () => fontSize,
-		getLineHeightFactor: () => 1.15,
 		setFont: vi.fn().mockReturnThis(),
 		getFont: () => ({
 			fontName: 'helvetica',
 			fontStyle: 'normal',
 			encoding: 'WinAnsiEncoding',
-			metadata: {},
+			metadata: { ascender: 800, decender: -200 },
 		}),
 		setTextColor: vi.fn(),
 		setDrawColor: vi.fn(),
@@ -241,7 +240,7 @@ describe('Delta', () => {
 			(call) => call.text === 'Hello',
 		);
 		expect(firstTextCall).toBeDefined();
-		expect(firstTextCall?.y).toBe(100);
+		expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 0.8);
 	});
 
 	it('starts small caption text directly below an image when margins are zero', async () => {
@@ -270,7 +269,7 @@ describe('Delta', () => {
 			(call) => call.text === 'Caption text',
 		);
 		expect(firstTextCall).toBeDefined();
-		expect(firstTextCall?.y).toBe(100);
+		expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 0.8);
 	});
 
 	it('starts list content directly below an image without inserting an extra line', async () => {
@@ -300,9 +299,9 @@ describe('Delta', () => {
 			(call) => call.text === 'Bullet item',
 		);
 		expect(firstTextCall).toBeDefined();
-		expect(firstTextCall?.y).toBe(100);
+		expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 0.8);
 		expect(renderer.doc.circle).toHaveBeenCalledTimes(1);
-		expect(renderer.doc.circle.mock.calls[0][1]).toBeCloseTo(106.6);
+		expect(renderer.doc.circle.mock.calls[0][1]).toBeCloseTo(106);
 	});
 
 	it('keeps mixed inline formatting aligned immediately below an image', async () => {
@@ -333,8 +332,8 @@ describe('Delta', () => {
 			(call) => call.text === 'Bold' || call.text === 'Italic',
 		);
 		expect(renderedTextCalls).toHaveLength(2);
-		expect(renderedTextCalls[0]?.y).toBe(100);
-		expect(renderedTextCalls[1]?.y).toBe(100);
+		expect(renderedTextCalls[0]?.y).toBeCloseTo(100 + 12 * 0.8);
+		expect(renderedTextCalls[1]?.y).toBeCloseTo(100 + 12 * 0.8);
 	});
 
 	it.each([['\n\n'], ['\n', '\n'], ['', '\n', '', '\n']])(
@@ -364,7 +363,7 @@ describe('Delta', () => {
 				(call) => call.text === 'Hello',
 			);
 			expect(firstTextCall).toBeDefined();
-			expect(firstTextCall?.y).toBeCloseTo(114.4);
+			expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 1.2 + 12 * 0.8);
 		},
 	);
 

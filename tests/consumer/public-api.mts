@@ -14,6 +14,7 @@ import {
 	Page,
 	type PageMargins,
 	Paragraph,
+	type ParagraphStyle,
 	Ref,
 	Row,
 	Table,
@@ -46,7 +47,11 @@ new Typst({ pdfStandard: 'ua-2' });
 // @ts-expect-error jsPDF does not export tagged PDFs.
 new JsPDF({ pdfStandard: 'ua-1' });
 const ops = [{ insert: 'Hello' }] as const;
-deltaToTypst(new Delta({ ops }).operations);
+const style: ParagraphStyle = { marginTop: '2mm', marginBottom: 6 };
+const richTextOptions = { paragraph: style };
+new Typst(richTextOptions);
+new JsPDF(richTextOptions);
+deltaToTypst(new Delta({ ops }, richTextOptions).operations, richTextOptions);
 new Typst().setFooter(new Text([Ref.page(), ' / ', Ref.pages()]));
 new Text(Ref.titleLink('#intro'), { fontWeight: 'bold', width: '100%' });
 new Text([Ref.title('#intro'), ' ', Ref.page('#intro', { minDigits: 3 })]);
@@ -75,6 +80,33 @@ const paragraph = new Paragraph('Hello');
 paragraph.blocks;
 // @ts-expect-error Named CSS colors are not supported.
 new Text('Invalid', { color: 'red' });
+new Row({ padding: [4, '1mm'], borderRadius: '0 2pt 4px 0', gap: [0, 4] });
+new Column({ padding: '2pt 0', borderRadius: [4, 0, '5pt', 2], gap: '2pt' });
+// @ts-expect-error A column only has a vertical gap.
+new Column({ gap: '0 2pt' });
+// @ts-expect-error A dedicated page only has a vertical gap.
+new Page({ gap: [1, 2] });
+new Page({ rowGap: 0 });
+new Column({ rowGap: '2pt' });
+new Row({ gap: 4, rowGap: 0 });
+// @ts-expect-error A column has only one gap axis.
+new Column({ gap: 4, rowGap: 0 });
+// @ts-expect-error A page has only one gap axis.
+new Page([], { gap: 0, rowGap: 4 });
+// @ts-expect-error A dedicated page always ends the sheet.
+new Page({ breakAfter: 'avoid' });
+// @ts-expect-error A uniform radius takes a scalar, not a one-element array.
+new Node({ borderRadius: ['4pt'] });
+// @ts-expect-error Three-sided shorthand is not supported.
+new Node({ padding: '1pt 2pt 3pt' });
+// @ts-expect-error Three corners are not supported.
+new Node({ borderRadius: [1, 2, 3] });
+// @ts-expect-error Gap has only two axes.
+new Row({ gap: [1, 2, 3, 4] });
+new JsPDF({ margin: [1, 2] });
+new Delta([], { image: { margin: '1pt 2pt 0 4pt' } });
+// @ts-expect-error Three-value margins are not supported.
+new JsPDF({ margin: [1, 2, 3] });
 const items: readonly ListItem[] = [
 	'Print',
 	new UnorderedList([[{ text: 'Draft', fontWeight: 'bold' }]]),
@@ -135,6 +167,10 @@ createTypstRenderer({ fonts: [bytes] });
 new H1('Title', { headingLevel: 3 });
 // @ts-expect-error Pages cannot be flex children.
 new Page({ flex: 1 });
+// @ts-expect-error The renderer owns the top page margin.
+new Page({ marginTop: 12 });
+// @ts-expect-error The renderer owns the bottom page margin.
+new Page([text], { marginBottom: 8 });
 // @ts-expect-error Alignment uses start and end on both axes.
 new Row({ alignItems: 'flex-end' });
 // @ts-expect-error An empty box has no intrinsic content.

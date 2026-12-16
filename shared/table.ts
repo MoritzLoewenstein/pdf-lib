@@ -1,5 +1,8 @@
 import { LayoutFitError } from './layout-diagnostics.ts';
 import {
+	boxValues,
+	type Gap,
+	gapValues,
 	isPercentage,
 	type Length,
 	type Percentage,
@@ -15,6 +18,15 @@ export function isEmptyCell(content: RichText): boolean {
 	return typeof content === 'string'
 		? !hasText.test(content)
 		: !content.some(({ text }) => hasText.test(text));
+}
+
+// Keep line normalization and automatic links on the rich-text path.
+export function isPlainCell(content: RichText): content is string {
+	return (
+		typeof content === 'string' &&
+		!isEmptyCell(content) &&
+		!/[\t\r\n\u2028\u2029]|:\/\//.test(content)
+	);
 }
 
 export interface CellSettings extends PaddingSettings {
@@ -41,8 +53,8 @@ export class Cell {
 export interface GridSettings extends PaddingSettings {
 	id?: string;
 	href?: string;
-	gridTemplateColumns: readonly (Length | `${number}fr`)[];
-	gridTemplateRows?: readonly (Length | 'auto')[];
+	gridTemplateColumns: string | readonly (Length | `${number}fr`)[];
+	gridTemplateRows?: string | readonly (Length | 'auto')[];
 	width?: Length | Percentage;
 	maxWidth?: Length | Percentage;
 	/** Outside the node. Omitted at the start of a page. */
@@ -50,7 +62,7 @@ export interface GridSettings extends PaddingSettings {
 	/** Outside the node. Omitted at the end of a page. */
 	marginBottom?: Length;
 	/** Default spacing between tracks, overridden per axis by columnGap or rowGap. */
-	gap?: Length;
+	gap?: Gap;
 	columnGap?: Length;
 	rowGap?: Length;
 	/** Vertical content alignment inside each cell. Defaults to 'start'. */
@@ -72,7 +84,7 @@ export interface CellDefaults {
 	tableCell?: PaddingSettings;
 }
 
-function length(value: Length, name: string, positive = false) {
+function length(value: number | string, name: string, positive = false) {
 	const n = points(value);
 	if (!Number.isFinite(n) || n < 0 || (positive && n === 0)) {
 		throw new RangeError(
@@ -93,28 +105,29 @@ function gridWidth(value: GridSettings['width'], name: string) {
 
 function resolvePadding(
 	settings: PaddingSettings,
-	local?: PaddingSettings,
-	renderer?: PaddingSettings,
-	fallback = 0,
+	fallback = { top: 0, right: 0, bottom: 0, left: 0 },
 	border = 0,
 ) {
-	const side = (key: Exclude<keyof PaddingSettings, 'padding'>) =>
-		length(
-			settings[key] ??
-				settings.padding ??
-				local?.[key] ??
-				local?.padding ??
-				renderer?.[key] ??
-				renderer?.padding ??
-				fallback,
-			key,
-		) + border;
+	const [top, right, bottom, left] = boxValues(settings.padding, 'padding');
 	return {
-		top: side('paddingTop'),
-		right: side('paddingRight'),
-		bottom: side('paddingBottom'),
-		left: side('paddingLeft'),
+		top:
+			length(settings.paddingTop ?? top ?? fallback.top, 'paddingTop') + border,
+		right:
+			length(settings.paddingRight ?? right ?? fallback.right, 'paddingRight') +
+			border,
+		bottom:
+			length(
+				settings.paddingBottom ?? bottom ?? fallback.bottom,
+				'paddingBottom',
+			) + border,
+		left:
+			length(settings.paddingLeft ?? left ?? fallback.left, 'paddingLeft') +
+			border,
 	};
+}
+
+function tracksOf(value: string | readonly (number | string)[]) {
+	return typeof value === 'string' ? value.trim().split(/\s+/) : value;
 }
 
 export function gridTracks(
@@ -122,7 +135,7 @@ export function gridTracks(
 	settings: TableSettings,
 	table: boolean,
 ) {
-	const source = settings.gridTemplateColumns;
+	const source = tracksOf(settings.gridTemplateColumns);
 	const incompleteRow =
 		'Provide gridTemplateColumns and a nonzero number of complete rows.';
 	if (!source?.length || !cells.length) throw new RangeError(incompleteRow);
@@ -174,16 +187,17 @@ export function gridTracks(
 			'Table headerRows must count leading rows in the table.',
 		);
 	}
-	if (
-		settings.gridTemplateRows &&
-		settings.gridTemplateRows.length !== rowCount
-	) {
+	const rowTracks =
+		settings.gridTemplateRows === undefined
+			? Array<'auto'>(rowCount).fill('auto')
+			: tracksOf(settings.gridTemplateRows);
+	if (rowTracks.length !== rowCount) {
 		throw new RangeError('gridTemplateRows must contain one track per row.');
 	}
 	let fractionSum = 0;
 	const columns = source.map((track) => {
 		if (typeof track !== 'string' || !track.endsWith('fr'))
-			return length(track as Length, 'Column track', true);
+			return length(track, 'Column track', true);
 		const fr = points(`${track.slice(0, -2)}pt`);
 		if (!Number.isFinite(fr) || fr <= 0)
 			throw new RangeError('Column fractions must be finite and positive.');
@@ -193,16 +207,14 @@ export function gridTracks(
 	if (!Number.isFinite(fractionSum) || (fractionSum > 0 && fractionSum < 1)) {
 		throw new RangeError('Column fractions must add up to at least 1fr.');
 	}
-	const rows = (
-		settings.gridTemplateRows ?? Array<'auto'>(rowCount).fill('auto')
-	).map((track) =>
+	const rows = rowTracks.map((track) =>
 		track === 'auto' ? track : length(track, 'Row track', true),
 	);
 	const cellBorderWidth = length(
 		settings.cellBorderWidth ?? 0.5,
 		'cellBorderWidth',
 	);
-	const local = settings.cell;
+	const [rowGap, columnGap] = gapValues(settings.gap);
 	const tracks = {
 		columns,
 		rows,
@@ -212,23 +224,24 @@ export function gridTracks(
 		fractionSum,
 		width: gridWidth(settings.width, 'width'),
 		maxWidth: gridWidth(settings.maxWidth, 'maxWidth'),
-		columnGap: length(settings.columnGap ?? settings.gap ?? 0, 'columnGap'),
-		rowGap: length(settings.rowGap ?? settings.gap ?? 0, 'rowGap'),
+		columnGap: length(settings.columnGap ?? columnGap, 'columnGap'),
+		rowGap: length(settings.rowGap ?? rowGap, 'rowGap'),
 		padding: resolvePadding(settings),
 		cellBorderWidth,
 	};
 	return (defaults: CellDefaults) => {
 		const renderer = table ? defaults.tableCell : defaults.gridCell;
+		const rendererPadding = resolvePadding(renderer ?? {}, {
+			top: 4,
+			right: 4,
+			bottom: 4,
+			left: 4,
+		});
+		const cellPadding = resolvePadding(settings.cell ?? {}, rendererPadding);
 		const children: Node[] = [];
 		const resolved = cellRows.map((row) =>
 			row.map(({ content, colSpan, padding }) => {
-				const inset = resolvePadding(
-					padding,
-					local,
-					renderer,
-					4,
-					cellBorderWidth,
-				);
+				const inset = resolvePadding(padding, cellPadding, cellBorderWidth);
 				if (!(content instanceof Node)) return { content, colSpan, inset };
 				const child = children.length;
 				children.push(content);

@@ -27,6 +27,7 @@ import {
 	OrderedList,
 	Page,
 	PageBreak,
+	Paragraph,
 	RichTextFlow,
 	Row,
 	Svg,
@@ -49,7 +50,7 @@ import {
 	pageMargins,
 	type RendererOptions,
 } from './renderer.ts';
-import { validateListOptions } from './rich-text.ts';
+import { paragraphMargins, validateListOptions } from './rich-text.ts';
 import type { CellDefaults, GridTracks } from './table.ts';
 import type {
 	EndOfDocumentBackground,
@@ -215,6 +216,7 @@ export abstract class CustomNode<N> extends Node {
 
 export abstract class Document<N extends Layout & LayoutNode<N>> {
 	readonly lineHeight: number;
+	readonly #paragraph: ReturnType<typeof paragraphMargins>;
 	abstract readonly gridCell?: CellDefaults['gridCell'];
 	abstract readonly tableCell?: CellDefaults['tableCell'];
 	readonly #backend: Backend<N>;
@@ -254,6 +256,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 
 	protected constructor(backend: Backend<N>, options: RendererOptions) {
 		validateListOptions(options);
+		this.#paragraph = paragraphMargins(options.paragraph);
 		this.downloads = new DownloadTracker(options.fetch);
 		this.lineHeight = options.lineHeight ?? 1.2;
 		if (!Number.isFinite(this.lineHeight) || this.lineHeight <= 0)
@@ -539,6 +542,16 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			}
 			if (node instanceof RichTextFlow) {
 				validateListOptions(node.settings);
+				const settings = { ...node.settings };
+				if (node instanceof Paragraph) {
+					settings.marginTop ??= defaults.#paragraph.marginTop;
+					settings.marginBottom ??= defaults.#paragraph.marginBottom;
+				} else if (node instanceof Delta) {
+					settings.paragraph = paragraphMargins(
+						settings.paragraph,
+						defaults.#paragraph,
+					);
+				}
 				const paragraph = node.blocks[0];
 				if (paragraph?.type === 'line' && paragraph.pageLabel) {
 					const segments = paragraph.segments.map((run) => {
@@ -560,7 +573,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 					);
 					return new engine.RichTextFlow(
 						[{ ...paragraph, segments, pageLabel }],
-						node.settings,
+						settings,
 					);
 				}
 				if (node instanceof Delta && headings) {
@@ -579,9 +592,9 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 						if (title) headings.push({ title, level, target });
 						return target;
 					});
-					return new engine.RichTextFlow(blocks, node.settings);
+					return new engine.RichTextFlow(blocks, settings);
 				}
-				return new engine.RichTextFlow(node.blocks, node.settings);
+				return new engine.RichTextFlow(node.blocks, settings);
 			}
 			if (node instanceof PageBreak) return new engine.PageBreak(node.settings);
 			if (node instanceof Svg)
@@ -869,6 +882,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		}
 		await layout.prepareForRender();
 		const box = await this.measureBox(layout);
+		if (node instanceof Page) return { ...box, totalHeight: box.height };
 		return {
 			...box,
 			totalHeight:

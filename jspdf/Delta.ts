@@ -27,9 +27,15 @@ import {
 	paragraphBlock,
 	type RichText,
 } from '../shared/rich-text.ts';
+import { isPlainCell } from '../shared/table.ts';
 import type { DeltaSettings, FontFaceOptions } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
-import { canEncode, type PdfFont, warnMissingGlyph } from './font.ts';
+import {
+	canEncode,
+	fontMetrics,
+	type PdfFont,
+	warnMissingGlyph,
+} from './font.ts';
 import { addLink } from './Navigation.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
@@ -99,6 +105,8 @@ type DeltaListMarker = DeltaTextListMarker | DeltaBulletListMarker;
 
 interface DeltaLineUnit {
 	type: 'line';
+	ascent: number;
+	leading: number;
 	id?: string;
 	decorationThickness?: number;
 	runs: DeltaTextRun[];
@@ -115,7 +123,6 @@ interface DeltaImageUnit {
 	type: 'image';
 	source: string;
 	width: number;
-	imageHeight: number;
 	marginLeft: number;
 	marginTop: number;
 	marginBottom: number;
@@ -124,6 +131,10 @@ interface DeltaImageUnit {
 }
 
 type DeltaRenderUnit = DeltaLineUnit | DeltaImageUnit;
+
+function unitHeight(unit: DeltaRenderUnit) {
+	return unit.marginTop + unit.height + unit.marginBottom;
+}
 
 let graphemeSegmenter: Intl.Segmenter | undefined;
 
@@ -186,10 +197,15 @@ export class RichTextFlow extends Node {
 	}
 
 	get flowMarginBottom(): number {
-		const last = this.#units.at(-1);
-		return (
-			super.flowMarginBottom + (last?.type === 'line' ? last.marginBottom : 0)
-		);
+		let spacing = super.flowMarginBottom;
+		for (let i = this.#units.length - 1; i >= 0; i--) {
+			const unit = this.#units[i];
+			if (unit.type === 'image') return spacing;
+			if (!unit.blank) return spacing + unit.marginBottom;
+			spacing += unit.height;
+		}
+		// An entirely blank flow already counts all its lines in flowMarginTop.
+		return super.flowMarginBottom;
 	}
 
 	protected heightForRender(): number {
@@ -277,8 +293,10 @@ export class RichTextFlow extends Node {
 
 		const listOffsets: { trackStart: number; textOffset: number }[] = [];
 		const markerGap = 4;
+		let previous: DeltaLineUnit | undefined;
 		for (const [index, block] of blocks.entries()) {
 			if (block.type === 'image') {
+				previous = undefined;
 				const imageUnit = images[index];
 				if (imageUnit) units.push(imageUnit);
 				continue;
@@ -330,6 +348,23 @@ export class RichTextFlow extends Node {
 				cellOverflow,
 			});
 			if (block.id && lineUnits.length) lineUnits[0].id = block.id;
+			const first = lineUnits[0];
+			if (first && !first.blank) {
+				const style =
+					headingStyle ?? (item ? undefined : this.settings.paragraph);
+				const last = lineUnits[lineUnits.length - 1];
+				last.marginBottom = points(style?.marginBottom ?? 0);
+				first.marginTop += Math.max(
+					points(style?.marginTop ?? 0),
+					previous?.marginBottom ?? 0,
+				);
+				if (previous) {
+					previous.marginBottom = 0;
+					if (!first.heading && !previous.heading)
+						first.marginTop += first.leading;
+				}
+				previous = last;
+			}
 			units.push(...lineUnits);
 			if (item && block.sublists) {
 				for (const { list: child } of block.sublists) {
@@ -437,14 +472,14 @@ export class RichTextFlow extends Node {
 			const blank = unit.type === 'line' && unit.blank;
 			if (pageStart && blank) continue;
 			let end = index;
-			let height = unit.height;
+			let height = unitHeight(unit);
 			if (index > checkedThrough && unit.type === 'line' && unit.heading) {
 				let groupHeight = height;
 				// Keep all heading lines and intervening blanks with the first content line or image.
 				for (let next = index + 1; next < this.#units.length; next++) {
 					const following = this.#units[next];
 					checkedThrough = next;
-					groupHeight += following.height;
+					groupHeight += unitHeight(following);
 					if (
 						following.type === 'line' &&
 						(following.heading || (!following.runs.length && !following.marker))
@@ -466,10 +501,7 @@ export class RichTextFlow extends Node {
 			const last = this.#units[end];
 			const top = unit.type === 'line' ? unit.marginTop : 0;
 			const bottom = last.type === 'line' ? last.marginBottom : 0;
-			if (
-				(currentChunk.length > 0 || end > index || blank) &&
-				currentY + height - bottom - (pageStart ? top : 0) > pageHeight
-			) {
+			if (currentY + height - bottom - (pageStart ? top : 0) > pageHeight) {
 				if (currentChunk.length > 0) {
 					chunks.push(currentChunk);
 					currentChunk = [];
@@ -489,14 +521,12 @@ export class RichTextFlow extends Node {
 
 		return chunks.map((units, index) => {
 			const isLastChunk = index === chunks.length - 1;
+			const first = units[0];
+			if (index && first.type === 'line' && first.marginTop)
+				units[0] = { ...first, marginTop: 0 };
 			const last = units.at(-1);
-			if (!isLastChunk && last?.type === 'line' && last.marginBottom) {
-				units[units.length - 1] = {
-					...last,
-					height: last.height - last.marginBottom,
-					marginBottom: 0,
-				};
-			}
+			if (!isLastChunk && last?.type === 'line' && last.marginBottom)
+				units[units.length - 1] = { ...last, marginBottom: 0 };
 			const splitNodeSettings: DeltaSettings = {
 				...this.settings,
 				fallbackFont: this.#fallbackOverride,
@@ -536,7 +566,7 @@ export class RichTextFlow extends Node {
 				if (pageStart && unit.blank) continue;
 				const top = pageStart ? 0 : unit.marginTop;
 				this.renderLineUnit(unit, contentX, currentY + top);
-				currentY += unit.height - unit.marginTop + top;
+				currentY += top + unit.height + unit.marginBottom;
 				pageStart = false;
 				continue;
 			}
@@ -549,7 +579,7 @@ export class RichTextFlow extends Node {
 				imageX,
 				imageY,
 				unit.width,
-				unit.imageHeight,
+				unit.height,
 			);
 			if (unit.link) {
 				addLink(
@@ -558,17 +588,17 @@ export class RichTextFlow extends Node {
 					imageX,
 					imageY,
 					unit.width,
-					unit.imageHeight,
+					unit.height,
 				);
 			}
-			currentY += unit.height;
+			currentY += unitHeight(unit);
 		}
 	}
 
 	#setPreparedUnits(units: DeltaRenderUnit[]): void {
 		this.#units = units;
 		this.#contentHeight = this.#units.reduce(
-			(sum, unit) => sum + unit.height,
+			(sum, unit) => sum + unitHeight(unit),
 			0,
 		);
 		this.#preparedWidth = this.width;
@@ -608,7 +638,6 @@ export class RichTextFlow extends Node {
 			),
 			baseFontSize,
 			headingStyle,
-			!!cellOverflow,
 		);
 		const heading = headingStyle !== undefined;
 		const { textAlign } = this.settings;
@@ -656,19 +685,31 @@ export class RichTextFlow extends Node {
 				}
 				lineRuns = runs;
 			}
-			const lineHeight = this.#lineHeightForFontSize(baseFontSize);
-			const marginTop =
-				units.length === 0 ? (headingStyle?.marginTop ?? item?.gap ?? 0) : 0;
+			const face =
+				lineRuns[0]?.spans[0] ??
+				this.#styleFromAttributes({}, false, baseFontSize, headingStyle);
+			this.renderer.doc.setFont(face.font, face.fontStyle);
+			const { ascent, descent, lineAdvance } = fontMetrics(
+				this.renderer,
+				baseFontSize,
+				this.settings.lineHeight,
+			);
+			const box = ascent + descent;
+			const leading = lineAdvance - box;
+			const blank = block.segments.length === 0 && !item;
+			const marginTop = units.length ? leading : (item?.gap ?? 0);
 			units.push({
 				type: 'line',
+				ascent,
+				leading,
 				decorationThickness: this.settings.textDecorationThickness,
 				runs: lineRuns,
-				height: marginTop + lineHeight,
+				height: blank ? lineAdvance : box,
 				textOffset:
 					textOffset +
 					align * Math.max(0, availableTextWidth - lineWidth + trailingWidth),
 				heading,
-				blank: block.segments.length === 0 && !item,
+				blank,
 				marginTop,
 				marginBottom: 0,
 				marker: units.length === 0 ? item?.marker : undefined,
@@ -690,9 +731,15 @@ export class RichTextFlow extends Node {
 			if (text.length === 0) return;
 			const { width, spans } = this.#layoutText(text, style);
 			if (width <= 0) return;
-			if (item && !whitespace && width > availableTextWidth + 0.01)
+			if (
+				!whitespace &&
+				wordSpacing === undefined &&
+				width > availableTextWidth + 0.01 &&
+				// A missing glyph may be replaced by a symbol wider than one em.
+				(item || spans.map((span) => span.text).join('') === text)
+			)
 				throw new LayoutFitError(
-					'List text does not fit after the marker.',
+					'Text does not fit within the available width.',
 					'horizontal-overflow',
 				);
 			if (wordSpacing !== undefined) {
@@ -780,14 +827,10 @@ export class RichTextFlow extends Node {
 		if (!wrapped && this.#hyphenate) {
 			let tokenIndex = 0;
 			let tokenStart = 0;
-			// The legacy Delta wrapper drops indentation at the start of a line.
-			const leading = source.length - source.trimStart().length;
 			wrapped = wrapHyphenatedText(
-				source.slice(leading),
+				source,
 				availableTextWidth,
 				(start, end, hyphenated) => {
-					start += leading;
-					end += leading;
 					// Line starts only advance; measure each slice in its original styles.
 					while (
 						tokenIndex < tokens.length &&
@@ -811,11 +854,7 @@ export class RichTextFlow extends Node {
 				},
 				this.#hyphenate,
 				cellOverflow,
-			).map((line) => ({
-				...line,
-				start: line.start + leading,
-				end: line.end + leading,
-			}));
+			);
 		}
 		if (wrapped) {
 			let tokenIndex = 0;
@@ -847,18 +886,13 @@ export class RichTextFlow extends Node {
 				}
 				pushLine(wordSpacing === undefined && index < wrapped.length - 1);
 			}
-			if (headingStyle) {
-				const last = units[units.length - 1];
-				last.marginBottom = headingStyle.marginBottom;
-				last.height += last.marginBottom;
-			}
 			return units;
 		}
 
 		for (let index = 0; index < tokens.length; index++) {
 			const token = tokens[index];
-			if (cellOverflow && !token.whitespace) {
-				// Formatting and link boundaries are not word breaks in a cell.
+			if (!token.whitespace && (index === 0 || tokens[index - 1].whitespace)) {
+				// Formatting and link boundaries are not word breaks.
 				let end = index;
 				let width = 0;
 				while (end < tokens.length && !tokens[end].whitespace) {
@@ -866,19 +900,21 @@ export class RichTextFlow extends Node {
 					width += this.#measureText(part.text, part.style);
 				}
 				const limit = availableTextWidth + 0.01;
-				if (width > limit)
+				if (width > limit && cellOverflow)
 					throw new LayoutFitError(cellOverflow, 'horizontal-overflow');
 				if (lineRuns.length && lineWidth + width > limit) pushLine(true);
-				for (; index < end; index++) {
-					const part = tokens[index];
-					addRun(part.text, part.style);
+				if (width <= limit) {
+					for (; index < end; index++) {
+						const part = tokens[index];
+						addRun(part.text, part.style);
+					}
+					index--;
+					continue;
 				}
-				index--;
-				continue;
 			}
 			let remainder = token.text;
 			while (remainder.length > 0) {
-				if (token.whitespace && lineRuns.length === 0) {
+				if (token.whitespace && lineRuns.length === 0 && units.length) {
 					break;
 				}
 
@@ -899,33 +935,14 @@ export class RichTextFlow extends Node {
 					break;
 				}
 
-				if (lineRuns.length > 0 && tokenWidth <= availableTextWidth) {
-					pushLine(true);
-					continue;
-				}
-
 				const [head, tail] = this.#splitTextToFit(
 					remainder,
 					token.style,
-					Math.max(remainingWidth, 0),
-					false,
+					remainingWidth,
+					lineRuns.length === 0,
 				);
 				if (head.length === 0) {
-					if (lineRuns.length > 0) {
-						pushLine(true);
-						continue;
-					}
-					const [forcedHead, forcedTail] = this.#splitTextToFit(
-						remainder,
-						token.style,
-						availableTextWidth,
-						true,
-					);
-					addRun(forcedHead, token.style);
-					remainder = forcedTail;
-					if (remainder.length > 0) {
-						pushLine();
-					}
+					pushLine(true);
 					continue;
 				}
 
@@ -944,11 +961,6 @@ export class RichTextFlow extends Node {
 		if (units.length === 0) {
 			pushLine();
 		}
-		if (headingStyle) {
-			const last = units[units.length - 1];
-			last.marginBottom = headingStyle.marginBottom;
-			last.height += last.marginBottom;
-		}
 
 		return units;
 	}
@@ -957,16 +969,12 @@ export class RichTextFlow extends Node {
 		segments: ReturnType<typeof autoLinkSegments>,
 		baseFontSize: number,
 		heading: FontFaceOptions | undefined,
-		cell: boolean,
 	): DeltaToken[] {
 		const tokens: DeltaToken[] = [];
 		const text = segments
 			.map((segment) => segment.text.replace(/\r/g, ''))
 			.join('');
-		const clusters =
-			this.#fallbackFont && /[\u0080-\uFFFF]/.test(text)
-				? graphemes(text)
-				: undefined;
+		const clusters = /[\u0080-\uFFFF]/.test(text) ? graphemes(text) : undefined;
 		let start = 0;
 		let end = 0;
 		for (const segment of segments) {
@@ -987,14 +995,10 @@ export class RichTextFlow extends Node {
 			);
 			const pieces = clusters
 				? Array.from(graphemes(part), (item) => item.segment)
-				: ((cell
-						? part.match(/[^\S\u00a0\u2007\u202f]+|[\S\u00a0\u2007\u202f]+/g)
-						: part.match(/\s+|\S+/g)) ?? []);
+				: (part.match(/\s+|\S+/g) ?? []);
 			let token: DeltaToken | undefined;
 			for (const piece of pieces) {
-				const whitespace = (cell ? /^[^\S\u00a0\u2007\u202f]+$/ : /^\s+$/).test(
-					piece,
-				);
+				const whitespace = /^[^\S\u00a0\u2007\u202f]+$/.test(piece);
 				if (token?.whitespace === whitespace) {
 					token.text += piece;
 				} else {
@@ -1010,25 +1014,16 @@ export class RichTextFlow extends Node {
 		text: string,
 		style: DeltaTextStyle,
 		maxWidth: number,
-		forceAtLeastOneCharacter: boolean,
+		emptyLine: boolean,
 	): [string, string] {
-		if (text.length === 0) return ['', ''];
-		const ends =
-			this.#fallbackFont && /[\u0080-\uFFFF]/.test(text)
-				? Array.from(
-						graphemes(text),
-						(item) => item.index + item.segment.length,
-					)
-				: undefined;
+		const ends = /[\u0080-\uFFFF]/.test(text)
+			? Array.from(graphemes(text), (item) => item.index + item.segment.length)
+			: undefined;
 		const offset = (index: number) => (ends ? ends[index - 1] : index);
-		if (maxWidth <= 0) {
-			if (!forceAtLeastOneCharacter) return ['', text];
-			return [text.slice(0, offset(1)), text.slice(offset(1))];
-		}
 
 		let low = 1;
 		let high = ends?.length ?? text.length;
-		let fitLength = 0;
+		let fitLength = emptyLine ? 1 : 0;
 		while (low <= high) {
 			const middle = Math.floor((low + high) / 2);
 			const candidate = text.slice(0, offset(middle));
@@ -1041,10 +1036,7 @@ export class RichTextFlow extends Node {
 			}
 		}
 
-		if (fitLength === 0) {
-			if (!forceAtLeastOneCharacter) return ['', text];
-			fitLength = 1;
-		}
+		if (fitLength === 0) return ['', text];
 		return [text.slice(0, offset(fitLength)), text.slice(offset(fitLength))];
 	}
 
@@ -1205,12 +1197,8 @@ export class RichTextFlow extends Node {
 		this.renderer.doc.setFont(style.font, style.fontStyle);
 	}
 
-	#setTextColor(color: ResolvedColor): void {
+	protected setTextColor(color = this.#fontColor): void {
 		this.renderer.doc.setTextColor(color[0], color[1], color[2]);
-	}
-
-	#lineHeightForFontSize(fontSize: number): number {
-		return fontSize * (this.settings.lineHeight ?? this.renderer.lineHeight);
 	}
 
 	#stylesEqual(a: DeltaTextStyle, b: DeltaTextStyle): boolean {
@@ -1230,9 +1218,7 @@ export class RichTextFlow extends Node {
 
 	protected renderLineUnit(unit: DeltaLineUnit, x: number, y: number): void {
 		if (unit.id) this.renderer.navigation.mark(this.renderer.doc, unit.id, y);
-		const textOptions = {
-			baseline: 'top' as const,
-		};
+		const baselineY = y + unit.ascent;
 
 		if (unit.marker) {
 			const alpha = (
@@ -1243,18 +1229,14 @@ export class RichTextFlow extends Node {
 			if (alpha !== undefined) setOpacity(this.renderer.doc, alpha);
 			if (unit.marker.type === 'text') {
 				this.#applyFont(unit.marker.style);
-				this.#setTextColor(unit.marker.style.color);
+				this.setTextColor(unit.marker.style.color);
 				this.renderer.doc.text(
 					unit.marker.text,
 					x + unit.marker.xOffset,
-					y,
-					textOptions,
+					baselineY,
 				);
 			} else {
 				const fontSize = unit.runs[0]?.style.fontSize ?? this.#fontSize;
-				// jsPDF's top baseline is (2 - lineHeightFactor) em below y.
-				const center =
-					fontSize * (1.7 - this.renderer.doc.getLineHeightFactor());
 				this.renderer.doc.setFillColor(
 					unit.marker.color[0],
 					unit.marker.color[1],
@@ -1262,7 +1244,7 @@ export class RichTextFlow extends Node {
 				);
 				this.renderer.doc.circle(
 					x + unit.marker.xOffset + unit.marker.width / 2,
-					y + center,
+					baselineY - fontSize * 0.3,
 					unit.marker.radius,
 					'F',
 				);
@@ -1275,7 +1257,7 @@ export class RichTextFlow extends Node {
 			const alpha = run.style.color[3];
 			if (alpha !== undefined) setOpacity(this.renderer.doc, alpha);
 			this.#applyFont(run.style);
-			this.#setTextColor(run.style.color);
+			this.setTextColor(run.style.color);
 			let spanX = currentX;
 			let underline: { offset: number; thickness: number } | undefined;
 			const gaps: [start: number, end: number][] = [];
@@ -1324,7 +1306,7 @@ export class RichTextFlow extends Node {
 						]);
 					}
 				}
-				this.renderer.doc.text(span.text, spanX, y, textOptions);
+				this.renderer.doc.text(span.text, spanX, baselineY);
 				spanX += span.width;
 			}
 			if (run.spans.at(-1)?.font !== run.style.font) this.#applyFont(run.style);
@@ -1336,13 +1318,12 @@ export class RichTextFlow extends Node {
 					currentX,
 					y,
 					run.width,
-					unit.height - unit.marginTop - unit.marginBottom,
+					unit.height,
 				);
 			}
 			if (run.style.underline) {
 				const doc = this.renderer.doc;
 				const fontHeight = doc.getFontSize();
-				const baselineY = y + fontHeight * (2 - doc.getLineHeightFactor());
 				const thickness =
 					unit.decorationThickness ??
 					fontHeight * (underline?.thickness ?? 0.05);
@@ -1365,7 +1346,7 @@ export class RichTextFlow extends Node {
 			if (run.style.strike) {
 				const doc = this.renderer.doc;
 				const em = doc.getFontSize();
-				const strikeY = y + em * (2 - doc.getLineHeightFactor() - 0.3);
+				const strikeY = baselineY - em * 0.3;
 				doc.setDrawColor(
 					run.style.color[0],
 					run.style.color[1],
@@ -1402,30 +1383,29 @@ export class RichTextFlow extends Node {
 				'maxHeight',
 			);
 		const left = options?.marginLeft ?? 0;
+		const available = this.innerWidth - left - (options?.marginRight ?? 0);
 		const { width, height } = await fitImageSize(
 			deltaDimension(block.attributes.width) ?? 'auto',
 			deltaDimension(block.attributes.height) ?? 'auto',
-			Math.min(
-				this.innerWidth - left - (options?.marginRight ?? 0),
-				options?.maxWidth ?? Infinity,
-			),
+			Math.min(available, options?.maxWidth ?? Infinity),
 			options?.maxHeight ?? Infinity,
 			async () => dimensions,
 		);
 
 		const marginTop = options?.marginTop ?? 4;
 		const marginBottom = options?.marginBottom ?? 1;
+		const align = this.settings.textAlign;
+		const offset = align === 'right' ? 1 : align === 'center' ? 0.5 : 0;
 
 		return {
 			type: 'image',
 			source: block.source,
 			width,
-			imageHeight: height,
-			marginLeft: left,
+			height,
+			marginLeft: left + offset * (available - width),
 			marginTop,
 			marginBottom,
 			link: parseLink(block.attributes.link),
-			height: height + marginTop + marginBottom,
 		};
 	}
 
@@ -1458,17 +1438,38 @@ export class CellLayout extends RichTextFlow {
 		if (faces.size) await this.renderer.prepareBundledFonts(faces);
 	}
 	prepareCell(content: RichText, width: number, overflow: string) {
-		const lines = this.cellLines(
-			content,
-			Math.min(width, this.maxWidth),
-			overflow,
-		);
+		width = Math.min(width, this.maxWidth);
+		// A single literal that fits needs neither word breaking nor styled runs.
+		if (isPlainCell(content)) {
+			const { doc, fontSize } = this.renderer;
+			const family = this.renderer.fontFamily(undefined, {}, this.warnings);
+			const font = doc
+				.setFont(family, 'normal')
+				.setFontSize(fontSize)
+				.getFont();
+			if (
+				!font.isStandardFont &&
+				canEncode(font, content) &&
+				doc.getTextWidth(content) <= width
+			) {
+				const { ascent, descent } = fontMetrics(this.renderer, fontSize);
+				return {
+					height: ascent + descent,
+					render: (x: number, y: number) => {
+						doc.setFont(family, 'normal').setFontSize(fontSize);
+						this.setTextColor();
+						doc.text(content, x, y + ascent);
+					},
+				};
+			}
+		}
+		const lines = this.cellLines(content, width, overflow);
 		return {
-			height: lines.reduce((sum, line) => sum + line.height, 0),
+			height: lines.reduce((sum, line) => sum + unitHeight(line), 0),
 			render: (x: number, y: number) => {
 				for (const line of lines) {
-					this.renderLineUnit(line, x, y);
-					y += line.height;
+					this.renderLineUnit(line, x, y + line.marginTop);
+					y += unitHeight(line);
 				}
 			},
 		};

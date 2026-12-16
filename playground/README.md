@@ -27,15 +27,25 @@ Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version
   Updates PDF regression snapshots when expected output changes.
 
 - `pnpm run benchmark`
-  Runs five offline workloads with both engines: plain text, rich text, tables,
-  nested rows and columns, and repeated copies of `images/logo.png`. Typst runs
-  the text workload three times: first use including WASM initialization, changed
-  text with the warm compiler, then an exact repeat. All other Typst workloads
-  use the warm compiler.
-  Each run builds a fresh document and reports build time, render time, PDF size,
-  and changes in process RSS and used JS heap. Memory changes are not peaks and
-  can be negative after garbage collection. PDF.js checks each in-memory PDF for
-  exactly 10 pages outside the timed section. This is not a CI performance gate.
+  Runs 12 offline workloads per engine. Each engine runs in three fresh Node.js
+  processes, one at a time. Each process warms up for two rounds, then measures
+  four rounds. The workload order rotates so each case runs in every position
+  once. Typst also measures first use including WASM initialization once per
+  process and repeats the text document immediately after each warm text sample.
+  Neither extra measurement counts toward the warm suite total.
+
+  Each sample builds a fresh document. PDF.js checks the page count outside the
+  timed section (20 for flex pagination, 10 otherwise). The report shows medians
+  for build time, render time, PDF size and changes in RSS and used JS heap.
+  Memory changes are not peaks and can be negative after garbage collection.
+  The suite time is the median of the per-round render totals. MAD is the median
+  absolute deviation from the median render time, expressed as a percentage of
+  that median. A larger MAD means more variation between samples.
+
+  The command overwrites `playground/output/benchmark.json` with the raw samples
+  and Node.js version. Compare revisions with the same benchmark and Node.js
+  version on an idle machine. Warm medians are not comparable to the previous
+  single-pass timings. This is not a CI performance gate.
 
 Open the two versions of a case side by side and follow the checks printed in the
 PDF. Compare the stated behaviors, not pixel equality between the engines.

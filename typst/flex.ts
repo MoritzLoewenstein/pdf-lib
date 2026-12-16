@@ -10,6 +10,7 @@ export function distributeHeight(
 	bounded: boolean,
 	grow: number,
 	justify: ColumnSettings['justifyContent'],
+	allocation?: string,
 ) {
 	const auto = nodes.filter((n) => n.settings.marginTop === 'auto').length;
 	const shares = grow || auto || Math.max(1, nodes.length - 1);
@@ -36,7 +37,7 @@ export function distributeHeight(
 		return `${gap}${space ? 'v(extra)\n' : ''}item${i}(${height})`;
 	});
 	const available = bounded
-		? `if size.height / 1pt < calc.inf { size.height } else { ${minimum}pt }`
+		? `if ${allocation ? `${allocation} != auto and ` : ''}size.height / 1pt < calc.inf { size.height } else { ${minimum}pt }`
 		: `${minimum}pt`;
 	return `#layout(size => {
 		${definitions.join('\n')}

@@ -1,6 +1,6 @@
 import type { LinkFactory } from './contents.ts';
 import type { HeadingLevel, Headings } from './headings.ts';
-import type { Length, Percentage } from './length.ts';
+import type { BoxLengths, Gap, Length, Percentage } from './length.ts';
 import type { PageOptions } from './page-size.ts';
 import type { ReferencePart } from './reference.ts';
 
@@ -35,8 +35,8 @@ export interface DocumentMetadata {
 }
 
 export interface PageMargins {
-	/** Default for all four page margins. Individual sides take precedence. */
-	margin?: Length;
+	/** One length, vertical/horizontal or top/right/bottom/left. Individual sides override it. */
+	margin?: BoxLengths;
 	marginTop?: Length;
 	marginRight?: Length;
 	marginBottom?: Length;
@@ -75,8 +75,8 @@ export interface BorderSettings {
 	borderColor?: ColorInput;
 	/** Without a style or shorthand, no border is drawn. */
 	borderStyle?: 'solid';
-	/** Default outer radius for all four corners. Defaults to 0. */
-	borderRadius?: Length;
+	/** One radius, two diagonal pairs or four corners clockwise from top left. */
+	borderRadius?: BoxLengths;
 	borderTopLeftRadius?: Length;
 	borderTopRightRadius?: Length;
 	borderBottomRightRadius?: Length;
@@ -88,8 +88,8 @@ export interface BorderSettings {
 }
 
 export interface PaddingSettings {
-	/** Default for all four sides; a side-specific value takes precedence. */
-	padding?: Length;
+	/** One length, vertical/horizontal or top/right/bottom/left. Individual sides override it. */
+	padding?: BoxLengths;
 	paddingLeft?: Length;
 	paddingRight?: Length;
 	paddingTop?: Length;
@@ -133,30 +133,45 @@ export interface EndOfDocumentBackground extends BorderSettings {
 	backgroundColor?: ColorInput | null;
 }
 
-export interface ColumnSettings
+interface ContainerSettings
 	extends NodeSettings<Length | Percentage | 'auto' | 'fit-content'> {
 	/** Main-axis placement. Defaults to start in columns and space-between in rows. */
 	justifyContent?: 'space-between' | 'start' | 'center' | 'end';
 	/** Cross-axis placement. Defaults to start in columns and stretch in rows. */
 	alignItems?: 'stretch' | 'start' | 'center' | 'end';
-	/** Space between children, in addition to adjoining margins. */
-	gap?: Length;
-	/** Overrides gap between children or wrapped row lines. */
-	rowGap?: Length;
 	/** Allow page fragmentation (`auto`, the default) or keep the box intact (`avoid`). */
 	breakInside?: 'auto' | 'avoid';
 }
 
-export interface PageSettings
-	extends Omit<
-			ColumnSettings,
-			'width' | 'breakInside' | 'flex' | 'flexGrow' | 'flexBasis' | 'alignSelf'
-		>,
-		PageOptions {
-	width?: Length;
-}
+/** Vertical space between children. Specify either gap or rowGap. */
+type VerticalGap =
+	| { gap?: Length; rowGap?: never }
+	| { gap?: never; rowGap?: Length };
 
-export interface RowSettings extends ColumnSettings {
+export type ColumnSettings = ContainerSettings & VerticalGap;
+
+export type PageSettings = Omit<
+	ContainerSettings,
+	| 'width'
+	| 'marginTop'
+	| 'marginBottom'
+	| 'breakInside'
+	| 'breakAfter'
+	| 'flex'
+	| 'flexGrow'
+	| 'flexBasis'
+	| 'alignSelf'
+> &
+	VerticalGap &
+	PageOptions & {
+		width?: Length;
+	};
+
+export interface RowSettings extends ContainerSettings {
+	/** One length or row gap followed by column gap. */
+	gap?: Gap;
+	/** Overrides gap between wrapped lines. */
+	rowGap?: Length;
 	/** Minimum horizontal space between adjacent columns, in points. */
 	columnGap?: Length;
 	flexWrap?: 'wrap' | 'nowrap';
@@ -204,6 +219,11 @@ export interface ParagraphSettings extends NodeSettings {
 	textAlign?: 'left' | 'center' | 'right' | 'justify';
 }
 
+export interface ParagraphStyle {
+	marginTop?: Length;
+	marginBottom?: Length;
+}
+
 export interface ListStyle {
 	/** Horizontal inset before the markers, relative to the containing flow. */
 	paddingLeft?: Length;
@@ -219,17 +239,14 @@ export interface ListOptions {
 export interface ListSettings extends ParagraphSettings, ListStyle {}
 
 export interface DeltaSettings extends ParagraphSettings, ListOptions {
+	paragraph?: ParagraphStyle;
 	/** Override the bundled fallback font. jsPDF requires a registered Identity-H TrueType family. */
 	fallbackFont?: string;
 	/** Override Quill heading styles by level. Sizes and margins use points. */
 	headings?: Headings;
 	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
 	headingStartLevel?: HeadingLevel;
-	image?: {
-		marginTop?: Length;
-		marginBottom?: Length;
-		marginLeft?: Length;
-		marginRight?: Length;
+	image?: PageMargins & {
 		maxWidth?: Length;
 		maxHeight?: Length;
 	};

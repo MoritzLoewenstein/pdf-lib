@@ -95,6 +95,7 @@ export type {
 	PageMargins,
 	PageSettings,
 	ParagraphSettings,
+	ParagraphStyle,
 	RGBAColor,
 	RGBColor,
 	RowSettings,

@@ -144,6 +144,9 @@ describe.each([
 		expect(normal.width).toBeCloseTo(440);
 		expect(large.height).toBeLessThan(normal.height);
 		expect(small.height).toBeGreaterThan(normal.height);
+		const shared = { padding: 5, marginTop: 25, marginBottom: 17 };
+		const padded = await renderer.measure(new Page([text], shared));
+		expect(padded.totalHeight).toBe(padded.height);
 		const capped = new Page([text], {
 			size: [800, 500],
 			width: 700,

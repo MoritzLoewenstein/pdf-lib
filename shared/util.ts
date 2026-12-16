@@ -11,7 +11,7 @@ export function parseColor(
 ): [number, number, number, number?] | undefined {
 	if (typeof color === 'string') {
 		let hex = color.trim();
-		if (/^#[\da-f]{3}$/i.test(hex)) hex = hex.replace(/[\da-f]/gi, '$&$&');
+		if (/^#[\da-f]{3,4}$/i.test(hex)) hex = hex.replace(/[\da-f]/gi, '$&$&');
 		if (!/^#(?:[\da-f]{6}|[\da-f]{8})$/i.test(hex)) return;
 		const rgb: [number, number, number, number?] = [
 			parseInt(hex.slice(1, 3), 16),
@@ -33,7 +33,7 @@ export function convertColor(color: unknown) {
 	const channels = parseColor(color);
 	if (!channels)
 		throw new TypeError(
-			'Invalid color. Use #RGB, #RRGGBB, #RRGGBBAA or an RGB(A) tuple with channels from 0 to 255.',
+			'Invalid color. Use #RGB, #RGBA, #RRGGBB, #RRGGBBAA or an RGB(A) tuple with channels from 0 to 255.',
 		);
 	return channels;
 }

@@ -1,16 +1,17 @@
 import { points } from './length.ts';
-import type { BorderSettings, PaddingSettings } from './types.ts';
+import type { Resolved } from './node-settings.ts';
+import type { BorderSettings } from './types.ts';
 import { convertColor } from './util.ts';
 
 /** Outer radii in points, clockwise from the top left. */
-export function borderRadii(settings: BorderSettings): number[] {
+export function borderRadii(settings: Resolved): number[] {
 	const fallback = settings.borderRadius ?? 0;
 	return [
-		settings.borderTopLeftRadius,
-		settings.borderTopRightRadius,
-		settings.borderBottomRightRadius,
-		settings.borderBottomLeftRadius,
-	].map((radius) => points(radius ?? fallback));
+		settings.borderTopLeftRadius ?? fallback,
+		settings.borderTopRightRadius ?? fallback,
+		settings.borderBottomRightRadius ?? fallback,
+		settings.borderBottomLeftRadius ?? fallback,
+	];
 }
 
 /** Split the corner where the line between the outer and inner box corners
@@ -166,7 +167,7 @@ function shorthand(value: string | undefined) {
 	if (value === undefined || value === 'none') return;
 	const match =
 		typeof value === 'string' &&
-		/^(\S+)\s+solid\s+(#[\da-f]{3}|#[\da-f]{6}|#[\da-f]{8})$/i.exec(
+		/^(\S+)\s+solid\s+(#[\da-f]{3,4}|#[\da-f]{6}|#[\da-f]{8})$/i.exec(
 			value.trim(),
 		);
 	const width = match ? points(match[1]) : NaN;
@@ -202,16 +203,14 @@ export function resolveBorders(settings: BorderSettings) {
 }
 
 export function boxInsets(
-	settings: PaddingSettings & BorderSettings,
-	borders = resolveBorders(settings),
+	settings: Resolved,
+	borders: ReturnType<typeof resolveBorders>,
 ) {
 	const { padding = 0 } = settings;
 	return {
-		top: points(settings.paddingTop ?? padding) + (borders.top?.width ?? 0),
-		right:
-			points(settings.paddingRight ?? padding) + (borders.right?.width ?? 0),
-		bottom:
-			points(settings.paddingBottom ?? padding) + (borders.bottom?.width ?? 0),
-		left: points(settings.paddingLeft ?? padding) + (borders.left?.width ?? 0),
+		top: (settings.paddingTop ?? padding) + (borders.top?.width ?? 0),
+		right: (settings.paddingRight ?? padding) + (borders.right?.width ?? 0),
+		bottom: (settings.paddingBottom ?? padding) + (borders.bottom?.width ?? 0),
+		left: (settings.paddingLeft ?? padding) + (borders.left?.width ?? 0),
 	};
 }

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import {
 	Column,
+	type ColumnSettings,
 	Delta,
 	H1,
 	Image,
@@ -471,10 +472,12 @@ for (const [backend, engine] of [
 	});
 
 	it(`${backend} accepts auto Row and Column inside avoid, but doesn't silently fragment them`, async () => {
-		for (const [Outer, Middle] of [
+		type Container = new (settings: ColumnSettings) => Row | Column;
+		const pairs: [Container, Container][] = [
 			[Row, Column],
 			[Column, Row],
-		] as const) {
+		];
+		for (const [Outer, Middle] of pairs) {
 			for (const height of [20, 300]) {
 				const renderer = new engine.Renderer();
 				const inner = new Outer({ width: 100 }).add(

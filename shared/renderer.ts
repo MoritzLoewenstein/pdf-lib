@@ -1,6 +1,7 @@
 import type { FontPreset } from './font-assets.ts';
 import type { Headings } from './headings.ts';
-import { type Length, points } from './length.ts';
+import type { Length } from './length.ts';
+import { resolveMargins } from './margins.ts';
 import type { PageOptions } from './page-size.ts';
 import type { CellDefaults } from './table.ts';
 import {
@@ -10,6 +11,7 @@ import {
 	type DocumentMetadata,
 	type ListOptions,
 	type PageMargins,
+	type ParagraphStyle,
 } from './types.ts';
 
 export interface RendererOptions
@@ -22,6 +24,7 @@ export interface RendererOptions
 	fontSize?: Length;
 	/** Default line spacing as a multiplier of the font size. Defaults to 1.2. */
 	lineHeight?: number;
+	paragraph?: ParagraphStyle;
 	headings?: Headings;
 	autoLinkBehavior?: AutoLinkBehavior;
 	/** Source Sans 3 subset. Use 'none' to skip all bundled font downloads. */
@@ -38,11 +41,5 @@ export interface PageRenderContext {
 }
 
 export function pageMargins(options: PageMargins) {
-	const margin = options.margin ?? DEFAULT_PAGE_MARGIN;
-	return {
-		marginTop: points(options.marginTop ?? margin),
-		marginRight: points(options.marginRight ?? margin),
-		marginBottom: points(options.marginBottom ?? margin),
-		marginLeft: points(options.marginLeft ?? margin),
-	};
+	return resolveMargins(options, DEFAULT_PAGE_MARGIN);
 }
