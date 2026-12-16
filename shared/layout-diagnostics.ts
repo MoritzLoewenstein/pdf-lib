@@ -176,14 +176,14 @@ export function checkGeometry(
 		const value = values[key];
 		if (
 			value === undefined ||
+			(typeof value === 'number' &&
+				Number.isFinite(value) &&
+				(key === 'lineHeight' ? value > 0 : value >= 0)) ||
 			((key === 'width' || key === 'maxWidth' || key === 'flexBasis') &&
 				isPercentage(value)) ||
 			(key === 'width' && (value === 'fit-content' || value === 'auto')) ||
 			(key === 'height' && value === 'auto') ||
-			(key === 'fixedHeight' && value === -1) ||
-			(typeof value === 'number' &&
-				Number.isFinite(value) &&
-				(key === 'lineHeight' ? value > 0 : value >= 0))
+			(key === 'fixedHeight' && value === -1)
 		)
 			continue;
 		errors.push({
@@ -216,7 +216,7 @@ export function checkPageBody(
 
 export function inspectLayout<N extends LayoutNode<N>>(
 	root: N,
-	path: string,
+	inputRoot: string,
 	flow: boolean,
 	{
 		Column,
@@ -231,6 +231,7 @@ export function inspectLayout<N extends LayoutNode<N>>(
 	diagnostics: RenderDiagnostics,
 	renderer: { hasFontFamily(name: string): boolean },
 	singlePage = false,
+	layoutRoot = inputRoot,
 ) {
 	const entries: LayoutEntry<N>[] = [];
 	const ancestors: N[] = [];
@@ -262,10 +263,11 @@ export function inspectLayout<N extends LayoutNode<N>>(
 	}
 	function visit(
 		node: N,
-		path: string,
+		relative: string,
 		canForceBreak: boolean,
 		canFragment: boolean,
 	) {
+		const path = inputRoot + relative;
 		node.warnings = diagnostics.warnings;
 		if (ancestors.includes(node)) {
 			diagnostics.errors.push({
@@ -302,19 +304,22 @@ export function inspectLayout<N extends LayoutNode<N>>(
 			diagnostics.errors,
 		);
 		const breakable = canFragment && node.splittable && node.fixedHeight < 0;
-		entries.push({ node, path, parent: ancestors.at(-1), breakable });
+		entries.push({
+			node,
+			path: layoutRoot + relative,
+			parent: ancestors.at(-1),
+			breakable,
+		});
+		const children = node.layoutChildren;
+		if (!children.length) return;
 		ancestors.push(node);
-		for (const [i, child] of node.layoutChildren.entries()) {
-			visit(
-				child,
-				`${path}.children[${i}]`,
-				canForceBreak && node instanceof Column && breakable,
-				breakable,
-			);
+		const allowBreak = canForceBreak && node instanceof Column && breakable;
+		for (let i = 0; i < children.length; i++) {
+			visit(children[i], `${relative}.children[${i}]`, allowBreak, breakable);
 		}
 		ancestors.pop();
 	}
-	visit(root, path, flow, flow);
+	visit(root, '', flow, flow);
 	return entries;
 }
 

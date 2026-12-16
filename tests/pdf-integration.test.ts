@@ -153,6 +153,85 @@ it('requires an integer minimum page digit count', () => {
 });
 
 testEngines(
+	'$name collapses inherited paragraph margins and drops them at page starts',
+	async ({ engine }) => {
+		for (const height of [230, 62]) {
+			const renderer = new engine.Renderer({
+				size: [180, height],
+				margin: 10,
+				fontSize: 10,
+				lineHeight: 2,
+				paragraph: { marginTop: '4pt', marginBottom: 8 },
+			});
+			renderer.add(
+				new Paragraph('A'),
+				new Paragraph('B', { marginBottom: 0 }),
+				new Paragraph('C', { marginTop: 0 }),
+				new Delta([{ insert: 'D\nE\n\nF\n' }], {
+					paragraph: { marginBottom: 0 },
+				}),
+				new Text('G'),
+			);
+			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+			const rows = pages.map((page) =>
+				page.items.filter((item) => item.text.trim()),
+			);
+			expect(rows.map((row) => row.map((item) => item.text).join(''))).toEqual(
+				height === 230 ? ['ABCDEFG'] : ['AB', 'CD', 'E', 'FG'],
+			);
+			for (const row of rows) expect(height - row[0].y).toBeCloseTo(20.24, 1);
+			if (height === 230) {
+				// Separate boxes use the font height; lines inside Delta use the full advance.
+				let baseline = height - 20.24;
+				for (const [i, advance] of [
+					22.24, 14.24, 22.24, 24, 44, 14.24,
+				].entries()) {
+					baseline -= advance;
+					expect(rows[0][i + 1].y).toBeCloseTo(baseline, 1);
+				}
+			}
+		}
+	},
+);
+
+it.each(['jspdf', 'typst', 'typst-util'])(
+	'uses font metrics and the larger adjacent paragraph or heading margin in %s',
+	async (backend) => {
+		const ops = [
+			{ insert: 'A\nB\nTitle' },
+			{ insert: '\n', attributes: { header: 1 } },
+			{ insert: 'C\n' },
+		];
+		const options = {
+			fontSize: 10,
+			lineHeight: 0.8,
+			paragraph: { marginTop: 4, marginBottom: '8px' as const },
+			headings: { 1: { fontSize: 10, marginTop: 11, marginBottom: 2 } },
+		};
+		const renderer = backend === 'jspdf' ? new JsPdfRenderer() : new Renderer();
+		const data =
+			backend === 'typst-util'
+				? await renderTypst(deltaToTypst(ops, options))
+				: new Uint8Array(
+						await renderPdf(renderer.add(new Delta(ops, options))),
+					);
+		const { items } = await firstPage(data);
+		const lines = items.filter((item) => item.str.trim());
+		expect(lines.map((line) => line.str.trim())).toEqual([
+			'A',
+			'B',
+			'Title',
+			'C',
+		]);
+		for (const [i, margin] of [6, 11, 4].entries())
+			expect(lines[i].transform[5] - lines[i + 1].transform[5]).toBeCloseTo(
+				14.24 + margin,
+				2,
+			);
+	},
+);
+
+testEngines(
 	'$name inherits line height and applies local overrides',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({ fontSize: 10, lineHeight: 2 });
@@ -625,6 +704,7 @@ testEngines(
 				linkStyle: { color: '#286' },
 			}),
 			new Text('A', { color: '#ff000080' }),
+			new Text('RGBA', { color: '#3698', border: '1pt solid #f003' }),
 			new Paragraph([
 				{ text: 'B', color: [255, 0, 0, 0.5] },
 				{ text: 'C', color: '#abc' },
@@ -638,14 +718,22 @@ testEngines(
 		);
 		expect(fills.filter((color) => color === '#228866')).toHaveLength(2);
 		expect(fills).toContain('#aabbcc');
-		const opacity = argsArray.flatMap((args, i) =>
-			fnArray[i] === OPS.setGState
-				? args[0]
-						.filter(([key]: [string]) => key === 'ca')
-						.map(([, value]: [string, number]) => value)
-				: [],
-		);
-		expect(opacity.filter((a) => Math.abs(a - 0.5) < 0.01)).toHaveLength(2);
+		expect(fills).toContain('#336699');
+		const opacity = (channel: 'ca' | 'CA') =>
+			argsArray.flatMap((args, i) =>
+				fnArray[i] === OPS.setGState
+					? args[0]
+							.filter(([key]: [string]) => key === channel)
+							.map(([, value]: [string, number]) => value)
+					: [],
+			);
+		const fillAlpha = opacity('ca');
+		expect(fillAlpha.filter((a) => Math.abs(a - 0.5) < 0.01)).toHaveLength(2);
+		expect(fillAlpha.some((a) => Math.abs(a - 8 / 15) < 0.005)).toBe(true);
+		// jsPDF fills border bands, while Typst strokes their centerlines.
+		expect(
+			[...fillAlpha, ...opacity('CA')].some((a) => Math.abs(a - 0.2) < 0.005),
+		).toBe(true);
 		const invalid = await new engine.Renderer()
 			.add(new Text('invalid', { color: '#12' }))
 			.toUint8Array();
@@ -1206,6 +1294,63 @@ function alignmentFixture(engine: string, lineHeight?: number) {
 const textAlignments = ['left', 'center', 'right'] as const;
 const contentAlignments = ['start', 'center', 'end'] as const;
 
+testEngines(
+	'$name aligns stretched text within the full row height with and without links',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ margin: 0 });
+		for (const href of [undefined, 'https://example.org/']) {
+			const labels = contentAlignments.map(
+				(alignContent) =>
+					new Text('A', { width: 60, minHeight: 30, alignContent, href }),
+			);
+			for (const size of [{ height: 100 }, { minHeight: 100 }, {}]) {
+				const row = new Row(
+					[...labels, new Node({ width: 40, height: 80 })],
+					size,
+				);
+				renderer.add(new Page([row]));
+			}
+		}
+		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+		expect(pages).toHaveLength(6);
+		for (const [i, page] of pages.entries()) {
+			const [start, middle, end] = page.items.filter((item) =>
+				item.text.trim(),
+			);
+			const extra = (i % 3 === 2 ? 80 : 100) - 12 * 1.424;
+			expect(start.y - middle.y).toBeCloseTo(extra / 2, 1);
+			expect(start.y - end.y).toBeCloseTo(extra, 1);
+		}
+	},
+);
+
+testEngines(
+	'$name aligns sideways text at its allocated height',
+	async ({ engine }) => {
+		for (const textAlign of textAlignments) {
+			const renderer = new engine.Renderer({ size: [180, 120], margin: 10 });
+			const label = (size: NodeSettings) =>
+				new Text('Hi', {
+					...size,
+					writingMode: 'sideways-lr',
+					width: 70,
+					padding: [4, 8, 12, 6],
+					textAlign,
+				});
+			renderer.add(
+				new Page([label({ height: 100 })]),
+				new Page([label({ minHeight: 100 })]),
+				new Page([label({ flex: 1 })], { height: 100 }),
+				label({ fillLastPage: true }),
+			);
+			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+			expect(pages).toHaveLength(4);
+			for (const page of pages.slice(1))
+				expect(page.items[0].y).toBeCloseTo(pages[0].items[0].y, 1);
+		}
+	},
+);
+
 it.each(['jsPDF', 'Typst'])(
 	'%s aligns all nine combinations against the physical padding',
 	async (engine) => {
@@ -1566,6 +1711,177 @@ it.each(['jspdf', 'typst'])(
 	},
 );
 
+testEngines(
+	'$name excludes outer Delta spacing from the linked box in rows and vertical flow',
+	async ({ engine }) => {
+		for (const row of [true, false]) {
+			const renderer = new engine.Renderer({ size: [200, 200], margin: 10 });
+			const delta = new Delta([{ insert: row ? 'A' : 'A\n\n' }], {
+				width: 80,
+				paragraph: { marginTop: 15, marginBottom: 15 },
+				backgroundColor: '#f00',
+				href: 'https://example.org/',
+			});
+			renderer.add(row ? new Row([delta]) : delta, new Text('End'));
+			const { annotations, items, operations } = await firstPage(
+				new Uint8Array(await renderPdf(renderer)),
+			);
+			expect(annotations).toHaveLength(1);
+			const [left, bottom, right, top] = annotations[0].rect;
+			expect([left, right, top]).toEqual([10, 90, 190]);
+			const line = 12 * 1.424;
+			expect(top - bottom).toBeCloseTo(line, 2);
+			const fill = pdfFills(operations).find(
+				({ color }) => color === '#ff0000',
+			);
+			expect(fill?.bounds).toEqual([
+				left,
+				expect.closeTo(bottom, 2),
+				right,
+				top,
+			]);
+			const [a, end] = items.filter((item) => item.str.trim());
+			expect(a.transform[5] - end.transform[5]).toBeCloseTo(
+				row ? line : 2 * line + 15,
+				2,
+			);
+		}
+	},
+);
+
+testEngines(
+	'$name links the entire stretched cell on each row fragment',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ size: [180, 190], margin: 10 });
+		const href = 'https://example.org/';
+		renderer.add(
+			new Node({ height: 100 }),
+			new Row([
+				new Text('X', { width: 60, href, backgroundColor: '#f00' }),
+				new Text('A\nB\nC\nD\nE\nF', { width: 80 }),
+			]),
+		);
+		const task = getDocument({
+			data: new Uint8Array(await renderPdf(renderer)),
+		});
+		try {
+			const pdf = await task.promise;
+			expect(pdf.numPages).toBe(2);
+			for (const [i, top] of [80, 180].entries()) {
+				const page = await pdf.getPage(i + 1);
+				const annotations = await page.getAnnotations();
+				expect(annotations).toMatchObject([{ url: href }]);
+				const [left, bottom, right, y] = annotations[0].rect;
+				expect([left, right, y]).toEqual([10, 70, top]);
+				const fill = pdfFills(await page.getOperatorList()).find(
+					({ color }) => color === '#ff0000',
+				);
+				expect(fill?.bounds).toEqual([
+					left,
+					expect.closeTo(bottom, 2),
+					right,
+					top,
+				]);
+				expect(top - bottom).toBeGreaterThanOrEqual(i === 0 ? 68 : 34);
+			}
+		} finally {
+			await task.destroy();
+		}
+	},
+);
+
+testEngines(
+	'$name keeps row pagination and text positions independent of href',
+	async ({ engine }) => {
+		for (const count of [6, 28]) {
+			const lines = Array.from({ length: count }, (_, i) => `Line ${i}`);
+			async function positions(href?: string) {
+				const renderer = new engine.Renderer({ size: [240, 280], margin: 10 });
+				const text = new Text(lines.join('\n'), {
+					width: 80,
+					href,
+					alignSelf: count === 28 ? 'start' : 'stretch',
+				});
+				renderer.add(
+					new Node({ height: 180 }),
+					new Row(
+						count === 28
+							? [text, new Text('B', { width: 60, alignContent: 'end' })]
+							: [text],
+						{ padding: 4 },
+					),
+				);
+				const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+				return pages.map((page) =>
+					page.items
+						.filter((item) => item.text.startsWith('Line'))
+						.map(({ text, x, y }) => ({ text, x, y })),
+				);
+			}
+			const plain = await positions();
+			expect(plain.flat().map((item) => item.text)).toEqual(lines);
+			expect(await positions('https://example.org/')).toEqual(plain);
+		}
+	},
+);
+
+testEngines(
+	'$name links the full page box and its stretched descendant separately',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ size: [220, 200], margin: 10 });
+		const href = 'https://example.org/';
+		renderer.add(
+			new Page(
+				[
+					new Row([
+						new Text('Child', { width: 60, id: 'child', href }),
+						new Node({ width: 40, height: 45 }),
+					]),
+					new Text('Other', { height: 20 }),
+				],
+				{ href: '#child', width: 160, height: 100, padding: 6, gap: 10 },
+			),
+		);
+		const { annotations } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		expect(annotations).toHaveLength(2);
+		expect(annotations.find((a) => a.dest)?.rect).toEqual([10, 90, 170, 190]);
+		expect(annotations.find((a) => a.url === href)?.rect).toEqual([
+			16, 139, 76, 184,
+		]);
+	},
+);
+
+testEngines(
+	'$name links each column fragment including padding',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ size: [220, 200], margin: 10 });
+		const href = 'https://example.org/';
+		renderer.add(
+			new Column(
+				Array.from({ length: 3 }, () => new Text('Content', { height: 60 })),
+				{ padding: 5, href },
+			),
+		);
+		const task = getDocument({
+			data: new Uint8Array(await renderPdf(renderer)),
+		});
+		try {
+			const pdf = await task.promise;
+			expect(pdf.numPages).toBe(2);
+			for (const [index, bottom] of [60, 120].entries()) {
+				const page = await pdf.getPage(index + 1);
+				expect(await page.getAnnotations()).toMatchObject([
+					{ url: href, rect: [10, bottom, 210, 190] },
+				]);
+			}
+		} finally {
+			await task.destroy();
+		}
+	},
+);
+
 it.each(['jsPDF', 'Typst'])(
 	'writes annotations only for parseable explicit links in %s',
 	async (engine) => {
@@ -1598,6 +1914,127 @@ it.each(['jsPDF', 'Typst'])(
 			'ftp://example.org/delta',
 			'ftp://example.org/node',
 		]);
+	},
+);
+
+it.each(['jspdf', 'typst', 'typst-util'])(
+	'wraps linked words and styled list items within the available width in %s',
+	async (backend) => {
+		const link = 'https://example.org/abcdefghijklmnopqrstuvwxyz';
+		const ops: DeltaOperation[] = [
+			{ insert: link, attributes: { link } },
+			{ insert: '\nAAAAAA' },
+			{ insert: 'BBBB', attributes: { bold: true } },
+			{ insert: 'CCCCCC' },
+			{ insert: '\n', attributes: { list: 'ordered' } },
+		];
+		const Engine = backend === 'jspdf' ? JsPdfRenderer : Renderer;
+		const data =
+			backend === 'typst-util'
+				? await renderTypst(
+						`#set page(margin: 10pt)\n#block(width: 70pt)[${deltaToTypst(ops)}]`,
+					)
+				: new Uint8Array(
+						await renderPdf(
+							new Engine({ margin: 10 }).add(new Delta(ops, { width: 70 })),
+						),
+					);
+		const { items, text, links, annotations, operations } =
+			await firstPage(data);
+		expect(text.join('').replaceAll(' ', '')).toBe(`${link}1.AAAAAABBBBCCCCCC`);
+		for (const item of items)
+			expect(item.transform[4] + item.width).toBeLessThanOrEqual(80.1);
+		expect(new Set(links)).toEqual(new Set([link]));
+		expect(new Set(annotations.map((a) => a.rect[1])).size).toBeGreaterThan(1);
+		expect(
+			operations.fnArray.some(
+				(op, i) =>
+					op === OPS.setFillRGBColor &&
+					operations.argsArray[i][0] === '#1a0dab',
+			),
+		).toBe(true);
+	},
+);
+
+testEngines(
+	'$name preserves indentation and keeps nonbreaking spaces together',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ margin: 10 }).add(
+			new Paragraph('\tAAA'),
+			new Delta([{ insert: '    AAA\nxxx AA\u00a0BB' }], { width: 40 }),
+		);
+		const { items } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const lines = items.filter((item) => item.str.trim());
+		expect(lines[0].transform[4]).toBeGreaterThan(19);
+		expect(lines[1].transform[4]).toBeCloseTo(lines[0].transform[4], 2);
+		expect(lines[2].str.trim()).toBe('xxx');
+		expect(lines[3].transform[4]).toBeCloseTo(10, 2);
+		expect(lines[3].transform[5]).toBe(lines.at(-1)?.transform[5]);
+	},
+);
+
+testEngines(
+	'$name allows single lines on either side of a paragraph page break',
+	async ({ engine }) => {
+		for (const before of [0, 65]) {
+			const renderer = new engine.Renderer({ size: [105, 105], margin: 10 });
+			if (before) renderer.add(new Node({ height: before }));
+			renderer.add(
+				new Paragraph(
+					'Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu',
+				),
+			);
+			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+			expect(
+				pages.map(
+					({ items }) =>
+						new Set(
+							items.filter((item) => item.text.trim()).map((item) => item.y),
+						).size,
+				),
+			).toEqual(before ? [1, 4] : [4, 1]);
+		}
+	},
+);
+
+it.each(['jspdf', 'typst', 'typst-util'])(
+	'aligns capped Delta images and their links inside asymmetric margins in %s',
+	async (backend) => {
+		const png = await readFile(new URL('../images/fold.png', import.meta.url));
+		const link = 'https://example.org/';
+		const ops = [
+			{
+				insert: { image: `data:image/png;base64,${png.toString('base64')}` },
+				attributes: { width: 40, height: 20, link },
+			},
+		];
+		for (const textAlign of ['center', 'right'] as const) {
+			const options = {
+				textAlign,
+				image: { margin: [4, 8, 2, 12] as const, maxWidth: 30, maxHeight: 8 },
+			};
+			const Engine = backend === 'jspdf' ? JsPdfRenderer : Renderer;
+			const data =
+				backend === 'typst-util'
+					? await renderTypst(
+							`#set page(width:180pt, height:190pt, margin:10pt)\n${deltaToTypst(ops, { ...options, imagePath: () => 'fold.png' })}`,
+							{ files: { 'fold.png': png } },
+						)
+					: new Uint8Array(
+							await renderPdf(
+								new Engine({ size: [180, 190], margin: 10 }).add(
+									new Delta(ops, options),
+								),
+							),
+						);
+			const { annotations } = await firstPage(data);
+			const x = textAlign === 'center' ? 84 : 146;
+			expect(annotations).toMatchObject([
+				{ url: link, rect: [x, 168, x + 16, 176] },
+			]);
+		}
 	},
 );
 
@@ -1941,7 +2378,7 @@ testEngines(
 testEngines(
 	'$name fits linked Delta images inside their margins and independent caps',
 	async ({ engine }) => {
-		const renderer = new engine.Renderer({ marginLeft: 40, marginTop: 30 });
+		const renderer = new engine.Renderer({ margin: '30pt 40pt' });
 		const source = new URL('../images/logo.png', import.meta.url).pathname;
 		const link = 'https://example.org/logo';
 		for (const [maxWidth, maxHeight] of [
@@ -1962,10 +2399,8 @@ testEngines(
 						paddingLeft: 10,
 						paddingRight: 20,
 						image: {
-							marginTop: 11,
-							marginBottom: 7,
+							margin: [11, '29pt', 7, 0],
 							marginLeft: 17,
-							marginRight: 29,
 							maxWidth,
 							maxHeight,
 						},
@@ -2228,6 +2663,9 @@ it('restricts node settings to declared keys in both engines', () => {
 it('converts absolute lengths without creating a renderer', () => {
 	expect(points('25.4mm')).toBeCloseTo(72);
 	expect(points('96px')).toBe(72);
+	expect(points('25.4 mm')).toBeNaN();
+	expect(points('96\tpx')).toBeNaN();
+	expect(points(['4pt'] as never)).toBeNaN();
 });
 
 it('rejects variable fonts in jsPDF before registering any face', async () => {
@@ -2582,9 +3020,7 @@ testEngines(
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({
 			size: ['4in', '12.7cm'],
-			marginLeft: '12.7mm',
-			marginRight: '24px',
-			marginTop: '2pc',
+			margin: ['2pc', '24px', 0, '12.7mm'],
 			marginBottom: 12,
 		});
 		expect(renderer.pageWidth).toBeCloseTo(288, 5);
@@ -2784,7 +3220,35 @@ it('keeps wrapped Typst cards in reading order and drops the gap at page breaks'
 	}
 });
 
-it('keeps a single stretched Typst column intact unless it exceeds a full page', async () => {
+it('uses the tallest sibling to align or split a wrapped Typst line after plain cards', async () => {
+	for (const before of [0, 72]) {
+		const renderer = new Renderer({ size: [240, 150], margin: 10 });
+		if (before) renderer.add(new Node({ height: before }));
+		renderer.add(
+			new Row(
+				[
+					new Column([new Text('Left')], { width: 100 }),
+					new Column([new Text('Right')], { width: 100 }),
+					new Column([new Text('A\nB\nC\nD')], { width: 100 }),
+					new Text('End', { alignContent: 'end', width: 100 }),
+				],
+				{ width: 220, gap: 10, flexWrap: 'wrap' },
+			),
+		);
+		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+		const rows = pages.map((page) =>
+			page.items.filter((item) => item.text.trim()),
+		);
+		expect(
+			rows.map((items) => items.map((item) => item.text).join(' ')),
+		).toEqual(
+			before ? ['Left Right A End', 'B C D'] : ['Left Right A B C D End'],
+		);
+		expect(rows[0].at(-1)?.y).toBe(rows[0].at(-2)?.y);
+	}
+});
+
+it('starts a stretched Typst column in the remaining page space', async () => {
 	for (const count of [5, 18]) {
 		const renderer = new Renderer({ size: [220, 200], margin: 10 });
 		const lines = Array.from({ length: count }, (_, i) => `Reading ${i}`);
@@ -2804,7 +3268,7 @@ it('keeps a single stretched Typst column intact unless it exceeds a full page',
 			page.items.map((item) => item.text).filter(Boolean),
 		);
 		expect(readings.flat()).toEqual(lines);
-		expect(readings[0].length > 0).toBe(count === 18);
+		expect(readings[0]).toEqual(lines.slice(0, 3));
 	}
 });
 
@@ -3044,6 +3508,37 @@ testEngines(
 	},
 );
 
+it('keeps Typst intrinsic rows on the same baselines when a link requires the full cell height', async () => {
+	const text =
+		'Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu';
+	async function positions(href?: string) {
+		const renderer = new Renderer({ size: [240, 280], margin: 10 });
+		renderer.add(
+			new Node({ height: 240 }),
+			new Row([new Text('Label'), new Text(text, { flex: 1, href })], {
+				gap: 10,
+			}),
+		);
+		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+		return pages.map(({ items }) =>
+			items
+				.filter((item) => item.text.trim())
+				.map(({ text, x, y }) => ({ text, x, y })),
+		);
+	}
+	const plain = await positions();
+	expect(plain).toHaveLength(2);
+	expect(plain[0][0].text).toBe('Label');
+	expect(
+		plain
+			.flat()
+			.slice(1)
+			.map((item) => item.text.trim())
+			.join(' '),
+	).toBe(text);
+	expect(await positions('https://example.org/')).toEqual(plain);
+});
+
 it('matches Typst paragraph widths for shaped labels before a flexible sibling', async () => {
 	const renderer = new Renderer({ margin: 0 });
 	for (const [label, settings] of [
@@ -3069,6 +3564,27 @@ it('matches Typst paragraph widths for shaped labels before a flexible sibling',
 	for (const i of [0, 2, 4])
 		expect(markers[i].x).toBeCloseTo(markers[i + 1].x, 2);
 });
+
+testEngines(
+	'$name aligns child boxes without moving text inside them',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ margin: 0 });
+		const child = new Text('Child', { height: 30, width: 80 });
+		renderer.add(
+			new Page([child]),
+			new Page([child], { minHeight: 110, justifyContent: 'end' }),
+			new Page([
+				new Column([child], { minHeight: 110, justifyContent: 'center' }),
+			]),
+			new Page([new Row([child], { minHeight: 110, alignItems: 'end' })]),
+		);
+		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+		const [start, end, center, row] = pages.map((page) => page.items[0].y);
+		expect(start - end).toBeCloseTo(80, 1);
+		expect(start - center).toBeCloseTo(40, 1);
+		expect(start - row).toBeCloseTo(80, 1);
+	},
+);
 
 testEngines(
 	'$name honors minimum heights when centering on either axis',
@@ -3415,10 +3931,8 @@ testEngines(
 			{},
 			{ borderRadius: '24px' },
 			{
-				borderRadius: 4,
-				borderTopLeftRadius: '40px',
+				borderRadius: ['40px', 8, 12, 4],
 				borderTopRightRadius: 0,
-				borderBottomRightRadius: 12,
 			},
 			{
 				borderBottomLeftRadius: 18,
@@ -4643,9 +5157,10 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 			];
 		};
 		const noMargins = gaps(zero);
+		// H1 already leaves 4.8 pt below it and H3 requires 7.5 pt above it.
 		for (const [from, expected] of [
-			[items, [12, 27]],
-			[defaults, [11.4, 5.7]],
+			[items, [12 - 4.8, 27 - 7.5]],
+			[defaults, [11.4 - 4.8, 0]],
 		] as const) {
 			for (const [i, gap] of gaps(from).entries()) {
 				expect(gap - noMargins[i]).toBeCloseTo(expected[i], 2);
@@ -5051,7 +5566,7 @@ it.each(['jspdf', 'typst'])(
 		const [referenceFirst, referenceAfter, referenceEnd] = await render('');
 		expect(first).toBeCloseTo(referenceFirst, 2);
 		expect(after).toBeCloseTo(referenceAfter, 2);
-		expect(referenceEnd - end).toBeCloseTo(backend === 'jspdf' ? 28.8 : 24, 2);
+		expect(referenceEnd - end).toBeCloseTo(2 * 12 * 1.424, 2);
 	},
 );
 

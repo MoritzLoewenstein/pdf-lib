@@ -36,8 +36,8 @@ import {
 } from './compiler.ts';
 import {
 	bundledFontBoxEm,
-	listOverflow,
 	quoted,
+	textOverflow,
 	typstColor,
 } from './delta-to-typst.ts';
 import { type RendererOptions, TypstDocument } from './document.ts';
@@ -386,7 +386,7 @@ export class Renderer extends TypstDocument {
 	}
 
 	async #decoration(node: Node, path: string, prefix: string, sample = false) {
-		const entries = this.inspect(node, path, false);
+		const entries = this.inspect(node, path);
 		if (this.diagnostics.errors.length) return '';
 		if (sample) for (const entry of entries) entry.node.measurementOnly = true;
 		await node.prepareForRender();
@@ -596,6 +596,7 @@ export class Renderer extends TypstDocument {
 		height: number,
 		prefix: string,
 		pending?: HeightCheck[],
+		bodyBottom?: number,
 	) {
 		const limits = heightLimits(entries, height);
 		const nodes = limits.map(({ node }) => node);
@@ -608,8 +609,15 @@ export class Renderer extends TypstDocument {
 			entry: (typeof limits)[number];
 			height: () => number | undefined;
 		}[] = [];
+		const wrappedCells = new Set<Node>();
 		for (const entry of limits) {
 			if (entry.breakable) checkHeight(entry, 0, this.diagnostics.errors);
+			// If one cell needs the track height, any sibling can determine it.
+			if (!(entry.node instanceof Row)) continue;
+			for (const line of entry.node.wraps) {
+				if (!line.nodes.some((child) => line.needsCellHeight(child))) continue;
+				for (const child of line.nodes) wrappedCells.add(child);
+			}
 		}
 		const { expressions, measure } = measurementBatch();
 		// Cell probes already measure the full, indivisible subtree. In tree order,
@@ -667,7 +675,12 @@ export class Renderer extends TypstDocument {
 			const height =
 				(!breakable && (!inCell || node.fixedHeight >= 0)) ||
 				node.layoutContent === undefined ||
-				(breakable && parent instanceof Row && parent.needsCellHeight(node));
+				// A taller, non-stretched sibling can also force a row to fragment.
+				(breakable &&
+					node instanceof Row &&
+					!node.wraps.length &&
+					node.nodes.some((child) => node.needsCellHeight(child))) ||
+				(breakable && wrappedCells.has(node));
 			if (node instanceof Text && node.fittedWidth !== undefined) {
 				widths.set(node, node.fittedWidth - 0.01);
 				if (!height) return [];
@@ -919,14 +932,32 @@ export class Renderer extends TypstDocument {
 						node.flexHeight = height;
 				}
 				// A nonbreaking grid cell can stretch, but cannot span pages.
-				if (
-					entry.breakable &&
-					height > entry.limit &&
-					(node instanceof Column || node instanceof Row)
-				)
-					node.fragmented = true;
+				if (entry.breakable && height > entry.limit) node.fragmented = true;
+				if (entry.height && (node instanceof Row || wrappedCells.has(node)))
+					heights.set(node, height);
 				if (!entry.breakable)
 					checkHeight(entry, height, this.diagnostics.errors);
+			}
+		}
+		for (const { node, breakable, limit } of limits) {
+			if (bodyBottom === undefined) break;
+			if (!breakable || !(node instanceof Row)) continue;
+			node.gridPageHeight = limit - node.totalInsetY;
+			for (const line of node.wraps) line.gridPageHeight = node.gridPageHeight;
+			if (node.fragmented) continue;
+			// The grid starts inside the row's top inset, after all ancestor top insets.
+			let bottom = bodyBottom - node.insets.bottom;
+			for (let parent = node.parent; parent; parent = parent.parent)
+				bottom -= parent.insets.bottom;
+			const height = heights.get(node);
+			if (height !== undefined)
+				node.latestGridStart = bottom - height + node.totalInsetY;
+			for (const line of node.wraps) {
+				if (!wrappedCells.has(line.nodes[0])) continue;
+				const tallest = Math.max(
+					...line.nodes.map((child) => heights.get(child) ?? child.totalHeight),
+				);
+				line.latestGridStart = bottom - tallest;
 			}
 		}
 		for (const { node, path, limit, breakable, cells } of grids) {
@@ -1015,7 +1046,7 @@ export class Renderer extends TypstDocument {
 			(headerFactory || footerFactory) &&
 			sections.length === 1 &&
 			!this.placedEnd
-				? await this.#paragraphPages(flow)
+				? await this.#paragraphPages(flow.nodes)
 				: undefined;
 		const measureHeights = async (probes: (HeightProbe | undefined)[]) => {
 			const labels = probes.filter((probe): probe is HeightProbe => {
@@ -1213,7 +1244,8 @@ export class Renderer extends TypstDocument {
 		}
 		const templates: string[] = [];
 		const pending: HeightCheck[] = [];
-		for (const [index, { size, content, explicit }] of sections.entries()) {
+		for (const [index, section] of sections.entries()) {
+			const { size, nodes, explicit, factory } = section;
 			const key = size.join(',');
 			this.activePageSize = size;
 			const { head, foot, top, bottom } = decorationFor(key);
@@ -1226,30 +1258,22 @@ export class Renderer extends TypstDocument {
 				this.diagnostics.errors,
 			);
 			if (this.diagnostics.errors.length) return null;
-			const nodes: Node[] = [];
-			for (const entry of content) {
-				if (typeof entry === 'function') {
-					this.#explicitPageMargins = pageMargins;
-					try {
-						const node = await entry();
-						this.inspect(node, `pageFactory[${index}]`, false, true);
-						nodes.push(node);
-					} finally {
-						this.#explicitPageMargins = undefined;
-					}
-				} else {
-					nodes.push(entry);
+			if (factory) {
+				this.#explicitPageMargins = pageMargins;
+				try {
+					nodes.push(await factory());
+				} finally {
+					this.#explicitPageMargins = undefined;
 				}
+				section.layout = this.inspect(
+					nodes[0],
+					`pageFactory[${index}]`,
+					'page',
+					`explicitPage[${index + 1}]`,
+				);
 			}
+			const { layout } = section;
 			const isLast = index === sections.length - 1;
-			const layout = nodes.flatMap((node, i) =>
-				this.inspect(
-					node,
-					explicit ? `explicitPage[${index + 1}]` : `body[${index}][${i}]`,
-					!explicit,
-					explicit,
-				),
-			);
 			if (this.diagnostics.errors.length) return null;
 			await Promise.all(nodes.map((node) => node.prepareForRender()));
 			const descendants = nodes.flatMap((node) => node.bodyDescendants);
@@ -1265,6 +1289,7 @@ export class Renderer extends TypstDocument {
 				bodyHeight,
 				prefix + layouts.definitions.join(''),
 				explicit && sections.length > 1 ? pending : undefined,
+				this.pageHeight - bottom,
 			);
 			if (this.diagnostics.errors.length) return null;
 			if (!explicit && !this.placedEnd)
@@ -1292,7 +1317,7 @@ export class Renderer extends TypstDocument {
 			if (isLast && this.placedEnd) {
 				await this.placedEnd.node.prepareForRender();
 				await this.#checkLayout(
-					this.inspect(this.placedEnd.node, 'endOfDocument', false),
+					this.inspect(this.placedEnd.node, 'endOfDocument'),
 					bodyHeight,
 					prefix,
 				);
@@ -1478,7 +1503,7 @@ export class Renderer extends TypstDocument {
 						/label `<pdf-lib-target:(.*?)>` does not exist/,
 					);
 					const overflow = [
-						listOverflow,
+						textOverflow,
 						pageOverflow,
 						referenceOverflow,
 						referenceVerticalOverflow,

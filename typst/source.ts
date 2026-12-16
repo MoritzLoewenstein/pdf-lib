@@ -11,7 +11,7 @@ import {
 	type RendererOptions,
 	TypstDocument,
 } from './document.ts';
-import { type Column, type Row, Text } from './nodes.ts';
+import { type Column, Row, Text } from './nodes.ts';
 import { flexSource } from './remote-flex.ts';
 import * as remote from './remote-layout.ts';
 
@@ -180,6 +180,7 @@ export class SourceDocument extends TypstDocument {
 	}
 	async prepareRow(row: Row) {
 		if (
+			row.remoteFit ||
 			row.dynamicWidth ||
 			row.settings.width === 'fit-content' ||
 			row.settings.flexWrap === 'wrap' ||
@@ -236,21 +237,27 @@ export class SourceDocument extends TypstDocument {
 					const pages = [];
 					for (const [
 						index,
-						{ size, content, explicit },
+						{ size, nodes, explicit, factory, layout },
 					] of sections.entries()) {
 						this.activePageSize = size;
 						if (this.contentWidth <= 0)
 							throw new RangeError(
 								'Page margins must leave a positive content width.',
 							);
-						const nodes = [];
-						for (const entry of content) {
-							const node = typeof entry === 'function' ? await entry() : entry;
-							this.inspect(node, `section[${index}]`, !explicit, explicit);
+						if (factory) {
+							const node = await factory();
+							this.inspect(node, `pageFactory[${index}]`, 'page');
 							nodes.push(node);
 						}
 						if (this.diagnostics.errors.length)
 							throw new Error(this.diagnostics.errors[0].message);
+						for (const { node, breakable } of layout) {
+							if (!breakable || !(node instanceof Row)) continue;
+							const cells = node.nodes.map((child) =>
+								node.needsCellHeight(child),
+							);
+							if (cells.includes(true)) node.remoteFit = cells;
+						}
 						await Promise.all(nodes.map((node) => node.prepareForRender()));
 						const last = index === sections.length - 1;
 						let body = await this.body(nodes, explicit, last);
@@ -306,7 +313,7 @@ export class SourceDocument extends TypstDocument {
 				throw new TypeError(
 					'Use single-line horizontal page fields inside decorations.',
 				);
-			this.inspect(layout, 'decoration', false);
+			this.inspect(layout, 'decoration');
 			if (this.diagnostics.errors.length)
 				throw new Error(this.diagnostics.errors[0].message);
 			await layout.prepareForRender();

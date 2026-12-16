@@ -100,6 +100,8 @@ Use `await a.measure(note, { width: 100 })` to measure a separate placement befo
 
 Percentage widths resolve against the supplied parent width or, by default, the renderer's content width. An explicit page `size` takes precedence over the measurement width. `measure(page)` uses the page width minus horizontal margins and measures the height of the content, not the available sheet height. For example, an empty 300 × 500 pt page with 20 pt margins measures 260 × 0 pt. Measuring a page leaves the active sheet unchanged.
 
+`Page` has no outer margins, so `measure(page).totalHeight` equals `height`. Set `margin` on the renderer for page edges, or `padding` on a `Page` for extra space inside that page.
+
 Call `await renderer.addFont(source)` before measuring custom fonts. `measure()` rejects unknown fonts, invalid dimensions and invalid nesting. It leaves render diagnostics unchanged. A successful measurement does not guarantee that the content fits. For example, two children may each fit on a dedicated page but overflow it together. Render the document and check `diagnostics.errors` for overflow.
 
 ## Pages, decorations, and output
@@ -107,7 +109,7 @@ Call `await renderer.addFont(source)` before measuring custom fonts. `measure()`
 - **`Renderer`** starts with `size: 'a4'`, 36 pt margins on all sides, and a 12 pt base font size. Set `margin` for all sides, then override individual sides, for example `{ margin: '15mm', marginBottom: '20mm' }`. `pageWidth` and `pageHeight` describe the active sheet in points. `contentWidth` and `contentHeight` exclude margins and reserved decorations. Before layout, automatic decoration heights are estimates.
 - **`size`** accepts `a3`, `a4`, `a5`, `b4`, `b5`, `jis-b4`, `jis-b5`, `letter`, `legal`, and `ledger`, optionally paired with `portrait` or `landscape` (for example, `'letter landscape'`). Orientation keywords alone use A4. Use `'100mm 150mm'` or `['100mm', '150mm']` for custom width and height, or one length for a square. Numbers are points; dimensions must be positive and no larger than 14,400 pt.
 - **`setHeader(nodeOrFactory, { height, marginBottom })`** and **`setFooter(nodeOrFactory, { height, marginTop })`** reserve a 12 pt gap by default. Both factories receive `{ pageNumber, totalPages }`. Omit `height` to measure each decoration. Pages with the same dimensions share the tallest header and the tallest footer. If either differs from the estimate, the renderer recalculates page breaks and page numbers, so factories may run more than once. An explicit `height` stays fixed and reports `vertical-overflow` if the decoration does not fit. Repeating headers and footers can link to destinations with `href`, but defining an `id` inside them produces `invalid-reference`.
-- **`Page`** occupies one dedicated sheet and must be top-level. It arranges children like a column, with `gap`, `rowGap`, `alignItems` and `justifyContent`. `add(page)` and `addPage(page)` both use `page.settings.size` or inherit the renderer's size. `addPage(page, { size })` overrides that size for one placement. Ordinary flow resumes on a new sheet using the renderer's size.
+- **`Page`** occupies one dedicated sheet and must be top-level. It arranges children like a column, with `gap` (or `rowGap`), `alignItems` and `justifyContent`. `add(page)` and `addPage(page)` both use `page.settings.size` or inherit the renderer's size. `addPage(page, { size })` overrides that size for one placement. Ordinary flow always resumes on a new sheet using the renderer's size, so `Page` has no `breakAfter` option.
 - **`addPage(() => node, { size })`** runs the factory with the selected page dimensions active. Set the size on `addPage()` because the factory cannot change it after layout starts. For example, `renderer.addPage(() => new Text('Plan', { width: renderer.contentWidth }), { size: 'a3 landscape' })`.
 - **`PageBreak`** starts a new page in the running flow. The default `skipIfEmpty: true` collapses weak breaks and avoids leading and trailing blank pages. Pass `false` for a strong break that preserves the empty page boundary. Breaks are only valid in document flow or in a chain of variable-height, breakable `Column` nodes—not inside rows, explicit pages, or decorations.
 - **`setEndOfDocument(node, background?)`** sets a separate closing node. Its optional background takes `backgroundColor` and border settings.
@@ -286,11 +288,25 @@ Only the automatic default layout accepts `depth`, for example `new TableOfConte
 
 **Size and spacing.** `width` and `height` include padding and borders, not margins. `maxWidth` defaults to the active page's `contentWidth`. An explicit cap replaces that default but does not allow overflow of a parent. Side-specific padding overrides `padding`; otherwise it is zero. In a vertical flow, adjacent margins use the larger value instead of adding together, and margins disappear at page boundaries. Zero-height body nodes are skipped with a warning; use `minHeight` or padding to reserve space intentionally.
 
-**Paint and links.** Set `backgroundColor` and `border`, for example `'2pt solid #555'`. `borderWidth`, `borderColor` and `borderStyle` override the shorthand. Per-side settings apply last, for example `borderBottom: 'none'`. A solid border defaults to 1 pt black. `borderRadius` rounds the background and border without clipping content; corner-specific values take precedence. Use `href` for local fragments or absolute URLs on nodes and rich text runs. Quill Delta operations use `attributes.link`. External URLs are checked for syntax, not vetted by scheme; apply an allowlist if accepting untrusted targets.
+**Paint and links.** Set `backgroundColor` and `border`, for example `'2pt solid #555'`. `borderWidth`, `borderColor` and `borderStyle` override the shorthand. Per-side settings apply last, for example `borderBottom: 'none'`. A solid border defaults to 1 pt black. `borderRadius` rounds the background and border without clipping content; corner-specific values take precedence. Use `href` for local fragments or absolute URLs. On a node, the link covers the entire box, including padding and borders but excluding margins. On a rich text run, only the linked text is clickable. Quill Delta operations use `attributes.link`. External URLs are checked for syntax, not vetted by scheme; apply an allowlist if accepting untrusted targets.
 
-**Colors.** Use `#RGB`, `#RRGGBB`, `#RRGGBBAA` or a readonly RGB/RGBA tuple. RGB channels range from 0 to 255. Tuple alpha accepts opacity from 0 to 1 or a byte above 1 through 255. For example, `[255, 0, 0, 0.5]` and `'#ff000080'` both give roughly half-transparent red.
+**Colors.** Use `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA` or a readonly RGB/RGBA tuple. RGB channels range from 0 to 255. Tuple alpha accepts opacity from 0 to 1 or a byte above 1 through 255. Short hex doubles each digit: `'#3698'` means `'#33669988'`, including in `border: '1pt solid #3698'`. The border shorthand accepts hex colors only.
 
-**Page flow.** `Row`, `Column`, and horizontal `Text` default to `breakInside: 'auto'`. Use `'avoid'` to keep a box and its descendants together. Fixed-height boxes and rotated text stay intact. Use `breakAfter: 'avoid'` to keep a node with the next one when possible, or `'auto'` to allow a break. These settings do not implement full CSS fragmentation or widow/orphan control. If a box still cannot fit on a fresh page or overflows its parent, rendering reports an error rather than silently shrinking it.
+**Shorthands.** Use one length for a uniform value, or a space-separated string or readonly array for the combinations below. Numbers in arrays are points. Strings require units except for `'0'`. Write the unit directly after the number (`'4pt'`, not `'4 pt'`). Individual sides, corners and axes override the shorthand.
+
+| Setting                                            | Order                                                     | String            | Array              |
+| -------------------------------------------------- | --------------------------------------------------------- | ----------------- | ------------------ |
+| `padding`                                          | Vertical, horizontal                                      | `'4pt 8pt'`       | `[4, 8]`           |
+| `padding`                                          | Top, right, bottom, left                                  | `'0 8pt 4pt 2mm'` | `[0, 8, 4, '2mm']` |
+| `borderRadius`                                     | Top left and bottom right, then top right and bottom left | `'8pt 0'`         | `[8, 0]`           |
+| `borderRadius`                                     | Clockwise from top left                                   | `'8pt 4pt 0 2pt'` | `[8, 4, 0, 2]`     |
+| `gap` on `Row`, `Grid`, `Table`, `TableOfContents` | Row gap, column gap                                       | `'4pt 12pt'`      | `[4, 12]`          |
+| `margin` on `Renderer` and `Delta.image`           | Vertical, horizontal                                      | `'8pt 12pt'`      | `[8, 12]`          |
+| `margin` on `Renderer` and `Delta.image`           | Top, right, bottom, left                                  | `'4pt 8pt 0 2mm'` | `[4, 8, 0, '2mm']` |
+
+Three-value shorthands are unsupported. Cell padding follows the same rules. `Column`, `Page` and lists take a single `gap` length. Embedded Delta images default to 4 pt above, 1 pt below and zero on both sides. Set `image: { margin: 0 }` to remove that spacing. The `Delta` container itself and standalone `Image` and `Svg` nodes only have vertical margins.
+
+**Page flow.** `Row`, `Column`, and horizontal `Text` default to `breakInside: 'auto'`. A `Row` starts in the remaining space when its content can split, even if the whole row would fit on the next page. Wrapped rows can break between tracks or within a track. Use `'avoid'` to keep a box and its descendants together. Fixed-height boxes and rotated text stay intact. Use `breakAfter: 'avoid'` to keep a node with the next one when possible, or `'auto'` to allow a break. These settings do not implement full CSS fragmentation or widow/orphan control. If a box still cannot fit on a fresh page or overflows its parent, rendering reports an error rather than silently shrinking it.
 
 **Vertical space.** `fillLastPage` lets the final body node expand into the remaining page body. To pin a footer inside a card, set `marginTop: 'auto'` on its last child. Auto margins share any space left after flexible children grow.
 
@@ -334,11 +350,11 @@ Use `new Node({ flex: 1 })` for a spacer that can collapse to zero. If a row lea
 
 **Alignment.** `justifyContent` positions children along the direction of flow. Choose `'start'` (column default), `'center'`, `'end'` or `'space-between'` (row default). `alignItems` works across the flow: `'start'` (column default), `'center'`, `'end'` or `'stretch'` (row default). Override it per child with `alignSelf`; `'auto'` inherits the container setting. Set both axes to `'center'` to center a logo in a box without calculating padding.
 
-Use `gap` on `Column`, `Row`, `Grid` or `Table` to set spacing between items. `columnGap` overrides the horizontal gap and `rowGap` overrides the vertical gap, including between wrapped lines. In a `Column`, the gap adds to the larger of the two adjoining margins. Gaps do not add space at page boundaries.
+On `Column` and `Page`, use either `gap` or `rowGap` for vertical spacing. Setting both throws an error. In a `Column`, the gap adds to the larger of the two adjoining margins. Gaps do not add space at page boundaries. On `Row`, `Grid`, `Table` and `TableOfContents`, `columnGap` and `rowGap` override the corresponding axis of `gap`.
 
 Use `Grid` for visual layout and `Table` for data. Both take a flat array of `Cell` values in left-to-right row order. In Typst, `Table` tags header and data cells and associates each data cell with its column headers, even when the cell contains a layout node. `Grid` does not add table tags.
 
-`gridTemplateColumns` defines the tracks: give absolute lengths or positive `fr` weights totaling at least `1fr`. Optional `gridTemplateRows` specifies a fixed length or `'auto'` for each row. Use `colSpan` to occupy adjacent columns in one row. Supply complete rows, with empty cells if necessary.
+`gridTemplateColumns` defines the tracks: give absolute lengths or positive `fr` weights totaling at least `1fr`. Optional `gridTemplateRows` specifies a fixed length or `'auto'` for each row. Both accept arrays or space-separated strings, for example `['1fr', 80]` or `'1fr 80pt'`, and `[24, 'auto']` or `'24pt auto'`. Use `colSpan` to occupy adjacent columns in one row. Supply complete rows, with empty cells if necessary.
 
 `Cell` accepts rich text or a layout node. For example, `new Cell(new Column([new Text('Total'), new Text('42')]), { colSpan: 2 })` stacks two labels across two tracks. The node gets the span's width including internal gaps, minus cell padding and borders. `Page` and `PageBreak` cannot appear inside a cell.
 
@@ -362,7 +378,19 @@ renderer.add(
 
 ### Text, headings, paragraphs, and lists
 
-Set `new Renderer({ lineHeight: 1.6 })` to change the default spacing for text, headings, rich text, lists and cells. Override it on a node, for example `new Text('First\nSecond', { fontSize: 10, lineHeight: 2 })` for 20 pt between baselines. The default is `1.2`. `Text` and Typst paragraphs keep at least the font's own height between lines. Use `gap` or margins for spacing between nodes.
+Set `new Renderer({ lineHeight: 1.6 })` to change the default spacing for text, headings, rich text, lists and cells. Override it on a node, for example `new Text('First\nSecond', { fontSize: 10, lineHeight: 2 })` for 20 pt between baselines. The default is `1.2`. Both renderers keep at least the font's own height between lines and add no extra leading after the last line. Use `gap` or margins for spacing between nodes.
+
+Set `paragraph` on the renderer to give standalone `Paragraph` nodes and ordinary paragraphs in `Delta` the same default margins. Both margins default to zero. Override either edge independently, including with `0`:
+
+```ts
+const renderer = new Renderer({ paragraph: { marginTop: 4, marginBottom: 8 } });
+renderer.add(
+	new Paragraph('Opening', { marginBottom: 0 }),
+	new Delta([{ insert: 'First\nSecond\n' }], { paragraph: { marginTop: 6 } }),
+);
+```
+
+Adjacent paragraphs and headings use the larger of the preceding bottom margin and the following top margin. In this example the two Delta paragraphs have 8 pt of extra space between them. A blank line adds one full line advance. Margins disappear at page breaks. Lists keep their own `gap`. A newline inside a standalone `Paragraph` becomes a space.
 
 - **`Text`** uses `textAlign` along the reading direction and `alignContent` across it. With `writingMode: 'horizontal-tb'` (default), `'start'`, `'center'` and `'end'` place text at the top, center and bottom. With `'sideways-lr'`, text reads bottom to top and the same values mean left, center and right. `alignContent` defaults to `'start'` for horizontal text and `'center'` for rotated text.
 - **[`H1`–`H6`](./reference.md#h1-h6)** set their own level. For a dynamic level, use `new Text(title, { headingLevel: level })`. Headings default to bold, `breakAfter: 'avoid'` and `breakInside: 'avoid'`. Set defaults per level with `new Renderer({ headings })`, then override individual options on each node.
@@ -378,7 +406,9 @@ await renderer.addFont('/fonts/Inter-Bold.ttf');
 renderer.add(new H1('Report'), new Paragraph('Monthly totals'));
 ```
 
-`Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`.
+`Paragraph`, lists, and `Delta` preserve explicit indentation and expand each tab to four spaces. Automatic line breaks skip separating spaces. If a word or URL cannot fit on a line, the renderer can break it between grapheme clusters. The two engines may choose different break points. A single line can remain at the bottom or top of a page.
+
+`Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`. Explicit links default to blue (`#1a0dab`) and underlined, including in `deltaToTypst()`.
 
 Combine `fontWeight: 'normal' | 'bold'` and `fontStyle: 'normal' | 'italic'` on `Text`, headings and rich text runs. For a run, use `textDecorationLine: 'underline'`, `'line-through'`, `'underline line-through'` or `'none'`. Set `linkStyle: { color: '#286', textDecorationLine: 'none' }` on a paragraph, list or Delta to style links. Explicit run settings override link defaults. `textDecorationThickness` controls both lines.
 
@@ -504,4 +534,6 @@ const source = deltaToTypst(
 );
 ```
 
-It accepts `{ ops: [...] }` or an insert operation array. `DeltaToTypstOptions` supports `fontFamily`, `fontSize` (12 pt by default), `fallbackFont`, `color`, `lineHeight`, `language`, `textAlign`, `headings`, `headingStartLevel`, `orderedList`, `unorderedList`, `linkStyle`, `autoLinkBehavior`, `textDecorationThickness`, and `imagePath`. For an image insert, `imagePath(source)` must return a local Typst path; provide matching bytes in `files` when compiling. Quill image `attributes.alt` is preserved in the generated source. Unsupported formats and non-image embeds are ignored.
+It accepts `{ ops: [...] }` or an insert operation array. `DeltaToTypstOptions` supports `fontFamily`, `fontSize` (12 pt by default), `fallbackFont`, `color`, `lineHeight`, `language`, `textAlign`, `paragraph`, `headings`, `headingStartLevel`, `orderedList`, `unorderedList`, `linkStyle`, `autoLinkBehavior`, `textDecorationThickness`, `image`, and `imagePath`.
+
+For an image insert, `imagePath(source)` must return a local Typst path; provide matching bytes in `files` when compiling. As in `Delta`, `image` accepts `margin` (default: 4 pt above, 1 pt below, 0 on either side), individual margins, `maxWidth` and `maxHeight`. `textAlign` positions the image within the remaining width. Quill image `attributes.alt` is preserved in the generated source. Unsupported formats and non-image embeds are ignored.

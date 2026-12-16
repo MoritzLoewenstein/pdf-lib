@@ -19,20 +19,23 @@ import {
 	headingStyle as resolveHeadingStyle,
 } from '../shared/headings.ts';
 import { type Length, points } from '../shared/length.ts';
+import { richTextSettings } from '../shared/node-settings.ts';
 import type { OrderedList, UnorderedList } from '../shared/nodes.ts';
 import {
 	pageDigits,
 	pageOverflow,
 	type Reference,
 } from '../shared/reference.ts';
-import { validateListOptions } from '../shared/rich-text.ts';
+import { paragraphMargins, validateListOptions } from '../shared/rich-text.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
 	DEFAULT_FONT_SIZE,
+	type DeltaSettings,
 	type FontFaceOptions,
 	type LinkStyle,
 	type ListOptions,
+	type ParagraphStyle,
 } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
 
@@ -45,6 +48,7 @@ export type {
 
 /** List indents and gaps are in points here, like other converter lengths. */
 export interface DeltaToTypstOptions extends ListOptions {
+	paragraph?: ParagraphStyle;
 	fontFamily?: string;
 	fontSize?: Length;
 	/** Override Quill heading styles by level. Sizes and margins are in points. */
@@ -61,6 +65,7 @@ export interface DeltaToTypstOptions extends ListOptions {
 	autoLinkBehavior?: AutoLinkBehavior;
 	textDecorationThickness?: Length;
 	lineHeight?: number;
+	image?: DeltaSettings['image'];
 	/** Map image insert URLs to local Typst asset paths. The converter does not fetch assets. */
 	imagePath?: (source: string) => string | undefined;
 }
@@ -101,7 +106,8 @@ export function withLink(content: string, link: string | null): string {
 	if (!link) return content;
 	if (!link.startsWith('#')) return `#link(${quoted(link)})[${content}]`;
 	const id = link.slice(1);
-	return `#context { let body = [${content}]; let dest = ${firstTarget(id)}; if dest != none { link(dest.location(), body) } else if pdf-lib-final { link(${targetLabel(id)}, body) } else { body } }`;
+	// Lay out the body before reporting a missing target: it can contain the target itself.
+	return `#context { let body = [${content}]; let dest = ${firstTarget(id)}; if dest != none { link(dest.location(), body) } else { body; if pdf-lib-final { context { let _ = locate(${targetLabel(id)}) } } } }`;
 }
 
 export function typstLanguage(tag: string) {
@@ -146,16 +152,39 @@ export function deltaToTypst(
 ): string {
 	validateListOptions(options);
 	const { imagePath } = options;
+	const { image, linkStyle } = richTextSettings({
+		image: options.image,
+		linkStyle: options.linkStyle,
+	});
 	const source = deltaSource(
 		deltaBlocks(delta),
-		options,
+		{
+			...options,
+			linkStyle,
+			paragraph: paragraphMargins(options.paragraph),
+			lineHeight: options.lineHeight ?? 1.2,
+		},
 		({ source, attributes }) => {
 			const path = imagePath?.(source);
 			if (!path)
 				throw new Error('Delta image requires a local Typst imagePath');
 			const width = deltaDimension(attributes.width);
 			const height = deltaDimension(attributes.height);
-			return `#block[${withLink(`#image(${quoted(path)}${width ? `, width: ${width}pt` : ''}${height ? `, height: ${height}pt` : ''}, fit: "contain"${typstImageAlt(attributes.alt)})`, parseLink(attributes.link))}]`;
+			const natural = `image(${quoted(path)}${width ? `, width: ${width}pt` : ''}${height ? `, height: ${height}pt` : ''})`;
+			const maxWidth =
+				image?.maxWidth === undefined
+					? 'size.width'
+					: `calc.min(size.width, ${points(image.maxWidth)}pt)`;
+			const heightLimit =
+				image?.maxHeight === undefined
+					? ''
+					: `, ${points(image.maxHeight)}pt / natural.height`;
+			const art = `#image(${quoted(path)}, width: natural.width * scale, height: natural.height * scale, fit: "stretch"${typstImageAlt(attributes.alt)})`;
+			return `#pad(left: ${points(image?.marginLeft ?? 0)}pt, right: ${points(image?.marginRight ?? 0)}pt, top: ${points(image?.marginTop ?? 4)}pt, bottom: ${points(image?.marginBottom ?? 1)}pt)[#layout(size => {
+  let natural = measure(${natural})
+  let scale = calc.min(1, ${maxWidth} / natural.width${heightLimit})
+  [${withLink(art, parseLink(attributes.link))}]
+})]`;
 		},
 	);
 	return source.includes('pdf-lib-final')
@@ -163,15 +192,29 @@ export function deltaToTypst(
 		: source;
 }
 
-export const listOverflow = 'List text does not fit after the marker.';
+export const textOverflow = 'Text does not fit within the available width.';
 
 // Native list layout knows the marker column width, including multi-digit labels.
 // Measure slightly beyond the limit because Typst caps reported widths at the constraint.
-const listBodyRule = `#let pdf-lib-item(body) = layout(size => {
-  if size.width <= 0pt or measure(par(justify: false, body), width: size.width + 0.01pt).width > size.width + 0.005pt {
-    panic("${listOverflow}")
+const wrapRule = `#let pdf-lib-wrap(body) = layout(size => {
+  let fits(content) = measure(par(justify: false, content), width: size.width + 0.01pt).width <= size.width + 0.005pt
+  if size.width > 0pt {
+    if fits(body) { return body }
+    // Retry across style boundaries if no single run exceeds the width.
+    for all in (false, true) {
+      let wrapped = {
+        show regex("[^ ]+"): it => context {
+          if all or measure(it).width > size.width {
+            it.text.clusters().map(c => text(c)).join(box(width: 0pt))
+            if all { box(width: 0pt) }
+          } else { it }
+        }
+        body
+      }
+      if fits(wrapped) { return wrapped }
+    }
   }
-  body
+  panic("${textOverflow}")
 })`;
 
 type ParagraphOptions = DeltaToTypstOptions & {
@@ -307,7 +350,8 @@ export function deltaSource(
 		)
 		.join(' ');
 	const out = [
-		...(listStyles.length ? [listBodyRule] : []),
+		'#set text(costs: (widow: 0%, orphan: 0%))',
+		'#set par(spacing: 0pt)',
 		...listStyles.map(
 			([kind, settings]) =>
 				`#set ${kind}(indent: ${points(settings?.paddingLeft ?? 0)}pt)`,
@@ -322,16 +366,32 @@ export function deltaSource(
 	let blankLines = 0;
 	let seenContent = false;
 	let previousWasParagraph = false;
+	// The bundled font's leading is known without a Typst context. Blank lines
+	// still need the actual font box, and custom fonts can have other metrics.
+	const leading =
+		options.bundledBase && options.lineHeight !== undefined
+			? Math.max(0, fontSize * (options.lineHeight - bundledFontBoxEm))
+			: undefined;
 	// Emit a single weak gap: it drops at page start without collapsing consecutive blank lines.
-	const gap = (size: number) => {
-		const blanks = blankLines * fontSize;
-		if (size || blanks) out.push(`#v(${size + blanks}pt, weak: true)`);
+	const gap = (size: number, includeLeading = false) => {
+		const extra = includeLeading ? leading : 0;
+		if (blankLines || extra === undefined) {
+			const blanks = blankLines
+				? ` + ${blankLines} * (measure(text("H")).height + par.leading)`
+				: '';
+			out.push(
+				`#context v(${size}pt${includeLeading ? ' + par.leading' : ''}${blanks}, weak: true)`,
+			);
+		} else {
+			const distance = size + extra;
+			if (distance) out.push(`#v(${distance}pt, weak: true)`);
+		}
 		blankLines = 0;
 	};
 	for (const block of blocks) {
 		const { attributes } = block;
 		if (block.type === 'image') {
-			if (listDepth >= 0) out.push('', '#v(0.65em, weak: true)');
+			if (listDepth >= 0) out.push('');
 			gap(trailingMargin);
 			trailingMargin = 0;
 			out.push(image(block), '');
@@ -357,8 +417,14 @@ export function deltaSource(
 				? `#context [${content}]`
 				: content;
 
+		// Two em safely bounds the advance of bundled Latin letters.
+		const text = block.segments.map((segment) => segment.text).join('');
+		const fits = (budget: number) =>
+			bundled &&
+			/^[ -~À-ÿ]+$/.test(text) &&
+			text.split(' ').every((word) => word.length <= budget);
 		if (isList) {
-			gap(trailingMargin);
+			gap(trailingMargin, previousWasParagraph);
 			trailingMargin = 0;
 			const indent =
 				attributes.indent !== undefined &&
@@ -375,20 +441,15 @@ export function deltaSource(
 				(ordered ? options.orderedList : options.unorderedList)?.paddingLeft ??
 					0,
 			);
-			// Two em per basic Latin or Latin-1 letter safely bounds Source Sans 3 advances.
 			// Reserve the longest possible number, its period and the marker gap.
 			const budget =
 				((bundledWidth ?? 0) - padding) / (2 * fontSize) -
 				String(blocks.length).length -
 				2;
-			// Formatting boundaries are not word breaks.
-			const text = block.segments.map((segment) => segment.text).join('');
-			const fits =
-				bundled &&
-				!listDepth &&
-				/^[ -~À-ÿ]+$/.test(text) &&
-				text.split(' ').every((word) => word.length <= budget);
-			const item = fits ? body : `#pdf-lib-item[${body || '#text("")'}]`;
+			const item =
+				!listDepth && fits(budget)
+					? body
+					: `#pdf-lib-wrap[${body || '#text("")'}]`;
 			out.push(
 				`${'  '.repeat(listDepth)}${ordered ? '+' : '-'} ${item}${children}`,
 			);
@@ -398,24 +459,30 @@ export function deltaSource(
 		}
 		if (listDepth >= 0) {
 			out.push('');
-			trailingMargin += 0.65 * fontSize;
+			previousWasParagraph = true;
 		}
 		listDepth = -1;
 		if (!body) {
 			if (seenContent || !outerMargins) blankLines++;
 			continue;
 		}
+		const needsWrap =
+			!block.pageLabel &&
+			!block.segments.some((run) => run.pageField) &&
+			!fits((bundledWidth ?? 0) / (2 * (headingStyle?.fontSize ?? fontSize)));
+		const wrapped = needsWrap ? `#pdf-lib-wrap[${body}]` : body;
 		if (headingStyle) {
 			const { fontSize: size, marginTop, marginBottom } = headingStyle;
-			// Adjacent weak gaps would collapse. Emit their sum before the next block.
-			gap(trailingMargin + (outerMargins && !seenContent ? 0 : marginTop));
+			gap(
+				Math.max(trailingMargin, outerMargins && !seenContent ? 0 : marginTop),
+			);
 			trailingMargin = marginBottom;
 			// Heading sizes differ from the surrounding paragraph's font box.
 			const title =
 				options.lineHeight === undefined
-					? body
+					? wrapped
 					: typstParagraphs(
-							body,
+							wrapped,
 							options.textAlign === 'justify',
 							options.lineHeight,
 						);
@@ -425,18 +492,20 @@ export function deltaSource(
 				'',
 			);
 		} else {
-			// The weak gap replaces Typst's default paragraph spacing, so include it.
-			gap(
-				trailingMargin +
-					(blankLines && previousWasParagraph ? 1.2 * fontSize : 0),
-			);
-			trailingMargin = 0;
-			out.push(`#par[${body}]`, '');
+			const top =
+				outerMargins && !seenContent
+					? 0
+					: points(options.paragraph?.marginTop ?? 0);
+			gap(Math.max(trailingMargin, top), previousWasParagraph);
+			trailingMargin = points(options.paragraph?.marginBottom ?? 0);
+			out.push(needsWrap ? wrapped : `#par[${body}]`, '');
 		}
 		seenContent = true;
 		previousWasParagraph = !headingStyle;
 	}
 	if (!outerMargins) gap(trailingMargin);
+	if (out.some((line) => line.includes('#pdf-lib-wrap[')))
+		out.unshift(wrapRule);
 	const spacingRules = listStyles.flatMap(([kind, settings]) =>
 		settings?.gap
 			? [`set ${kind}(spacing: par.leading + ${points(settings.gap)}pt)`]

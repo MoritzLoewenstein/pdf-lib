@@ -1,8 +1,8 @@
 import {
 	borderArcs,
 	borderRadii,
-	boxInsets,
-	resolveBorders,
+	type boxInsets,
+	type resolveBorders,
 	roundedBorder,
 } from '../shared/borders.ts';
 import {
@@ -54,6 +54,7 @@ import type {
 } from '../shared/types.ts';
 import { parseLink } from '../shared/util.ts';
 import {
+	bundledFontBoxEm,
 	deltaSource,
 	firstTarget,
 	pageExpression,
@@ -68,6 +69,11 @@ import {
 import type { TypstDocument as Renderer } from './document.ts';
 import { distributeHeight } from './flex.ts';
 import type { LayoutTemplates } from './templates.ts';
+
+// Position the group in the grid cell without passing its alignment to descendants.
+function alignedCellBody(body: string) {
+	return `#block(width: 100%)[#set align(top)\n${body}]`;
+}
 
 function typstRadius(radii: readonly number[]): string {
 	const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
@@ -200,6 +206,7 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 	R,
 	Node<R>
 > {
+	fragmented = false;
 	/** @internal Only final section markup can reference its paint definitions. */
 	paintTemplates?: LayoutTemplates;
 	/** @internal Share nested blocks only inside the current measurement query. */
@@ -213,14 +220,6 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 	renderedAtHeight: number | null = null;
 	get breakAfter() {
 		return this.settings.breakAfter ?? 'auto';
-	}
-	// Padding and borders are absolute, even when flex changes the box size.
-	readonly borders = resolveBorders(this.settings);
-	readonly insets = boxInsets(this.settings, this.borders);
-	protected readonly totalInsetX = this.insets.left + this.insets.right;
-	readonly totalInsetY = this.insets.top + this.insets.bottom;
-	get innerWidth() {
-		return this.width - this.totalInsetX;
 	}
 	get height(): number {
 		return Math.max(this.minHeight, this.totalInsetY);
@@ -313,6 +312,7 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 		marginTop = this.flowMarginTop,
 		measureNaturalHeight = false,
 		allocation?: string | number,
+		link = parseLink(this.settings.href),
 	): Promise<string> {
 		const { settings: s, renderer: r } = this;
 		const allocatedHeight =
@@ -343,9 +343,7 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 		// Columns and text can also render directly in page boxes, cells and stacks.
 		const anchor =
 			this instanceof Column || this instanceof Text ? '' : this.anchor;
-		const inner =
-			anchor +
-			(this.measurementOnly ? content : withLink(content, parseLink(s.href)));
+		const inner = anchor + content;
 		const minHeight =
 			(!height || allocatedHeight) &&
 			!(this instanceof Row && !this.wraps.length && this.nodes.length)
@@ -404,9 +402,16 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 		}
 		const measureFit = fit && !natural && this.fittedWidth === undefined;
 		const fitted = measureFit ? '#fitted-body' : inner;
-		const sized = minHeight
-			? `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`})[${fitted}], [#block(width: 0pt, height: ${minHeight}pt)])`
-			: fitted;
+		let sized = fitted;
+		if (minHeight) {
+			const align =
+				this.minHeightAlign === 'top' ? '' : `, align: ${this.minHeightAlign}`;
+			const cell =
+				align && this instanceof Column ? alignedCellBody(fitted) : fitted;
+			sized = `#grid(columns: (1fr, 0pt), grid.cell(breakable: ${this.splittable}${align})[${cell}], [#block(width: 0pt, height: ${minHeight}pt)])`;
+			if (allocatedHeight && this instanceof Text)
+				sized = `#if ${allocatedHeight} == auto [${sized}] else [${fitted}]`;
+		}
 		const boxWidth = fit
 			? natural
 				? 'auto'
@@ -451,7 +456,7 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 			customPaint && !r.measuringBody && !this.measurementOnly
 				? `#{ ${roundedBorderPaint(borders, radii, fill, this.paintTemplates, this.dynamicWidth ? 'track' : boxWidth, boxHeight)} }`
 				: '';
-		let block = customPaint
+		const block = customPaint
 			? `context {
 				let w = ${width}
 				let content = block(width: w, inset: ${inset}, spacing: 0pt, breakable: false${height ? `, height: ${height}` : ''})[\n${sized}\n]
@@ -464,6 +469,9 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 			: separateFill
 				? `block(width: ${width}${flow}, fill: ${fill}${round})[\n#block(width: ${width}, ${height ? 'height: 100%, ' : ''}inset: ${inset}, breakable: ${!height && this.splittable}, spacing: 0pt${frame ? `, ${frame}` : ''})[\n${sized}\n]\n]`
 				: `block(width: ${width}${flow}${inset === '0pt' ? '' : `, inset: ${inset}`}${fill ? `, fill: ${fill}` : ''}${frame ? `, ${frame}` : fill ? round : ''})[\n${sized}\n]`;
+		let source = this.measurementOnly
+			? `#${block}`
+			: withLink(`#${block}`, link);
 		// A single painted overlay has no page fragments. Use the normal
 		// breakable frame when a flex child receives no extra height.
 		if (allocatedHeight && this.splittable && (customPaint || separateFill)) {
@@ -473,8 +481,11 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 				body,
 				marginBottom,
 				0,
+				false,
+				undefined,
+				link,
 			);
-			block = `if ${allocatedHeight} == auto [${flowing}] else [#${block}]`;
+			source = `#if ${allocatedHeight} == auto [${flowing}] else [${source}]`;
 		}
 		if (
 			this.dynamicWidth &&
@@ -484,7 +495,7 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 			const stretch =
 				this.parent instanceof Column &&
 				alignment(this.parent.settings.alignItems, s.alignSelf) === 'stretch';
-			block = `layout(region => { let track = ${r.remote.sourceWidth(this, 'region.width', stretch)}; ${block} })`;
+			source = `#layout(region => { let track = ${r.remote.sourceWidth(this, 'region.width', stretch)}; [${source}] })`;
 		}
 		if (measureFit) {
 			const cap = r.length(
@@ -492,12 +503,12 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 			);
 			const intrinsic = this instanceof Text && r.remote?.labelSize(this);
 			const fittedWidth = `calc.min(${cap}, ${intrinsic ? intrinsic.points('width') : `measure(block(inset: ${inset}, fitted-body)).width`})`;
-			block = `context { let fitted-body = [${inner}]; let fitted-width = ${fittedWidth}; ${block} }`;
+			source = `#context { let fitted-body = [${inner}]; let fitted-width = ${fittedWidth}; [${source}] }`;
 		}
 		// Allocated heights refer to bindings local to the enclosing flex item.
 		if (this.measurementBlock && !allocatedHeight)
-			return gap + this.measurementBlock(`#${block}`);
-		return `${gap}#${block}`;
+			return gap + this.measurementBlock(source);
+		return gap + source;
 	}
 
 	borderFrame(radii = borderRadii(this.settings)): string {
@@ -573,7 +584,6 @@ export function flowGap(node: Node, previous?: Node) {
 export class Column extends Node {
 	declare settings: Resolved<ColumnSettings>;
 	templates?: LayoutTemplates;
-	fragmented = false;
 	protected children: Node[] = [];
 	constructor(settings: ColumnSettings = {}) {
 		super(settings);
@@ -820,6 +830,7 @@ export class Column extends Node {
 			bounded,
 			grow,
 			this.settings.justifyContent,
+			allocation,
 		);
 	}
 	/** Split only at explicitly requested breaks; Typst handles natural page breaks. */
@@ -899,8 +910,13 @@ export class Page extends Column {
 
 export class Row extends Node {
 	declare settings: Resolved<RowSettings, 'columnGap' | 'rowGap'>;
+	/** @internal Last position where the natural row fits without a page break. */
+	latestGridStart?: number;
+	/** @internal The standalone compiler must check each line after resolving its tracks. */
+	remoteFit?: boolean[];
+	/** @internal Distance between successive grid regions, excluding repeated insets. */
+	gridPageHeight?: number;
 	templates?: LayoutTemplates;
-	fragmented = false;
 	/** @internal Native text measurements proved this row fits on the current page. */
 	fitsPage = false;
 	// A lone full-width column sets the row's natural height itself. There is
@@ -916,7 +932,6 @@ export class Row extends Node {
 			node instanceof Column &&
 			node.constructor === Column &&
 			node.splittable &&
-			(!node.needsHeight || node.fragmented) &&
 			node.settings.width !== 'fit-content' &&
 			node.width === this.innerWidth &&
 			!node.settings.backgroundColor &&
@@ -926,10 +941,45 @@ export class Row extends Node {
 	}
 	needsCellHeight(node: Node) {
 		return (
-			((node instanceof Column && node.needsHeight) || node instanceof Row) &&
+			this.needsTrackHeight(node) &&
 			!node.fragmented &&
 			alignment(this.settings.alignItems, node.settings.alignSelf) === 'stretch'
 		);
+	}
+	private needsTrackHeight(node: Node) {
+		// Plain, top-aligned text can flow directly in the grid without knowing the track height.
+		if (!this.minHeight && node instanceof Text && node.plainText) return false;
+		if (this.flowsDirectly(node)) return false;
+		// An unpainted column with no vertical distribution uses only its natural height.
+		if (
+			node instanceof Column &&
+			node.constructor === Column &&
+			node.splittable &&
+			!node.needsHeight &&
+			!node.settings.href &&
+			!node.settings.backgroundColor &&
+			!node.borderFrame()
+		)
+			return false;
+		return (
+			this.nodes.length > 1 ||
+			this.minHeight > 0 ||
+			(node instanceof Column && node.needsHeight) ||
+			node instanceof Row
+		);
+	}
+	private get stretchBorder() {
+		if (!this.splittable) return true;
+		if (this.nodes.some((node) => node.splittable)) return false;
+		return this.nodes.some((node) => {
+			const s = node.settings;
+			if (alignment(this.settings.alignItems, s.alignSelf) !== 'stretch')
+				return false;
+			return (
+				node.borderFrame() ||
+				(s.backgroundColor && borderRadii(s).some((radius) => radius > 0))
+			);
+		});
 	}
 	nodes: Node[] = [];
 	wraps: Row[] = [];
@@ -1104,8 +1154,12 @@ export class Row extends Node {
 			);
 		}
 		if (!this.nodes.length) return '';
-		if (!this.nativeFlex && !bounded && this.flowsDirectly(this.nodes[0]))
-			return this.nodes[0].toTypst(false, true);
+		const flow = !bounded && this.splittable && !this.renderer.measuringBody;
+		const costs = flow ? '#set text(costs: (widow: 0%, orphan: 0%))\n' : '';
+		if (!this.nativeFlex && !bounded && this.flowsDirectly(this.nodes[0])) {
+			const body = await this.nodes[0].toTypst(false, true);
+			return costs ? `#[${costs}${body}]` : body;
+		}
 		// A single fitted label has no sibling tracks. The row's own block
 		// supplies the vertical space for alignment when flex allocates a height.
 		const only = this.fittedLabel;
@@ -1148,17 +1202,19 @@ export class Row extends Node {
 		const compact =
 			intrinsic &&
 			this.nodes.every((node) => node instanceof Text && node.compactParagraph);
-		const stretchBorder =
-			!this.splittable ||
-			(this.nodes.every((node) => !node.splittable) &&
-				this.nodes.some(
-					(node) =>
-						alignment(this.settings.alignItems, node.settings.alignSelf) ===
-							'stretch' &&
-						(node.borderFrame() ||
-							(node.settings.backgroundColor &&
-								borderRadii(node.settings).some((radius) => radius > 0))),
-				));
+		// A nonbreaking cell would prevent even its siblings from continuing on the next page.
+		const fragmented =
+			this.fragmented || this.nodes.some((node) => node.fragmented);
+		const checkFit =
+			flow &&
+			!fragmented &&
+			(this.remoteFit !== undefined || this.latestGridStart !== undefined);
+		const canSplitLink =
+			flow &&
+			(this.remoteFit || this.gridPageHeight !== undefined) &&
+			(fragmented || checkFit);
+		let linkFragments = false;
+		const stretchBorder = this.stretchBorder;
 		for (const node of this.nodes) {
 			if (spread && tracks.length) {
 				tracks.push('1fr');
@@ -1205,8 +1261,17 @@ export class Row extends Node {
 							? `#layout(size => place(top + left, rect(width: size.width, height: size.height, ${frame})))\n`
 							: '';
 			const fillHeight =
-				this.needsCellHeight(node) ||
-				(stretch && node instanceof Image && !!node.settings.objectFit);
+				!fragmented &&
+				stretch &&
+				(bounded ||
+					(node instanceof Image && !!node.settings.objectFit) ||
+					this.needsTrackHeight(node));
+			const cellLink =
+				canSplitLink && stretch ? parseLink(node.settings.href) : null;
+			const breakable =
+				fillHeight && checkFit
+					? 'split-row'
+					: this.splittable && !stretchBorder && !fillHeight;
 			const body =
 				intrinsic &&
 				stretch &&
@@ -1222,21 +1287,38 @@ export class Row extends Node {
 							node.flowMarginTop,
 							false,
 							fillHeight ? 'cell-height' : undefined,
+							cellLink ? null : undefined,
 						);
 			const natural = node.fixedHeight >= 0 ? `${node.fixedHeight}pt` : 'auto';
-			const cell = fillHeight
-				? `#layout(size => { let cell-height = if size.height / 1pt < calc.inf { size.height } else { ${natural} }; [${body}] })`
+			let cell = fillHeight
+				? `#layout(size => { let cell-height = if ${checkFit ? 'not split-row and ' : ''}size.height / 1pt < calc.inf { size.height } else { ${natural} }; [${body}] })`
 				: body;
-			const breakable = this.splittable && !stretchBorder && !fillHeight;
+			if (cellLink) {
+				linkFragments = true;
+				const width = node.settings.width === 'fit-content' ? 'auto' : '100%';
+				cell = withLink(
+					`#block(width: ${width}, height: row-height, breakable: true)[${cell}]`,
+					cellLink,
+				);
+			}
 			const background = stretch && !rounded && fill ? `, fill: ${fill}` : '';
 			cells.push(
-				breakable && !bounded && !vertical && !background
+				breakable === true && !bounded && !vertical && !background
 					? `[${overlay}${cell}]`
-					: `grid.cell(breakable: ${breakable}${vertical}${background})[${overlay}${cell}]`,
+					: `grid.cell(breakable: ${breakable}${vertical}${background})[${overlay}${vertical ? alignedCellBody(cell) : cell}]`,
 			);
 		}
-		if (this.nativeFlex && this.renderer.remote)
-			return this.renderer.remote.rowSource(this, cells, bounded, allocation);
+		if (this.nativeFlex && this.renderer.remote) {
+			const body = this.renderer.remote.rowSource(
+				this,
+				cells,
+				bounded,
+				checkFit,
+				linkFragments,
+				allocation,
+			);
+			return costs ? `#[${costs}${body}]` : body;
+		}
 		// A flexible spacer track has a gutter on each side.
 		const gutter = spread
 			? this.settings.columnGap / 2
@@ -1270,10 +1352,27 @@ export class Row extends Node {
 			: bounded
 				? 'rows: (100%,), '
 				: '';
-		const tracksGrid = `#grid(${rows}columns: (${tracks.join(', ')},), column-gutter: ${spacing}, ${cells.join(', ')})`;
-		const grid = compact
+		let tracksGrid = `#grid(${rows}columns: (${tracks.join(', ')},), column-gutter: ${spacing}, ${cells.join(', ')})`;
+		// Breakable cells see the page region, not the final track height. Use the
+		// grid's end position to span exactly its fragments, including empty ones.
+		if (linkFragments)
+			tracksGrid = `#context {
+			let start = here()
+			let marker = query(<pdf-lib-row-end>).find(it => it.value == start)
+			let row-height = if marker == none ${checkFit ? 'or not split-row' : ''} { auto } else {
+				let end = marker.location()
+				end.position().y - start.position().y + (end.page() - start.page()) * ${this.gridPageHeight}pt
+			}
+			[${tracksGrid}#metadata(start) <pdf-lib-row-end>]
+		}`;
+		const content = compact
 			? `#[#set par(leading: 0pt)\n${tracksGrid}]`
 			: tracksGrid;
+		const grid = checkFit
+			? `#context { let split-row = here().position().y > ${this.latestGridStart}pt; [${costs}${content}] }`
+			: costs
+				? `#[${costs}${content}]`
+				: content;
 		// Allocated rows refer to a local height binding in the enclosing flex item.
 		if (bounded || !this.templates) return grid;
 		return this.nodes.some((node) => node instanceof Column)
@@ -1360,14 +1459,26 @@ export class Text extends Node {
 		);
 	}
 	protected get minHeightAlign() {
-		if (this.settings.writingMode === 'sideways-lr') return 'top';
+		if (this.settings.writingMode === 'sideways-lr')
+			return this.settings.textAlign === 'right'
+				? 'top'
+				: this.settings.textAlign === 'center'
+					? 'horizon'
+					: 'bottom';
 		return { start: 'top', center: 'horizon', end: 'bottom' }[
 			this.settings.alignContent ?? 'start'
 		];
 	}
-	protected async content(): Promise<string> {
+	protected async content(bounded = false): Promise<string> {
 		if (!this.text) return this.anchor;
-		const layout = this.textLayout();
+		let layout = this.textLayout();
+		// The natural-size probe omits the outer height, but rotated lines still wrap at it.
+		if (
+			!bounded &&
+			this.fixedHeight >= 0 &&
+			this.settings.writingMode === 'sideways-lr'
+		)
+			layout = `#block(height: ${Math.max(0, this.fixedHeight - this.totalInsetY)}pt, spacing: 0pt)[${layout}]`;
 		const level = this.settings.headingLevel;
 		return level === undefined
 			? layout
@@ -1590,22 +1701,15 @@ export class Text extends Node {
 				`#align(${align}${cross === 'top' ? '' : ` + ${cross}`})[${body}]`,
 			);
 		}
-		const vertical =
-			align === 'right' ? 'top' : align === 'center' ? 'horizon' : 'bottom';
 		const cross =
 			s.alignContent === 'start'
 				? 'left'
 				: s.alignContent === 'end'
 					? 'right'
 					: 'center';
-		const height =
-			this.fixedHeight >= 0
-				? `${Math.max(0, this.fixedHeight - this.totalInsetY)}pt`
-				: 'auto';
-		const width = s.width === 'fit-content' ? 'auto' : '100%';
 		// Align the lines in reading coordinates, independently of the rotated block.
 		return paragraph(
-			`#block(width: ${width}, height: ${height}, spacing: 0pt)[#align(${cross} + ${vertical})[#rotate(-90deg, reflow: true)[#align(${align} + top)[${text}]]]]`,
+			`#align(${cross} + ${this.minHeightAlign})[#rotate(-90deg, reflow: true)[#align(${align} + top)[${text}]]]`,
 		);
 	}
 }
@@ -1777,7 +1881,7 @@ export class RichTextFlow extends Node {
 	get splittable() {
 		return true;
 	}
-	private headingAt(index: number) {
+	private marginsAt(index: number) {
 		const block = this.blocks.at(index);
 		if (
 			block?.type !== 'line' ||
@@ -1795,6 +1899,16 @@ export class RichTextFlow extends Node {
 				...this.renderer.headings?.[level],
 				...this.settings.headings?.[level],
 			});
+		return this.settings.paragraph;
+	}
+	get #blankHeight() {
+		return (
+			this.#fontSize *
+			Math.max(
+				bundledFontBoxEm,
+				this.settings.lineHeight ?? this.renderer.lineHeight,
+			)
+		);
 	}
 	// Typst discards weak gaps at a container boundary; carry them in the outer flow instead.
 	get flowMarginTop(): number {
@@ -1804,8 +1918,8 @@ export class RichTextFlow extends Node {
 		const blanks = first < 0 ? this.blocks.length : first;
 		return Math.max(
 			super.flowMarginTop,
-			blanks * this.#fontSize +
-				(first < 0 ? 0 : (this.headingAt(first)?.marginTop ?? 0)),
+			blanks * this.#blankHeight +
+				(first < 0 ? 0 : points(this.marginsAt(first)?.marginTop ?? 0)),
 		);
 	}
 	protected get hasBodyContent() {
@@ -1822,8 +1936,8 @@ export class RichTextFlow extends Node {
 			if (block.type === 'image' || block.segments.length) {
 				return (
 					super.flowMarginBottom +
-					(this.blocks.length - 1 - i) * this.#fontSize +
-					(this.headingAt(i)?.marginBottom ?? 0)
+					(this.blocks.length - 1 - i) * this.#blankHeight +
+					points(this.marginsAt(i)?.marginBottom ?? 0)
 				);
 			}
 		}
@@ -1863,7 +1977,7 @@ export class RichTextFlow extends Node {
 				const children =
 					block.sublists?.map(({ list }) => sublist(list, settings)).join('') ??
 					'';
-				return `[#pdf-lib-item[${runs(block).body || '#text("")'}]${children}]`;
+				return `[#pdf-lib-wrap[${runs(block).body || '#text("")'}]${children}]`;
 			});
 			const indent =
 				paddingLeft ?? Math.max(0, 18 - points(parent.fontSize ?? r.fontSize));
@@ -1901,6 +2015,7 @@ export class RichTextFlow extends Node {
 				linkStyle: s.linkStyle,
 				autoLinkBehavior: s.autoLinkBehavior ?? r.autoLinkBehavior,
 				lineHeight: s.lineHeight ?? r.lineHeight,
+				paragraph: s.paragraph,
 				orderedList: listStyle(s.gap, r.orderedList, s.orderedList),
 				unorderedList: listStyle(s.gap, r.unorderedList, s.unorderedList),
 				textDecorationThickness: s.textDecorationThickness,

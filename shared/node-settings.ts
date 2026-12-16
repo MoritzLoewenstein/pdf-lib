@@ -1,11 +1,14 @@
 import {
+	boxValues,
+	gapValues,
 	type Length,
 	nodeLengthKeys,
 	type Percentage,
 	type PointSettings,
 	pointSettings,
+	points,
 } from './length.ts';
-import { fixedMargin, validateMargins } from './margins.ts';
+import { fixedMargin, resolveMargins, validateMargins } from './margins.ts';
 import type {
 	DeltaSettings,
 	ImageSettings,
@@ -27,13 +30,25 @@ export type Resolved<
 	(typeof nodeLengthKeys)[number]
 >;
 
+// Box shorthands are already converted to points by boxValues.
+const scalarKeys = nodeLengthKeys.filter(
+	(key) => key !== 'padding' && key !== 'borderRadius',
+);
+
 export function nodeSettings(
 	input: Box &
 		Partial<
 			Record<Exclude<(typeof nodeLengthKeys)[number], keyof Box>, Length>
 		>,
 ) {
-	const s = pointSettings(input, ...nodeLengthKeys);
+	const [top, right, bottom, left] = boxValues(input.padding, 'padding', 0);
+	const [tl, tr, br, bl] = boxValues(input.borderRadius, 'borderRadius');
+	const s = pointSettings(input, ...scalarKeys);
+	if (tr !== undefined) {
+		s.borderTopRightRadius ??= tr;
+		s.borderBottomRightRadius ??= br;
+		s.borderBottomLeftRadius ??= bl;
+	}
 	validateMargins(fixedMargin(s.marginTop), s.marginBottom);
 	if (s.flex !== undefined) {
 		s.flexGrow ??= s.flex;
@@ -41,20 +56,23 @@ export function nodeSettings(
 	} else if (s.flexGrow && s.width === undefined) s.flexBasis ??= 0;
 	return {
 		...s,
+		padding: top,
+		borderRadius: tl,
 		width: s.width === 'auto' ? undefined : s.width,
 		marginBottom: s.marginBottom ?? 0,
-		paddingLeft: s.paddingLeft ?? s.padding ?? 0,
-		paddingRight: s.paddingRight ?? s.padding ?? 0,
-		paddingTop: s.paddingTop ?? s.padding ?? 0,
-		paddingBottom: s.paddingBottom ?? s.padding ?? 0,
+		paddingLeft: s.paddingLeft ?? left,
+		paddingRight: s.paddingRight ?? right,
+		paddingTop: s.paddingTop ?? top,
+		paddingBottom: s.paddingBottom ?? bottom,
 	};
 }
 
-export function rowSettings(settings: RowSettings) {
+export function rowSettings({ gap, ...settings }: RowSettings) {
+	const [row, column] = gapValues(gap);
 	return {
 		...settings,
-		columnGap: settings.columnGap ?? settings.gap ?? 0,
-		rowGap: settings.rowGap ?? settings.gap ?? 0,
+		rowGap: settings.rowGap ?? row,
+		columnGap: settings.columnGap ?? column,
 		alignItems: settings.alignItems ?? 'stretch',
 		justifyContent: settings.justifyContent ?? 'space-between',
 		flexWrap: settings.flexWrap ?? 'nowrap',
@@ -112,8 +130,31 @@ export function richTextSettings(
 	Required<Pick<DeltaSettings, 'color' | 'textAlign'>> & {
 		linkStyle: Required<LinkStyle>;
 	} {
+	const image =
+		settings.image?.margin === undefined
+			? settings.image
+			: { ...settings.image, ...resolveMargins(settings.image) };
+	if (image) {
+		for (const key of [
+			'marginTop',
+			'marginRight',
+			'marginBottom',
+			'marginLeft',
+			'maxWidth',
+			'maxHeight',
+		] as const) {
+			if (image[key] === undefined) continue;
+			const value = points(image[key]);
+			const cap = key === 'maxWidth' || key === 'maxHeight';
+			if (!Number.isFinite(value) || (cap ? value <= 0 : value < 0))
+				throw new RangeError(
+					`image.${key} must be a finite ${cap ? 'positive' : 'nonnegative'} length.`,
+				);
+		}
+	}
 	return {
 		...settings,
+		image,
 		color: settings.color ?? '#000000',
 		linkStyle: {
 			color: settings.linkStyle?.color ?? '#1a0dab',

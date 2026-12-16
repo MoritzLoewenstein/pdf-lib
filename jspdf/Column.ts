@@ -3,13 +3,15 @@ import { alignment, type Resolved } from '../shared/node-settings.ts';
 import type { ColumnSettings } from '../shared/types.ts';
 import { Node } from './Node.ts';
 import { PageBreak } from './PageBreak.ts';
+import { Row } from './Row.ts';
 import { GridLayout } from './Table.ts';
 
-function hasBreakableGrid(node: Node): boolean {
+function hasBreakableTracks(node: Node): boolean {
 	return (
 		node.splittable &&
-		(node instanceof GridLayout ||
-			(node instanceof Column && node.layoutChildren.some(hasBreakableGrid)))
+		(node instanceof Row ||
+			node instanceof GridLayout ||
+			(node instanceof Column && node.layoutChildren.some(hasBreakableTracks)))
 	);
 }
 
@@ -64,6 +66,8 @@ export class Column extends Node {
 		const padding = this.totalInsetY;
 		const pageHeight = this.renderer.doc.internal.pageSize.height;
 		const freshY = this.renderer.totalPageMargins + padding + extraMargin;
+		let ancestor = this.parent;
+		while (ancestor instanceof Column) ancestor = ancestor.parent;
 		let currentY = startingY + padding;
 		const splits: Node[] = [];
 		let nodes: Node[] = [];
@@ -115,7 +119,9 @@ export class Column extends Node {
 				overflow &&
 				node.splittable &&
 				node.fixedHeight < 0 &&
-				(node.flowHeight > pageHeight - freshY || hasBreakableGrid(node))
+				(ancestor instanceof Row ||
+					node.flowHeight > pageHeight - freshY ||
+					hasBreakableTracks(node))
 			) {
 				const parts = node.split(nodeY, extraMargin + padding, !nodes.length);
 				if (parts.length && !(parts.length === 1 && parts[0] === node)) {

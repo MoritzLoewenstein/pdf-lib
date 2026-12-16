@@ -402,6 +402,49 @@ it('matches local text placement for intrinsic tracks, wrapping, contents and na
 	);
 });
 
+it.each([0, 72])(
+	'aligns or splits stretched wrapped cells after %i points',
+	async (height) => {
+		const options = { size: [240, 150], margin: 10 } as const;
+		const row = { width: 220, gap: [10, 8], flexWrap: 'wrap' } as const;
+		const here = new LocalRenderer(options);
+		const there = new remote.Renderer(options);
+		if (height) {
+			here.add(new local.Node({ height }));
+			there.add(new remote.Node({ height }));
+		}
+		const cards = ['Left', 'Right', 'A\nB\nC\nD'];
+		const end = { alignContent: 'end', width: 100 } as const;
+		here.add(
+			new local.Row(
+				[
+					...cards.map(
+						(text) => new local.Column([new local.Text(text)], { width: 100 }),
+					),
+					new local.Text('End', end),
+				],
+				row,
+			),
+		);
+		there.add(
+			new remote.Row(
+				[
+					...cards.map(
+						(text) =>
+							new remote.Column([new remote.Text(text)], { width: 100 }),
+					),
+					new remote.Text('End', end),
+				],
+				row,
+			),
+		);
+		const [pdf] = await compileUpload(await readUpload(there));
+		expect(await extractPdfSnapshot(pdf.slice().buffer)).toEqual(
+			await extractPdfSnapshot(await renderPdf(here)),
+		);
+	},
+);
+
 it('packs measured labels and redistributes capped widths before laying out nested flex', async () => {
 	const here = new LocalRenderer();
 	const there = new remote.Renderer();

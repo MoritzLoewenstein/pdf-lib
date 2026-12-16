@@ -1,3 +1,20 @@
+import { boxValues, points } from './length.ts';
+import type { PageMargins } from './types.ts';
+
+export function resolveMargins(options: PageMargins, fallback = 0) {
+	const [top, right, bottom, left] = boxValues(
+		options.margin,
+		'margin',
+		fallback,
+	);
+	return {
+		marginTop: points(options.marginTop ?? top),
+		marginRight: points(options.marginRight ?? right),
+		marginBottom: points(options.marginBottom ?? bottom),
+		marginLeft: points(options.marginLeft ?? left),
+	};
+}
+
 /** Auto margins claim free space only after measuring the column. */
 export function fixedMargin(value: number | 'auto' = 0) {
 	return value === 'auto' ? 0 : value;

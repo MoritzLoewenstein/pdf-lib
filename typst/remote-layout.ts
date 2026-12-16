@@ -1,9 +1,10 @@
 import { positionFractions } from '../shared/image-size.ts';
+import { isPlainCell } from '../shared/table.ts';
 import type { Width } from './computations.ts';
 import { quoted } from './delta-to-typst.ts';
 import { Column, Image, Node, Row, Svg, Text, typstInset } from './nodes.ts';
 import { relativeWidth } from './remote-flex.ts';
-import { GridBase, plainLabel } from './table.ts';
+import { GridBase } from './table.ts';
 export function sourceWidth(
 	item: Node,
 	available: string,
@@ -108,13 +109,25 @@ export function rowSource(
 	row: Row,
 	cells: string[],
 	bounded: boolean,
+	checkFit: boolean,
+	links: boolean,
 	allocation?: string,
 ) {
 	const { columnGap, rowGap, justifyContent } = row.settings;
 	const minimum =
 		bounded && !allocation ? 0 : Math.max(0, row.minHeight - row.totalInsetY);
 	const fixed = allocation ? `${allocation} != auto` : bounded;
-	return `#layout(region => pdf-lib-row(${sourceLines(row, 'region.width')}, (${cells.map((cell) => `track => ${cell}`).join(', ')},), ${columnGap}pt, ${rowGap}pt, ${quoted(justifyContent ?? 'space-between')}, ${minimum}pt, ${fixed}))`;
+	let fit = 'none';
+	if (checkFit && row.remoteFit) {
+		let bottom = row.insets.bottom;
+		let inset = row.totalInsetY;
+		for (let parent = row.parent; parent; parent = parent.parent) {
+			bottom += parent.insets.bottom;
+			inset += parent.totalInsetY;
+		}
+		fit = `(cells: (${row.remoteFit.join(', ')},), width: region.width, bottom: ${row.renderer.pageHeight - bottom}pt - below, height: ${row.renderer.pageHeight - inset}pt - above - below, links: ${links})`;
+	}
+	return `#layout(region => pdf-lib-row(${sourceLines(row, 'region.width')}, (${cells.map((cell) => `(track, split-row, row-height) => ${cell}`).join(', ')},), ${columnGap}pt, ${rowGap}pt, ${quoted(justifyContent ?? 'space-between')}, ${minimum}pt, ${fixed}, ${fit}))`;
 }
 /** @internal Page fields and styled spans need their final Typst context. */
 export function labelSize(label: Text, constrained = false) {
@@ -221,7 +234,7 @@ export class GridLayout extends GridBase {
 			renderer.labels &&
 			!this.dynamicWidth &&
 			child === undefined &&
-			plainLabel(content) &&
+			isPlainCell(content) &&
 			renderer.paragraphFont().bundledBase
 				? renderer.labels.measure(content, {}, width).points('height')
 				: `measure(body, width: ${this.dynamicWidth ? 'region.width' : `${width}pt`}).height`;

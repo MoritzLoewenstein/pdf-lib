@@ -1,3 +1,4 @@
+import { boxInsets, resolveBorders } from './borders.ts';
 import type { Diagnostic } from './layout-diagnostics.ts';
 import { relativePoints } from './length.ts';
 import { nodeSettings, type Resolved } from './node-settings.ts';
@@ -13,6 +14,10 @@ export abstract class LayoutNode<
 	fixedHeight: number;
 	minHeight: number;
 	settings: Resolved;
+	readonly borders;
+	readonly insets;
+	protected readonly totalInsetX: number;
+	readonly totalInsetY: number;
 	/** @internal */
 	warnings?: Diagnostic[];
 	/** @internal */
@@ -25,6 +30,11 @@ export abstract class LayoutNode<
 	constructor(input: TextSettings | ColumnSettings);
 	constructor(input: TextSettings | ColumnSettings = {}) {
 		this.settings = nodeSettings(input);
+		// Flex and pagination resize the box, but its absolute insets stay fixed.
+		this.borders = resolveBorders(this.settings);
+		this.insets = boxInsets(this.settings, this.borders);
+		this.totalInsetX = this.insets.left + this.insets.right;
+		this.totalInsetY = this.insets.top + this.insets.bottom;
 		this.fixedHeight =
 			typeof this.settings.height === 'number' ? this.settings.height : -1;
 		this.minHeight = this.settings.minHeight ?? 0;
@@ -52,7 +62,9 @@ export abstract class LayoutNode<
 		);
 	}
 
-	abstract get innerWidth(): number;
+	get innerWidth(): number {
+		return this.width - this.totalInsetX;
+	}
 
 	get width(): number {
 		const width = this.settings.width;

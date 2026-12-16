@@ -438,7 +438,10 @@ describe('Renderer regression', () => {
 			expect(first[2]).toBeCloseTo(124, 1);
 			expect(second[0]).toBeCloseTo(24, 1);
 			expect(second[2]).toBeCloseTo(24 + 10 * 7.2, 1);
-			expect(first[1]).toBeCloseTo(second[3], 1);
+			// Courier's box spans 1.055 em. Leading between lines isn't clickable.
+			expect(first[3] - second[3]).toBeCloseTo(12 * 1.2, 1);
+			for (const rect of [first, second])
+				expect(rect[3] - rect[1]).toBeCloseTo(12 * 1.055, 1);
 		} finally {
 			await task.destroy();
 		}

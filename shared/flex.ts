@@ -41,8 +41,7 @@ async function fitContainer<N extends Item>(
 	fitItems?: (items: N[]) => Promise<void>,
 	row?: Resolved<RowSettings, 'columnGap'>,
 ) {
-	const limit = parent.innerWidth;
-	const inset = parent.width - limit;
+	const width = parent.width;
 	if (
 		nodes.some(
 			({ settings: s }) =>
@@ -51,20 +50,23 @@ async function fitContainer<N extends Item>(
 				typeof s.maxWidth === 'string',
 		)
 	) {
-		parent.settings.width = parent.width;
+		parent.settings.width = width;
 		return;
 	}
+	const limit = parent.innerWidth;
+	const inset = width - limit;
 	if (fitItems) {
 		const intrinsic = nodes.filter((n) => n.settings.width === 'fit-content');
 		if (intrinsic.length) await fitItems(intrinsic);
 	}
 	let widest = 0;
 	let line = 0;
-	for (const [i, node] of nodes.entries()) {
-		const next = line + (i && row ? row.columnGap : 0) + node.width;
+	for (let i = 0; i < nodes.length; i++) {
+		const childWidth = nodes[i].width;
+		const next = line + (i && row ? row.columnGap : 0) + childWidth;
 		line =
 			!row || (row.flexWrap === 'wrap' && next > limit + 1e-8)
-				? node.width
+				? childWidth
 				: next;
 		widest = Math.max(widest, line);
 	}
@@ -109,7 +111,6 @@ export async function prepareRow<N extends Item>(
 	Spacer: abstract new (...args: never[]) => N,
 	fitItems?: (items: N[]) => Promise<void>,
 ) {
-	const width = parent.innerWidth;
 	const fit = settings.width === 'fit-content';
 	if (
 		!nodes.some(
@@ -121,6 +122,7 @@ export async function prepareRow<N extends Item>(
 		if (fit) await fitContainer(parent, nodes, fitItems, settings);
 		return;
 	}
+	const width = parent.innerWidth;
 	const gap = settings.columnGap;
 	const fixed: Promise<void>[] = [];
 	const intrinsic: N[] = [];
@@ -162,10 +164,11 @@ export async function prepareRow<N extends Item>(
 				free / growing.reduce((sum, n) => sum + (n.settings.flexGrow ?? 0), 0);
 			const remaining = growing.filter((node) => {
 				const s = node.settings;
-				const room = node.maxWidth - node.width;
+				const cap = node.maxWidth;
+				const room = cap - node.width;
 				if (room > unit * (s.flexGrow ?? 0)) return true;
 				free -= room;
-				s.width = node.maxWidth;
+				s.width = cap;
 				return false;
 			});
 			if (remaining.length === growing.length) {

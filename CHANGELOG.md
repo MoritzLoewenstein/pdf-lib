@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Upgrading from 3.3.0
+
+- **Breaking:** Length strings require the unit immediately after the number. Replace `'4 pt'` with `'4pt'`. Spaces still separate shorthand values such as `'4pt 8pt'`.
+- **Breaking:** `PageSettings` no longer accepts `marginTop`, `marginBottom` or `breakAfter`. Set page margins on the renderer or use `padding` inside a `Page`. A dedicated page always ends its sheet.
+- **Breaking:** On `Column` and `Page`, specify either `gap` or `rowGap`. TypeScript and both renderers reject specifying both, even when one is zero.
+- **Check page breaks after upgrading.** Both engines now keep at least the font's own height between baselines and omit extra leading after the last line. A splittable `Row` starts in the space left on the current page, even if it would fit on the next one. Use `breakInside: 'avoid'` to keep it together.
+
+### Layout and styling
+
+- `padding` (including cell padding) and `borderRadius` accept two or four lengths as arrays or space-separated strings. The same syntax works for `margin` on the renderer and in `Delta.image`. For example, `padding: [4, 8]` and `padding: '4pt 8pt'` are equivalent. Use a single length for a uniform value. Individual sides and corners take precedence.
+- `Row`, `Grid`, `Table` and `TableOfContents` accept a row gap followed by a column gap, for example `gap: [4, 12]`. `gridTemplateColumns` and `gridTemplateRows` also accept strings such as `'1fr 80pt'` and `'24pt auto'`.
+- Colors now accept `#RGBA`, including in border shorthands. `#3698` expands to `#33669988`.
+- Both engines honor `minHeight` when aligning children and stretched or rotated text. Wrapped rows can split between or within tracks. Node links cover the full box on each page, including padding and borders, without changing pagination. Inline links still cover only the linked text.
+
+### Paragraphs and rich text
+
+- Set `paragraph: { marginTop: 4, marginBottom: 8 }` on either renderer to style `Paragraph` nodes and ordinary Delta paragraphs. `Delta` and `deltaToTypst()` accept the same option. Override either edge independently, including with `0`. Adjacent paragraphs and headings use the larger adjoining margin, and margins drop at page breaks.
+- Rich text preserves indentation, expands tabs to four spaces and respects nonbreaking spaces. Long words and URLs can wrap between grapheme clusters, including across styled runs. A single line can stay on either side of a page break.
+- `deltaToTypst()` now uses the same default blue underline for explicit links as the renderers. Embedded Delta images and their links respect `textAlign`, margins, `maxWidth` and `maxHeight`.
+
+### Images
+
+- Both engines honor JPEG EXIF orientation when sizing and drawing images and support WebP and GIF alongside PNG and JPEG. jsPDF also accepts BMP. It converts WebP, GIF and BMP to JPEG, losing transparency and using only the first frame of animated GIFs. Use PNG to preserve transparency.
+- When mixing a percentage and a keyword in `objectPosition`, put the horizontal position first, for example `'25% top'`.
+
+### Rendering and benchmarks
+
+- Both engines reuse border and padding calculations. jsPDF skips rich-text layout for eligible single-line table cells. Typst reuses layout checks and avoids redundant measurements for rows and wrapped cards.
+- `pnpm run benchmark` now reports medians and variability across rotating workloads after warmup, with separate Typst startup and repeat timings. `pnpm run benchmark:charts` compares published releases and generates the README charts.
+
 ## 3.3.0
 
 ### Inline references and page numbers

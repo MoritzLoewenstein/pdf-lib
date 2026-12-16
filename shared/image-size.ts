@@ -66,8 +66,11 @@ export function positionFractions(objectPosition = 'center') {
 		horizontal === 'bottom' ||
 		vertical === 'left' ||
 		vertical === 'right'
-	)
+	) {
+		if (horizontal.endsWith('%') || vertical.endsWith('%'))
+			throw new Error(`Invalid objectPosition: ${objectPosition}`);
 		[horizontal, vertical] = [vertical, horizontal];
+	}
 	return {
 		px: fraction(horizontal, 'left', 'right'),
 		py: fraction(vertical, 'top', 'bottom'),

@@ -37,12 +37,12 @@ import type {
 export class Node {
 	declare private readonly nodeBrand: never;
 	readonly settings: Readonly<
-		ColumnSettings | TextSettings | ImageSettings | PageBreakSettings
+		RowSettings | TextSettings | ImageSettings | PageBreakSettings
 	>;
 	constructor(settings?: NodeSettings);
 	/** @internal */
-	constructor(settings?: ColumnSettings);
-	constructor(settings: ColumnSettings = {}) {
+	constructor(settings?: RowSettings);
+	constructor(settings: RowSettings = {}) {
 		const { marginTop, marginBottom } = settings;
 		validateMargins(
 			marginTop === 'auto' ? 0 : points(marginTop ?? 0),
@@ -54,12 +54,18 @@ export class Node {
 
 class Container extends Node {
 	readonly #children: Node[];
-	constructor(
-		first: ColumnSettings | readonly Node[],
-		settings?: ColumnSettings,
-	) {
+	constructor(first: RowSettings | readonly Node[], settings?: RowSettings) {
 		const hasChildren = Array.isArray(first);
-		super(hasChildren ? settings : (first as ColumnSettings));
+		const input = hasChildren ? settings : (first as RowSettings);
+		super(input);
+		if (
+			!(this instanceof Row) &&
+			input?.gap !== undefined &&
+			input.rowGap !== undefined
+		)
+			throw new TypeError(
+				'Column and Page accept either gap or rowGap, not both.',
+			);
 		this.#children = hasChildren ? [...first] : [];
 	}
 	get children(): readonly Node[] {

@@ -58,7 +58,13 @@ export interface RendererOptions
 	pdfStandard?: 'ua-1';
 }
 type Decoration = Node | ((context: PageRenderContext) => Node);
-type PageContent = Node | (() => Node | Promise<Node>);
+type Section = {
+	size: PageDimensions;
+	explicit: boolean;
+	nodes: Node[];
+	layout: ReturnType<typeof inspectLayout<Node>>;
+	factory?: () => Node | Promise<Node>;
+};
 
 export function imageDimensions(bytes: Uint8Array) {
 	const { format, width, height } = rasterInfo(bytes);
@@ -299,17 +305,18 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.hasCustomFonts |
 	protected inspect(
 		node: Node,
 		path: string,
-		flow: boolean,
-		singlePage = false,
+		mode: 'flow' | 'page' | 'decoration' = 'decoration',
+		layoutPath = path,
 	): ReturnType<typeof inspectLayout<Node>> {
 		return inspectLayout(
 			node,
 			path,
-			flow,
+			mode === 'flow',
 			{ Column, Page, PageBreak },
 			this.diagnostics,
 			this,
-			singlePage,
+			mode === 'page',
+			layoutPath,
 		);
 	}
 
@@ -368,56 +375,56 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.hasCustomFonts |
 			'renderer',
 			this.diagnostics.errors,
 		);
+		// Input errors refer to document entries; layout errors refer to sections.
+		const sections: Section[] = [];
+		const newFlow = (): Section => ({
+			size: this.pageSize,
+			explicit: false,
+			nodes: [],
+			layout: [],
+		});
+		let flow = newFlow();
 		for (const [i, entry] of entries.entries()) {
-			if (entry instanceof Node) this.inspect(entry, `body[${i}]`, true);
-			else if (entry.content instanceof Node)
-				this.inspect(entry.content, `explicitPage[${i + 1}]`, false, true);
+			if (entry instanceof Node) {
+				const path = `body[${sections.length}][${flow.nodes.length}]`;
+				flow.nodes.push(entry);
+				const tree = this.inspect(entry, `body[${i}]`, 'flow', path);
+				for (const item of tree) flow.layout.push(item);
+				continue;
+			}
+			if (flow.nodes.length) {
+				sections.push(flow);
+				flow = newFlow();
+			}
+			const page: Section = {
+				size: entry.size,
+				explicit: true,
+				nodes: [],
+				layout: [],
+			};
+			sections.push(page);
+			if (typeof entry.content === 'function') page.factory = entry.content;
+			else {
+				page.nodes.push(entry.content);
+				page.layout = this.inspect(
+					entry.content,
+					`explicitPage[${i + 1}]`,
+					'page',
+					`explicitPage[${sections.length}]`,
+				);
+			}
 		}
+		if (flow.nodes.length || !sections.length || this.placedEnd)
+			sections.push(flow);
 		if (this.placedHeader?.node instanceof Node)
-			this.inspect(this.placedHeader.node, 'header', false);
+			this.inspect(this.placedHeader.node, 'header');
 		if (this.placedFooter?.node instanceof Node)
-			this.inspect(this.placedFooter.node, 'footer', false);
-		if (this.placedEnd)
-			this.inspect(this.placedEnd.node, 'endOfDocument', false);
+			this.inspect(this.placedFooter.node, 'footer');
+		if (this.placedEnd) this.inspect(this.placedEnd.node, 'endOfDocument');
 		if (this.diagnostics.errors.length) return null;
 		const background = this.options.backgroundImage
 			? await this.image(this.options.backgroundImage, '100%', '100%')
 			: '';
-		const sections: {
-			size: PageDimensions;
-			content: PageContent[];
-			explicit: boolean;
-		}[] = [];
-		let flow: Node[] = [];
-		for (const entry of entries) {
-			if (entry instanceof Node) {
-				flow.push(entry);
-				continue;
-			}
-			if (flow.length)
-				sections.push({
-					size: this.pageSize,
-					content: flow,
-					explicit: false,
-				});
-			flow = [];
-			sections.push({
-				size: entry.size,
-				content: [entry.content],
-				explicit: true,
-			});
-		}
-		if (
-			flow.length ||
-			!sections.length ||
-			(this.placedEnd && sections.at(-1)?.explicit)
-		) {
-			sections.push({
-				size: this.pageSize,
-				content: flow,
-				explicit: false,
-			});
-		}
 
 		const metadata = [
 			title === undefined ? '' : `title: text(${quoted(title)})`,

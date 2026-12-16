@@ -21,6 +21,7 @@ export type {
 	PageSize,
 	ParagraphContent,
 	ParagraphSettings,
+	ParagraphStyle,
 	QuillDelta,
 	Reference,
 	RichText,

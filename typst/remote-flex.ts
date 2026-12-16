@@ -38,9 +38,8 @@ export const flexSource = `#let pdf-lib-lines(items, width, gap, wrap) = {
   }
   lines
 }
-#let pdf-lib-row(lines, cells, gap, vertical, justify, minimum, bounded) = {
-  let rows = for (index, line) in lines.enumerate() {
-    if index > 0 and vertical > 0pt { v(vertical, weak: true) }
+#let pdf-lib-row(lines, cells, gap, vertical, justify, minimum, bounded, fit) = {
+  let draw(line, split-row, row-height) = {
     let tracks = ()
     let bodies = ()
     let gutters = ()
@@ -55,13 +54,34 @@ export const flexSource = `#let pdf-lib-lines(items, width, gap, wrap) = {
         } else { gutters.push(gap) }
       }
       tracks.push(w)
-      bodies.push((cells.at(line.start + i))(w))
+      bodies.push((cells.at(line.start + i))(w, split-row, row-height))
     }
     if minimum > 0pt and lines.len() == 1 {
       tracks.push(0pt); bodies.push(block(width: 0pt, height: minimum)); gutters.push(0pt)
     }
     if justify == "center" { tracks.push(1fr); bodies.push([]); gutters.push(0pt) }
     grid(columns: tracks, column-gutter: gutters, rows: (if bounded and lines.len() == 1 { 100% } else { auto },), ..bodies)
+  }
+  let rows = for (index, line) in lines.enumerate() {
+    if index > 0 and vertical > 0pt { v(vertical, weak: true) }
+    if fit == none or not fit.cells.slice(line.start, count: line.widths.len()).any(x => x) {
+      draw(line, false, auto)
+    } else { context {
+      let start = here()
+      let position = start.position()
+      let natural = draw(line, false, auto)
+      // Start breakable so the first pass cannot move the line and its start to the next page.
+      if position == none { draw(line, true, auto) } else if measure(natural, width: fit.width).height <= fit.bottom - position.y {
+        natural
+      } else if not fit.links { draw(line, true, auto) } else {
+        let marker = query(<pdf-lib-row-end>).find(it => it.value == start)
+        let height = if marker == none { auto } else {
+          let end = marker.location()
+          end.position().y - position.y + (end.page() - start.page()) * fit.height
+        }
+        [#draw(line, true, height)#metadata(start) <pdf-lib-row-end>]
+      }
+    } }
   }
   if minimum > 0pt and lines.len() > 1 {
     grid(columns: (1fr, 0pt), rows, block(width: 0pt, height: minimum))

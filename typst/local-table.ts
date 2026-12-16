@@ -1,7 +1,8 @@
 import type { Diagnostic } from '../shared/layout-diagnostics.ts';
+import { isPlainCell } from '../shared/table.ts';
 import type { TypstDocument as Renderer } from './document.ts';
 import { Column, Node, Row, Text } from './nodes.ts';
-import { cellStyle, GridBase, plainLabel } from './table.ts';
+import { cellStyle, GridBase } from './table.ts';
 import type { LayoutTemplates } from './templates.ts';
 // Typst clamps overfull lines. For wrapping content, probe slightly wider
 // for overflow but always take the height at the actual column width.
@@ -84,7 +85,7 @@ export class GridLayout extends GridBase {
 		if (!this.renderer.paragraphFont().bundledBase) return;
 		for (const row of this.tracks.cellRows) {
 			for (const { content, child } of row) {
-				if (child === undefined && plainLabel(content)) labels.add(content);
+				if (child === undefined && isPlainCell(content)) labels.add(content);
 			}
 		}
 	}

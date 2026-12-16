@@ -1,4 +1,3 @@
-import type { FontNames } from '@depup/pdf-lib__standard-fonts';
 import type { TextOptionsLight } from 'jspdf';
 import {
 	referenceOverflow,
@@ -19,7 +18,7 @@ import {
 import { pageOverflow } from '../shared/reference.ts';
 import type { TextSettings } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
-import { canEncode, warnMissingGlyph } from './font.ts';
+import { canEncode, fontMetrics, warnMissingGlyph } from './font.ts';
 import { addLink } from './Navigation.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
@@ -335,25 +334,7 @@ export class Text extends Node {
 	}
 
 	#fontMetrics() {
-		const font = this.renderer.doc.getFont();
-		const bounds = font.isStandardFont
-			? this.renderer.standardFonts?.Font.load(font.postScriptName as FontNames)
-					.FontBBox
-			: undefined;
-		const size = this.#fontSize;
-		const ascent =
-			((bounds?.[3] ?? font.metadata.ascender ?? 800) * size) / 1000;
-		const descent =
-			(-(bounds?.[1] ?? font.metadata.decender ?? -200) * size) / 1000;
-		const lineAdvance = Math.max(
-			size * (this.settings.lineHeight ?? this.renderer.lineHeight),
-			ascent + descent,
-		);
-		return {
-			ascent,
-			descent,
-			lineAdvance,
-		};
+		return fontMetrics(this.renderer, this.#fontSize, this.settings.lineHeight);
 	}
 
 	get lines(): string[] {

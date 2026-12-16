@@ -83,8 +83,7 @@ function defaultContents(
 			gridTemplateColumns: ['1fr', 40],
 			cell: { padding: 0 },
 			cellBorderWidth: 0,
-			rowGap: options.gap ?? 4,
-			columnGap: options.gap ?? 6,
+			gap: [4, 6],
 			...options,
 		},
 	);
