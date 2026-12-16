@@ -1,4 +1,4 @@
-import type { FontPreset } from './font-assets.ts';
+import type { FontPreset } from './font-preset.ts';
 import type { Headings } from './headings.ts';
 import { type Length, points } from './length.ts';
 import type { PageOptions } from './page-size.ts';

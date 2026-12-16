@@ -3,66 +3,47 @@ import {
 	referenceOverflow,
 	referenceVerticalOverflow,
 } from '../shared/contents.ts';
-import { type DecorationHeights, Document } from '../shared/document.ts';
-import { cachedResource } from '../shared/download.ts';
-import { bundledFontFamily } from '../shared/font-assets.ts';
+import {
+	type DecorationHeights,
+	type MeasureOptions,
+	measureNode,
+} from '../shared/document.ts';
+import { prepareColumn, prepareRow } from '../shared/flex.ts';
 import { FontFamilies } from '../shared/font-face.ts';
-import { loadImageBytes, rasterInfo } from '../shared/image-source.ts';
+import { bundledFontFamily } from '../shared/font-preset.ts';
 import {
 	asUint8Array,
-	checkGeometry,
 	checkHeight,
 	checkPageBody,
 	checkWidths,
 	type Diagnostic,
 	heightLimits,
-	inspectLayout,
+	type inspectLayout,
 	type RenderDiagnostics,
 	type RenderMetrics,
 	type RenderResult,
 	recordRenderFailure,
 } from '../shared/layout-diagnostics.ts';
-import {
-	type Length,
-	type PointSettings,
-	pointSettings,
-	points,
-} from '../shared/length.ts';
 import { alignment } from '../shared/node-settings.ts';
+import type { Node as AuthoredNode } from '../shared/nodes.ts';
 import type { PageDimensions } from '../shared/page-size.ts';
 import { pageOverflow } from '../shared/reference.ts';
-import type {
-	PageRenderContext,
-	RendererOptions as SharedRendererOptions,
-} from '../shared/renderer.ts';
-import { svgDimensions, svgSource } from '../shared/svg.ts';
+import type { FontFaceOptions } from '../shared/types.ts';
 import {
-	type AutoLinkBehavior,
-	DEFAULT_DECORATION_MARGIN,
-	DEFAULT_FONT_SIZE,
-	type EndOfDocumentBackground,
-	type FontFaceOptions,
-	type FooterOptions,
-	type HeaderOptions,
-} from '../shared/types.ts';
-import type {
-	BundledStyles,
-	TypstDocumentOptions,
-	TypstRendererOptions,
+	createCompiler,
+	getDefaultCompiler,
+	type TypstDocumentOptions,
 } from './compiler.ts';
-import { createCompiler, getDefaultCompiler } from './compiler.ts';
 import {
 	bundledFontBoxEm,
 	listOverflow,
 	quoted,
 	typstColor,
-	typstImageAlt,
-	typstLanguage,
-	typstParagraphs,
 } from './delta-to-typst.ts';
+import { type RendererOptions, TypstDocument } from './document.ts';
+import { cellMeasurement, GridLayout, shareable } from './local-table.ts';
 import {
 	Column,
-	flowGap,
 	Image,
 	Node,
 	Page,
@@ -72,17 +53,8 @@ import {
 	Svg,
 	Text,
 } from './nodes.ts';
-import { cellMeasurement, GridLayout, shareable } from './table.ts';
 import { LayoutTemplates } from './templates.ts';
 
-export interface RendererOptions
-	extends SharedRendererOptions,
-		Pick<TypstRendererOptions, 'wasmUrl'> {
-	/** Export PDF/UA-1 with Typst's accessibility checks. Requires title and language. */
-	pdfStandard?: 'ua-1';
-}
-type Decoration = Node | ((context: PageRenderContext) => Node);
-type PageContent = Node | (() => Node | Promise<Node>);
 type LabelProbe = {
 	width: number;
 	node: Node;
@@ -104,26 +76,118 @@ function measurementBatch() {
 	return { expressions, measure };
 }
 
-export class Renderer extends Document<Node> {
-	/** @internal Nested and wrapped rows also emit markup during body probes. */
-	measuringBody = false;
-	private readonly options: RendererOptions;
-	#header?: {
-		node: Decoration;
-		options: PointSettings<HeaderOptions, keyof HeaderOptions>;
-	};
-	#footer?: {
-		node: Decoration;
-		options: PointSettings<FooterOptions, keyof FooterOptions>;
-	};
-	#end?: { node: Node; background?: EndOfDocumentBackground };
-	#assets = new Map<string, Promise<{ name: string; bytes: Uint8Array }>>();
-	#assetId = 0;
-	#fonts: Uint8Array[] = [];
-	#bundledFamilyOverridden = false;
+export type { RendererOptions };
+export class Renderer extends TypstDocument {
+	private readonly families = new FontFamilies();
+	private readonly fonts: Uint8Array[] = [];
 	#availableFamilies = new Set<string>();
-	#families = new FontFamilies();
-	#styles: BundledStyles = 'none';
+
+	constructor(options: RendererOptions = {}) {
+		super(options, GridLayout);
+		if (this.useBundledFonts)
+			this.#availableFamilies.add(bundledFontFamily.toLowerCase());
+	}
+	protected get hasCustomFonts() {
+		return this.fonts.length > 0;
+	}
+	protected get baseFamily() {
+		return this.useBundledFonts && this.styles !== 'none'
+			? bundledFontFamily
+			: this.families.baseFamily();
+	}
+	/** @internal */
+	hasFontFamily(name: string) {
+		return this.#availableFamilies.has(
+			this.families.embeddedName({}, name).toLowerCase(),
+		);
+	}
+	/** @internal */
+	fontFamily(
+		name?: string,
+		face?: FontFaceOptions,
+		warnings?: RenderDiagnostics['warnings'],
+	) {
+		// The paragraph base is also resolved for runs that never use the regular face.
+		if (!this.useBundledFonts) {
+			if (!face)
+				return name
+					? this.families.embeddedName({}, name)
+					: (this.families.baseFamily() ?? '');
+			return this.families.embeddedName(
+				face,
+				this.families.requireFamily(name, face, true),
+			);
+		}
+		this.requireStyle(face?.fontStyle ?? 'normal');
+		const family = name ?? this.families.defaultName(face ?? {}, warnings);
+		return this.families.embeddedName(face ?? {}, family);
+	}
+
+	/** Register a static or variable font using its metadata and an optional family alias. */
+	async addFont(
+		source: string | Uint8Array,
+		options: { fontFamily?: string } = {},
+	): Promise<void> {
+		const face = await this.families.load(source, options, this.downloads);
+		this.families.add(face);
+		if (this.fonts.includes(face.bytes)) return;
+		this.bundledFamilyOverridden ||=
+			face.typstFamily.toLowerCase() === bundledFontFamily.toLowerCase();
+		this.#availableFamilies.add(face.typstFamily.toLowerCase());
+		this.fonts.push(face.bytes);
+		this.fontsChanged?.();
+	}
+
+	/** @internal */
+	prepareColumn(column: Column, children: Node[]) {
+		return prepareColumn(
+			children,
+			column,
+			column.settings.alignItems,
+			(items) => this.fitRowItems(items),
+		);
+	}
+	/** @internal */
+	async prepareRow(item: Row) {
+		await prepareRow(item.nodes, item, item.settings, Node, (items) =>
+			this.fitRowItems(items),
+		);
+		item.wraps = [];
+		if (item.settings.flexWrap !== 'wrap') return;
+		let used = 0;
+		for (const node of item.nodes) {
+			const previousRow = item.wraps.at(-1);
+			if (
+				!previousRow ||
+				used + item.settings.columnGap + node.width > item.innerWidth + 1e-8
+			) {
+				const row = new Row({
+					...item.settings,
+					width: item.innerWidth,
+					minHeight: 0,
+					height:
+						typeof item.settings.height === 'number'
+							? item.settings.height
+							: undefined,
+					flexWrap: 'nowrap',
+					paddingLeft: 0,
+					paddingRight: 0,
+					paddingTop: 0,
+					paddingBottom: 0,
+				}).attach(this);
+				item.wraps.push(row);
+				used = 0;
+			}
+			const row = item.wraps[item.wraps.length - 1];
+			used += node.width + (row.nodes.length ? item.settings.columnGap : 0);
+			row.nodes.push(node);
+		}
+		if (item.wraps.length === 1) item.wraps = [];
+	}
+
+	protected fontsChanged() {
+		this.#compiler = undefined;
+	}
 	#compiler?: ReturnType<typeof createCompiler>;
 	#pagination?: {
 		source: string;
@@ -140,188 +204,12 @@ export class Renderer extends Document<Node> {
 	registerLink(factory: LinkFactory, id: string, node: Text) {
 		return this.#links.push({ factory, id, node }) - 1;
 	}
-	#diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
 	#explicitPageMargins?: number;
-	readonly fontSize: number;
-
-	constructor(options: RendererOptions = {}) {
-		super(
-			{
-				// Custom nodes may emit arbitrary Typst, including emphasis.
-				onCustomNode: () => this.#requireStyle('both'),
-				Node,
-				Column,
-				Row,
-				Page,
-				PageBreak,
-				Text,
-				Image,
-				Svg,
-				RichTextFlow,
-				GridLayout,
-			},
-			options,
-		);
-		if ('fonts' in options)
-			throw new TypeError(
-				'Use await renderer.addFont(source) instead of Renderer({ fonts }).',
-			);
-		if (options.pdfStandard !== undefined && options.pdfStandard !== 'ua-1')
-			throw new TypeError('Only pdfStandard "ua-1" is supported.');
-		this.options = options;
-		if (this.useBundledFonts)
-			this.#availableFamilies.add(bundledFontFamily.toLowerCase());
-		this.fontSize = points(options.fontSize ?? DEFAULT_FONT_SIZE);
-	}
-
-	get language() {
-		return this.options.language;
-	}
-	/** @internal */
-	get usesLatinDirection() {
-		const { language } = this;
-		return (
-			!language ||
-			(/^[a-z]{2,3}$/i.test(language) &&
-				new Intl.Locale(language).maximize().script === 'Latn')
-		);
-	}
-	get headings() {
-		return this.options.headings;
-	}
-	get autoLinkBehavior(): AutoLinkBehavior {
-		return this.options.autoLinkBehavior ?? 'linkUnstyled';
-	}
-	get orderedList() {
-		return this.options.orderedList;
-	}
-	get unorderedList() {
-		return this.options.unorderedList;
-	}
-	get gridCell() {
-		return this.options.gridCell;
-	}
-	get tableCell() {
-		return this.options.tableCell;
-	}
-	get #headerGap() {
-		return this.#header
-			? (this.#header.options.marginBottom ?? DEFAULT_DECORATION_MARGIN)
-			: 0;
-	}
-	get #footerGap() {
-		return this.#footer
-			? (this.#footer.options.marginTop ?? DEFAULT_DECORATION_MARGIN)
-			: 0;
-	}
 	/** Vertical page margins in points, measured inside an addPage callback. */
 	get totalPageMargins() {
 		return this.#explicitPageMargins ?? super.totalPageMargins;
 	}
-
-	/** @internal */
-	length(value: Length) {
-		return `${points(value)}pt`;
-	}
-	/** @internal */
-	hasFontFamily(name: string) {
-		return this.#availableFamilies.has(
-			this.#families.embeddedName({}, name).toLowerCase(),
-		);
-	}
-	/** @internal */
-	get useBundledFonts() {
-		return this.options.fontPreset !== 'none';
-	}
-	/** @internal */
-	isBundledFont(family: string) {
-		return (
-			this.useBundledFonts &&
-			!this.#bundledFamilyOverridden &&
-			family.toLowerCase() === bundledFontFamily.toLowerCase()
-		);
-	}
-	/** @internal */
-	paragraphFont(name?: string) {
-		// Leading measures the paragraph's base H, independently of styled runs.
-		const fontFamily = this.fontFamily(name);
-		return {
-			fontFamily,
-			useBundledFonts: this.useBundledFonts,
-			bundledBase: this.isBundledFont(fontFamily),
-		};
-	}
-	#requireStyle(style: Exclude<BundledStyles, 'none'>) {
-		if (
-			this.#styles === style ||
-			this.#styles === 'both' ||
-			!this.useBundledFonts
-		)
-			return;
-		// Compiler font books are immutable. A later page or footer can introduce a new face.
-		this.#styles = this.#styles === 'none' ? style : 'both';
-		this.#compiler = undefined;
-	}
-	/** @internal */
-	fontFamily(
-		name?: string,
-		face?: FontFaceOptions,
-		warnings?: RenderDiagnostics['warnings'],
-	) {
-		// The paragraph base is also resolved for runs that never use the regular face.
-		if (!this.useBundledFonts) {
-			if (!face)
-				return name
-					? this.#families.embeddedName({}, name)
-					: (this.#families.baseFamily() ?? '');
-			return this.#families.embeddedName(
-				face,
-				this.#families.requireFamily(name, face, true),
-			);
-		}
-		this.#requireStyle(face?.fontStyle ?? 'normal');
-		const family = name ?? this.#families.defaultName(face ?? {}, warnings);
-		return this.#families.embeddedName(face ?? {}, family);
-	}
-
-	/** Register a static or variable font using its metadata and an optional family alias. */
-	async addFont(
-		source: string | Uint8Array,
-		options: { fontFamily?: string } = {},
-	): Promise<void> {
-		const face = await this.#families.load(source, options, this.downloads);
-		this.#families.add(face);
-		if (this.#fonts.includes(face.bytes)) return;
-		this.#bundledFamilyOverridden ||=
-			face.typstFamily.toLowerCase() === bundledFontFamily.toLowerCase();
-		this.#availableFamilies.add(face.typstFamily.toLowerCase());
-		this.#fonts.push(face.bytes);
-		this.#compiler = undefined;
-	}
-
-	protected attach(layout: Node) {
-		return layout.attach(this);
-	}
-
-	get #textDefaults() {
-		const font =
-			this.useBundledFonts && this.#styles !== 'none'
-				? bundledFontFamily
-				: this.#families.baseFamily();
-		const text = (
-			name: string,
-			bundled: boolean,
-		) => `#let ${name}(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
-${typstParagraphs('#body', 'justified', 'factor', bundled ? 'size' : undefined)}]\n`;
-		return `#set text(${font ? `font: ${quoted(font)}, ` : ''}top-edge: "ascender", bottom-edge: "descender"${this.language ? `, ${typstLanguage(this.language)}` : ''})
-#set block(spacing: 0pt)
-#let pdf-lib-final = false
-#let pdf-lib-labels = ()
-${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length || !this.useBundledFonts ? text('pdf-lib-custom-text', false) : ''}`;
-	}
-
 	#widthBatch?: { items: Node[]; ready: Promise<void> };
-
 	/** @internal Independent rows share one query. Nested rows join the next batch once their parent has a width. */
 	fitRowItems(items: Node[]) {
 		if (!this.#widthBatch) {
@@ -430,7 +318,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		);
 		// A capped label may wrap. Only return a height when it fits naturally.
 		const [sizes] = await this.#query<(number | [number, number])[]>(
-			`${this.#textDefaults}#let pdf-lib-fit(cap, body) = {
+			`${this.textDefaults}#let pdf-lib-fit(cap, body) = {
 	let size = measure(body)
 	if size.width > cap { cap / 1pt } else { (size.width / 1pt, size.height / 1pt) }
 }
@@ -449,6 +337,12 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		}
 	}
 
+	/** Measure at the available parent width. Render to check final page fit. */
+	async measure(node: AuthoredNode, options: MeasureOptions = {}) {
+		return measureNode(node, options, this.measurementContext(node), (layout) =>
+			this.measureBox(layout),
+		);
+	}
 	protected async measureBox(layout: Node) {
 		if (
 			layout instanceof Image ||
@@ -467,68 +361,11 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				: (layout.parent?.innerWidth ?? this.contentWidth),
 		);
 		const [[width, height]] = await this.#query<[number, number]>(
-			`${this.#textDefaults}#context {let size = measure([${body}], width: ${available}); [#metadata((size.width / 1pt, size.height / 1pt)) <pdf-lib-size>]}`,
+			`${this.textDefaults}#context {let size = measure([${body}], width: ${available}); [#metadata((size.width / 1pt, size.height / 1pt)) <pdf-lib-size>]}`,
 			{ files: await this.#files() },
 			'<pdf-lib-size>',
 		);
 		return { width, height };
-	}
-
-	#asset(source: string) {
-		return cachedResource(this.#assets, source, async () => {
-			const name = `assets/image-${this.#assetId++}`;
-			const bytes = await loadImageBytes(source, undefined, this.downloads);
-			// SVG text can inherit italic styling from CSS, independent of node settings.
-			if (
-				bytes[0] !== 0x89 &&
-				bytes[0] !== 0xff &&
-				/<(?:[\w.-]+:)?text\b/.test(new TextDecoder().decode(bytes))
-			)
-				this.#requireStyle('both');
-			return { name, bytes };
-		});
-	}
-
-	/** @internal Load fixed-size artwork without requiring intrinsic dimensions. */
-	async preloadImage(source: string) {
-		await this.#asset(source);
-	}
-
-	async getSvgDimensions(
-		source: string,
-	): Promise<{ width: number; height: number }> {
-		const { bytes } = await this.#asset(svgSource(source));
-		return svgDimensions(new TextDecoder().decode(bytes));
-	}
-
-	async getImageDimensions(
-		source: string,
-	): Promise<{ width: number; height: number }> {
-		const { bytes } = await this.#asset(source);
-		const { format, width, height } = rasterInfo(bytes);
-		if (!['JPEG', 'PNG', 'WEBP', 'GIF'].includes(format))
-			throw new Error(`Unsupported Typst image format: ${format}.`);
-		return { width, height };
-	}
-
-	/** @internal */
-	async image(
-		source: string,
-		width: string,
-		height: string,
-		fit = 'stretch',
-		alt?: string,
-	) {
-		const { name } = await this.#asset(source);
-		const image = `#image(${quoted(name)}, width: ${width}, height: ${height}, fit: ${quoted(fit)}${typstImageAlt(alt)})`;
-		if (this.options.pdfStandard === 'ua-1') {
-			if (alt === '') return `#pdf.artifact[${image}]`;
-			if (typeof alt === 'string' && !alt.trim())
-				throw new Error(
-					'PDF/UA-1: provide meaningful alt text or use alt: "" for a decorative image.',
-				);
-		}
-		return image;
 	}
 
 	#place(source: string, x: number, y: number) {
@@ -549,21 +386,21 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 	}
 
 	async #decoration(node: Node, path: string, prefix: string, sample = false) {
-		const entries = this.#inspect(node, path, false);
-		if (this.#diagnostics.errors.length) return '';
+		const entries = this.inspect(node, path, false);
+		if (this.diagnostics.errors.length) return '';
 		if (sample) for (const entry of entries) entry.node.measurementOnly = true;
 		await node.prepareForRender();
 		checkWidths(
 			entries,
 			this.contentWidth,
 			Row,
-			this.#diagnostics.errors,
+			this.diagnostics.errors,
 			(node) => (node.settings.width === 'fit-content' ? 0 : node.width),
 		);
 		const grids = entries.filter(({ node }) => node instanceof GridLayout);
-		if (grids.length && !this.#diagnostics.errors.length)
+		if (grids.length && !this.diagnostics.errors.length)
 			await this.#checkLayout(grids, Infinity, prefix);
-		if (this.#diagnostics.errors.length) return '';
+		if (this.diagnostics.errors.length) return '';
 		this.#placement = [];
 		try {
 			await node.render(0, 0);
@@ -575,7 +412,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 
 	async #files() {
 		return Object.fromEntries(
-			(await Promise.all(this.#assets.values())).map(({ name, bytes }) => [
+			(await Promise.all(this.assets.values())).map(({ name, bytes }) => [
 				name,
 				bytes,
 			]),
@@ -593,34 +430,20 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 
 	#loadCompiler() {
 		const { wasmUrl, fontPreset } = this.options;
-		if (!wasmUrl && !this.#fonts.length)
-			return getDefaultCompiler(fontPreset, this.#styles);
+		if (!wasmUrl && !this.fonts.length)
+			return getDefaultCompiler(fontPreset, this.styles);
 		this.#compiler ??= createCompiler(
 			{
 				wasmUrl,
 				fontPreset,
-				fonts: this.#fonts,
+				fonts: this.fonts,
 			},
-			this.#styles,
+			this.styles,
 		).catch((error) => {
 			this.#compiler = undefined;
 			throw error;
 		});
 		return this.#compiler;
-	}
-
-	#ignoredBodyNodes = new WeakSet<Node>();
-	#nativeEmptyNodes = new WeakSet<Node>();
-	#inspect(node: Node, path: string, flow: boolean, singlePage = false) {
-		return inspectLayout(
-			node,
-			path,
-			flow,
-			{ Column, Page, PageBreak },
-			this.#diagnostics,
-			this,
-			singlePage,
-		);
 	}
 
 	// In a fixed column the natural flex bases also give us the content height
@@ -786,7 +609,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			height: () => number | undefined;
 		}[] = [];
 		for (const entry of limits) {
-			if (entry.breakable) checkHeight(entry, 0, this.#diagnostics.errors);
+			if (entry.breakable) checkHeight(entry, 0, this.diagnostics.errors);
 		}
 		const { expressions, measure } = measurementBatch();
 		// Cell probes already measure the full, indivisible subtree. In tree order,
@@ -803,7 +626,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				node.constructor === Image ||
 				node.constructor === Svg
 			) {
-				checkHeight(entry, entry.node.height, this.#diagnostics.errors);
+				checkHeight(entry, entry.node.height, this.diagnostics.errors);
 				return [];
 			}
 			const inCell =
@@ -858,7 +681,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 					checkHeight(
 						entry,
 						node.intrinsicSize.height,
-						this.#diagnostics.errors,
+						this.diagnostics.errors,
 					);
 					return [];
 				}
@@ -871,7 +694,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 					(!parent && node.maxWidth > this.contentWidth));
 			const known = heights.get(node);
 			if (height && !width && known !== undefined) {
-				if (!breakable) checkHeight(entry, known, this.#diagnostics.errors);
+				if (!breakable) checkHeight(entry, known, this.diagnostics.errors);
 				return [];
 			}
 			// Fixed tracks determine the row height; each child still needs its
@@ -883,7 +706,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				node instanceof Row &&
 				node.hasFixedColumns
 			) {
-				checkHeight(entry, node.height, this.#diagnostics.errors);
+				checkHeight(entry, node.height, this.diagnostics.errors);
 				return [];
 			}
 			if (
@@ -993,7 +816,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				entries,
 				this.contentWidth,
 				Row,
-				this.#diagnostics.errors,
+				this.diagnostics.errors,
 				(node) => widths.get(node) ?? node.width,
 			);
 			return;
@@ -1030,7 +853,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				checkHeight(
 					{ ...entry, breakable: false },
 					entry.node.fontBox,
-					this.#diagnostics.errors,
+					this.diagnostics.errors,
 				);
 				return [];
 			}
@@ -1062,14 +885,14 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				checkHeight(
 					{ ...entry, breakable: false },
 					sizes[entry.index][0] + entry.node.totalInsetY,
-					this.#diagnostics.errors,
+					this.diagnostics.errors,
 				);
 			}
 			for (const [i, entry] of probes.entries()) {
 				const { node } = entry;
 				const [height, width] = sizes[indices[i]];
 				if (node.layoutContent === undefined && height === 0)
-					this.#nativeEmptyNodes.add(node);
+					this.nativeEmptyNodes.add(node);
 				if (entry.width) widths.set(node, width - 0.01);
 				// Reuse only complete, nonfragmenting text layouts. A fitted column
 				// can shrink after preflight, changing the available line width.
@@ -1103,12 +926,12 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				)
 					node.fragmented = true;
 				if (!entry.breakable)
-					checkHeight(entry, height, this.#diagnostics.errors);
+					checkHeight(entry, height, this.diagnostics.errors);
 			}
 		}
 		for (const { node, path, limit, breakable, cells } of grids) {
 			const error = node.checkFit(cells, sizes, cellSizes, limit, breakable);
-			if (error) this.#diagnostics.errors.push({ ...error, path });
+			if (error) this.diagnostics.errors.push({ ...error, path });
 			else if (!breakable) {
 				const height = node.measuredHeight;
 				if (height !== undefined) heights.set(node, height);
@@ -1117,32 +940,16 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		for (const { entry, height } of derivedChecks) {
 			const resolved = height();
 			if (resolved !== undefined)
-				checkHeight(entry, resolved, this.#diagnostics.errors);
+				checkHeight(entry, resolved, this.diagnostics.errors);
 		}
 		checkWidths(
 			entries,
 			this.contentWidth,
 			Row,
-			this.#diagnostics.errors,
+			this.diagnostics.errors,
 			(node) => widths.get(node) ?? node.width,
 		);
 	}
-	/** @internal Used for native content without JavaScript height metrics. */
-	isNativeEmpty(node: Node) {
-		return this.#nativeEmptyNodes.has(node);
-	}
-	#omitEmptyBodyNode(node: Node): boolean {
-		if (!node.emptyFlowBox) return false;
-		if (!this.#ignoredBodyNodes.has(node)) {
-			this.#ignoredBodyNodes.add(node);
-			this.#diagnostics.warnings.push({
-				code: 'empty-body-node',
-				message: `Skipping zero-height body node (${node.constructor.name}).`,
-			});
-		}
-		return true;
-	}
-
 	// One plain paragraph per sheet, separated by explicit breaks. Measure at
 	// the actual width; a paragraph that might fragment needs native pagination.
 	async #paragraphPages(nodes: Node[]) {
@@ -1185,111 +992,29 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		headerHeights: DecorationHeights,
 		footerHeights: DecorationHeights,
 	) {
-		const { pdfStandard, title, language, author } = this.options;
 		this.#links = [];
-		if (pdfStandard === 'ua-1' && (!title?.trim() || !language?.trim()))
-			throw new Error('PDF/UA-1 requires a non-empty title and language.');
-		const { entries, closing } = await this.placeBody(
-			headerHeights,
-			footerHeights,
-		);
-		if (this.header)
-			this.#header = {
-				node: this.placeDecoration(this.header.node, true),
-				options: pointSettings(this.header.options, 'height', 'marginBottom'),
-			};
-		if (this.footer)
-			this.#footer = {
-				node: this.placeDecoration(this.footer.node, true),
-				options: pointSettings(this.footer.options, 'height', 'marginTop'),
-			};
-		if (closing)
-			this.#end = {
-				node: closing,
-				background: this.end?.background,
-			};
-		this.#ignoredBodyNodes = new WeakSet();
-		this.#nativeEmptyNodes = new WeakSet();
-		checkGeometry(
-			{
-				...this.margins,
-				headerHeight: this.#header?.options.height,
-				footerHeight: this.#footer?.options.height,
-				headerGap: this.#headerGap,
-				footerGap: this.#footerGap,
-			},
-			'renderer',
-			this.#diagnostics.errors,
-		);
-		for (const [i, entry] of entries.entries()) {
-			if (entry instanceof Node) this.#inspect(entry, `body[${i}]`, true);
-			else if (entry.content instanceof Node)
-				this.#inspect(entry.content, `explicitPage[${i + 1}]`, false, true);
-		}
-		if (this.#header?.node instanceof Node)
-			this.#inspect(this.#header.node, 'header', false);
-		if (this.#footer?.node instanceof Node)
-			this.#inspect(this.#footer.node, 'footer', false);
-		if (this.#end) this.#inspect(this.#end.node, 'endOfDocument', false);
-		if (this.#diagnostics.errors.length) return null;
-		const background = this.options.backgroundImage
-			? await this.image(this.options.backgroundImage, '100%', '100%')
-			: '';
-		const sections: {
-			size: PageDimensions;
-			content: PageContent[];
-			explicit: boolean;
-		}[] = [];
-		let flow: Node[] = [];
-		for (const entry of entries) {
-			if (entry instanceof Node) {
-				flow.push(entry);
-				continue;
-			}
-			if (flow.length)
-				sections.push({
-					size: this.pageSize,
-					content: flow,
-					explicit: false,
-				});
-			flow = [];
-			sections.push({
-				size: entry.size,
-				content: [entry.content],
-				explicit: true,
-			});
-		}
-		if (
-			flow.length ||
-			!sections.length ||
-			(this.#end && sections.at(-1)?.explicit)
-		) {
-			sections.push({
-				size: this.pageSize,
-				content: flow,
-				explicit: false,
-			});
-		}
-
-		const metadata = [
-			title === undefined ? '' : `title: text(${quoted(title)})`,
-			author === undefined ? '' : `author: ${quoted(author)}`,
-		].filter(Boolean);
-		const documentSettings = metadata.length
-			? `#set document(${metadata.join(', ')})\n`
-			: '';
-		const prefix = documentSettings + this.#textDefaults;
+		const prepared = await this.prepare(headerHeights, footerHeights);
+		if (!prepared) return null;
+		const { sections, background, documentSettings, pdfStandard, flow } =
+			prepared;
+		const prefix = documentSettings + this.textDefaults;
 		const { marginTop, marginRight, marginBottom, marginLeft } = this.margins;
 		const left = this.length(marginLeft);
 		const right = this.length(marginRight);
 		const headerFactory =
-			typeof this.#header?.node === 'function' ? this.#header.node : undefined;
+			typeof this.placedHeader?.node === 'function'
+				? this.placedHeader.node
+				: undefined;
 		const footerFactory =
-			typeof this.#footer?.node === 'function' ? this.#footer.node : undefined;
+			typeof this.placedFooter?.node === 'function'
+				? this.placedFooter.node
+				: undefined;
 		// Explicit pages have already been constrained to one unbreakable body.
 		const fixedPages = sections.every((section) => section.explicit);
 		const paragraphs =
-			(headerFactory || footerFactory) && sections.length === 1 && !this.#end
+			(headerFactory || footerFactory) &&
+			sections.length === 1 &&
+			!this.placedEnd
 				? await this.#paragraphPages(flow)
 				: undefined;
 		const measureHeights = async (probes: (HeightProbe | undefined)[]) => {
@@ -1332,7 +1057,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			path: string,
 		) => {
 			if (height > reserved + 0.01)
-				this.#diagnostics.errors.push({
+				this.diagnostics.errors.push({
 					code: 'vertical-overflow',
 					path,
 					message: `${path} needs ${height.toFixed(2)} pt; reserved height is ${reserved.toFixed(2)} pt.${path.includes('[') ? ` Set an explicit ${path.split('[')[0]} height that fits all pages.` : ''}`,
@@ -1350,16 +1075,16 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		>();
 		const slots = {
 			header: {
-				decoration: this.#header,
+				decoration: this.placedHeader,
 				heights: headerHeights,
 				edge: 'top',
-				inset: marginTop + this.#headerGap,
+				inset: marginTop + this.placedHeaderGap,
 			},
 			footer: {
-				decoration: this.#footer,
+				decoration: this.placedFooter,
 				heights: footerHeights,
 				edge: 'bottom',
-				inset: marginBottom + this.#footerGap,
+				inset: marginBottom + this.placedFooterGap,
 			},
 		} as const;
 		const sample = async (slot: keyof typeof slots, pageNumber: number) => {
@@ -1391,15 +1116,15 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			this.activePageSize = size;
 			const head = await sample('header', index + 1);
 			const foot = await sample('footer', index + 1);
-			if (this.#diagnostics.errors.length) return null;
+			if (this.diagnostics.errors.length) return null;
 			const [headHeight, footHeight] = await measureHeights([head, foot]);
 			if (headerFactory && head) headerHeights.sample(key, headHeight);
 			if (footerFactory && foot) footerHeights.sample(key, footHeight);
 			const top =
-				this.#header?.options.height ??
+				this.placedHeader?.options.height ??
 				(headerFactory ? headerHeights.get(key) : headHeight);
 			const bottom =
-				this.#footer?.options.height ??
+				this.placedFooter?.options.height ??
 				(footerFactory ? footerHeights.get(key) : footHeight);
 			if (!headerFactory) checkDecorationHeight(headHeight, top, 'header');
 			if (!footerFactory) checkDecorationHeight(footHeight, bottom, 'footer');
@@ -1437,7 +1162,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 						totalPages: pageKeys.length,
 					});
 					const source = await this.#decoration(node, path, prefix);
-					if (this.#diagnostics.errors.length) return;
+					if (this.diagnostics.errors.length) return;
 					fields.push(`${slot}: [${source}]`);
 					probes.push({
 						node,
@@ -1473,7 +1198,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				sections.map(({ size }) => size.join(',')),
 				false,
 			);
-			if (this.#diagnostics.errors.length) return null;
+			if (this.diagnostics.errors.length) return null;
 		} else if (paragraphs) {
 			const key = this.pageSize.join(',');
 			const decoration = decorationFor(key);
@@ -1481,7 +1206,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				this.pageHeight - decoration.top - decoration.bottom - 0.01;
 			if (paragraphs.tallest < available()) {
 				await prepareDecorations(Array(paragraphs.count).fill(key), false);
-				if (this.#diagnostics.errors.length) return null;
+				if (this.diagnostics.errors.length) return null;
 				// Taller decorations can split a paragraph. Keep reservations but recount pages.
 				if (paragraphs.tallest >= available()) pages.length = 0;
 			}
@@ -1498,16 +1223,16 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				this.contentWidth,
 				bodyHeight,
 				`section[${index}]`,
-				this.#diagnostics.errors,
+				this.diagnostics.errors,
 			);
-			if (this.#diagnostics.errors.length) return null;
+			if (this.diagnostics.errors.length) return null;
 			const nodes: Node[] = [];
 			for (const entry of content) {
 				if (typeof entry === 'function') {
 					this.#explicitPageMargins = pageMargins;
 					try {
 						const node = await entry();
-						this.#inspect(node, `pageFactory[${index}]`, false, true);
+						this.inspect(node, `pageFactory[${index}]`, false, true);
 						nodes.push(node);
 					} finally {
 						this.#explicitPageMargins = undefined;
@@ -1518,14 +1243,14 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			}
 			const isLast = index === sections.length - 1;
 			const layout = nodes.flatMap((node, i) =>
-				this.#inspect(
+				this.inspect(
 					node,
 					explicit ? `explicitPage[${index + 1}]` : `body[${index}][${i}]`,
 					!explicit,
 					explicit,
 				),
 			);
-			if (this.#diagnostics.errors.length) return null;
+			if (this.diagnostics.errors.length) return null;
 			await Promise.all(nodes.map((node) => node.prepareForRender()));
 			const descendants = nodes.flatMap((node) => node.bodyDescendants);
 			const layouts = new LayoutTemplates();
@@ -1541,8 +1266,9 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				prefix + layouts.definitions.join(''),
 				explicit && sections.length > 1 ? pending : undefined,
 			);
-			if (this.#diagnostics.errors.length) return null;
-			if (!explicit && !this.#end) await this.#fitStacks(nodes, bodyHeight);
+			if (this.diagnostics.errors.length) return null;
+			if (!explicit && !this.placedEnd)
+				await this.#fitStacks(nodes, bodyHeight);
 			for (const { node, parent } of layout) {
 				node.paintTemplates = layouts;
 				if (
@@ -1561,65 +1287,17 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 					node.templates = layouts;
 				if (node instanceof Row && shareable(node)) node.templates = layouts;
 			}
-			for (const node of descendants) this.#omitEmptyBodyNode(node);
-			const flow = nodes.filter(
-				(node) =>
-					!this.#omitEmptyBodyNode(node) || (!explicit && node.hasFlowBreak),
-			);
-			let body = '';
-			let lastIndex = flow.length - 1;
-			while (
-				flow[lastIndex]?.emptyFlowBox ||
-				flow[lastIndex] instanceof PageBreak
-			)
-				lastIndex--;
-			for (const [i, node] of flow.entries()) {
-				const last = isLast && i === lastIndex && !this.#end;
-				const gap = flowGap(node, flow[i - 1]);
-				// A standalone full-width column already has the page as its box.
-				if (
-					!explicit &&
-					!this.#end &&
-					(!i || flow[i - 1] instanceof PageBreak) &&
-					(i === lastIndex || flow[i + 1] instanceof PageBreak) &&
-					node instanceof Column &&
-					node.canUsePageBox
-				) {
-					body += `\n${await node.content()}\n`;
-					continue;
-				}
-				const chunks =
-					node instanceof PageBreak
-						? [node]
-						: node instanceof Column && node.hasFlowBreak && !explicit
-							? await node.fragments(last, 0, gap)
-							: [await node.toTypst(last, false, undefined, 0, gap)];
-				for (const chunk of chunks) {
-					if (chunk instanceof PageBreak) {
-						// A leading weak break inside #page would otherwise create a blank page.
-						if (!chunk.skipIfEmpty || body.trim())
-							body += `${await chunk.toTypst()}\n`;
-					} else body += `\n${chunk}\n`;
-				}
-			}
-			if (isLast && this.#end) {
-				await this.#end.node.prepareForRender();
+			for (const node of descendants) this.omitEmptyBodyNode(node);
+			let body = await this.body(nodes, explicit, isLast);
+			if (isLast && this.placedEnd) {
+				await this.placedEnd.node.prepareForRender();
 				await this.#checkLayout(
-					this.#inspect(this.#end.node, 'endOfDocument', false),
+					this.inspect(this.placedEnd.node, 'endOfDocument', false),
 					bodyHeight,
 					prefix,
 				);
-				if (this.#diagnostics.errors.length) return null;
-				const end = await this.#end.node.toTypst();
-				const decorated = this.#end.background
-					? await new Node({
-							width: this.contentWidth,
-							...this.#end.background,
-						})
-							.attach(this)
-							.toTypst(false, false, end)
-					: end;
-				body += `\n#place(bottom, float: true, clearance: 0pt)[#align(top + left)[${decorated}]]`;
+				if (this.diagnostics.errors.length) return null;
+				body += await this.closing(this.placedEnd);
 			}
 			if (
 				!explicit &&
@@ -1655,13 +1333,13 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		if (pending.length) {
 			const heights = await measureHeights(pending);
 			for (const [i, { entry }] of pending.entries())
-				checkHeight(entry, heights[i], this.#diagnostics.errors);
-			if (this.#diagnostics.errors.length) return null;
+				checkHeight(entry, heights[i], this.diagnostics.errors);
+			if (this.diagnostics.errors.length) return null;
 		}
 		const labels: string[] = [];
 		// Page and decoration factories can introduce the first font after the probes.
 		const source = () =>
-			`${documentSettings}${this.#textDefaults}#let pdf-lib-final = true\n#let pdf-lib-labels = (${labels.join('')})\n#let pdf-lib-pages = (${pages.join('')})\n${templates.join('\n')}`;
+			`${documentSettings}${this.textDefaults}#let pdf-lib-final = true\n#let pdf-lib-labels = (${labels.join('')})\n#let pdf-lib-pages = (${pages.join('')})\n${templates.join('\n')}`;
 		let destinations: LinkDestination[] | undefined;
 		if ((headerFactory || footerFactory) && !pages.length) {
 			// Cache layout metadata, never the text returned by a factory.
@@ -1671,7 +1349,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			if (
 				this.#pagination?.source !== body ||
 				this.#pagination.compiler !== compiler ||
-				this.#pagination.assetId !== this.#assetId
+				this.#pagination.assetId !== this.assetId
 			) {
 				const markers = await this.#query<string | LinkDestination>(
 					body,
@@ -1683,7 +1361,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 				this.#pagination = {
 					source: body,
 					compiler,
-					assetId: this.#assetId,
+					assetId: this.assetId,
 					keys: markers.filter((marker) => typeof marker === 'string'),
 					destinations: markers.filter((marker) => typeof marker !== 'string'),
 				};
@@ -1698,13 +1376,10 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			)
 				destinations = this.#pagination.destinations;
 		}
-		if (this.#diagnostics.errors.length) return null;
+		if (this.diagnostics.errors.length) return null;
 		const { compile: compiler, overrides } = await this.#loadCompiler();
 		if (this.useBundledFonts)
-			this.#families.warnFallbackOverride(
-				this.#diagnostics.warnings,
-				overrides,
-			);
+			this.families.warnFallbackOverride(this.diagnostics.warnings, overrides);
 		const standard =
 			pdfStandard === 'ua-1' ? '#set pdf(standard: "ua-1")\n' : '';
 		const files = await this.#files();
@@ -1733,7 +1408,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			}
 			if (checks.length) {
 				const [changed] = await this.#query<boolean[]>(
-					`${this.#textDefaults}#context [#metadata((${[...expressions.keys()].join(',')},)) <pdf-lib-link-sizes>]`,
+					`${this.textDefaults}#context [#metadata((${[...expressions.keys()].join(',')},)) <pdf-lib-link-sizes>]`,
 					{ files },
 					'<pdf-lib-link-sizes>',
 				);
@@ -1746,7 +1421,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 			files,
 			metrics: this.#metrics,
 		});
-		this.#diagnostics.warnings.push(...warnings);
+		this.diagnostics.warnings.push(...warnings);
 		return { pdf: pdf.slice().buffer, totalPages };
 	}
 
@@ -1779,7 +1454,7 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.#fonts.length ||
 		};
 		this.#metrics = metrics;
 		const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
-		this.#diagnostics = diagnostics;
+		this.diagnostics = diagnostics;
 		let result = null;
 		try {
 			result = await this.renderWithDecorations(

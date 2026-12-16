@@ -1,5 +1,5 @@
 import type { ColumnSettings } from '../shared/types.ts';
-import type { Node } from './nodes.ts';
+import { type Node, Text } from './nodes.ts';
 
 // An auto allocation must remain breakable: natural content can span pages.
 export function distributeHeight(
@@ -16,10 +16,16 @@ export function distributeHeight(
 	const definitions = nodes.map((node, i) => {
 		const natural = node.flexHeight ?? node.fixedHeight;
 		const base = Math.max(node.minHeight, natural);
+		const measured =
+			natural < 0 &&
+			node instanceof Text &&
+			node.renderer.remote?.labelSize(node, true);
 		const height =
 			natural >= 0
 				? `${base}pt`
-				: `calc.max(${base}pt, measure(item${i}(auto), width: size.width).height)`;
+				: measured
+					? measured.points('height')
+					: `calc.max(${base}pt, measure(item${i}(auto), width: size.width).height)`;
 		return `let item${i}(allocated) = [${parts[i]}]\nlet h${i} = ${height}`;
 	});
 	const placements = nodes.map((node, i) => {

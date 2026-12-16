@@ -237,9 +237,14 @@ export interface DeltaSettings extends ParagraphSettings, ListOptions {
 
 type Horizontal = 'left' | 'center' | 'right';
 type Vertical = 'top' | 'center' | 'bottom';
+type RasterInfo = ReturnType<typeof import('./image-source.ts').rasterInfo>;
 
 export interface ImageSettings
 	extends NodeSettings<Length | Percentage | 'auto', Length | 'auto'> {
+	/** Displayed intrinsic dimensions, already corrected for EXIF orientation (default 1). */
+	info?: Omit<RasterInfo, 'orientation'> & {
+		orientation?: RasterInfo['orientation'];
+	};
 	maxHeight?: Length;
 	/** Size the artwork inside the content box. Flex images default to contain. */
 	objectFit?: 'fill' | 'contain' | 'cover' | 'none' | 'scale-down';

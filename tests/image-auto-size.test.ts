@@ -5,6 +5,7 @@ import { Delta, Image as Raster } from '../index.ts';
 import { Image } from '../jspdf/Image.ts';
 import { Renderer } from '../jspdf/Renderer.ts';
 import { Renderer as TypstRenderer } from '../typst/renderer.ts';
+import { Renderer as RemoteRenderer } from '../typst-remote.ts';
 
 interface ImageFixture {
 	path: string;
@@ -87,8 +88,12 @@ describe('Image loading', () => {
 		'detects and renders %s from bytes in supported engines',
 		async (format, data) => {
 			const source = `data:application/octet-stream;base64,${data}`;
-			for (const renderer of [new Renderer(), new TypstRenderer()]) {
-				if (format === 'BMP' && renderer instanceof TypstRenderer) {
+			for (const renderer of [
+				new Renderer(),
+				new TypstRenderer(),
+				new RemoteRenderer(),
+			]) {
+				if (format === 'BMP' && !(renderer instanceof Renderer)) {
 					await expect(renderer.getImageDimensions(source)).rejects.toThrow(
 						'Unsupported Typst image format: BMP',
 					);
@@ -98,6 +103,7 @@ describe('Image loading', () => {
 					width: 4,
 					height: 2,
 				});
+				if (renderer instanceof RemoteRenderer) continue;
 				renderer.add(new Raster(source, { width: 40, height: 'auto' }));
 				const { pdf, diagnostics } = await renderer.toArrayBuffer();
 				expect(diagnostics.errors).toEqual([]);
@@ -115,7 +121,7 @@ describe('Image loading', () => {
 	});
 
 	it.each([1, 2, 3, 4, 5, 6, 7, 8, 9])(
-		'measures JPEG EXIF orientation %i in both engines',
+		'measures JPEG EXIF orientation %i in all renderers',
 		async (orientation) => {
 			// Insert an APP1 segment with a single big-endian TIFF orientation entry.
 			const bytes = Buffer.concat([
@@ -132,7 +138,11 @@ describe('Image loading', () => {
 					? { width: 1, height: 2 }
 					: { width: 2, height: 1 };
 			const renderer = new Renderer();
-			for (const engine of [renderer, new TypstRenderer()])
+			for (const engine of [
+				renderer,
+				new TypstRenderer(),
+				new RemoteRenderer(),
+			])
 				expect(await engine.getImageDimensions(source)).toEqual(expected);
 			const matrix = vi.spyOn(renderer.doc, 'Matrix');
 			await renderer.renderImage(source, 13, 17, 40, 80);

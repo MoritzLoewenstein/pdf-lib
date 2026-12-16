@@ -1,0 +1,26 @@
+services:
+  pdf:
+    build: .
+    restart: unless-stopped
+    user: "${PDF_UID:-1000}:${PDF_GID:-1000}"
+    read_only: true
+    ports:
+      - "127.0.0.1:${PDF_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false
+    environment:
+      DATABASE: /app/data/db.sqlite
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN}
+      SERVER_SECRET: ${SERVER_SECRET:?Set SERVER_SECRET}
+      INITIAL_EMAIL: ${INITIAL_EMAIL:-}
+      INITIAL_PASSWORD: ${INITIAL_PASSWORD:-}
+      WORKERS: ${WORKERS:-2}
+      REUSE_WORKERS: ${REUSE_WORKERS:-false}
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

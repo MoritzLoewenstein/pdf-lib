@@ -32,6 +32,10 @@
 			"types": "./dist/typst.d.ts",
 			"default": "./dist/typst.js"
 		},
+		"./typst-remote": {
+			"types": "./dist/typst-remote.d.ts",
+			"default": "./dist/typst-remote.js"
+		},
 		"./typst-util": {
 			"types": "./dist/typst-util.d.ts",
 			"default": "./dist/typst-util.js"
@@ -101,6 +105,7 @@
 		"svg2pdf.js": "^2.9.0",
 		"typescript": "^7.0.2",
 		"typescript-docs": "npm:typescript@6.0.3",
+		"vite": "8.4.1",
 		"vitest": "^5.1.2"
 	},
 	"author": "",

@@ -5,3 +5,6 @@ playground/output
 .npmrc
 .DS_Store
 .amp
+/pdf.db*
+/data/
+/.env

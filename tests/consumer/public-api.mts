@@ -9,6 +9,7 @@ import {
 	H1,
 	type HeadingSettings,
 	type ListItem,
+	Link as LocalLink,
 	Node,
 	OrderedList,
 	Page,
@@ -22,7 +23,12 @@ import {
 	UnorderedList,
 } from '@moritzloewenstein/pdf-lib';
 import { Renderer as JsPDF } from '@moritzloewenstein/pdf-lib/jspdf';
-import { Renderer as Typst } from '@moritzloewenstein/pdf-lib/typst';
+import {
+	CustomNode,
+	LayoutNode,
+	Renderer as Typst,
+} from '@moritzloewenstein/pdf-lib/typst';
+import * as remote from '@moritzloewenstein/pdf-lib/typst-remote';
 import {
 	createTypstRenderer,
 	deltaToTypst,
@@ -131,6 +137,13 @@ for (const renderer of [
 }
 createTypstRenderer({ fonts: [bytes] });
 
+class LocalPlacement extends LayoutNode {
+	get local(): Typst {
+		return this.renderer;
+	}
+}
+new Typst().add(new CustomNode(() => new LocalPlacement()));
+
 // @ts-expect-error Fixed-level headings cannot override their level.
 new H1('Title', { headingLevel: 3 });
 // @ts-expect-error Pages cannot be flex children.
@@ -150,3 +163,89 @@ new Page({ width: 'fit-content' });
 new Page({ breakInside: 'auto' });
 // @ts-expect-error Node renderers use addFont().
 new Typst({ fonts: [bytes] });
+
+const source = new remote.Renderer({
+	fontPreset: 'full',
+	delegateResources: true,
+});
+// @ts-expect-error Only the server supplies the authenticated key's origin policy.
+new remote.Renderer({ resourceOrigins: ['https://cdn.example.org'] });
+source.addFont('https://cdn.example.org/variable.ttf');
+source.addFont(bytes, { fontFamily: 'Heading' });
+// @ts-expect-error The worker reads font variants from the registered file.
+source.addFont(bytes, { fontWeight: 'bold' });
+const column = new remote.Column([new remote.H1('Title', { id: 'title' })]);
+const tracks = { gridTemplateColumns: ['1fr'] } as const;
+const cell = new remote.Cell(new remote.Text(remote.Ref.pageLink('#title')));
+source
+	.setFooter(new remote.Text([remote.Ref.page(), '/', remote.Ref.pages()]), {
+		firstPage: new remote.Link('Title', { href: '#title' }),
+	})
+	.add(column.add(new remote.Table([cell], tracks)))
+	.addPage(
+		() => new remote.Page([new remote.Row({ width: source.contentWidth })]),
+	);
+source.add(
+	new remote.TableOfContents(
+		({ entries }) =>
+			new remote.Grid(
+				entries.map((e) => new remote.Cell(e.title)),
+				tracks,
+			),
+	),
+);
+const upload: FormData = await source.toFormData();
+// @ts-expect-error Remote output is only exposed as multipart data.
+source.toTypst();
+// @ts-expect-error Serialization belongs to the renderer.
+remote.toFormData(upload);
+const dynamic = new LocalLink(({ pageNumber }) => String(pageNumber), {
+	href: '#title',
+});
+const prebuilt: Node = new Column([new Table([new Cell(dynamic)], tracks)]);
+new Typst().add(prebuilt).measure(dynamic);
+// @ts-expect-error Shared nodes do not certify their descendants.
+source.add(prebuilt);
+// @ts-expect-error A local Link can be widened to Text.
+new remote.Row([dynamic]);
+// @ts-expect-error A prebuilt shared node cannot enter through mutable containers.
+column.add(prebuilt);
+// @ts-expect-error No wider mutable alias for a remote container.
+const _unsafe: Column = column;
+// @ts-expect-error Nested grid cells need remote nodes too.
+new remote.Cell(prebuilt);
+// @ts-expect-error No shared cells, even inside a remote grid.
+new remote.Grid([new Cell(dynamic)], tracks);
+// @ts-expect-error A cell is not a node.
+source.add(cell);
+// @ts-expect-error TOC callbacks cannot return local grids.
+new remote.TableOfContents(() => new Grid([new Cell(dynamic)], tracks));
+// @ts-expect-error TOC callbacks must return remote grids.
+new remote.TableOfContents(() => new remote.Text('wrong'));
+// @ts-expect-error No local page factories returning shared nodes.
+source.addPage(async () => prebuilt);
+// @ts-expect-error No engine-specific layout code.
+source.setEndOfDocument(new CustomNode((layout) => layout(dynamic)));
+// @ts-expect-error No destination callbacks.
+new remote.Link(() => 'unknown', { href: '#title' });
+const factoryOptions = { href: '#title', linkFactory: () => 'unknown' };
+// @ts-expect-error No hidden callbacks through a settings variable.
+new remote.Text('label', factoryOptions);
+// @ts-expect-error No hidden callbacks through headings either.
+new remote.H1('label', factoryOptions);
+// @ts-expect-error No arbitrary page callbacks.
+source.setFooter(() => column);
+// @ts-expect-error No arbitrary page callbacks.
+source.setHeader(() => column);
+// @ts-expect-error First-page variants have the same remote boundary.
+source.setFooter(column, { firstPage: prebuilt });
+// @ts-expect-error Exact decoration height needs the compiler.
+source.contentHeight;
+// @ts-expect-error No explicit compiler measurements, even on known boxes.
+source.measure(new remote.Node({ width: 20, height: 10 }));
+// @ts-expect-error No local PDF export.
+source.toArrayBuffer();
+// @ts-expect-error No compiler initialization.
+remote.init();
+// @ts-expect-error No WASM configuration, even via an options variable.
+new remote.Renderer({ ...{ language: 'en', wasmUrl: 'compiler.wasm' } });

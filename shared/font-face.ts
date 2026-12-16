@@ -1,5 +1,5 @@
 import { cachedResource, type DownloadTracker, isRemote } from './download.ts';
-import { bundledFontFamily } from './font-assets.ts';
+import { bundledFontFamily } from './font-preset.ts';
 import { loadFont } from './font-source.ts';
 import { type Diagnostic, FontSelectionError } from './layout-diagnostics.ts';
 import type { FontFaceOptions } from './types.ts';

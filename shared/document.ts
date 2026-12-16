@@ -4,6 +4,7 @@ import {
 	type HeadingTarget,
 	type LinkContext,
 	type LinkFactory,
+	pageLabel,
 	TableOfContents,
 } from './contents.ts';
 import { deltaHeadingLevel, type parseDeltaBlocks } from './delta.ts';
@@ -176,6 +177,7 @@ interface Layout {
 }
 
 type Backend<N extends Layout> = {
+	sourceOnly?: boolean;
 	deferPage?: (id: string, resolve: (page: PageRenderContext) => void) => void;
 	onCustomNode?: () => void;
 	Node: new (settings: NodeSettings) => N;
@@ -426,6 +428,8 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			}
 			if (node instanceof Text) {
 				const { linkFactory, href, width } = node.settings;
+				if (engine.sourceOnly && linkFactory && linkFactory !== pageLabel)
+					throw new TypeError('Use Ref.pageLink instead of a Link factory.');
 				const input: TextContent = node.text;
 				const content =
 					typeof input === 'object' && 'field' in input ? [input] : input;
@@ -466,7 +470,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 							linkFactory: (page) => formatPage(only, page),
 						});
 					const parts = content.map((part) =>
-						resolve(part, inline && !intrinsic),
+						resolve(part, inline && (!intrinsic || !!engine.sourceOnly)),
 					);
 					if (
 						(!inline &&
@@ -698,7 +702,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	}
 	protected async renderWithDecorations<T>(
 		diagnostics: RenderDiagnostics,
-		metrics: RenderMetrics,
+		metrics: Pick<RenderMetrics, 'renderPasses' | 'passes'>,
 		render: (
 			header: DecorationHeights,
 			footer: DecorationHeights,
@@ -818,63 +822,74 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		return height;
 	}
 
-	protected abstract measureBox(
-		layout: N,
-	): Promise<{ width: number; height: number }>;
-
-	/** Measure at the available parent width. Validates dimensions, fonts and nesting. Render to check final page fit. */
-	async measure(
-		node: Node,
-		{ width }: MeasureOptions = {},
-	): Promise<Measurement> {
-		const layout = this.place(node);
-		let available = width === undefined ? undefined : points(width);
-		if (
-			available !== undefined &&
-			(!Number.isFinite(available) || available <= 0)
-		)
-			throw new RangeError('Measurement width must be finite and positive.');
-		if (node instanceof Page && node.settings.size !== undefined) {
-			const [pageWidth] = pageDimensions(node.settings.size);
-			available = this.#contentWidth(pageWidth);
-			if (available <= 0)
-				throw new RangeError(
-					'Page margins must leave a positive content width.',
-				);
-		}
-		if (available !== undefined && !(node instanceof Page)) {
-			const parent = new this.#backend.Column({
-				width: available,
-				maxWidth: available,
-			});
-			this.attach(parent);
-			parent.addNode(layout);
-		}
-		const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
-		const entries = inspectLayout<N>(
-			layout,
-			'measure',
-			!(node instanceof Page),
-			this.#backend,
-			diagnostics,
-			this,
-			node instanceof Page,
-		);
-		if (diagnostics.errors.length)
-			throw new Error(diagnostics.errors[0].message);
-		if (node instanceof Page) layout.settings.width ??= available;
-		for (const entry of entries) {
-			entry.node.measurementOnly = true;
-			if (available !== undefined) entry.node.measurementWidth = available;
-		}
-		await layout.prepareForRender();
-		const box = await this.measureBox(layout);
+	/** @internal */
+	protected measurementContext(node: Node) {
 		return {
-			...box,
-			totalHeight:
-				box.height +
-				Math.max(fixedMargin(layout.settings.marginTop), layout.flowMarginTop) +
-				layout.flowMarginBottom,
+			layout: this.place(node),
+			backend: this.#backend,
+			renderer: this as Document<N>,
+			attach: (parent: N) => this.attach(parent),
+			contentWidth: (width: number) => this.#contentWidth(width),
 		};
 	}
+}
+
+/** @internal Only PDF renderers import this operation. */
+export async function measureNode<N extends Layout & LayoutNode<N>>(
+	node: Node,
+	{ width }: MeasureOptions,
+	{
+		layout,
+		backend,
+		renderer,
+		attach,
+		contentWidth,
+	}: ReturnType<Document<N>['measurementContext']>,
+	measureBox: (layout: N) => Promise<{ width: number; height: number }>,
+): Promise<Measurement> {
+	let available = width === undefined ? undefined : points(width);
+	if (
+		available !== undefined &&
+		(!Number.isFinite(available) || available <= 0)
+	)
+		throw new RangeError('Measurement width must be finite and positive.');
+	if (node instanceof Page && node.settings.size !== undefined) {
+		const [pageWidth] = pageDimensions(node.settings.size);
+		available = contentWidth(pageWidth);
+		if (available <= 0)
+			throw new RangeError('Page margins must leave a positive content width.');
+	}
+	if (available !== undefined && !(node instanceof Page)) {
+		const parent = new backend.Column({
+			width: available,
+			maxWidth: available,
+		});
+		attach(parent);
+		parent.addNode(layout);
+	}
+	const diagnostics: RenderDiagnostics = { errors: [], warnings: [] };
+	const entries = inspectLayout<N>(
+		layout,
+		'measure',
+		!(node instanceof Page),
+		backend,
+		diagnostics,
+		renderer,
+		node instanceof Page,
+	);
+	if (diagnostics.errors.length) throw new Error(diagnostics.errors[0].message);
+	if (node instanceof Page) layout.settings.width ??= available;
+	for (const entry of entries) {
+		entry.node.measurementOnly = true;
+		if (available !== undefined) entry.node.measurementWidth = available;
+	}
+	await layout.prepareForRender();
+	const box = await measureBox(layout);
+	return {
+		...box,
+		totalHeight:
+			box.height +
+			Math.max(fixedMargin(layout.settings.marginTop), layout.flowMarginTop) +
+			layout.flowMarginBottom,
+	};
 }

@@ -1,5 +1,10 @@
 import { jsPDF } from 'jspdf';
-import { type DecorationHeights, Document } from '../shared/document.ts';
+import {
+	type DecorationHeights,
+	Document,
+	type MeasureOptions,
+	measureNode,
+} from '../shared/document.ts';
 import { cachedResource } from '../shared/download.ts';
 import type { FontPreset } from '../shared/font-assets.ts';
 import {
@@ -23,6 +28,7 @@ import {
 	recordRenderFailure,
 } from '../shared/layout-diagnostics.ts';
 import { points } from '../shared/length.ts';
+import type { Node as AuthoredNode } from '../shared/nodes.ts';
 import type { PageDimensions } from '../shared/page-size.ts';
 import type { PageRenderContext, RendererOptions } from '../shared/renderer.ts';
 import { svgDimensions, svgSource } from '../shared/svg.ts';
@@ -998,6 +1004,12 @@ export class Renderer extends Document<Node> {
 
 	protected attach(layout: Node) {
 		return layout.attach(this);
+	}
+	/** Measure at the available parent width. Render to check final page fit. */
+	async measure(node: AuthoredNode, options: MeasureOptions = {}) {
+		return measureNode(node, options, this.measurementContext(node), (layout) =>
+			this.measureBox(layout),
+		);
 	}
 	protected async measureBox(layout: Node) {
 		return { width: layout.width, height: layout.flowHeight };

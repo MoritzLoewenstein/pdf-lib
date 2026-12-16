@@ -1380,16 +1380,20 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 name = "pdf-lib-typst"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "js-sys",
  "rustybuzz",
+ "serde",
  "serde_json",
  "talc",
+ "time",
  "typst",
  "typst-eval",
  "typst-layout",
  "typst-library",
  "typst-pdf",
  "typst-utils",
+ "url",
  "wasm-bindgen",
 ]
 

@@ -1,35 +1,46 @@
 //! In-memory Typst compiler for pdf-lib.
 
 use std::collections::HashMap;
-use std::fmt::Write;
 use std::sync::{LazyLock, OnceLock};
 
-use js_sys::{Array, ArrayTuple, Date, Error, JsString, Uint8Array};
-use serde_json::{Value, json};
 use typst::comemo::Track;
-use typst::diag::{FileError, FileResult, Severity, SourceDiagnostic};
+use typst::diag::{FileError, FileResult, SourceDiagnostic};
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{
-    Bytes, Content, Context, Datetime, Duration, LocatableSelector, Scope, StyleChain, Styles,
-    Target, TargetElem,
+    Bytes, Content, Datetime, Duration, StyleChain, Styles, Target, TargetElem,
 };
-use typst::introspection::{EmptyIntrospector, Introspector, Location, Locator, LocatorLink};
+use typst::introspection::{EmptyIntrospector, Location, Locator, LocatorLink};
 use typst::layout::{Abs, Axes, Region, Size};
 use typst::model::{ParElem, PdfMarkerTag};
-use typst::routines::SpanMode;
-use typst::syntax::{
-    DiagSpan, FileId, RootedPath, Source, Span, SyntaxMode, VirtualPath, VirtualRoot,
-};
+use typst::syntax::{FileId, RootedPath, Source, Span, VirtualPath, VirtualRoot};
 use typst::text::{
     BottomEdge, BottomEdgeMetric, Font, FontBook, FontFamily, FontList, FontStyle, FontVariant,
     FontWeight, TextElem, TextSize, TopEdge, TopEdgeMetric,
 };
 use typst::utils::{LazyHash, Protected};
-use typst::{Library, LibraryExt, World, WorldExt};
+use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
-use wasm_bindgen::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use {
+    js_sys::{Array, ArrayTuple, Date, Error, JsString, Uint8Array},
+    serde_json::{Value, json},
+    std::fmt::Write,
+    typst::{
+        WorldExt,
+        diag::Severity,
+        foundations::{Context, LocatableSelector, Scope},
+        introspection::Introspector,
+        routines::SpanMode,
+        syntax::{DiagSpan, SyntaxMode},
+    },
+    wasm_bindgen::prelude::*,
+};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod worker;
+
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = performance)]
@@ -55,22 +66,29 @@ static MAIN: LazyLock<FileId> = LazyLock::new(|| {
     RootedPath::new(VirtualRoot::Project, VirtualPath::new("/main.typ").unwrap()).intern()
 });
 
-#[wasm_bindgen]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub struct Compiler {
     fonts: Vec<Font>,
     book: LazyHash<FontBook>,
 }
 
+impl Compiler {
+    fn from_bytes(faces: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        let fonts: Vec<_> = faces
+            .into_iter()
+            .flat_map(|bytes| Font::iter(Bytes::new(bytes)))
+            .collect();
+        let book = LazyHash::new(FontBook::from_fonts(&fonts));
+        Self { fonts, book }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 impl Compiler {
     #[wasm_bindgen(constructor)]
     pub fn new(fonts: Array<Uint8Array>) -> Self {
-        let fonts: Vec<_> = fonts
-            .iter()
-            .flat_map(|bytes| Font::iter(Bytes::new(bytes.to_vec())))
-            .collect();
-        let book = LazyHash::new(FontBook::from_fonts(&fonts));
-        Self { fonts, book }
+        Self::from_bytes(fonts.iter().map(|bytes| bytes.to_vec()))
     }
 
     /// Interleaved width and height in points. Without a width, measure natural sizes.
@@ -89,10 +107,37 @@ impl Compiler {
             files: HashMap::new(),
             timestamp: Date::now(),
         };
+        world
+            .measure(
+                labels.iter().map(String::from),
+                family,
+                size,
+                bold,
+                italic,
+                width,
+                leading,
+                false,
+            )
+            .map_err(|errors| world.diagnostics(&errors, &[]).into())
+    }
+}
+
+impl Job<'_> {
+    fn measure(
+        &self,
+        labels: impl ExactSizeIterator<Item = String>,
+        family: &str,
+        size: f64,
+        bold: bool,
+        italic: bool,
+        width: Option<f64>,
+        leading: f64,
+        hyphenate: bool,
+    ) -> typst::diag::SourceResult<Vec<f64>> {
         let traced = Traced::default();
         let mut sink = Sink::new();
         let mut engine = Engine {
-            world: (&world as &dyn World).track(),
+            world: (self as &dyn World).track(),
             library: &LIBRARY,
             introspector: Protected::new(EmptyIntrospector.track()),
             traced: traced.track(),
@@ -103,6 +148,9 @@ impl Compiler {
         props.set(TargetElem::target, Target::Paged);
         props.set(TextElem::font, FontList(vec![FontFamily::new(family)]));
         props.set(TextElem::size, TextSize(Abs::pt(size).into()));
+        if hyphenate {
+            props.set(TextElem::hyphenate, typst::foundations::Smart::Custom(true));
+        }
         let variant = FontVariant {
             weight: if bold {
                 FontWeight::BOLD
@@ -127,11 +175,14 @@ impl Compiler {
         // paragraph, line breaking or frame. Keep Typst for all other input.
         let size = Abs::pt(size);
         let font = if width.is_none() {
-            self.book.select(&family.to_lowercase(), variant).map(|id| {
-                self.fonts[id]
-                    .clone()
-                    .instantiate(variant, size, &Default::default())
-            })
+            self.compiler
+                .book
+                .select(&family.to_lowercase(), variant)
+                .map(|id| {
+                    self.compiler.fonts[id]
+                        .clone()
+                        .instantiate(variant, size, &Default::default())
+                })
         } else {
             None
         };
@@ -147,9 +198,8 @@ impl Compiler {
         let styles = base.chain(&props);
         let region = Region::new(Size::new(width, Abs::inf()), Axes::splat(false));
         let link = LocatorLink::measure(Location::new(1), Span::detached());
-        let mut sizes = Vec::with_capacity(labels.length() as usize * 2);
-        for label in labels.iter() {
-            let label = String::from(label);
+        let mut sizes = Vec::with_capacity(labels.len() * 2);
+        for label in labels {
             if let Some(font) = &font
                 && !label.is_empty()
                 && label.trim() == label
@@ -189,13 +239,16 @@ impl Compiler {
                 Locator::link(&link),
                 styles,
                 region,
-            )
-            .map_err(|errors| world.diagnostics(&errors, &[]))?;
+            )?;
             sizes.extend([frame.width().to_pt(), frame.height().to_pt()]);
         }
         Ok(sizes)
     }
+}
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+impl Compiler {
     pub fn compile(
         &self,
         source: String,
@@ -258,7 +311,10 @@ impl Job<'_> {
             .get(path)
             .ok_or_else(|| FileError::NotFound(path.into()))
     }
+}
 
+#[cfg(target_arch = "wasm32")]
+impl Job<'_> {
     fn compile(&self, selector: Option<&str>) -> Result<JsValue, JsValue> {
         let compiled = typst::compile::<PagedDocument>(self);
         let document = compiled
@@ -377,6 +433,7 @@ impl Job<'_> {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn eval_selector(world: &Job, selector: &str) -> Result<LocatableSelector, Error> {
     typst_eval::eval_string(
         (world as &dyn World).track(),
@@ -425,6 +482,14 @@ impl World for Job<'_> {
         self.compiler.fonts.get(index).cloned()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn today(&self, offset: Option<Duration>) -> Option<Datetime> {
+        let seconds = self.timestamp / 1000.0 + offset.map_or(0.0, |d| d.seconds());
+        let date = time::OffsetDateTime::from_unix_timestamp(seconds.floor() as i64).ok()?;
+        Datetime::from_ymd(date.year(), date.month() as u8, date.day())
+    }
+
+    #[cfg(target_arch = "wasm32")]
     fn today(&self, offset: Option<Duration>) -> Option<Datetime> {
         let date = Date::new(&JsValue::from_f64(self.timestamp));
         if let Some(offset) = offset {

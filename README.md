@@ -46,12 +46,13 @@ Use [inline page numbers](docs/site/usage-guide.md#inline-page-numbers) in heade
 
 ## Choose an import
 
-| Package suffix | Use it for                                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| No suffix      | Shared nodes, settings, types and `points()` without loading either renderer.                                                  |
-| `/typst`       | Renderer with the bundled Typst compiler. In browsers, [pass the WASM URL](docs/site/usage-guide.md#compile-a-typst-document). |
-| `/jspdf`       | Renderer with jsPDF and Yoga. Install the peers below.                                                                         |
-| `/typst-util`  | Compile trusted Typst source or convert Quill Delta to source without loading WASM for the conversion.                         |
+| Package suffix  | Use it for                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| No suffix       | Shared nodes, settings, types and `points()` without loading either renderer.                                                  |
+| `/typst`        | Renderer with the bundled Typst compiler. In browsers, [pass the WASM URL](docs/site/usage-guide.md#compile-a-typst-document). |
+| `/typst-remote` | Prototype: build source, label measurements and a multipart upload without loading the compiler or bundled fonts.              |
+| `/jspdf`        | Renderer with jsPDF and Yoga. Install the peers below.                                                                         |
+| `/typst-util`   | Compile trusted Typst source or convert Quill Delta to source without loading WASM for the conversion.                         |
 
 For jsPDF, install these additional packages:
 
@@ -60,6 +61,98 @@ npm install jspdf@^4.2.1 @depup/pdf-lib__standard-fonts@1.0.0-depup.0
 ```
 
 For vector SVG with jsPDF, also install `svg2pdf.js@^2.9.0` and render in a browser. For SVG in Node.js, use Typst.
+
+## Generate Typst for a separate compiler
+
+Import **both the renderer and all nodes** from `/typst-remote`. `await renderer.toFormData()` returns a `FormData` request body without compiling or sending it. Images and fonts registered with `addFont()` can still require downloads. Run the [Rust render service](server/README.md) and create an API key in its console. Keep private keys in your application backend. Treat a key shipped to a browser as public.
+
+```ts
+import {
+	H1,
+	Paragraph,
+	Ref,
+	Renderer,
+	Text,
+} from '@moritzloewenstein/pdf-lib/typst-remote';
+
+const report = new Renderer({ language: 'en', fontPreset: 'latin-greek' });
+report.setFooter(new Text([Ref.page(), ' / ', Ref.pages()]), {
+	firstPage: new Text('Monthly report'),
+});
+report.add(new H1('Revenue', { id: 'revenue' }), new Paragraph('Up 12%.'));
+const response = await fetch('https://render.example.com/v1/render', {
+	method: 'POST',
+	headers: { Authorization: `Bearer ${apiKey}` },
+	body: await report.toFormData(),
+});
+if (!response.ok) throw new Error(`Render failed: ${response.status}`);
+const pdf = await response.blob();
+```
+
+To avoid repeated uploads, open **Files** on the key and save the font and logo once. The request contains their names only. Replacing a file updates subsequent renders; use versioned names for reproducible output. Anyone with that key can use the files, so don't store confidential data there.
+
+```ts
+import {
+	Image,
+	Renderer,
+	keyFile,
+} from '@moritzloewenstein/pdf-lib/typst-remote';
+
+const report = new Renderer({ fontPreset: 'none' });
+report.addFont(keyFile('Inter.ttf'));
+report.add(new Image(keyFile('logo.png'), { width: 120, height: 40 }));
+const form = await report.toFormData();
+```
+
+For automatic raster sizing, pass `info: rasterInfo(bytes)` from the same import. You can compute and store this metadata at upload or build time and reuse it without the original bytes. Its width and height already account for JPEG orientation. Saved SVGs need fixed dimensions.
+
+By default the browser uploads all resources. `delegateResources: true` sends HTTPS image and font URLs, including query parameters, to the render host. It grants no permissions. Configure allowed origins on the server alongside the API key. Only delegate resources that the host can access without browser credentials.
+
+```ts
+import { Image, Renderer, Text } from '@moritzloewenstein/pdf-lib/typst-remote';
+
+const cdn = 'https://cdn.example.com';
+const report = new Renderer({ delegateResources: true });
+report.addFont(`${cdn}/Inter-Variable.ttf`);
+report.add(
+	new Image(`${cdn}/logo.png`, { width: 100, height: 20 }),
+	new Text('Revenue', { fontWeight: 'bold' }),
+);
+const form = await report.toFormData(); // No browser downloads for this document.
+```
+
+Remote `addFont()` registers a URL or `Uint8Array` synchronously. The first registered family becomes the default, even when several families match. Use the native family name on text, or pass `{ fontFamily: 'Report' }` to `addFont` to define an alias. Register separate italic files when needed. The worker reads the actual families in registration order into `computed.json` (`fonts` array). Typst selects the matching face and variable axes. Invalid font files and unknown family names are diagnosed at render time. The local API still detects faces in `await addFont()`.
+
+Delegated raster images that need intrinsic dimensions (including automatic sizing and some `objectFit` modes) request the first 4 KiB. Incomplete headers or HTTP 416 trigger a full download. These requests require browser CORS access. SVG intrinsic sizing reads the full SVG. Prefer immutable URLs so the worker sees the same dimensions. For other images `await report.getImageDimensions(url, { byteRange: true })` explicitly requests a prefix. Custom `fetch` implementations should forward the second argument to preserve `Range`.
+
+The multipart fields are `main.typ`, `computations.json`, uploaded assets keyed by virtual path, ordered repeated `font` uploads, and `manifest` as JSON text. Example with a delegated font followed by one uploaded face:
+
+```json
+{
+	"version": 2,
+	"fontPreset": "latin-greek",
+	"styles": "normal",
+	"resources": { "assets/image-0": "https://cdn.example.com/logo.png" },
+	"fonts": [
+		{ "url": "https://cdn.example.com/Inter-Variable.ttf" },
+		{ "upload": 0 }
+	]
+}
+```
+
+If implementing your own HTTP host, authenticate the API key and load its resource origins from trusted server configuration. Pass canonical HTTPS origins (e.g. `https://cdn.example.com`, without a trailing slash) to `pdf_lib_typst::worker::Manifest::parse(&manifest_bytes, &allowed_origins)`. The [native Rust worker](typst/wasm/src/worker.rs) rejects the whole request if any HTTPS URL fails the exact origin check. An empty list permits uploads and saved files only. Resolve `key-file:` names exclusively within the authenticated key. Never use request fields to configure the allowlist.
+
+After successful validation, fetch `manifest.urls()` into a map keyed by URL and supply the selected Source Sans 3 preset faces (`normal`, `italic`, `both` or `none`), honoring custom overrides. `manifest.resolve(assets, uploads, downloads, preset)` returns `(worker, assets)` on success. Call `worker.render(source, assets, Some(&computations))` with the source string and raw JSON bytes. Always send `computations.json`, even when it contains `{}`.
+
+**The host must enforce its own download policy.** Allow only trusted HTTPS origins and public destinations, disable redirects and credential forwarding, and limit download sizes, counts and time. Treat uploaded source as untrusted and isolate workers with resource limits.
+
+`computations.json` maps IDs to `measure_labels` batches. A width can be omitted (intrinsic), a number in points, or an expression using `min`, `sub` and references. For example, `{"min":[82,{"ref":"m0","index":0,"field":"width"}]}` wraps at the smaller of 82 pt and the first label's natural width in `m0`. The worker resolves ready calls until none remain, rejects cycles or missing results, and writes `computed.json` in memory, e.g. `{"m0":[{"width":45.5,"height":17.1}]}`. **When there are calls, compiling `main.typ` alone is insufficient.** No measurement result travels back to the browser.
+
+Use `Ref.pageLink('#revenue')` instead of a destination callback. Typst measures static decorations and reserves the taller footer variant. `addPage(() => ...)` can read the selected page's `contentWidth`, and contents factories can use known headings. The remote API omits pagination callbacks, `contentHeight`, `measure()`, custom layout nodes and PDF export. It rejects even prebuilt shared nodes because their types can hide callbacks or mutable children.
+
+The generator batches plain horizontal bundled labels for default or English documents, including eligible fixed grid cells, static decorations and vertical flex bases. Measurements that depend on rich markup, custom typography, pagination, wrapping rows or a region known only during layout stay in Typst. The generated Typst packs rows using the bases and gaps, and distributes each line's free space by grow weight. When an item reaches `maxWidth`, the remaining items share its excess. Nested rows and columns use the resulting widths. These are pdf-lib's flex rules, not browser CSS: there is no `flex-shrink`.
+
+TypeScript cannot inspect captured variables, recover erased settings, or prove that dynamic trees fit. Untyped JavaScript, casts and `any` can bypass type checks. The standalone compile checks for missing flex space, fixed grid row overflow and reserved decoration heights. The prototype does not reproduce all local overflow, fragmentation, empty-content or diagnostic behavior. Use `/typst` when you need those checks or exact measurements in JavaScript.
 
 ## Rendering performance
 

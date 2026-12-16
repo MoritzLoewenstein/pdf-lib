@@ -69,6 +69,13 @@ export function alignment(
 }
 
 export function imageSettings(settings: ImageSettings) {
+	if (
+		settings.info &&
+		![settings.info.width, settings.info.height].every(
+			(n) => Number.isFinite(n) && n > 0,
+		)
+	)
+		throw new RangeError('Image info must have positive finite dimensions.');
 	const flex =
 		!!(settings.flexGrow ?? settings.flex) || settings.flexBasis !== undefined;
 	const fallback =
@@ -91,6 +98,7 @@ export function imageSettings(settings: ImageSettings) {
 		height,
 		box: {
 			...box,
+			...(settings.info && { info: { orientation: 1, ...settings.info } }),
 			width:
 				settings.width !== undefined && width !== 'auto' ? width : undefined,
 		},

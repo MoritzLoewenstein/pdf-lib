@@ -1,0 +1,13 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!fonts/variable*.ts
+!fonts/SourceSans3-OFL.txt
+!typst/wasm/Cargo.*
+!typst/wasm/src/**
+!server/Cargo.*
+!server/build.rs
+!server/highlight.mjs
+!server/worker.rs
+!server/src/**

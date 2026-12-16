@@ -34,7 +34,7 @@ export class Image extends Node {
 	}
 
 	protected async dimensions(): Promise<{ width: number; height: number }> {
-		return this.renderer.getImageDimensions(this.source);
+		return this.settings.info ?? this.renderer.getImageDimensions(this.source);
 	}
 
 	protected async draw(

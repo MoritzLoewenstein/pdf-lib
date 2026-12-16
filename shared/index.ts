@@ -14,7 +14,7 @@ export type {
 	QuillDelta,
 } from './delta.ts';
 export type { Measurement, MeasureOptions } from './document.ts';
-export type { FontPreset } from './font-assets.ts';
+export type { FontPreset } from './font-preset.ts';
 export type { HeadingLevel, HeadingStyle, Headings } from './headings.ts';
 export type {
 	Diagnostic,

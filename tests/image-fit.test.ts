@@ -5,10 +5,21 @@ import { Renderer } from '../jspdf/Renderer.ts';
 import { Row } from '../jspdf/Row.ts';
 import { Svg as PdfSvg } from '../jspdf/Svg.ts';
 import * as typst from '../typst/nodes.ts';
-import { Renderer as TypstRenderer } from '../typst/renderer.ts';
+import { Renderer as TypstRenderer } from '../typst.ts';
 
 const vector = 'tests/fixtures/vector.svg';
 const raster = 'images/logo.png';
+
+it('defaults missing image orientation to 1 and preserves explicit metadata', () => {
+	const info = { format: 'JPEG', width: 240, height: 120 };
+	for (const Node of [PdfImage, typst.Image]) {
+		expect(new Node(raster, { info }).settings.info?.orientation).toBe(1);
+		expect(
+			new Node(raster, { info: { ...info, orientation: 6 } }).settings.info
+				?.orientation,
+		).toBe(6);
+	}
+});
 
 it.each([
 	['fill', 'center', 0, 0, 100, 100],

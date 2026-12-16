@@ -15,8 +15,8 @@ import {
 	deltaHeadingLevel,
 	type parseDeltaBlocks,
 } from '../shared/delta.ts';
-import { applyColumnBasis, prepareColumn, prepareRow } from '../shared/flex.ts';
-import { bundledFontFamily } from '../shared/font-assets.ts';
+import { applyColumnBasis } from '../shared/flex.ts';
+import { bundledFontFamily } from '../shared/font-preset.ts';
 import {
 	applyTextDefaults,
 	headingStyle,
@@ -65,8 +65,8 @@ import {
 	typstLanguage,
 	withLink,
 } from './delta-to-typst.ts';
+import type { TypstDocument as Renderer } from './document.ts';
 import { distributeHeight } from './flex.ts';
-import type { Renderer } from './renderer.ts';
 import type { LayoutTemplates } from './templates.ts';
 
 function typstRadius(radii: readonly number[]): string {
@@ -196,7 +196,10 @@ export function typstInset(inset: ReturnType<typeof boxInsets>) {
 		.join(', ')})`;
 }
 
-export class Node extends LayoutNode<Renderer, Node> {
+export class Node<R extends Renderer = Renderer> extends LayoutNode<
+	R,
+	Node<R>
+> {
 	/** @internal Only final section markup can reference its paint definitions. */
 	paintTemplates?: LayoutTemplates;
 	/** @internal Share nested blocks only inside the current measurement query. */
@@ -205,6 +208,8 @@ export class Node extends LayoutNode<Renderer, Node> {
 	flexHeight?: number;
 	/** @internal */
 	fittedWidth?: number;
+	/** @internal The enclosing grid or column will supply the available width. */
+	dynamicWidth = false;
 	renderedAtHeight: number | null = null;
 	get breakAfter() {
 		return this.settings.breakAfter ?? 'auto';
@@ -279,7 +284,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 		y: number,
 		lastElementOfDocument = false,
 	): Promise<void> {
-		await this.renderer.placeNode(this, x, y, lastElementOfDocument);
+		await this.renderer.placeNode?.(this, x, y, lastElementOfDocument);
 	}
 
 	protected async content(
@@ -321,7 +326,10 @@ export class Node extends LayoutNode<Renderer, Node> {
 					: undefined);
 		const height =
 			typeof boxHeight === 'number' ? r.length(boxHeight) : boxHeight;
-		const fit = s.width === 'fit-content' && !(this instanceof Page);
+		const fit =
+			!this.dynamicWidth &&
+			s.width === 'fit-content' &&
+			!(this instanceof Page);
 		const borders = this.borders;
 		const inset = typstInset(this.insets);
 		const radii = borderRadii(s);
@@ -406,7 +414,11 @@ export class Node extends LayoutNode<Renderer, Node> {
 			: stretchCell
 				? '100%'
 				: this.width;
-		const width = typeof boxWidth === 'number' ? r.length(boxWidth) : boxWidth;
+		const width = this.dynamicWidth
+			? 'track'
+			: typeof boxWidth === 'number'
+				? r.length(boxWidth)
+				: boxWidth;
 		// Keep a full-size matte where Typst's native fill doesn't match the
 		// outer silhouette (square translucent strokes or unequal rounding).
 		const separateFill =
@@ -437,7 +449,7 @@ export class Node extends LayoutNode<Renderer, Node> {
 		// The rounded overlay uses place(), so it cannot change a probe's size.
 		const paint =
 			customPaint && !r.measuringBody && !this.measurementOnly
-				? `#{ ${roundedBorderPaint(borders, radii, fill, this.paintTemplates, boxWidth, boxHeight)} }`
+				? `#{ ${roundedBorderPaint(borders, radii, fill, this.paintTemplates, this.dynamicWidth ? 'track' : boxWidth, boxHeight)} }`
 				: '';
 		let block = customPaint
 			? `context {
@@ -464,11 +476,22 @@ export class Node extends LayoutNode<Renderer, Node> {
 			);
 			block = `if ${allocatedHeight} == auto [${flowing}] else [#${block}]`;
 		}
+		if (
+			this.dynamicWidth &&
+			r.remote &&
+			!(this.parent instanceof Row && this.parent.nativeFlex)
+		) {
+			const stretch =
+				this.parent instanceof Column &&
+				alignment(this.parent.settings.alignItems, s.alignSelf) === 'stretch';
+			block = `layout(region => { let track = ${r.remote.sourceWidth(this, 'region.width', stretch)}; ${block} })`;
+		}
 		if (measureFit) {
 			const cap = r.length(
 				Math.min(this.maxWidth, this.parent?.innerWidth ?? Infinity),
 			);
-			const fittedWidth = `calc.min(${cap}, measure(block(inset: ${inset}, fitted-body)).width)`;
+			const intrinsic = this instanceof Text && r.remote?.labelSize(this);
+			const fittedWidth = `calc.min(${cap}, ${intrinsic ? intrinsic.points('width') : `measure(block(inset: ${inset}, fitted-body)).width`})`;
 			block = `context { let fitted-body = [${inner}]; let fitted-width = ${fittedWidth}; ${block} }`;
 		}
 		// Allocated heights refer to bindings local to the enclosing flex item.
@@ -619,12 +642,7 @@ export class Column extends Node {
 		return this.children.flatMap((node) => [node, ...node.bodyDescendants]);
 	}
 	async prepareForRender() {
-		await prepareColumn(
-			this.children,
-			this,
-			this.settings.alignItems,
-			(items) => this.renderer.fitRowItems(items),
-		);
+		return this.renderer.prepareColumn(this, this.children);
 	}
 	protected get minHeightAlign() {
 		return this.settings.justifyContent === 'center'
@@ -934,39 +952,6 @@ export class Row extends Node {
 		for (const node of nodes) this.addNode(node);
 		return this;
 	}
-	wrap() {
-		this.wraps = [];
-		if (this.settings.flexWrap !== 'wrap') return;
-		let used = 0;
-		for (const node of this.nodes) {
-			const previousRow = this.wraps.at(-1);
-			if (
-				!previousRow ||
-				used + this.settings.columnGap + node.width > this.innerWidth + 1e-8
-			) {
-				const row = new Row({
-					...this.settings,
-					width: this.innerWidth,
-					minHeight: 0,
-					height:
-						typeof this.settings.height === 'number'
-							? this.settings.height
-							: undefined,
-					flexWrap: 'nowrap',
-					paddingLeft: 0,
-					paddingRight: 0,
-					paddingTop: 0,
-					paddingBottom: 0,
-				}).attach(this.renderer);
-				this.wraps.push(row);
-				used = 0;
-			}
-			const row = this.wraps[this.wraps.length - 1];
-			used += node.width + (row.nodes.length ? this.settings.columnGap : 0);
-			row.nodes.push(node);
-		}
-		if (this.wraps.length === 1) this.wraps = [];
-	}
 	get height(): number {
 		const height = this.wraps.length
 			? this.wraps.reduce((sum, row) => sum + row.height, 0) +
@@ -996,11 +981,10 @@ export class Row extends Node {
 	protected get hasBodyContent() {
 		return this.nodes.some((node) => !node.emptyFlowBox);
 	}
+	/** @internal */
+	nativeFlex = false;
 	async prepareForRender() {
-		await prepareRow(this.nodes, this, this.settings, Node, (items) =>
-			this.renderer.fitRowItems(items),
-		);
-		this.wrap();
+		return this.renderer.prepareRow(this);
 	}
 	remainingWidth(tracks = this.nodes) {
 		return (
@@ -1120,7 +1104,7 @@ export class Row extends Node {
 			);
 		}
 		if (!this.nodes.length) return '';
-		if (!bounded && this.flowsDirectly(this.nodes[0]))
+		if (!this.nativeFlex && !bounded && this.flowsDirectly(this.nodes[0]))
 			return this.nodes[0].toTypst(false, true);
 		// A single fitted label has no sibling tracks. The row's own block
 		// supplies the vertical space for alignment when flex allocates a height.
@@ -1135,7 +1119,7 @@ export class Row extends Node {
 				return `#align(${align === 'center' ? 'horizon' : 'bottom'})[${body}]`;
 			return body;
 		}
-		const labels = !bounded && this.stackLabels();
+		const labels = !this.nativeFlex && !bounded && this.stackLabels();
 		if (labels || (!bounded && this.fitsPage)) {
 			const items = labels
 				? labels.map((label) => label.stackItem())
@@ -1148,6 +1132,7 @@ export class Row extends Node {
 				: stack;
 		}
 		const spread =
+			!this.nativeFlex &&
 			this.settings.justifyContent === 'space-between' &&
 			(this.nodes.some((node) => node.settings.width === 'fit-content') ||
 				this.remainingWidth() > 1e-8);
@@ -1179,11 +1164,12 @@ export class Row extends Node {
 				tracks.push('1fr');
 				cells.push('[]');
 			}
-			tracks.push(
-				node.settings.width === 'fit-content'
-					? 'auto'
-					: this.renderer.length(node.width),
-			);
+			if (!this.nativeFlex)
+				tracks.push(
+					node.settings.width === 'fit-content'
+						? 'auto'
+						: this.renderer.length(node.width),
+				);
 			const align = alignment(
 				this.settings.alignItems,
 				node.settings.alignSelf,
@@ -1249,6 +1235,8 @@ export class Row extends Node {
 					: `grid.cell(breakable: ${breakable}${vertical}${background})[${overlay}${cell}]`,
 			);
 		}
+		if (this.nativeFlex && this.renderer.remote)
+			return this.renderer.remote.rowSource(this, cells, bounded, allocation);
 		// A flexible spacer track has a gutter on each side.
 		const gutter = spread
 			? this.settings.columnGap / 2
@@ -1425,7 +1413,7 @@ export class Text extends Node {
 			? undefined
 			: this.plainParagraph;
 	}
-	get plainParagraph() {
+	get simpleParagraph() {
 		const s = this.settings;
 		if (
 			s.language ||
@@ -1439,6 +1427,10 @@ export class Text extends Node {
 			)
 		)
 			return undefined;
+		return this.text;
+	}
+	get plainParagraph() {
+		if (!this.simpleParagraph) return undefined;
 		// An aligned ancestor positions the natural-width block, not its lines.
 		for (let node: Node = this; node.parent; node = node.parent) {
 			if (node.parent instanceof Column) {
@@ -1507,7 +1499,7 @@ export class Text extends Node {
 				.join('');
 			literal = s.wrapReferences
 				? `#context [${body}]`
-				: pageLabelSource(`[${body}]`, width);
+				: pageLabelSource(`[${body}]`, this.dynamicWidth ? undefined : width);
 		}
 		if (
 			!this.measurementOnly &&
@@ -1520,7 +1512,7 @@ export class Text extends Node {
 			const index =
 				s.linkFactory === pageLabel
 					? undefined
-					: this.renderer.registerLink(s.linkFactory, id, this);
+					: this.renderer.registerLink?.(s.linkFactory, id, this);
 			const sample = quoted(this.text);
 			const sideways = s.writingMode === 'sideways-lr';
 			const limit = sideways
@@ -1573,10 +1565,11 @@ export class Text extends Node {
 				: s.textAlign === 'center'
 					? 'center'
 					: 'left';
+		const expression = this.renderer.fontExpression(font);
 		const family =
 			!this.renderer.useBundledFonts || font === bundledFontFamily
-				? quoted(font)
-				: `(${quoted(font)}, ${quoted(bundledFontFamily)})`;
+				? expression
+				: `(${expression}, ${quoted(bundledFontFamily)})`;
 		const factor =
 			s.lineHeight === undefined ? '' : `, factor: ${s.lineHeight}`;
 		const macro = this.renderer.isBundledFont(font)
@@ -1638,7 +1631,7 @@ export class Image extends Node {
 		return Math.max(this.minHeight, this.imageHeight);
 	}
 	protected async dimensions(): Promise<{ width: number; height: number }> {
-		return this.renderer.getImageDimensions(this.source);
+		return this.settings.info ?? this.renderer.getImageDimensions(this.source);
 	}
 	async prepareForRender() {
 		const s = this.settings;
@@ -1668,6 +1661,19 @@ export class Image extends Node {
 		if (this.measurementOnly)
 			return `#box(width: ${r.length(width)}, height: ${r.length(height)})`;
 		const { objectFit, objectPosition, maxHeight, alt } = this.settings;
+		if (this.dynamicWidth && r.remote) {
+			const natural =
+				this.settings.height === 'auto' || (objectFit && objectFit !== 'fill')
+					? await this.dimensions()
+					: undefined;
+			return r.remote.imageSource(
+				this,
+				this.source,
+				natural,
+				height,
+				allocation,
+			);
+		}
 		// Grid and vertical flex determine the viewport height inside Typst.
 		if (allocation && objectFit) {
 			const { px, py } = positionFractions(objectPosition);
@@ -1757,6 +1763,7 @@ export class RichTextFlow extends Node {
 		const image: DeltaSettings['image'] = this.settings.image;
 		await Promise.all(
 			this.layoutChildren.map((node) => {
+				node.dynamicWidth = this.dynamicWidth;
 				node.settings.maxWidth = Math.min(
 					this.innerWidth -
 						points(image?.marginLeft ?? 0) -
@@ -1906,7 +1913,7 @@ export class RichTextFlow extends Node {
 			true,
 			(face) => r.fontFamily(s.fontFamily, face, this.warnings),
 			(child) => sublist(child, s),
-			this.innerWidth,
+			this.dynamicWidth ? undefined : this.innerWidth,
 		);
 	}
 }

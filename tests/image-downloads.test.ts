@@ -5,7 +5,7 @@ import { Column, Image, PageBreak, Text } from '../index.ts';
 import { Renderer as JsPdf } from '../jspdf/Renderer.ts';
 import { DownloadTracker } from '../shared/download.ts';
 import { loadImageBytes } from '../shared/image-source.ts';
-import { Renderer as Typst } from '../typst/renderer.ts';
+import { Renderer as Typst } from '../typst.ts';
 
 const png = new Uint8Array(readFileSync('images/logo.png'));
 const font = Buffer.from(bold, 'base64');

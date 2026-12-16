@@ -12,7 +12,7 @@ import {
 	type parseDeltaBlocks,
 	runStyle,
 } from '../shared/delta.ts';
-import { bundledFontFamily } from '../shared/font-assets.ts';
+import { bundledFontFamily } from '../shared/font-preset.ts';
 import {
 	type HeadingLevel,
 	type Headings,
@@ -82,7 +82,9 @@ export function pageExpression(
 	return `{ let n = str(${location}); "0" * calc.max(0, ${digits} - n.len()) + n }`;
 }
 
-export function pageLabelSource(expression: string, width: number) {
+export function pageLabelSource(expression: string, width?: number) {
+	if (width === undefined)
+		return `#layout(region => { let value = ${expression}; if measure(value).width > region.width + 0.01pt { panic("${pageOverflow}") }; value })`;
 	return `#context { let value = ${expression}; if measure(value).width > ${width + 0.01}pt { panic("${pageOverflow}") }; value }`;
 }
 
@@ -173,6 +175,7 @@ const listBodyRule = `#let pdf-lib-item(body) = layout(size => {
 })`;
 
 type ParagraphOptions = DeltaToTypstOptions & {
+	fontExpression?: (name: string) => string;
 	useBundledFonts?: boolean;
 	bundledBase?: boolean;
 };
@@ -193,7 +196,7 @@ export function paragraphStyle(
 		const names = new Set([family]);
 		if (fallbackFont) names.add(fallbackFont);
 		if (useBundledFonts) names.add(bundledFontFamily);
-		return `(${[...names].map(quoted).join(', ')},)`;
+		return `(${[...names].map(options.fontExpression ?? quoted).join(', ')},)`;
 	};
 	const thickness =
 		options.textDecorationThickness === undefined
@@ -284,7 +287,7 @@ export function deltaSource(
 	outerMargins = false,
 	resolveFont?: (face: FontFaceOptions) => string,
 	sublist?: (child: OrderedList | UnorderedList) => string,
-	bundledWidth = 0,
+	bundledWidth?: number,
 ): string {
 	const { fontSize, runs, wrap } = paragraphStyle(options, resolveFont);
 	const listStyles = blocks.some(
@@ -375,7 +378,7 @@ export function deltaSource(
 			// Two em per basic Latin or Latin-1 letter safely bounds Source Sans 3 advances.
 			// Reserve the longest possible number, its period and the marker gap.
 			const budget =
-				(bundledWidth - padding) / (2 * fontSize) -
+				((bundledWidth ?? 0) - padding) / (2 * fontSize) -
 				String(blocks.length).length -
 				2;
 			// Formatting boundaries are not word breaks.

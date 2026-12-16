@@ -255,6 +255,9 @@ importers:
       typescript-docs:
         specifier: npm:typescript@6.0.3
         version: typescript@6.0.3
+      vite:
+        specifier: 8.4.1
+        version: 8.4.1(@types/node@26.6.11)
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(@vitest/ui@5.1.2)(vite@8.4.1(@types/node@26.6.11))
