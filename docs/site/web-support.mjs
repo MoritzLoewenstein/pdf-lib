@@ -325,7 +325,7 @@ function propertyRow(name, field, entries, playground) {
 	const badges = ['jsPDF', 'Typst']
 		.map((engine, i) => {
 			const level = Array.isArray(status) ? status[i] : status;
-			return `<b data-status="${level}" aria-label="${engine}: ${label ?? level}">${label ?? level}</b>`;
+			return `<b role="img" data-status="${level}" aria-label="${engine}: ${label ? `${level} (${label})` : level}">${label ?? level}</b>`;
 		})
 		.join('');
 	const nodes = entries.filter((entry) => entry.styles.has(name));

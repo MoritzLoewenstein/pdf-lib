@@ -450,7 +450,7 @@ code {
 	.compat header,
 	.compat summary {
 		grid-template-columns: 1fr repeat(2, 6rem);
-		padding: 0.55rem 0;
+		padding: 0.55rem 0 0.55rem 0.65rem;
 		gap: 0.35rem;
 	}
 	.compat small,
@@ -873,5 +873,26 @@ button:hover:where(:not(:disabled)) {
 	}
 	.article pre {
 		padding-inline: 0.75rem;
+	}
+	.compat header,
+	.compat summary {
+		grid-template-columns: 1fr repeat(2, 3rem);
+	}
+	.compat b {
+		justify-self: center;
+		width: 1.75rem;
+		padding: 0;
+		font-size: 0;
+	}
+	.compat b::before {
+		content: "✓";
+		font-size: 1rem;
+		line-height: 1.5rem;
+	}
+	.compat b[data-status="Partial"]::before {
+		content: "◐";
+	}
+	.compat b[data-status="Unsupported"]::before {
+		content: "×";
 	}
 }
