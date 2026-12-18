@@ -75,7 +75,42 @@ async function compileUpload(upload: Awaited<ReturnType<typeof readUpload>>) {
 	});
 }
 
-it('batches identical labels and uploads a capped width dependency for vertical flex', async () => {
+it('preserves trimmed baselines and normal overrides for bundled labels', async () => {
+	const options = {
+		textBoxTrim: 'trim-both',
+		textBoxEdge: 'cap alphabetic',
+		fontSize: 25,
+		margin: 0,
+	} as const;
+	const renderer = new remote.Renderer(options).add(
+		new remote.Text('FIRST'),
+		new remote.Text('SECOND', { textBox: 'normal' }),
+		new remote.Text('THIRD', { textBoxTrim: 'trim-start' }),
+		new remote.Text('FOURTH', { textBoxEdge: 'text' }),
+		new remote.Text('BOLD\nITALIC', {
+			fontWeight: 'bold',
+			fontStyle: 'italic',
+			textBoxEdge: 'ex alphabetic',
+			lineHeight: 1,
+		}),
+		new remote.Grid(
+			[new remote.Cell(new remote.Text('GRID'), { padding: 0 })],
+			{ gridTemplateColumns: [150], cellBorderWidth: 0 },
+		),
+	);
+	const [pdf] = await compileUpload(await readUpload(renderer));
+	const { pages } = await extractPdfSnapshot(pdf.slice().buffer);
+	const [first, second, third, fourth, bold, italic, grid] =
+		pages[0].items.filter((item) => item.text.trim());
+	expect(first.y - second.y).toBeCloseTo(25.3, 2);
+	expect(second.y - third.y).toBeCloseTo(26.2, 2);
+	expect(third.y - fourth.y).toBeCloseTo(35.3, 2);
+	expect(fourth.y - bold.y).toBeCloseTo(22.4, 2);
+	expect(bold.y - italic.y).toBeCloseTo(25, 2);
+	expect(italic.y - grid.y).toBeCloseTo(16.5, 2);
+});
+
+it('shares wrapping measurements across line heights for capped vertical flex', async () => {
 	const text = 'Wide text that wraps at its cap';
 	const settings = {
 		flexGrow: 1,
@@ -83,16 +118,30 @@ it('batches identical labels and uploads a capped width dependency for vertical 
 		fontStyle: 'italic',
 		lineHeight: 1.8,
 	} as const;
+	const trimmed = { ...settings, textBox: 'trim-start ex alphabetic' } as const;
+	const tight = {
+		...settings,
+		lineHeight: 1,
+		textBox: 'trim-both text',
+	} as const;
 	const column = { width: 220, height: 280 };
 	const here = new LocalRenderer().add(
 		new local.Column(
-			[new local.Text(text, settings), new local.Text(text, settings)],
+			[
+				new local.Text(text, settings),
+				new local.Text(text, trimmed),
+				new local.Text(text, tight),
+			],
 			column,
 		),
 	);
 	const there = new remote.Renderer().add(
 		new remote.Column(
-			[new remote.Text(text, settings), new remote.Text(text, settings)],
+			[
+				new remote.Text(text, settings),
+				new remote.Text(text, trimmed),
+				new remote.Text(text, tight),
+			],
 			column,
 		),
 	);
@@ -658,7 +707,11 @@ it('sizes grid tracks from fitted labels and lets a wrapped cell expand its row'
 		'A',
 		'D',
 	];
-	const sizes = labels.map((_, i) => ({ fontSize: i % 2 ? 19 : 11 }));
+	// Both A labels share a width probe, but the second sets its row's height.
+	const sizes = labels.map(
+		(_, i): remote.TextSettings => ({ fontSize: i % 2 ? 19 : 11 }),
+	);
+	sizes[4] = { fontSize: 11, lineHeight: 5, textBox: 'trim-start cap text' };
 	here.add(
 		new local.Grid(
 			labels.map(

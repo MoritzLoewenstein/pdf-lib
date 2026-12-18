@@ -6,7 +6,7 @@ import { alignment } from '../shared/node-settings.ts';
 import type { Node as AuthoredNode } from '../shared/nodes.ts';
 import type { FontFaceOptions } from '../shared/types.ts';
 import { LabelBatch } from './computations.ts';
-import { bundledFontBoxEm, quoted, typstColor } from './delta-to-typst.ts';
+import { quoted, typstColor } from './delta-to-typst.ts';
 import {
 	imageDimensions,
 	type RendererOptions,
@@ -302,8 +302,7 @@ export class SourceDocument extends TypstDocument {
 								node.plainLabel &&
 								!node.settings.pageParts
 							)
-								node.fontBox =
-									(node.settings.fontSize ?? this.fontSize) * bundledFontBoxEm;
+								node.fontBox = node.lineAdvance - node.leading;
 							if (!breakable || !(node instanceof Row)) continue;
 							if (
 								node.nodes.every(

@@ -334,7 +334,12 @@ export class Text extends Node {
 	}
 
 	#fontMetrics() {
-		return fontMetrics(this.renderer, this.#fontSize, this.settings.lineHeight);
+		return fontMetrics(
+			this.renderer,
+			this.#fontSize,
+			this.settings.lineHeight,
+			this.settings,
+		);
 	}
 
 	get lines(): string[] {
@@ -597,7 +602,7 @@ export class Text extends Node {
 		lines: string[],
 		dimensions: { w: number; h: number },
 	) {
-		const { ascent, lineAdvance } = this.#fontMetrics();
+		const { ascent, descent, lineAdvance } = this.#fontMetrics();
 		const textOptions: TextOptionsLight = {
 			align: this.settings.textAlign,
 			baseline: 'alphabetic',
@@ -665,7 +670,7 @@ export class Text extends Node {
 						left + advance(lines[i].slice(0, start)),
 						textY - ascent + lineAdvance * i,
 						advance(lines[i].slice(start, end)),
-						lineAdvance,
+						ascent + descent,
 					);
 				}
 			}

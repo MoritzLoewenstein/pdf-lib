@@ -155,7 +155,7 @@ it('requires an integer minimum page digit count', () => {
 testEngines(
 	'$name collapses inherited paragraph margins and drops them at page starts',
 	async ({ engine }) => {
-		for (const height of [230, 62]) {
+		for (const height of [230, 69]) {
 			const renderer = new engine.Renderer({
 				size: [180, height],
 				margin: 10,
@@ -179,13 +179,11 @@ testEngines(
 			expect(rows.map((row) => row.map((item) => item.text).join(''))).toEqual(
 				height === 230 ? ['ABCDEFG'] : ['AB', 'CD', 'E', 'FG'],
 			);
-			for (const row of rows) expect(height - row[0].y).toBeCloseTo(20.24, 1);
+			for (const row of rows) expect(height - row[0].y).toBeCloseTo(23.12, 1);
 			if (height === 230) {
-				// Separate boxes use the font height; lines inside Delta use the full advance.
-				let baseline = height - 20.24;
-				for (const [i, advance] of [
-					22.24, 14.24, 22.24, 24, 44, 14.24,
-				].entries()) {
+				// Each line occupies 20pt, even at the boundary between nodes.
+				let baseline = height - 23.12;
+				for (const [i, advance] of [28, 20, 28, 24, 44, 20].entries()) {
 					baseline -= advance;
 					expect(rows[0][i + 1].y).toBeCloseTo(baseline, 1);
 				}
@@ -204,7 +202,7 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 		];
 		const options = {
 			fontSize: 10,
-			lineHeight: 0.8,
+			lineHeight: 1,
 			paragraph: { marginTop: 4, marginBottom: '8px' as const },
 			headings: { 1: { fontSize: 10, marginTop: 11, marginBottom: 2 } },
 		};
@@ -225,11 +223,37 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 		]);
 		for (const [i, margin] of [6, 11, 4].entries())
 			expect(lines[i].transform[5] - lines[i + 1].transform[5]).toBeCloseTo(
-				14.24 + margin,
+				10 + margin,
 				2,
 			);
 	},
 );
+
+testEngines(
+	'$name rejects line heights below one before layout',
+	async ({ engine }) => {
+		for (const lineHeight of [0.999, 0, -1, NaN, Infinity]) {
+			expect(() => new engine.Renderer({ lineHeight })).toThrow(/lineHeight/);
+			const label = new Text('A', { lineHeight });
+			const renderer = new engine.Renderer();
+			await expect(renderer.measure(label)).rejects.toThrow(/lineHeight/);
+			const { pdf, diagnostics } = await renderer.add(label).toUint8Array();
+			expect(pdf).toBeNull();
+			expect(diagnostics.errors).toMatchObject([
+				{
+					code: 'invalid-geometry',
+					message: expect.stringContaining('lineHeight'),
+				},
+			]);
+		}
+	},
+);
+
+it('rejects sub-unit line heights in standalone Delta conversion', () => {
+	expect(() => deltaToTypst([{ insert: 'A' }], { lineHeight: 0.99 })).toThrow(
+		/lineHeight/,
+	);
+});
 
 testEngines(
 	'$name inherits line height and applies local overrides',
@@ -238,12 +262,10 @@ testEngines(
 		const normal = new Text('top\nnext');
 		const local = new Text('node\nlocal', { lineHeight: 2.5 });
 		const height = (await renderer.measure(normal)).height;
-		expect((await renderer.measure(local)).height - height).toBeCloseTo(5, 2);
+		expect(height).toBeCloseTo(40, 2);
+		expect((await renderer.measure(local)).height).toBeCloseTo(50, 2);
 		const page = new Page({ gap: 7, alignItems: 'start' }).add(normal, local);
-		expect((await renderer.measure(page)).height).toBeCloseTo(
-			2 * height + 5 + 7,
-			2,
-		);
+		expect((await renderer.measure(page)).height).toBeCloseTo(40 + 50 + 7, 2);
 		renderer.add(
 			page.add(
 				new H2('Head\nmore', { fontSize: 10 }),
@@ -450,7 +472,7 @@ it.each(['left', 'right', 'center'] as const)(
 			const measured = await renderer.measure(node);
 			expect(measured).not.toHaveProperty('lines');
 			const single = await renderer.measure(new Text('AB', node.settings));
-			expect(measured.height - single.height).toBeCloseTo(4 * 12 * 1.2, 2);
+			expect(measured.height - single.height).toBeCloseTo(4 * 12 * 1.4, 2);
 			if (width === 'fit-content') {
 				expect(measured.width).toBeGreaterThanOrEqual(84.8);
 				expect(measured.width).toBeLessThan(86);
@@ -1314,7 +1336,7 @@ testEngines(
 			const [start, middle, end] = page.items.filter((item) =>
 				item.text.trim(),
 			);
-			const extra = (i % 3 === 2 ? 80 : 100) - 12 * 1.424;
+			const extra = (i % 3 === 2 ? 80 : 100) - 12 * 1.4;
 			expect(start.y - middle.y).toBeCloseTo(extra / 2, 1);
 			expect(start.y - end.y).toBeCloseTo(extra, 1);
 		}
@@ -1369,10 +1391,9 @@ it.each(['jsPDF', 'Typst'])(
 		const [natural, ...matrix] = await pdf.boxes();
 		const lineHeight = natural.height - 4 - 12;
 		const baseline = natural.lines[0].y - 4;
-		// Source Sans 3 reserves 1024 units above and 400 below the baseline,
-		// even though LABEL has no descenders (1000 units per em).
-		expect(baseline).toBeCloseTo(14 * 1.024, 2);
-		expect(lineHeight - baseline).toBeCloseTo(14 * 0.4, 2);
+		// A 1.4em line removes 0.012em from each side of the 1.424em font box.
+		expect(baseline).toBeCloseTo(14 * 1.012, 2);
+		expect(lineHeight - baseline).toBeCloseTo(14 * 0.388, 2);
 		for (const [i, box] of matrix.entries()) {
 			const rotated = i >= 9;
 			const along = (i % 3) / 2;
@@ -1554,16 +1575,171 @@ it.each(['jsPDF', 'Typst'])(
 	},
 );
 
+testEngines(
+	'$name keeps trimmed reference links inside their text boxes',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({
+			margin: 0,
+			fontSize: 20,
+			lineHeight: 2,
+			textBox: 'trim-both cap alphabetic',
+		}).add(
+			new Text(Ref.titleLink('#intro'), { width: 60 }),
+			new Text(['P ', Ref.pageLink('#intro')]),
+			new Text('NEXT'),
+			new PageBreak(),
+			new H1('FIRST LAST', { id: 'intro' }),
+		);
+		const { items, annotations } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		const baseline = (word: string) => {
+			const item = items.find((item) => item.str.trim() === word);
+			assert(item);
+			return item.transform[5];
+		};
+		expect(baseline('FIRST') - baseline('LAST')).toBeCloseTo(40);
+		expect(baseline('LAST') - baseline('NEXT')).toBeCloseTo(26.4);
+		const links = annotations
+			.map(({ rect }) => rect)
+			.sort((a, b) => b[3] - a[3]);
+		expect(links).toHaveLength(3);
+		expect(links[0][3]).toBeCloseTo(baseline('FIRST') + 13.2);
+		expect(links[0][1]).toBeGreaterThanOrEqual(links[1][3] - 0.01);
+		expect(links[1][1]).toBeCloseTo(baseline('LAST'));
+		expect(links[2][3]).toBeCloseTo(baseline('LAST'));
+		expect(links[2][1]).toBeCloseTo(baseline('NEXT') + 13.2);
+	},
+);
+
+testEngines(
+	'$name falls back to the typographic ascender for missing cap and x heights',
+	async ({ engine }) => {
+		const renderer = new engine.Renderer({ fontPreset: 'none', fontSize: 20 });
+		await renderer.addFont(
+			new URL('./fixtures/DejaVuSans.ttf', import.meta.url).href,
+		);
+		for (const textBox of [
+			'cap alphabetic',
+			'ex alphabetic',
+			'text alphabetic',
+		] as const) {
+			const { height } = await renderer.measure(new Text('Hx', { textBox }));
+			// DejaVu Sans has an OS/2 ascender of 1556 and 2048 units per em.
+			expect(height).toBeCloseTo((20 * 1556) / 2048);
+		}
+	},
+);
+
+it('Typst links a trimmed title as one box only when the full reference fits', async () => {
+	const reference = [
+		'See ',
+		Ref.titleLink('#intro'),
+		' ',
+		Ref.pageLink('#intro'),
+	];
+	const renderer = new Renderer({
+		fontSize: 20,
+		lineHeight: 2,
+		textBox: 'cap alphabetic',
+	}).add(
+		new Text(reference, { width: 200 }),
+		// The title alone fits in 110 pt, but the prefix pushes LAST to line two.
+		new Text(reference, { width: 110 }),
+		new PageBreak(),
+		new H1('FIRST LAST', { id: 'intro' }),
+	);
+	const { annotations, items } = await firstPage(
+		new Uint8Array(await renderPdf(renderer)),
+	);
+	const links = annotations
+		.map(({ rect }) => rect)
+		.sort((a, b) => b[3] - a[3] || a[0] - b[0]);
+	expect(links).toHaveLength(5);
+	for (const rect of links) expect(rect[3] - rect[1]).toBeCloseTo(13.2);
+	const prefixes = items.filter((item) => item.str.trim() === 'See');
+	expect(links[0][0]).toBeGreaterThan(
+		prefixes[0].transform[4] + prefixes[0].width - 0.01,
+	);
+	expect(links[0][1]).toBeCloseTo(links[1][1]);
+	expect(links[2][1]).toBeCloseTo(prefixes[1].transform[5]);
+	expect(links[2][1] - links[3][1]).toBeCloseTo(40);
+	expect(links[3][1]).toBeCloseTo(links[4][1]);
+});
+
 it.each(['jsPDF', 'Typst'])(
-	'%s floors wrapped baseline spacing at the font box',
+	'%s trims textBox edges without changing wrapped baseline spacing',
+	async (engine) => {
+		const pdf = alignmentFixture(engine);
+		pdf.row([
+			{ textBox: 'trim-both cap alphabetic' },
+			{ textBox: 'trim-both ex text' },
+			{ textBox: 'trim-both text alphabetic' },
+		]);
+		pdf.row(
+			[1.2, 2].map((lineHeight) => ({
+				width: 58,
+				fontSize: 10,
+				lineHeight,
+				textBox: 'trim-both cap alphabetic',
+			})),
+			'FIRST SECOND',
+		);
+		pdf.row(
+			[
+				{ textBoxTrim: 'trim-start', textBoxEdge: 'cap alphabetic' },
+				{ textBox: 'trim-both cap alphabetic', textBoxTrim: 'trim-end' },
+				{ textBoxEdge: 'cap alphabetic' },
+			],
+			'FIRST\nSECOND',
+		);
+		const [cap, ex, baseline, tight, loose, start, end, normal] =
+			await pdf.boxes();
+		for (const [box, top, bottom] of [
+			[start, 0.66, 0.388],
+			[end, 1.012, 0],
+			[normal, 1.012, 0.388],
+		] as const) {
+			expect(box.lines[0].y - 4).toBeCloseTo(14 * top, 2);
+			expect(box.lines[1].y - box.lines[0].y).toBeCloseTo(19.6, 2);
+			expect(box.height - 12 - box.lines[1].y).toBeCloseTo(14 * bottom, 2);
+		}
+		// The variable and static Source Sans faces differ by one font unit at x-height.
+		for (const [box, top, bottom] of [
+			[cap, 0.66, 0],
+			[ex, 0.486, 0.4],
+			[baseline, 1.024, 0],
+		] as const) {
+			expect(Math.abs(box.lines[0].y - 4 - 14 * top)).toBeLessThan(0.015);
+			expect(box.height - 12 - box.lines[0].y).toBeCloseTo(14 * bottom, 2);
+		}
+		for (const [box, advance] of [
+			[tight, 12],
+			[loose, 20],
+		] as const) {
+			expect(box.lines[1].y - box.lines[0].y).toBeCloseTo(advance, 2);
+			expect(box.height - 16).toBeCloseTo(6.6 + advance, 2);
+		}
+	},
+);
+
+it.each(['jsPDF', 'Typst'])(
+	'%s splits positive and negative leading evenly across wrapped lines',
 	async (engine) => {
 		for (const [factor, expected] of [
-			[1.3, 14.24],
+			[1, 10],
+			[1.3, 13],
 			[1.6, 16],
 		]) {
 			const pdf = alignmentFixture(engine, factor);
 			const text = 'FIRST SECOND';
-			pdf.row([{ width: 58, fontSize: 10 }], text);
+			pdf.row(
+				[
+					{ width: 58, fontSize: 10 },
+					{ width: 58, fontSize: 10, textBox: 'trim-both text' },
+				],
+				text,
+			);
 			pdf.row(
 				[
 					{
@@ -1575,8 +1751,8 @@ it.each(['jsPDF', 'Typst'])(
 				],
 				text,
 			);
-			const [horizontal, rotated] = await pdf.boxes();
-			for (const box of [horizontal, rotated])
+			const [horizontal, trimmed, rotated] = await pdf.boxes();
+			for (const box of [horizontal, trimmed, rotated])
 				expect(box.lines.map((line) => line.str.trim())).toEqual([
 					'FIRST',
 					'SECOND',
@@ -1586,13 +1762,17 @@ it.each(['jsPDF', 'Typst'])(
 				2,
 			);
 			expect(rotated.lines[1].x - rotated.lines[0].x).toBeCloseTo(expected, 2);
-			expect(horizontal.height - 16).toBeCloseTo(14.24 + expected, 1);
+			expect(horizontal.height - 16).toBeCloseTo(2 * expected, 2);
+			expect(horizontal.lines[0].y - 4).toBeCloseTo(expected / 2 + 3.12, 2);
+			expect(trimmed.height - 16).toBeCloseTo(14.24 + expected, 2);
+			expect(trimmed.lines[0].y - 4).toBeCloseTo(10.24, 2);
+			expect(trimmed.lines[1].y - trimmed.lines[0].y).toBeCloseTo(expected, 2);
 		}
 	},
 );
 
 it.each([1.3, 1.6])(
-	'uses the font-box floor for wrapped Typst Delta text at factor %s',
+	'uses the requested spacing for wrapped Typst Delta text at factor %s',
 	async (factor) => {
 		const renderer = new Renderer();
 		renderer.add(
@@ -1608,7 +1788,7 @@ it.each([1.3, 1.6])(
 		const lines = items.filter((item) => item.str.trim());
 		expect(lines.map((item) => item.str.trim())).toEqual(['FIRST', 'SECOND']);
 		expect(lines[0].transform[5] - lines[1].transform[5]).toBeCloseTo(
-			factor === 1.3 ? 14.24 : 16,
+			10 * factor,
 			2,
 		);
 	},
@@ -1726,7 +1906,7 @@ testEngines(
 			expect(annotations).toHaveLength(1);
 			const [left, bottom, right, top] = annotations[0].rect;
 			expect([left, right, top]).toEqual([10, 90, 190]);
-			const line = 12 * 1.424;
+			const line = 12 * 1.4;
 			expect(top - bottom).toBeCloseTo(line, 2);
 			const fill = pdfFills(operations).find(
 				({ color }) => color === '#ff0000',
@@ -1779,7 +1959,9 @@ testEngines(
 					right,
 					top,
 				]);
-				expect(top - bottom).toBeGreaterThanOrEqual(i === 0 ? 68 : 34);
+				expect(top - bottom + 0.001).toBeGreaterThanOrEqual(
+					(i === 0 ? 4 : 2) * 16.8,
+				);
 			}
 		} finally {
 			await task.destroy();
@@ -1975,8 +2157,8 @@ testEngines(
 testEngines(
 	'$name allows single lines on either side of a paragraph page break',
 	async ({ engine }) => {
-		for (const before of [0, 65]) {
-			const renderer = new engine.Renderer({ size: [105, 105], margin: 10 });
+		for (const before of [0, 63]) {
+			const renderer = new engine.Renderer({ size: [105, 103], margin: 10 });
 			if (before) renderer.add(new Node({ height: before }));
 			renderer.add(
 				new Paragraph(
@@ -3213,7 +3395,7 @@ it('keeps wrapped Typst cards in reading order and drops the gap at page breaks'
 	for (const items of rows) {
 		expect(items.map((item) => item.x)).toEqual([16, 116, 16, 116]);
 		expect(items[0].y).toEqual(rows[0][0].y);
-		expect(Math.abs(items[2].y - items[0].y)).toBeCloseTo(42.088, 1);
+		expect(Math.abs(items[2].y - items[0].y)).toBeCloseTo(41.8, 1);
 	}
 });
 
@@ -3270,7 +3452,7 @@ it('starts a stretched Typst column in the remaining page space', async () => {
 });
 
 it('includes gaps and padding in Typst flex column overflow checks', async () => {
-	for (const height of [49, 50]) {
+	for (const height of [48, 49]) {
 		const renderer = new Renderer();
 		renderer.add(
 			new Column(
@@ -3282,9 +3464,9 @@ it('includes gaps and padding in Typst flex column overflow checks', async () =>
 			),
 		);
 		const { diagnostics } = await renderer.toArrayBuffer();
-		// Two 12 pt Source Sans 3 lines plus 15 pt of spacing need 49.176 pt.
+		// Two 12 pt lines at 1.4 plus 15 pt of spacing need 48.6 pt.
 		expect(diagnostics.errors.map((error) => error.code)).toEqual(
-			height === 49 ? ['vertical-overflow'] : [],
+			height === 48 ? ['vertical-overflow'] : [],
 		);
 	}
 });
@@ -3475,9 +3657,7 @@ it('Typst keeps repeated nested labels flush unless the column specifies a gap',
 	);
 	expect(text).toEqual(Array(4).fill(['North', 'South']).flat());
 	const labels = items.filter((item) => item.str.trim());
-	for (const [i, distance] of [
-		14.24, 20.24, 14.24, 20.24, 14.24, 20.24, 21.24,
-	].entries()) {
+	for (const [i, distance] of [14, 20, 14, 20, 14, 20, 21].entries()) {
 		expect(labels[i].transform[5] - labels[i + 1].transform[5]).toBeCloseTo(
 			distance,
 			2,
@@ -5563,7 +5743,7 @@ it.each(['jspdf', 'typst'])(
 		const [referenceFirst, referenceAfter, referenceEnd] = await render('');
 		expect(first).toBeCloseTo(referenceFirst, 2);
 		expect(after).toBeCloseTo(referenceAfter, 2);
-		expect(referenceEnd - end).toBeCloseTo(2 * 12 * 1.424, 2);
+		expect(referenceEnd - end).toBeCloseTo(2 * 12 * 1.4, 2);
 	},
 );
 

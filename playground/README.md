@@ -80,6 +80,8 @@ node playground/render-test-pdfs.ts --engine=typst test-everything
 
 ## Typography: Reading Type
 
+The [line-height case](cases/line-height.ts) compares three `lineHeight` values across seven `textBox` settings, then shows every `textBoxTrim` and `textBoxEdge` pair. Run `node playground/render-test-pdfs.ts line-height` and `pnpm run playground line-height` to compare the same samples in jsPDF and Typst.
+
 The [typography case](cases/typography.ts) pairs DejaVu Serif headings with Source Sans 3 paragraphs. Open the exported PDF and follow a title or page number in the automatic contents list. The footer links back to the list. Try renaming a section to see the contents update.
 
 ```sh

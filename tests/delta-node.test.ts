@@ -240,7 +240,8 @@ describe('Delta', () => {
 			(call) => call.text === 'Hello',
 		);
 		expect(firstTextCall).toBeDefined();
-		expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 0.8);
+		// Mock ascent is 0.8em; a 1.2em line adds 0.1em above and below.
+		expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 0.9);
 	});
 
 	it('starts small caption text directly below an image when margins are zero', async () => {
@@ -269,7 +270,7 @@ describe('Delta', () => {
 			(call) => call.text === 'Caption text',
 		);
 		expect(firstTextCall).toBeDefined();
-		expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 0.8);
+		expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 0.9);
 	});
 
 	it('starts list content directly below an image without inserting an extra line', async () => {
@@ -299,9 +300,9 @@ describe('Delta', () => {
 			(call) => call.text === 'Bullet item',
 		);
 		expect(firstTextCall).toBeDefined();
-		expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 0.8);
+		expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 1.1);
 		expect(renderer.doc.circle).toHaveBeenCalledTimes(1);
-		expect(renderer.doc.circle.mock.calls[0][1]).toBeCloseTo(106);
+		expect(renderer.doc.circle.mock.calls[0][1]).toBeCloseTo(109.6);
 	});
 
 	it('keeps mixed inline formatting aligned immediately below an image', async () => {
@@ -332,8 +333,8 @@ describe('Delta', () => {
 			(call) => call.text === 'Bold' || call.text === 'Italic',
 		);
 		expect(renderedTextCalls).toHaveLength(2);
-		expect(renderedTextCalls[0]?.y).toBeCloseTo(100 + 12 * 0.8);
-		expect(renderedTextCalls[1]?.y).toBeCloseTo(100 + 12 * 0.8);
+		expect(renderedTextCalls[0]?.y).toBeCloseTo(100 + 12 * 0.9);
+		expect(renderedTextCalls[1]?.y).toBeCloseTo(100 + 12 * 0.9);
 	});
 
 	it.each([['\n\n'], ['\n', '\n'], ['', '\n', '', '\n']])(
@@ -363,7 +364,7 @@ describe('Delta', () => {
 				(call) => call.text === 'Hello',
 			);
 			expect(firstTextCall).toBeDefined();
-			expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 1.2 + 12 * 0.8);
+			expect(firstTextCall?.y).toBeCloseTo(100 + 12 * 1.2 + 12 * 0.9);
 		},
 	);
 

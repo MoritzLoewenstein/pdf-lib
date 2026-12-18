@@ -55,11 +55,73 @@ export function textSettings(settings: TextSettings): TextSettings {
 	};
 }
 
+const trims = ['none', 'trim-start', 'trim-end', 'trim-both'] as const;
+type Trim = (typeof trims)[number];
+const edges = {
+	auto: { top: 'ascender', bottom: 'descender' },
+	text: { top: 'ascender', bottom: 'descender' },
+	'text text': { top: 'ascender', bottom: 'descender' },
+	'text alphabetic': { top: 'ascender', bottom: 'baseline' },
+	'cap text': { top: 'cap-height', bottom: 'descender' },
+	'cap alphabetic': { top: 'cap-height', bottom: 'baseline' },
+	'ex text': { top: 'x-height', bottom: 'descender' },
+	'ex alphabetic': { top: 'x-height', bottom: 'baseline' },
+} as const;
+type Edge = keyof typeof edges;
+
+export interface TextBoxSettings {
+	/** CSS text-box subset. Trimming changes outer edges, not baseline spacing. */
+	textBox?: 'normal' | Trim | Edge | `${Trim} ${Edge}` | `${Edge} ${Trim}`;
+	/** Which outer lines to trim. Defaults to none. */
+	textBoxTrim?: Trim;
+	/** Font metrics for trimmed edges. Defaults to auto (ascender and descender). */
+	textBoxEdge?: Edge;
+}
+
+export function resolveTextBox(
+	{ textBox, textBoxTrim, textBoxEdge }: TextBoxSettings,
+	defaults?: TextBoxSettings,
+) {
+	let trim = defaults?.textBoxTrim ?? 'none';
+	let edge = defaults?.textBoxEdge ?? 'auto';
+	if (textBox !== undefined) {
+		const parts = textBox.split(' ');
+		const explicit = trims.find((t) => parts[0] === t || parts.at(-1) === t);
+		trim = explicit ?? (textBox === 'normal' ? 'none' : 'trim-both');
+		if (explicit) parts.splice(parts.indexOf(explicit), 1);
+		edge =
+			textBox === 'normal' || !parts.length
+				? 'auto'
+				: (parts.join(' ') as Edge);
+		if (!Object.hasOwn(edges, edge))
+			throw new RangeError(`Unsupported textBox: ${textBox}`);
+	}
+	if (textBoxTrim !== undefined && !trims.includes(textBoxTrim))
+		throw new RangeError(`Unsupported textBoxTrim: ${textBoxTrim}`);
+	if (textBoxEdge !== undefined && !Object.hasOwn(edges, textBoxEdge))
+		throw new RangeError(`Unsupported textBoxEdge: ${textBoxEdge}`);
+	return { textBoxTrim: textBoxTrim ?? trim, textBoxEdge: textBoxEdge ?? edge };
+}
+
+export function textEdges({ textBoxTrim, textBoxEdge }: TextBoxSettings) {
+	if (!textBoxTrim || textBoxTrim === 'none') return;
+	const { top, bottom } = edges[textBoxEdge ?? 'auto'];
+	return {
+		top: textBoxTrim === 'trim-end' ? undefined : top,
+		bottom: textBoxTrim === 'trim-start' ? undefined : bottom,
+	};
+}
+
 export function applyTextDefaults(
 	settings: Resolved<TextSettings>,
-	{ fontSize, headings }: { fontSize: number; headings?: Headings },
+	defaults: TextBoxSettings & {
+		fontSize: number;
+		headings?: Headings;
+	},
 	inheritBottomMargin: boolean,
 ) {
+	const { fontSize, headings } = defaults;
+	Object.assign(settings, resolveTextBox(settings, defaults));
 	const level = settings.headingLevel;
 	if (level === undefined) {
 		settings.fontSize ??= fontSize;

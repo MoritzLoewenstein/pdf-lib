@@ -20,6 +20,7 @@ import { bundledFontFamily } from '../shared/font-preset.ts';
 import {
 	applyTextDefaults,
 	headingStyle,
+	textEdges,
 	textSettings,
 } from '../shared/headings.ts';
 import {
@@ -54,7 +55,8 @@ import type {
 } from '../shared/types.ts';
 import { parseLink } from '../shared/util.ts';
 import {
-	bundledFontBoxEm,
+	bundledEdges,
+	bundledLeading,
 	deltaSource,
 	firstTarget,
 	pageExpression,
@@ -933,7 +935,7 @@ export class Row extends Node {
 	/** @internal Native text measurements proved this row fits on the current page. */
 	fitsPage = false;
 	/** @internal A grid cell can use the same worker measurements for content and height. */
-	cellStack?: { source: string; index: number };
+	cellStack?: { source: string; index: number; height: number };
 	/** @internal Precomputed remote row layouts for definite containing widths. */
 	flexLabelHeight?: string;
 	textGrid?: string;
@@ -1479,6 +1481,20 @@ export class Text extends Node {
 	get #fontSize() {
 		return this.settings.fontSize ?? this.renderer.fontSize;
 	}
+	get lineAdvance() {
+		return (
+			this.#fontSize * (this.settings.lineHeight ?? this.renderer.lineHeight)
+		);
+	}
+	get leading() {
+		return (
+			this.#fontSize *
+			bundledLeading(
+				this.settings,
+				this.settings.lineHeight ?? this.renderer.lineHeight,
+			)
+		);
+	}
 	get splittable(): boolean {
 		return (
 			(this.settings.breakInside ??
@@ -1653,12 +1669,7 @@ export class Text extends Node {
 		return `pdf-lib-fit(${cap}, ${box})`;
 	}
 	get compactParagraph() {
-		return (
-			this.fontBox !== undefined &&
-			this.settings.textAlign === 'left' &&
-			this.#fontSize * (this.settings.lineHeight ?? this.renderer.lineHeight) <=
-				this.fontBox
-		);
+		return this.fontBox !== undefined && this.settings.textAlign === 'left';
 	}
 	textLayout(
 		lines = this.lines,
@@ -1671,8 +1682,21 @@ export class Text extends Node {
 				s.width === 'fit-content'
 					? Math.min(this.maxWidth, this.availableWidth) - this.totalInsetX
 					: this.innerWidth;
+			const trimmed = !!textEdges(s);
+			const wrapTitle =
+				trimmed &&
+				s.pageParts.some(
+					(part) => part.href && !part.pageField && /[ \t\n]/.test(part.text),
+				);
 			const body = s.pageParts
 				.map(({ text, href, pageField }) => {
+					// Link the box, not the glyphs: native inline links add padding.
+					if (href && trimmed) {
+						const target = targetLabel(href.slice(1));
+						if (pageField)
+							return `#link(${target}, box(${pageExpression(pageField)}))`;
+						return `#pdf-lib-title(${target}, ${quoted(text.replaceAll('\r\n', '\n'))}, ${wrapTitle ? 'wrap' : 'false'})`;
+					}
 					const value = pageField
 						? `#(${pageExpression(pageField)})`
 						: text
@@ -1682,9 +1706,22 @@ export class Text extends Node {
 					return withLink(value, href ?? null);
 				})
 				.join('');
-			literal = s.wrapReferences
-				? `#context [${body}]`
-				: pageLabelSource(`[${body}]`, this.dynamicWidth ? undefined : width);
+			if (wrapTitle) {
+				// A prefix or page number can push a title onto another line.
+				const wrap =
+					this.dynamicWidth ||
+					s.pageParts.some((part) => part.text.includes('\n'));
+				literal = wrap
+					? `#context { let wrap = true; [${body}] }`
+					: `#context {
+					let row(wrap) = [${body}]
+					let single = row(false)
+					if measure(single).width > ${width}pt { row(true) } else { single }
+				}`;
+			} else
+				literal = s.wrapReferences
+					? `#context [${body}]`
+					: pageLabelSource(`[${body}]`, this.dynamicWidth ? undefined : width);
 		}
 		if (
 			!this.measurementOnly &&
@@ -1727,21 +1764,25 @@ export class Text extends Node {
 			s.textAlign === 'left' &&
 			this.minHeightAlign === 'top'
 		) {
-			const leading = Math.max(
-				0,
-				this.#fontSize * (s.lineHeight ?? this.renderer.lineHeight) -
-					this.fontBox,
-			);
+			const leading = this.leading;
+			const factor = s.lineHeight ?? this.renderer.lineHeight;
+			// Grids set normal edges for plain cells, even when Text defaults to trim.
+			const args =
+				factor === this.renderer.lineHeight && s.textBoxTrim === 'none'
+					? ''
+					: `, ${bundledEdges(factor, s)}`;
 			const fill =
 				s.color === '#000000'
 					? ''
 					: `, fill: ${typstColor(s.color) ?? 'black'}`;
 			const weight = s.fontWeight === 'bold' ? ', weight: "bold"' : '';
 			const style = s.fontStyle === 'italic' ? ', style: "italic"' : '';
-			const body = `#text(size: ${this.#fontSize}pt${fill}${weight}${style})[${text}]`;
-			return mode === 'inline'
-				? body
-				: `#par(spacing: 0pt, leading: ${leading}pt)[${body}]`;
+			const body = `#text(size: ${this.#fontSize}pt${args}${fill}${weight}${style})[${text}]`;
+			if (mode === 'inline')
+				return leading && this.intrinsicSize?.width !== this.width
+					? `#set par(leading: ${leading}pt)\n${body}`
+					: body;
+			return `#par(spacing: 0pt, leading: ${leading}pt)[${body}]`;
 		}
 		const font = this.renderer.fontFamily(s.fontFamily, s, this.warnings);
 		const align =
@@ -1757,10 +1798,27 @@ export class Text extends Node {
 				: `(${expression}, ${quoted(bundledFontFamily)})`;
 		const factor =
 			s.lineHeight === undefined ? '' : `, factor: ${s.lineHeight}`;
-		const macro = this.renderer.isBundledFont(font)
-			? 'pdf-lib-text'
-			: 'pdf-lib-custom-text';
+		const bundled = this.renderer.isBundledFont(font);
+		const macro = bundled ? 'pdf-lib-text' : 'pdf-lib-custom-text';
 		const paragraph = (body: string) => {
+			const edges = textEdges(s);
+			// Restore the trimmed height between lines, never outside the paragraph.
+			if (edges && bundled) {
+				body = `#set par(leading: ${this.leading}pt)\n#set text(${bundledEdges(s.lineHeight ?? this.renderer.lineHeight, s)})\n${body}`;
+			} else if (edges) {
+				const edgeArgs = [
+					edges.top && `top-edge: "${edges.top}"`,
+					edges.bottom && `bottom-edge: "${edges.bottom}"`,
+				]
+					.filter(Boolean)
+					.join(', ');
+				body = `#context {
+				let advance = text.size * ${s.lineHeight ?? this.renderer.lineHeight}
+				set par(leading: advance - measure(text(${edgeArgs}, "H")).height)
+				set text(${edgeArgs})
+				[${body}]
+			}`;
+			}
 			const source = `#${macro}(${family}, ${this.renderer.length(this.#fontSize)}, ${typstColor(s.color) ?? 'black'}, ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'}, ${s.textAlign === 'justify'}${factor})[${body}]`;
 			return s.lang ? `#text(${typstLanguage(s.lang)})[${source}]` : source;
 		};
@@ -1975,11 +2033,7 @@ export class RichTextFlow extends Node {
 	}
 	get #blankHeight() {
 		return (
-			this.#fontSize *
-			Math.max(
-				bundledFontBoxEm,
-				this.settings.lineHeight ?? this.renderer.lineHeight,
-			)
+			this.#fontSize * (this.settings.lineHeight ?? this.renderer.lineHeight)
 		);
 	}
 	// Typst discards weak gaps at a container boundary; carry them in the outer flow instead.
@@ -2053,7 +2107,7 @@ export class RichTextFlow extends Node {
 			});
 			const indent =
 				paddingLeft ?? Math.max(0, 18 - points(parent.fontSize ?? r.fontSize));
-			return `#[${wrap(`#context ${ordered ? 'enum' : 'list'}(indent: ${points(indent)}pt, spacing: par.leading + ${points(gap ?? 0)}pt, ${items.join(',')})`)}]`;
+			return `#[${wrap(`#${ordered ? 'enum' : 'list'}(indent: ${points(indent)}pt, spacing: ${points(gap ?? 0)}pt, ${items.join(',')})`)}]`;
 		};
 		const assets = new Map(
 			await Promise.all(

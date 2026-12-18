@@ -379,7 +379,18 @@ renderer.add(
 
 ### Text, headings, paragraphs, and lists
 
-Set `new Renderer({ lineHeight: 1.6 })` to change the default spacing for text, headings, rich text, lists and cells. Override it on a node, for example `new Text('First\nSecond', { fontSize: 10, lineHeight: 2 })` for 20 pt between baselines. The default is `1.2`. Both renderers keep at least the font's own height between lines and add no extra leading after the last line. Use `gap` or margins for spacing between nodes.
+`lineHeight` defaults to `1.4` and must be a finite number of at least `1`. Set `new Renderer({ lineHeight: 1.6 })` for text, headings, rich text, lists and cells, or override it on a node. With `textBox: 'normal'` (the default), `new Text('First\nSecond', { fontSize: 10, lineHeight: 2 })` has two 20 pt lines and a total height of 40 pt before padding. Like CSS, the renderer splits the difference between the requested line height and the font's natural height evenly above and below the text. Tight lines can overlap, especially with accents or descenders.
+
+For a label with equal padding above the capitals and below the baseline, use `new Text('PAID', { textBox: 'trim-both cap alphabetic', padding: 6 })`. Set `textBox` on the renderer for all `Text` nodes and headings, or use `'normal'` on a node to restore the default. This setting does not apply to rich text or Delta.
+
+`textBox` is shorthand for two settings. For example, `{ textBoxTrim: 'trim-both', textBoxEdge: 'cap alphabetic' }` gives the same result as `{ textBox: 'trim-both cap alphabetic' }`.
+
+- `textBoxTrim` selects the first line's top (`trim-start`), the last line's bottom (`trim-end`), both (`trim-both`) or neither (`none`, the default).
+- `textBoxEdge` pairs a top metric (`text`, `cap`, or `ex` for ascender, capital height, or x-height) with a bottom metric (`text` or `alphabetic` for descender or baseline). `auto` (the default), `text` and `text text` all use the ascender and descender. Setting the edge alone does not enable trimming.
+
+A node can override either renderer setting independently. A shorthand resets both settings: `normal` means `none` and `auto`, `cap alphabetic` implies `trim-both`, and `trim-start` alone uses `auto`. Explicit longhands on the same object take precedence regardless of property order. Wrapped lines keep their baseline spacing. Accents and descenders can extend into the padding. Leave room for them.
+
+If a custom font lacks a capital height or x-height, the renderer uses the font’s ascender for that edge. In those fonts, `cap` or `ex` can leave more space above the letters than you expect.
 
 Set `paragraph` on the renderer to give standalone `Paragraph` nodes and ordinary paragraphs in `Delta` the same default margins. Both margins default to zero. Override either edge independently, including with `0`:
 

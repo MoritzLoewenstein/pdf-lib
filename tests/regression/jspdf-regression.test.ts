@@ -150,7 +150,7 @@ describe('Renderer regression', () => {
 			async function render(lang: string) {
 				const renderer = new Renderer({
 					lang,
-					size: [140, 70],
+					size: [140, 75],
 					marginTop: 20,
 					marginBottom: 20,
 					marginLeft: 24,
@@ -186,7 +186,7 @@ describe('Renderer regression', () => {
 		},
 	);
 
-	it('keeps a single line fixed while leading still controls wrapped lines', async () => {
+	it('distributes leading across single and wrapped lines while centering rotated text', async () => {
 		async function positions(leading: number) {
 			const renderer = new Renderer({ lineHeight: leading });
 			renderer.add(
@@ -231,13 +231,14 @@ describe('Renderer regression', () => {
 			secondWithLeading,
 			rotatedWithLeading,
 		] = await positions(1.6);
-		expect(oneWithLeading.y).toBe(one.y);
-		// A factor below Source Sans 3's 1.424 em box cannot shorten the advance.
-		expect(first.y - second.y).toBeCloseTo(17.09, 1);
+		expect(one.y - oneWithLeading.y).toBeCloseTo((9 * 0.45) / 2, 1);
+		expect(first.y - second.y).toBeCloseTo(13.8, 1);
 		expect(firstWithLeading.y - secondWithLeading.y).toBeCloseTo(19.2, 1);
 		expect(rotatedWithLeading.x).toBe(rotated.x);
-		// Only the gap in the two-line box grows; the label stays put within its own box.
-		expect(rotated.y - rotatedWithLeading.y).toBeCloseTo(2.1, 1);
+		// The two preceding blocks grow by 0.45 times their combined font sizes.
+		expect(
+			Math.abs(rotated.y - rotatedWithLeading.y - (9 + 2 * 12) * 0.45),
+		).toBeLessThan(0.1);
 	});
 
 	it('renders Delta colors and falls back to the configured text or link color', async () => {
@@ -438,10 +439,10 @@ describe('Renderer regression', () => {
 			expect(first[2]).toBeCloseTo(124, 1);
 			expect(second[0]).toBeCloseTo(24, 1);
 			expect(second[2]).toBeCloseTo(24 + 10 * 7.2, 1);
-			// Courier's box spans 1.055 em. Leading between lines isn't clickable.
-			expect(first[3] - second[3]).toBeCloseTo(12 * 1.2, 1);
+			// Each link covers its line box up to the next line.
+			expect(first[3] - second[3]).toBeCloseTo(12 * 1.4, 1);
 			for (const rect of [first, second])
-				expect(rect[3] - rect[1]).toBeCloseTo(12 * 1.055, 1);
+				expect(rect[3] - rect[1]).toBeCloseTo(12 * 1.4, 1);
 		} finally {
 			await task.destroy();
 		}
@@ -822,7 +823,7 @@ describe('Renderer regression', () => {
 		'keeps wrapped Delta headings with the next content (nested=%s)',
 		async (nested) => {
 			const renderer = new Renderer({ marginTop: 0, marginBottom: 24 });
-			const lead = Array.from({ length: 53 }, (_, i) => `Lead ${i + 1}`);
+			const lead = Array.from({ length: 45 }, (_, i) => `Lead ${i + 1}`);
 			const tail = Array.from({ length: 55 }, (_, i) => `Body ${i + 1}`);
 			const node = new Delta(
 				[

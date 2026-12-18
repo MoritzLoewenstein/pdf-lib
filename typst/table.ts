@@ -65,6 +65,7 @@ function stackHeight(body: Node, width: number) {
 		if (item.cellStack) {
 			sizes ??= [];
 			sizes.push(item.cellStack.index);
+			height += item.cellStack.height;
 			continue;
 		}
 		const labels = item.stackLabels();

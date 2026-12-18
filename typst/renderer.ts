@@ -224,7 +224,7 @@ export class Renderer extends TypstDocument {
 			}
 			const { fontSize, fontWeight, fontStyle } = node.settings;
 			if (mode === 'fontBox') {
-				node.fontBox = (fontSize ?? this.fontSize) * bundledFontBoxEm;
+				node.fontBox = node.lineAdvance - node.leading;
 				if (
 					!(node.parent instanceof Row) ||
 					node.settings.width !== 'fit-content'
@@ -233,7 +233,7 @@ export class Renderer extends TypstDocument {
 			}
 			const probe = item instanceof Node ? undefined : item;
 			let key = `${fontSize}:${fontWeight}:${fontStyle}`;
-			if (probe) key += `:${probe.width}:${node.settings.lineHeight}`;
+			if (probe) key += `:${probe.width}`;
 			const group = groups.get(key) ?? [];
 			group.push({ node, label, probe });
 			groups.set(key, group);
@@ -245,7 +245,6 @@ export class Renderer extends TypstDocument {
 					fontSize = this.fontSize,
 					fontWeight,
 					fontStyle,
-					lineHeight = this.lineHeight,
 				} = group[0].node.settings;
 				const sizes = measureLabels(
 					new Set(group.map((item) => item.label)),
@@ -253,12 +252,22 @@ export class Renderer extends TypstDocument {
 					fontWeight === 'bold',
 					fontStyle === 'italic',
 					group[0].probe?.width,
-					Math.max(0, fontSize * (lineHeight - bundledFontBoxEm)),
 				);
 				for (const { node, label, probe } of group) {
-					const size = sizes.get(label);
-					if (!size) remaining.push(node);
-					else if (mode === 'width') node.fitLabel(size);
+					const measured = sizes.get(label);
+					if (!measured) {
+						remaining.push(node);
+						continue;
+					}
+					// The compiler returns stacked natural font boxes at zero leading.
+					const size = {
+						width: measured.width,
+						height:
+							(measured.height / bundledFontBoxEm) *
+								(node.settings.lineHeight ?? this.lineHeight) -
+							node.leading,
+					};
+					if (mode === 'width') node.fitLabel(size);
 					else if (probe) probe.measuredHeight = size.height;
 					else if (node.parent instanceof Row) {
 						node.fittedWidth = Math.min(
@@ -629,7 +638,9 @@ export class Renderer extends TypstDocument {
 						child instanceof Text &&
 						child.splittable &&
 						child.fontBox !== undefined &&
-						child.lines.filter((line) => line.trim()).length * child.fontBox >
+						child.lines.filter((line) => line.trim()).length *
+							child.lineAdvance -
+							child.leading >
 							entry.limit + 0.01
 					) {
 						node.fragmented = true;
@@ -815,6 +826,9 @@ export class Renderer extends TypstDocument {
 		const natural = labels.size
 			? (await this.#loadCompiler()).measureLabels(labels, this.fontSize)
 			: undefined;
+		if (natural)
+			for (const size of natural.values())
+				size.height = this.fontSize * this.lineHeight;
 		const grids = limits.flatMap(({ node, path, limit, breakable }) =>
 			node instanceof GridLayout
 				? [

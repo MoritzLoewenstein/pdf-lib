@@ -1,4 +1,5 @@
 import type { FontNames } from '@depup/pdf-lib__standard-fonts';
+import { type TextBoxSettings, textEdges } from '../shared/headings.ts';
 import type { Diagnostic } from '../shared/layout-diagnostics.ts';
 import type { Renderer } from './Renderer.ts';
 
@@ -8,19 +9,39 @@ export function fontMetrics(
 	renderer: Renderer,
 	size: number,
 	factor = renderer.lineHeight,
+	settings?: TextBoxSettings,
 ) {
 	const font = renderer.doc.getFont();
-	const bounds = font.isStandardFont
+	const standard = font.isStandardFont
 		? renderer.standardFonts?.Font.load(font.postScriptName as FontNames)
-				.FontBBox
 		: undefined;
+	const bounds = standard?.FontBBox;
 	const ascent = ((bounds?.[3] ?? font.metadata.ascender ?? 800) * size) / 1000;
 	const descent =
 		(-(bounds?.[1] ?? font.metadata.decender ?? -200) * size) / 1000;
+	const edges = settings && textEdges(settings);
+	const lineAdvance = size * factor;
+	const halfLeading = (lineAdvance - ascent - descent) / 2;
+	// Only trimmed edges use Typst's typographic metrics. jsPDF leaves the
+	// OS/2 table in font units, unlike its normalized line metrics above.
+	const { os2, head } = font.metadata;
+	const scale = size / (head?.unitsPerEm ?? 1000);
+	const height =
+		edges?.top === 'cap-height'
+			? (standard?.CapHeight ?? os2?.capHeight)
+			: edges?.top === 'x-height'
+				? (standard?.XHeight ?? os2?.xHeight)
+				: undefined;
+	const top = height > 0 ? height : os2?.ascent;
+	const bottom = os2?.descent < 0 ? -os2.descent * scale : descent;
 	return {
-		ascent,
-		descent,
-		lineAdvance: Math.max(size * factor, ascent + descent),
+		ascent: !edges?.top ? ascent + halfLeading : top > 0 ? top * scale : ascent,
+		descent: !edges?.bottom
+			? descent + halfLeading
+			: edges.bottom === 'baseline'
+				? 0
+				: bottom,
+		lineAdvance,
 	};
 }
 

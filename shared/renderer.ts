@@ -1,5 +1,5 @@
 import type { FontPreset } from './font-preset.ts';
-import type { Headings } from './headings.ts';
+import type { Headings, TextBoxSettings } from './headings.ts';
 import type { Length } from './length.ts';
 import { resolveMargins } from './margins.ts';
 import type { PageOptions } from './page-size.ts';
@@ -16,13 +16,14 @@ import {
 
 export interface RendererOptions
 	extends PageOptions,
+		TextBoxSettings,
 		PageMargins,
 		DocumentMetadata,
 		ListOptions,
 		CellDefaults {
 	/** Base font size for text and scaled headings. Defaults to 12 pt. */
 	fontSize?: Length;
-	/** Default line spacing as a multiplier of the font size. Defaults to 1.2. */
+	/** Baseline spacing as a multiplier of the font size. Minimum 1, default 1.4. */
 	lineHeight?: number;
 	paragraph?: ParagraphStyle;
 	headings?: Headings;

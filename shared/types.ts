@@ -1,5 +1,5 @@
 import type { LinkFactory } from './contents.ts';
-import type { HeadingLevel, Headings } from './headings.ts';
+import type { HeadingLevel, Headings, TextBoxSettings } from './headings.ts';
 import type { BoxLengths, Gap, Length, Percentage } from './length.ts';
 import type { PageOptions } from './page-size.ts';
 import type { ReferencePart } from './reference.ts';
@@ -179,6 +179,7 @@ export interface RowSettings extends ContainerSettings {
 
 export interface TextSettings
 	extends NodeSettings<Length | Percentage | 'fit-content'>,
+		TextBoxSettings,
 		FontFaceOptions {
 	/** Allow horizontal text to fragment (`auto`) or keep it intact (`avoid`, the default for headings). */
 	breakInside?: 'auto' | 'avoid';
@@ -195,7 +196,7 @@ export interface TextSettings
 	wrapReferences?: boolean;
 	lang?: string;
 	fontSize?: Length;
-	/** Unitless baseline spacing, with a minimum of the font box height. */
+	/** Unitless baseline spacing, at least 1. */
 	lineHeight?: number;
 	fontFamily?: string;
 	color?: ColorInput;
@@ -214,7 +215,7 @@ export interface ParagraphSettings extends NodeSettings {
 	textDecorationThickness?: Length;
 	/** How to annotate bare HTTP(S) URLs. Inherits the renderer's default. */
 	autoLinkBehavior?: AutoLinkBehavior;
-	/** Unitless multiplier of the font size. */
+	/** Unitless multiplier of the font size, at least 1. */
 	lineHeight?: number;
 	textAlign?: 'left' | 'center' | 'right' | 'justify';
 }

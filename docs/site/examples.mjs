@@ -8,6 +8,7 @@ const dist = new URL('./dist/', import.meta.url);
 const titles = {
 	'low-water': 'Low Water',
 	typography: 'Reading Type',
+	'line-height': 'Line height & trim',
 	'test-everything': 'Orbit After Dark',
 	'paginated-report': 'Report pagination',
 	'delta-node': 'Quill Delta rich text',

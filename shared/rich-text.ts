@@ -12,6 +12,12 @@ import type {
 	ParagraphStyle,
 } from './types.ts';
 
+export function resolveLineHeight(value = 1.4) {
+	if (!Number.isFinite(value) || value < 1)
+		throw new RangeError('lineHeight must be finite and at least 1.');
+	return value;
+}
+
 export function paragraphMargins(
 	style?: ParagraphStyle,
 	defaults?: ParagraphStyle,

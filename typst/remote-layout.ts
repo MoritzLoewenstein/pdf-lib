@@ -141,7 +141,8 @@ export function cellStack(row: Row) {
 		row.innerWidth <= 0
 	)
 		return;
-	const sizes: string[] = [];
+	const widths: string[] = [];
+	let height = 0;
 	const indices: number[] = [];
 	const items: string[] = [];
 	for (const node of row.nodes) {
@@ -149,7 +150,9 @@ export function cellStack(row: Row) {
 		if (
 			!(node instanceof Text) ||
 			!node.plainText ||
-			!node.compactParagraph ||
+			node.fontBox === undefined ||
+			node.settings.textAlign !== 'left' ||
+			node.settings.linkFactory ||
 			node.settings.width !== 'fit-content' ||
 			node.settings.flexGrow ||
 			node.settings.flexBasis !== undefined ||
@@ -157,16 +160,17 @@ export function cellStack(row: Row) {
 			(align !== 'start' && align !== 'stretch')
 		)
 			return;
-		const measured = labelSize(node);
-		if (!measured) return;
-		const { ref, index } = measured.width;
-		sizes.push(`pdf-lib-computed.${ref}.at(i${indices.length})`);
+		// A remote fontBox is only assigned to a plain, single-line label.
+		const lines = node.lines;
+		const { ref, index } = labels.measure(lines[0], node.settings).width;
+		widths.push(`pdf-lib-computed.${ref}.at(i${indices.length}).width`);
+		height = Math.max(height, node.fontBox);
 		indices.push(index);
-		items.push(`[${node.textLayout(node.lines, 'inline')}]`);
+		items.push(`[${node.textLayout(lines, 'inline')}]`);
 	}
 	const gap = `${s.columnGap}pt`;
 	// Share the width, gap and font groups across cards with different labels.
-	const fn = `(${indices.map((_, i) => `i${i}`).join(',')}) = fit(${row.innerWidth}pt, ${gap}, (${sizes.join(',')},))`;
+	const fn = `(${indices.map((_, i) => `i${i}`).join(',')}) = fit(${row.innerWidth}, ${s.columnGap * (indices.length - 1)}, (${widths.join(',')},))`;
 	let name = labels.stackFunctions.get(fn);
 	if (!name) {
 		name = `f${labels.stackFunctions.size}`;
@@ -180,12 +184,12 @@ export function cellStack(row: Row) {
 	}
 	return {
 		index,
+		height,
 		source: `#pdf-lib-stack(${index}, ${gap}, (${items.join(',')},))`,
 	};
 }
 
-// A length is the single-line height. Otherwise keep the capped tracks for
-// the wrapping grid and leave the enclosing row's height automatic.
+// Only wrapped stacks need explicit tracks and an automatic row height.
 export function gridSource(labels: import('./computations.ts').LabelBatch) {
 	const { stacks, stackFunctions, rowFunctions, cellWidths } = labels;
 	// Like local cellMeasurement, probe just beyond the edge because Typst
@@ -204,32 +208,19 @@ export function gridSource(labels: import('./computations.ts').LabelBatch) {
 			.join('');
 	if (!stacks.size) return rows;
 	return `${rows}#let pdf-lib-stacks = {
-  let fit(limit, gap, sizes) = {
-    let widths = sizes.map(s => s.width * 1pt)
-    if widths.sum() + gap * (sizes.len() - 1) <= limit {
-      calc.max(..sizes.map(s => s.height)) * 1pt
-    } else { widths.map(w => calc.min(limit, w)) }
+  let fit(limit, gaps, widths) = {
+    if widths.sum() + gaps > limit { widths.map(w => calc.min(limit, w) * 1pt) }
   }
   ${[...stackFunctions].map(([fn, name]) => `let ${name}${fn}`).join('\n  ')}
   (${[...stacks.keys()].join(',')},)
 }
 #let pdf-lib-stack(index, gap, items) = {
   let size = pdf-lib-stacks.at(index)
-  if type(size) == array { grid(columns: size, column-gutter: gap, ..items) }
+  if size != none { grid(columns: size, column-gutter: gap, ..items) }
   else { stack(dir: ltr, spacing: gap, ..items) }
 }
-#let pdf-lib-track(cells) = {
-  let height = 0pt
-  for cell in cells {
-    let total = cell.first()
-    for index in cell.slice(1) {
-      let size = pdf-lib-stacks.at(index)
-      if type(size) == array { return auto }
-      total += size
-    }
-    height = calc.max(height, total)
-  }
-  height
+#let pdf-lib-track(height, indices) = {
+  if indices.any(i => pdf-lib-stacks.at(i) != none) { auto } else { height }
 }
 `;
 }
@@ -547,13 +538,12 @@ export class GridLayout extends GridBase {
 			// Rows with the same widths and insets differ only in their label indices.
 			const indices: number[] = [];
 			const heights = row.map(({ content, inset }, j) => {
-				const { ref, index: id } = labels.measure(
-					content,
-					{},
-					this.cellWidths[index][j],
-				).width;
+				const {
+					width: { ref, index: id },
+					scale,
+				} = labels.measure(content, {}, this.cellWidths[index][j]);
 				indices.push(id);
-				return `${inset.top + inset.bottom} + pdf-lib-computed.${ref}.at(r.at(${j})).height`;
+				return `${inset.top + inset.bottom} + pdf-lib-computed.${ref}.at(r.at(${j})).height * ${scale}`;
 			});
 			const body = `calc.max(${heights.join(',')}) * 1pt`;
 			const functions = labels.rowFunctions;
@@ -564,15 +554,15 @@ export class GridLayout extends GridBase {
 			}
 			return { name, tuple: `(${indices.join(',')},)` };
 		}
-		const cells: string[] = [];
+		const indices: number[] = [];
+		let height = 0;
 		for (const { child, inset } of row) {
 			const stack = child === undefined ? undefined : this.stacks[child];
 			if (!stack?.sizes) return;
-			cells.push(
-				`(${stack.height + inset.top + inset.bottom}pt, ${stack.sizes.join(',')})`,
-			);
+			height = Math.max(height, stack.height + inset.top + inset.bottom);
+			indices.push(...stack.sizes);
 		}
-		return `pdf-lib-track((${cells.join(',')},))`;
+		return `pdf-lib-track(${height}pt, (${indices.join(',')},))`;
 	}
 	sourceWidth(available: string) {
 		const { width, maxWidth, fractionSum } = this.tracks;

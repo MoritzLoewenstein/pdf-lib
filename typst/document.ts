@@ -32,6 +32,7 @@ import {
 import type { BundledStyles, TypstRendererOptions } from './compiler.ts';
 import type { LabelBatch } from './computations.ts';
 import {
+	bundledEdges,
 	quoted,
 	typstImageAlt,
 	typstLanguage,
@@ -233,11 +234,19 @@ export abstract class TypstDocument extends Document<Node> {
 			name: string,
 			bundled: boolean,
 		) => `#let ${name}(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
-${typstParagraphs('#body', 'justified', 'factor', bundled ? 'size' : undefined)}]\n`;
-		return `#set text(${font !== undefined ? `font: ${this.fontExpression(font)}, ` : ''}top-edge: "ascender", bottom-edge: "descender"${this.lang ? `, ${typstLanguage(this.lang)}` : ''})
+${typstParagraphs('#body', 'justified', 'factor', bundled)}]\n`;
+		return `#set text(${font !== undefined ? `font: ${this.fontExpression(font)}, ` : ''}${bundledEdges(this.lineHeight)}${this.lang ? `, ${typstLanguage(this.lang)}` : ''})
 #set block(spacing: 0pt)
 #let pdf-lib-final = false
 #let pdf-lib-labels = ()
+#let pdf-lib-title(target, value, wrap) = {
+  let word(s) = link(target, box(s))
+  if not wrap { return word(value) }
+  for part in value.matches(regex("[^ \\t\\n]+|[ \\t]+|\\n")) {
+    let s = part.text
+    if s == "\\n" { linebreak() } else if s.trim() == "" { s } else { word(s) }
+  }
+}
 ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.hasCustomFonts || !this.useBundledFonts ? text('pdf-lib-custom-text', false) : ''}`;
 	}
 

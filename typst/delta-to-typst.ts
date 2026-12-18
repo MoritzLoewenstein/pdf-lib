@@ -17,6 +17,8 @@ import {
 	type HeadingLevel,
 	type Headings,
 	headingStyle as resolveHeadingStyle,
+	type TextBoxSettings,
+	textEdges,
 } from '../shared/headings.ts';
 import { type Length, points } from '../shared/length.ts';
 import { richTextSettings } from '../shared/node-settings.ts';
@@ -26,7 +28,11 @@ import {
 	pageOverflow,
 	type Reference,
 } from '../shared/reference.ts';
-import { paragraphMargins, validateListOptions } from '../shared/rich-text.ts';
+import {
+	paragraphMargins,
+	resolveLineHeight,
+	validateListOptions,
+} from '../shared/rich-text.ts';
 import {
 	type AutoLinkBehavior,
 	type ColorInput,
@@ -129,20 +135,62 @@ export function typstColor(value: unknown): string | undefined {
 // Source Sans 3's ascender and descender span 1.424 em in every bundled face.
 export const bundledFontBoxEm = 1.424;
 
-// Typst leading is the gap between font boxes, not the distance between baselines.
+// Typst measures both edges upwards from the baseline. Center the natural
+// Source Sans box (1.024em above, 0.4em below) in the requested line height.
+export function bundledEdges(
+	factor: number | 'factor',
+	style?: TextBoxSettings,
+) {
+	if (factor === 'factor')
+		return 'top-edge: (factor / 2 + 0.312) * 1em, bottom-edge: (0.312 - factor / 2) * 1em';
+	const edges = style && textEdges(style);
+	const top = edges?.top ? `"${edges.top}"` : `${factor / 2 + 0.312}em`;
+	const bottom = edges?.bottom
+		? `"${edges.bottom}"`
+		: `${0.312 - factor / 2}em`;
+	return `top-edge: ${top}, bottom-edge: ${bottom}`;
+}
+
+// Only the outer edges change. Subtract this gap once from the stacked
+// line heights and restore it between adjacent lines in Typst.
+export function bundledLeading(
+	style: TextBoxSettings & { fontWeight?: string },
+	factor: number,
+) {
+	const edges = textEdges(style);
+	if (!edges) return 0;
+	// Source Sans 3 variable faces have identical upright and italic metrics.
+	const heights = {
+		ascender: 1.024,
+		'cap-height': 0.66,
+		'x-height': style.fontWeight === 'bold' ? 0.496 : 0.485,
+	};
+	const top = edges.top ? heights[edges.top] : factor / 2 + 0.312;
+	const bottom = edges.bottom
+		? edges.bottom === 'baseline'
+			? 0
+			: -0.4
+		: 0.312 - factor / 2;
+	return factor - (top - bottom);
+}
+
 export function typstParagraphs(
 	body: string,
 	justify: boolean | 'justified',
 	factor: number | 'factor',
-	bundledSize?: number | 'size',
+	bundled = false,
 ): string {
-	if (bundledSize !== undefined) {
-		const size =
-			typeof bundledSize === 'number' ? `${bundledSize}pt` : bundledSize;
-		const leading = `calc.max(0pt, ${size} * (${factor} - ${bundledFontBoxEm}))`;
-		return `#set par(justify: ${justify}, leading: ${leading})\n${body}`;
-	}
-	return `#context {\n let font-box = measure(text("H")).height\n set par(justify: ${justify}, leading: calc.max(0pt, text.size * ${factor} - font-box))\n [${body}]\n}`;
+	const paragraph = `#set par(justify: ${justify}, leading: 0pt)`;
+	if (bundled)
+		return `${paragraph}\n#set text(${bundledEdges(factor)})\n${body}`;
+	return `${paragraph}\n#context {
+	 let ascent = measure(text(top-edge: "ascender", bottom-edge: "baseline", "H")).height
+	 let height = measure(text(top-edge: "ascender", bottom-edge: "descender", "H")).height
+	 let advance = text.size * ${factor}
+	 let line-ascent = ascent + (advance - height) / 2
+	 set text(top-edge: line-ascent, bottom-edge: line-ascent - advance)
+	 [${body}]
+	}`;
 }
 
 /** Convert insert-only Quill Delta content to Typst source without loading a PDF engine. */
@@ -162,7 +210,7 @@ export function deltaToTypst(
 			...options,
 			linkStyle,
 			paragraph: paragraphMargins(options.paragraph),
-			lineHeight: options.lineHeight ?? 1.2,
+			lineHeight: resolveLineHeight(options.lineHeight),
 		},
 		({ source, attributes }) => {
 			const path = imagePath?.(source);
@@ -218,6 +266,7 @@ const wrapRule = `#let pdf-lib-wrap(body) = layout(size => {
 })`;
 
 type ParagraphOptions = DeltaToTypstOptions & {
+	lineHeight: number;
 	fontExpression?: (name: string) => string;
 	useBundledFonts?: boolean;
 	bundledBase?: boolean;
@@ -309,15 +358,12 @@ export function paragraphStyle(
 			options.textAlign === 'center' || options.textAlign === 'right'
 				? options.textAlign
 				: 'left';
-		const paragraph =
-			options.lineHeight === undefined
-				? `#set par(justify: ${justify})\n${body}`
-				: typstParagraphs(
-						body,
-						justify,
-						options.lineHeight,
-						options.bundledBase ? fontSize : undefined,
-					);
+		const paragraph = typstParagraphs(
+			body,
+			justify,
+			options.lineHeight,
+			options.bundledBase,
+		);
 		return `${style}\n#set align(${align})\n${paragraph}`;
 	}
 	return { fontSize, runs, wrap };
@@ -354,7 +400,7 @@ export function deltaSource(
 		'#set par(spacing: 0pt)',
 		...listStyles.map(
 			([kind, settings]) =>
-				`#set ${kind}(indent: ${points(settings?.paddingLeft ?? 0)}pt)`,
+				`#set ${kind}(indent: ${points(settings?.paddingLeft ?? 0)}pt, spacing: ${points(settings?.gap ?? 0)}pt)`,
 		),
 		...(nestedRules
 			? listStyles.map(([kind]) => `#show ${kind}: it => { ${nestedRules} it }`)
@@ -365,27 +411,10 @@ export function deltaSource(
 	let trailingMargin = 0;
 	let blankLines = 0;
 	let seenContent = false;
-	let previousWasParagraph = false;
-	// The bundled font's leading is known without a Typst context. Blank lines
-	// still need the actual font box, and custom fonts can have other metrics.
-	const leading =
-		options.bundledBase && options.lineHeight !== undefined
-			? Math.max(0, fontSize * (options.lineHeight - bundledFontBoxEm))
-			: undefined;
 	// Emit a single weak gap: it drops at page start without collapsing consecutive blank lines.
-	const gap = (size: number, includeLeading = false) => {
-		const extra = includeLeading ? leading : 0;
-		if (blankLines || extra === undefined) {
-			const blanks = blankLines
-				? ` + ${blankLines} * (measure(text("H")).height + par.leading)`
-				: '';
-			out.push(
-				`#context v(${size}pt${includeLeading ? ' + par.leading' : ''}${blanks}, weak: true)`,
-			);
-		} else {
-			const distance = size + extra;
-			if (distance) out.push(`#v(${distance}pt, weak: true)`);
-		}
+	const gap = (size: number) => {
+		const distance = size + blankLines * fontSize * options.lineHeight;
+		if (distance) out.push(`#v(${distance}pt, weak: true)`);
 		blankLines = 0;
 	};
 	for (const block of blocks) {
@@ -396,7 +425,6 @@ export function deltaSource(
 			trailingMargin = 0;
 			out.push(image(block), '');
 			seenContent = true;
-			previousWasParagraph = false;
 			listDepth = -1;
 			continue;
 		}
@@ -424,7 +452,7 @@ export function deltaSource(
 			/^[ -~À-ÿ]+$/.test(text) &&
 			text.split(' ').every((word) => word.length <= budget);
 		if (isList) {
-			gap(trailingMargin, previousWasParagraph);
+			gap(trailingMargin);
 			trailingMargin = 0;
 			const indent =
 				attributes.indent !== undefined &&
@@ -454,13 +482,9 @@ export function deltaSource(
 				`${'  '.repeat(listDepth)}${ordered ? '+' : '-'} ${item}${children}`,
 			);
 			seenContent = true;
-			previousWasParagraph = false;
 			continue;
 		}
-		if (listDepth >= 0) {
-			out.push('');
-			previousWasParagraph = true;
-		}
+		if (listDepth >= 0) out.push('');
 		listDepth = -1;
 		if (!body) {
 			if (seenContent || !outerMargins) blankLines++;
@@ -478,14 +502,12 @@ export function deltaSource(
 			);
 			trailingMargin = marginBottom;
 			// Heading sizes differ from the surrounding paragraph's font box.
-			const title =
-				options.lineHeight === undefined
-					? wrapped
-					: typstParagraphs(
-							wrapped,
-							options.textAlign === 'justify',
-							options.lineHeight,
-						);
+			const title = typstParagraphs(
+				wrapped,
+				options.textAlign === 'justify',
+				options.lineHeight,
+				options.bundledBase,
+			);
 			const label = block.id ? `#${targetLabel(block.id)}` : '';
 			out.push(
 				`#[#show heading: set block(above: 0pt, below: 0pt)\n#heading(level: ${heading})[#text(size: ${size}pt)[${title}]]${label}]`,
@@ -496,23 +518,14 @@ export function deltaSource(
 				outerMargins && !seenContent
 					? 0
 					: points(options.paragraph?.marginTop ?? 0);
-			gap(Math.max(trailingMargin, top), previousWasParagraph);
+			gap(Math.max(trailingMargin, top));
 			trailingMargin = points(options.paragraph?.marginBottom ?? 0);
 			out.push(needsWrap ? wrapped : `#par[${body}]`, '');
 		}
 		seenContent = true;
-		previousWasParagraph = !headingStyle;
 	}
 	if (!outerMargins) gap(trailingMargin);
 	if (out.some((line) => line.includes('#pdf-lib-wrap[')))
 		out.unshift(wrapRule);
-	const spacingRules = listStyles.flatMap(([kind, settings]) =>
-		settings?.gap
-			? [`set ${kind}(spacing: par.leading + ${points(settings.gap)}pt)`]
-			: [],
-	);
-	const body = spacingRules.length
-		? `#context {\n ${spacingRules.join('\n ')}\n [${out.join('\n')}]\n}`
-		: out.join('\n');
-	return wrap(body);
+	return wrap(out.join('\n'));
 }

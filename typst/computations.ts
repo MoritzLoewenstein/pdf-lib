@@ -1,5 +1,6 @@
 import { bundledFontFamily } from '../shared/font-preset.ts';
-import { bundledFontBoxEm } from './delta-to-typst.ts';
+import type { TextBoxSettings } from '../shared/headings.ts';
+import { bundledFontBoxEm, bundledLeading } from './delta-to-typst.ts';
 import type { TypstDocument } from './document.ts';
 
 export type Width =
@@ -37,7 +38,7 @@ export class LabelBatch {
 
 	measure(
 		label: string,
-		style: {
+		style: TextBoxSettings & {
 			fontSize?: number;
 			fontWeight?: string;
 			fontStyle?: string;
@@ -47,26 +48,30 @@ export class LabelBatch {
 	) {
 		const size = style.fontSize ?? this.#defaults.fontSize;
 		const lineHeight = style.lineHeight ?? this.#defaults.lineHeight;
-		const leading =
-			width === undefined
-				? 0
-				: Math.max(0, size * (lineHeight - bundledFontBoxEm));
-		const args = {
-			family: bundledFontFamily,
-			size,
-			bold: style.fontWeight === 'bold',
-			italic: style.fontStyle === 'italic',
-			leading,
-			hyphenate: !!this.#defaults.lang,
-			...(width === undefined ? {} : { width }),
-		};
-		const key = JSON.stringify(args);
+		// Measure wrapping once with the worker's natural font boxes. Scale only
+		// the resulting height, so different line heights can share the batch.
+		const scale = lineHeight / bundledFontBoxEm;
+		const bold = style.fontWeight === 'bold';
+		const italic = style.fontStyle === 'italic';
+		const key = `${size}:${bold}:${italic}:${width === undefined ? '' : JSON.stringify(width)}`;
 		let group = this.#groups.get(key);
 		if (!group) {
 			const id = `m${this.#groups.size}`;
 			group = { id, indices: new Map() };
 			this.#groups.set(key, group);
-			this.calls[id] = { op: 'measure_labels', args: { ...args, labels: [] } };
+			this.calls[id] = {
+				op: 'measure_labels',
+				args: {
+					family: bundledFontFamily,
+					size,
+					bold,
+					italic,
+					leading: 0,
+					hyphenate: !!this.#defaults.lang,
+					width,
+					labels: [],
+				},
+			};
 		}
 		const { id, indices } = group;
 		let index = indices.get(label);
@@ -76,8 +81,13 @@ export class LabelBatch {
 		}
 		return {
 			width: { ref: id, index, field: 'width' as const },
-			points: (field: 'width' | 'height') =>
-				`(pdf-lib-computed.${id}.at(${index}).${field} * 1pt)`,
+			scale,
+			points: (field: 'width' | 'height') => {
+				const value = `pdf-lib-computed.${id}.at(${index}).${field}`;
+				if (field === 'width') return `(${value} * 1pt)`;
+				const leading = size * bundledLeading(style, lineHeight);
+				return `(${value} * ${scale}pt${leading ? ` - (${leading}pt)` : ''})`;
+			},
 		};
 	}
 }

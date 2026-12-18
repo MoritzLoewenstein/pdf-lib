@@ -106,7 +106,6 @@ type DeltaListMarker = DeltaTextListMarker | DeltaBulletListMarker;
 interface DeltaLineUnit {
 	type: 'line';
 	ascent: number;
-	leading: number;
 	id?: string;
 	decorationThickness?: number;
 	runs: DeltaTextRun[];
@@ -358,11 +357,7 @@ export class RichTextFlow extends Node {
 					points(style?.marginTop ?? 0),
 					previous?.marginBottom ?? 0,
 				);
-				if (previous) {
-					previous.marginBottom = 0;
-					if (!first.heading && !previous.heading)
-						first.marginTop += first.leading;
-				}
+				if (previous) previous.marginBottom = 0;
 				previous = last;
 			}
 			units.push(...lineUnits);
@@ -689,22 +684,19 @@ export class RichTextFlow extends Node {
 				lineRuns[0]?.spans[0] ??
 				this.#styleFromAttributes({}, false, baseFontSize, headingStyle);
 			this.renderer.doc.setFont(face.font, face.fontStyle);
-			const { ascent, descent, lineAdvance } = fontMetrics(
+			const { ascent, lineAdvance } = fontMetrics(
 				this.renderer,
 				baseFontSize,
 				this.settings.lineHeight,
 			);
-			const box = ascent + descent;
-			const leading = lineAdvance - box;
 			const blank = block.segments.length === 0 && !item;
-			const marginTop = units.length ? leading : (item?.gap ?? 0);
+			const marginTop = units.length ? 0 : (item?.gap ?? 0);
 			units.push({
 				type: 'line',
 				ascent,
-				leading,
 				decorationThickness: this.settings.textDecorationThickness,
 				runs: lineRuns,
-				height: blank ? lineAdvance : box,
+				height: lineAdvance,
 				textOffset:
 					textOffset +
 					align * Math.max(0, availableTextWidth - lineWidth + trailingWidth),

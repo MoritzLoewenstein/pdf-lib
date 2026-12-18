@@ -9,6 +9,7 @@ import {
 } from './contents.ts';
 import { deltaHeadingLevel, type parseDeltaBlocks } from './delta.ts';
 import { DownloadTracker } from './download.ts';
+import { resolveTextBox } from './headings.ts';
 import {
 	inspectLayout,
 	LayoutFitError,
@@ -51,7 +52,11 @@ import {
 	pageMargins,
 	type RendererOptions,
 } from './renderer.ts';
-import { paragraphMargins, validateListOptions } from './rich-text.ts';
+import {
+	paragraphMargins,
+	resolveLineHeight,
+	validateListOptions,
+} from './rich-text.ts';
 import type { CellDefaults, GridTracks } from './table.ts';
 import type {
 	EndOfDocumentBackground,
@@ -218,6 +223,8 @@ export abstract class CustomNode<N> extends Node {
 
 export abstract class Document<N extends Layout & LayoutNode<N>> {
 	readonly lineHeight: number;
+	readonly textBoxTrim: RendererOptions['textBoxTrim'];
+	readonly textBoxEdge: RendererOptions['textBoxEdge'];
 	readonly #paragraph: ReturnType<typeof paragraphMargins>;
 	abstract readonly gridCell?: CellDefaults['gridCell'];
 	abstract readonly tableCell?: CellDefaults['tableCell'];
@@ -260,9 +267,9 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		validateListOptions(options);
 		this.#paragraph = paragraphMargins(options.paragraph);
 		this.downloads = new DownloadTracker(options.fetch);
-		this.lineHeight = options.lineHeight ?? 1.2;
-		if (!Number.isFinite(this.lineHeight) || this.lineHeight <= 0)
-			throw new RangeError('lineHeight must be finite and positive.');
+		this.lineHeight = resolveLineHeight(options.lineHeight);
+		({ textBoxTrim: this.textBoxTrim, textBoxEdge: this.textBoxEdge } =
+			resolveTextBox(options));
 		this.#backend = backend;
 		this.margins = pageMargins(options);
 		this.pageSize = pageDimensions(options.size);
