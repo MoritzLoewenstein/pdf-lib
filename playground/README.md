@@ -2,7 +2,7 @@
 
 Use this folder for manual PDF rendering tests without touching production build output.
 
-Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version). The scripts run TypeScript directly. [Build the compiler](../README.md#rebuild-the-bundled-engines) before running local Typst cases or `pnpm run benchmark`. The release benchmarks use the published compilers.
+Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version). The scripts run TypeScript directly. [Build the compiler](../README.md#rebuild-the-bundled-engines) before running local Typst cases, `pnpm run benchmark` or a release candidate benchmark. Published versions use their own bundled compilers.
 
 ## Commands
 
@@ -53,6 +53,9 @@ PDF. Compare the stated behaviors, not pixel equality between the engines.
 ## Release benchmarks
 
 Run `pnpm run benchmark:charts` from the repository root after `pnpm install`.
+For an unpublished version, [build Typst](../README.md#rebuild-the-bundled-engines)
+first. The script builds that version from the checkout when its entry contains
+only a version number. Replace that entry with the release pins after publishing.
 Use a full Git checkout with `tar` and access to the npm registry. The script
 downloads the pinned releases, verifies their SHA-512 hashes and extracts the
 matching cases and assets from Git. It uses the checkout’s installed dependencies.

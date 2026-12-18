@@ -147,6 +147,24 @@ it('resolves a static page counter without a Typst pagination query', async () =
 	expect((await firstPage(new Uint8Array(pdf))).text).toContain('1/2');
 });
 
+it('renders padded Typst text tracks without a separate height query', async () => {
+	const renderer = new Renderer({ lang: 'en' });
+	const cell: TextSettings = {
+		width: 100,
+		padding: 9,
+		backgroundColor: '#eef2fc',
+	};
+	renderer.add(
+		new Row([new Text('Short', cell), new Text('First\nSecond', cell)], {
+			alignItems: 'stretch',
+		}),
+	);
+	const { pdf, metrics } = await renderer.toUint8Array();
+	assert(pdf);
+	expect((await firstPage(pdf)).text).toContain('Second');
+	expect(metrics.typstCompilerCalls).toBe(1);
+});
+
 it('requires an integer minimum page digit count', () => {
 	for (const minDigits of [1.5, 0, -1, NaN, Infinity])
 		expect(() => Ref.page({ minDigits })).toThrow(/minDigits/);

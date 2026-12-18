@@ -972,7 +972,6 @@ export class Row extends Node {
 		// The grid paints a rectangular fill across the whole track. Padding
 		// alone doesn't require a second pass to stretch the text block.
 		if (
-			this.renderer.remote &&
 			!this.minHeight &&
 			node instanceof Text &&
 			node.splittable &&
@@ -1509,7 +1508,7 @@ export class Text extends Node {
 	/** @internal */
 	get canUseNaturalWidth() {
 		return (
-			!this.renderer.lang &&
+			this.renderer.usesLatinDirection &&
 			!this.settings.lang &&
 			(!this.parent || this.parent instanceof Column) &&
 			this.settings.textAlign === 'left' &&
@@ -1574,9 +1573,17 @@ export class Text extends Node {
 			? layout
 			: `#show heading: set block(above: 0pt, below: 0pt, sticky: false)\n#heading(level: ${level})[${layout}]`;
 	}
-	/** @internal Native probe for one indivisible line in the actual font. */
+	/** @internal Only trimmed edges need font metrics for a single line. */
 	lineProbe() {
-		return this.text.trim() ? this.textLayout(['I']) : '';
+		if (!this.text.trim()) return;
+		if (this.fontBox !== undefined) return this.fontBox;
+		if (
+			!textEdges(this.settings) &&
+			!this.settings.pageParts &&
+			!this.settings.linkFactory
+		)
+			return this.lineAdvance;
+		return this.textLayout(['I']);
 	}
 	get canStack() {
 		return (

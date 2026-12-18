@@ -9,8 +9,10 @@ fi
 
 # Keep host paths out of panic strings in the distributed artifact.
 separator=$(printf '\037')
+# Only the native worker needs an rlib. Building it alongside the WASM
+# cdylib prevents whole-program optimization of the compiler.
 CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(pwd -P)=/pdf-lib/typst/wasm${separator}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
-    cargo build --locked --release --target wasm32-unknown-unknown --target-dir target
+    cargo rustc --lib --crate-type cdylib --locked --release --target wasm32-unknown-unknown --target-dir target
 wasm-bindgen target/wasm32-unknown-unknown/release/pdf_lib_typst.wasm \
     --target web --out-dir pkg --out-name compiler --no-typescript --omit-default-module-path \
     --remove-name-section

@@ -198,7 +198,11 @@ export class Renderer extends TypstDocument {
 	async #measureLabels(
 		...[items, mode]: [Node[], 'width' | 'fontBox'] | [LabelProbe[], 'height']
 	) {
-		if (!this.useBundledFonts || this.lang)
+		// Language affects shaping and hyphenation, but not the bundled line box.
+		if (
+			!this.useBundledFonts ||
+			(this.lang && (mode !== 'fontBox' || !this.usesLatinDirection))
+		)
 			return mode === 'height' ? [] : items;
 		const remaining: Node[] = [];
 		const groups = new Map<
@@ -226,6 +230,7 @@ export class Renderer extends TypstDocument {
 			if (mode === 'fontBox') {
 				node.fontBox = node.lineAdvance - node.leading;
 				if (
+					this.lang ||
 					!(node.parent instanceof Row) ||
 					node.settings.width !== 'fit-content'
 				)
@@ -843,20 +848,16 @@ export class Renderer extends TypstDocument {
 				: [],
 		);
 		const lines = limits.flatMap((entry) => {
-			if (
-				entry.breakable &&
-				entry.node instanceof Text &&
-				entry.node.fontBox !== undefined
-			) {
+			if (!entry.breakable || !(entry.node instanceof Text)) return [];
+			const source = entry.node.lineProbe();
+			if (typeof source === 'number') {
 				checkHeight(
 					{ ...entry, breakable: false },
-					entry.node.fontBox,
+					source,
 					this.diagnostics.errors,
 				);
 				return [];
 			}
-			const source =
-				entry.breakable && entry.node instanceof Text && entry.node.lineProbe();
 			return source
 				? [
 						{

@@ -1,6 +1,28 @@
 # Changelog
 
-## Unreleased
+## 3.5.0
+
+### Upgrading from 3.4.0
+
+- **Breaking:** Rename `language` to `lang` on renderers, document metadata, text nodes and `deltaToTypst()` options. For example, use `{ lang: 'en-GB' }`. The BCP 47 tags and their effect on metadata and hyphenation are unchanged.
+- **Breaking:** `lineHeight` now defaults to `1.4` instead of `1.2` and must be a finite number of at least `1`. Each normal line occupies `fontSize × lineHeight`, including the first and last lines. The font no longer sets a minimum distance between baselines. Recheck fixed heights and page breaks, especially with tight spacing.
+
+### Paragraphs and rich text
+
+- Use `textBox: 'trim-both cap alphabetic'` on a renderer, `Text` or heading to measure from capital height to baseline. Set `textBoxTrim` and `textBoxEdge` independently to trim one or both edges without changing baseline spacing. The new `line-height` playground example compares all 32 combinations.
+- Inline title and page links respect trimmed text bounds. Typst uses a single link box for a title when the full reference fits and keeps wrapped titles clickable across lines.
+
+### Typst performance
+
+- Restored whole-program optimization for the bundled WebAssembly compiler. This reduces its size from 28.4 MB to 26.2 MB without changing the native worker.
+- Typst skips a separate height measurement for top-aligned, padded text cells when the grid can paint their backgrounds. It also uses the requested line height directly for ordinary untrimmed text.
+- The WebAssembly compiler groups layout queries when aging its cache, so consecutive documents can reuse decoded images even when pagination needs several passes.
+
+### Documentation
+
+- Search the Web Support matrix for HTML attributes and CSS properties to see which settings pdf-lib supports and where behavior differs from browsers.
+
+## 3.4.0
 
 ### Experimental remote Typst rendering
 
@@ -11,12 +33,10 @@
 
 ### Upgrading from 3.3.0
 
-- **Breaking:** Rename `language` to `lang` on renderers, document metadata, text nodes and `deltaToTypst()` options. For example, use `{ lang: 'en-GB' }`. The BCP 47 tags and their effect on metadata and hyphenation are unchanged.
-- **Breaking:** `lineHeight` now defaults to `1.4` instead of `1.2` and must be a finite number of at least `1`. Each normal line occupies `fontSize × lineHeight`, including the first and last lines. The font no longer sets a minimum distance between baselines. Recheck fixed heights and page breaks, especially with tight spacing.
 - **Breaking:** Length strings require the unit immediately after the number. Replace `'4 pt'` with `'4pt'`. Spaces still separate shorthand values such as `'4pt 8pt'`.
 - **Breaking:** `PageSettings` no longer accepts `marginTop`, `marginBottom` or `breakAfter`. Set page margins on the renderer or use `padding` inside a `Page`. A dedicated page always ends its sheet.
 - **Breaking:** On `Column` and `Page`, specify either `gap` or `rowGap`. TypeScript and both renderers reject specifying both, even when one is zero.
-- A splittable `Row` starts in the space left on the current page, even if it would fit on the next one. Use `breakInside: 'avoid'` to keep it together.
+- **Check page breaks after upgrading.** Both engines now keep at least the font's own height between baselines and omit extra leading after the last line. A splittable `Row` starts in the space left on the current page, even if it would fit on the next one. Use `breakInside: 'avoid'` to keep it together.
 
 ### Layout and styling
 
@@ -27,8 +47,6 @@
 
 ### Paragraphs and rich text
 
-- Use `textBox: 'trim-both cap alphabetic'` on a renderer, `Text` or heading to measure from capital height to baseline. Set `textBoxTrim` and `textBoxEdge` independently to trim one or both edges without changing baseline spacing. The new `line-height` playground example compares all 32 combinations.
-- Inline title and page links respect trimmed text bounds. Typst uses a single link box for a title when the full reference fits and keeps wrapped titles clickable across lines.
 - Set `paragraph: { marginTop: 4, marginBottom: 8 }` on either renderer to style `Paragraph` nodes and ordinary Delta paragraphs. `Delta` and `deltaToTypst()` accept the same option. Override either edge independently, including with `0`. Adjacent paragraphs and headings use the larger adjoining margin, and margins drop at page breaks.
 - Rich text preserves indentation, expands tabs to four spaces and respects nonbreaking spaces. Long words and URLs can wrap between grapheme clusters, including across styled runs. A single line can stay on either side of a page break.
 - `deltaToTypst()` now uses the same default blue underline for explicit links as the renderers. Embedded Delta images and their links respect `textAlign`, margins, `maxWidth` and `maxHeight`.

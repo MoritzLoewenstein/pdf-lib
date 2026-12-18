@@ -163,14 +163,14 @@ TypeScript cannot inspect captured variables, recover erased settings, or prove 
 
 Each round times `toUint8Array()` across the [playground examples](playground/cases) common to all releases. The benchmark excludes startup and document construction. It uses each release’s examples, so the 3.3 result includes the switch to inline `Ref` counters.
 
-### Individual examples
+### Individual examples in 3.5.0
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/render-time-examples-dark.svg">
   <img src="images/render-time-examples.svg" alt="Median warm render time in milliseconds for Typst and jsPDF on each example in the latest benchmarked release.">
 </picture>
 
-Typography first appeared in 3.3, so it only appears in the per-example comparison. Run [`pnpm run benchmark:charts`](playground/README.md#release-benchmarks) to regenerate both charts.
+Typography first appeared in 3.3 and Line height in 3.5, so both appear only in the per-example comparison. Run [`pnpm run benchmark:charts`](playground/README.md#release-benchmarks) to regenerate both charts.
 
 ## Develop locally
 

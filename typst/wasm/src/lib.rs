@@ -275,8 +275,17 @@ impl Compiler {
             timestamp: Date::now(),
         };
         let result = world.compile(selector.as_deref());
-        // Typst's memoization is shared across jobs. Keep recent entries only.
-        typst::comemo::evict(10);
+        // Age shared assets by export rather than by every layout probe. Also
+        // bound query-only workloads: retain at most four batches of four calls.
+        thread_local! {
+            static QUERIES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        }
+        if selector.is_none() || result.is_err() || QUERIES.get() == 3 {
+            QUERIES.set(0);
+            typst::comemo::evict(4);
+        } else {
+            QUERIES.set(QUERIES.get() + 1);
+        }
         result
     }
 }

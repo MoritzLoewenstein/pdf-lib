@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { PdfTestEngine } from './cases/types.ts';
@@ -32,6 +32,13 @@ const releases = [
 		sha512:
 			'AalZZHBVG2IDcKgcx25wV9oLgnjWrxBatMotP+NzyGiCRnELZonqvLcuAgJDtYLUW9BDjtJqGQGSx02tTercOA==',
 	},
+	{
+		version: '3.4.0',
+		commit: '18326f458ca8f9350731581caaab15e09c505412',
+		sha512:
+			'Z7+UHWv8uimMdpemTtLEadkOpkBLEqQROAJT12LRIVnm+TZtVJ2of2xgJlfmc5ttVJb/r10cQT7naL5vg4kf2w==',
+	},
+	{ version: '3.5.0' },
 ];
 
 async function prepare(
@@ -39,6 +46,24 @@ async function prepare(
 	{ version, commit, sha512 }: (typeof releases)[number],
 ) {
 	mkdirSync(dir);
+	writeFileSync(join(dir, 'index.ts'), "export * from './dist/index.js';\n");
+	if (!commit) {
+		// Benchmark the release candidate with its own built nodes and compiler.
+		const { default: pkg } = await import('../package.json', {
+			with: { type: 'json' },
+		});
+		assert.equal(pkg.version, version);
+		execFileSync('pnpm', ['build'], { stdio: 'inherit' });
+		for (const path of [
+			'dist',
+			'package.json',
+			'playground/cases',
+			'images',
+			'tests/fixtures',
+		])
+			cpSync(path, join(dir, path), { recursive: true });
+		return;
+	}
 	const input = execFileSync(
 		'git',
 		['archive', commit, 'playground/cases', 'images', 'tests/fixtures'],
@@ -54,7 +79,6 @@ async function prepare(
 	execFileSync('tar', ['-xzf', '-', '--strip-components=1', '-C', dir], {
 		input: tgz,
 	});
-	writeFileSync(join(dir, 'index.ts'), "export * from './dist/index.js';\n");
 }
 
 export type Round = Record<string, number>;
