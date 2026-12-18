@@ -392,6 +392,10 @@ A node can override either renderer setting independently. A shorthand resets bo
 
 If a custom font lacks a capital height or x-height, the renderer uses the font’s ascender for that edge. In those fonts, `cap` or `ex` can leave more space above the letters than you expect.
 
+Inline `Ref.titleLink()` and `Ref.pageLink()` links stay inside the trimmed text box. A title that wraps stays clickable on each line. Use `href` on the node instead to link the whole box, including padding and borders.
+
+[Compare line heights and all 32 trim and edge combinations in the Playground](./playground.html?example=line-height) or [check CSS support by node](./web-support.md#text-box).
+
 Set `paragraph` on the renderer to give standalone `Paragraph` nodes and ordinary paragraphs in `Delta` the same default margins. Both margins default to zero. Override either edge independently, including with `0`:
 
 ```ts

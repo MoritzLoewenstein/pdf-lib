@@ -186,7 +186,20 @@ const groups = {
 		],
 		lineHeight: [
 			1.4,
-			'Unitless multiplier, initially 1.2. Lines cannot be shorter than the font box.',
+			'Defaults to 1.4. Use a finite, unitless number of at least 1. Each normal line occupies fontSize × lineHeight. Tight lines can overlap. CSS lengths, percentages and normal are not supported.',
+		],
+		textBox: [
+			"'trim-both cap alphabetic'",
+			'Defaults to normal. Combine textBoxTrim and textBoxEdge in either order. An edge alone implies trim-both. Explicit longhands override the shorthand. Trimming preserves baseline spacing.',
+		],
+		textBoxTrim: [
+			"'trim-both'",
+			'Defaults to none. Trim the top of the first line, the bottom of the last line or both. A node can override the renderer’s trim without changing the edge.',
+			'Supported',
+		],
+		textBoxEdge: [
+			"'cap alphabetic'",
+			'Defaults to auto (ascender and descender). Choose text, cap or ex above and text or alphabetic below. Setting an edge alone does not enable trimming. Accents and descenders can extend beyond the box.',
 		],
 		color: [
 			"'#24583c'",
@@ -318,7 +331,12 @@ function propertyRow(name, field, entries, playground) {
 	const nodes = entries.filter((entry) => entry.styles.has(name));
 	if (Boolean(nodes.length) !== (example !== null))
 		throw new Error(`Check web support for ${name}`);
-	const types = Object.groupBy(nodes, (entry) => entry.styles.get(name));
+	// Refer to the adjacent longhands instead of listing every permutation.
+	const types = Object.groupBy(nodes, (entry) =>
+		name === 'textBox'
+			? 'normal | text-box-trim || text-box-edge'
+			: entry.styles.get(name),
+	);
 	const values = Object.entries(types)
 		.map(([type, entries]) => {
 			const links = entries.map(
@@ -354,7 +372,9 @@ ${Object.entries(fields)
 			name,
 			fields === attributes ? field : cssProperty(field),
 			entries,
-			playground,
+			name === 'lineHeight' || name.startsWith('textBox')
+				? 'line-height'
+				: playground,
 		),
 	)
 	.join('\n')}</section>`;

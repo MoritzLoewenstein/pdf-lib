@@ -18,6 +18,18 @@ it('moves web settings to Web Support without hiding required inputs or measurem
 	expect(support).toContain('id="colspan" data-nodes="Cell"');
 	expect(support).toMatch(/id="lang" data-nodes="[^"]*\bRenderer\b/);
 	expect(support).toContain("{ lang: 'en-GB' }");
+	for (const property of [
+		'line-height',
+		'text-box',
+		'text-box-trim',
+		'text-box-edge',
+	]) {
+		const row = support
+			.split(`<details id="${property}"`)[1]
+			.split('</details>')[0];
+		expect(row).toMatch(/data-nodes="[^"]*\bRenderer\b[^"]*\bText\b/);
+		expect(row).toContain('playground.html?example=line-height');
+	}
 	expect(support).toMatch(/>alt<.*jsPDF: Unsupported.*Typst: Supported/);
 	for (const [, name] of reference.matchAll(/web-support\.md#([\w-]+)/g)) {
 		expect(support).toContain(`<option>${name}</option>`);
