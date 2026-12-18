@@ -135,16 +135,16 @@ export abstract class TypstDocument extends Document<Node> {
 		this.fontSize = points(options.fontSize ?? DEFAULT_FONT_SIZE);
 	}
 
-	get language() {
-		return this.options.language;
+	get lang() {
+		return this.options.lang;
 	}
 	/** @internal */
 	get usesLatinDirection() {
-		const { language } = this;
+		const { lang } = this;
 		return (
-			!language ||
-			(/^[a-z]{2,3}$/i.test(language) &&
-				new Intl.Locale(language).maximize().script === 'Latn')
+			!lang ||
+			(/^[a-z]{2,3}$/i.test(lang) &&
+				new Intl.Locale(lang).maximize().script === 'Latn')
 		);
 	}
 	get headings() {
@@ -234,7 +234,7 @@ export abstract class TypstDocument extends Document<Node> {
 			bundled: boolean,
 		) => `#let ${name}(family, size, fill, weight, style, justified, body, factor: ${this.lineHeight}) = [#set text(font: family, size: size, fill: fill, weight: weight, style: style)
 ${typstParagraphs('#body', 'justified', 'factor', bundled ? 'size' : undefined)}]\n`;
-		return `#set text(${font !== undefined ? `font: ${this.fontExpression(font)}, ` : ''}top-edge: "ascender", bottom-edge: "descender"${this.language ? `, ${typstLanguage(this.language)}` : ''})
+		return `#set text(${font !== undefined ? `font: ${this.fontExpression(font)}, ` : ''}top-edge: "ascender", bottom-edge: "descender"${this.lang ? `, ${typstLanguage(this.lang)}` : ''})
 #set block(spacing: 0pt)
 #let pdf-lib-final = false
 #let pdf-lib-labels = ()
@@ -340,8 +340,8 @@ ${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.hasCustomFonts |
 		headerHeights: DecorationHeights,
 		footerHeights: DecorationHeights,
 	) {
-		const { pdfStandard, title, language, author } = this.options;
-		if (pdfStandard === 'ua-1' && (!title?.trim() || !language?.trim()))
+		const { pdfStandard, title, lang, author } = this.options;
+		if (pdfStandard === 'ua-1' && (!title?.trim() || !lang?.trim()))
 			throw new Error('PDF/UA-1 requires a non-empty title and language.');
 		const { entries, closing } = await this.placeBody(
 			headerHeights,

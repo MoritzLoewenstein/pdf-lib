@@ -96,7 +96,7 @@ it('Typst keeps nested grid links and their resolved labels after measuring cell
 		],
 		{ gridTemplateColumns: ['1fr', 60] },
 	);
-	const renderer = new typst.Renderer({ language: 'en' }).add(
+	const renderer = new typst.Renderer({ lang: 'en' }).add(
 		new Grid([new Cell(inner)], { gridTemplateColumns: ['1fr'] }),
 		new PageBreak(),
 		new Text('End', { id: 'last' }),
@@ -256,7 +256,7 @@ for (const [backend, engine] of [
 			margin: 20,
 			...(backend === 'Typst' && {
 				pdfStandard: 'ua-1' as const,
-				language: 'en',
+				lang: 'en',
 				title: 'Report',
 			}),
 		});

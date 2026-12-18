@@ -92,7 +92,7 @@ export function nestedListSettings(
 	child: ListSettings,
 ): ListSettings {
 	return {
-		language: child.language ?? parent.language,
+		lang: child.lang ?? parent.lang,
 		fontFamily: child.fontFamily ?? parent.fontFamily,
 		fontSize: child.fontSize ?? parent.fontSize,
 		color: child.color ?? parent.color,

@@ -57,7 +57,7 @@ export class LabelBatch {
 			bold: style.fontWeight === 'bold',
 			italic: style.fontStyle === 'italic',
 			leading,
-			hyphenate: !!this.#defaults.language,
+			hyphenate: !!this.#defaults.lang,
 			...(width === undefined ? {} : { width }),
 		};
 		const key = JSON.stringify(args);

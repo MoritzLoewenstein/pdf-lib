@@ -242,7 +242,7 @@ it('shares nested rows with an uncapped grower between unequal intrinsic sibling
 
 it('keeps page fields and unsupported typography in Typst', async () => {
 	const upload = await readUpload(
-		new remote.Renderer({ language: 'de' }).setFooter(
+		new remote.Renderer({ lang: 'de' }).setFooter(
 			new remote.Row([
 				new remote.Text('Uhrzeit'),
 				new remote.Text(remote.Ref.page()),
@@ -440,7 +440,7 @@ it('compiles a single multipart upload with only referenced artwork and custom f
 
 it('matches local text placement for intrinsic tracks, wrapping, contents and native page fields', async () => {
 	const options = {
-		language: 'en',
+		lang: 'en',
 		title: 'Report',
 		pdfStandard: 'ua-1',
 	} as const;

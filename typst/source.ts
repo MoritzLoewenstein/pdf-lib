@@ -258,7 +258,7 @@ export class SourceDocument extends TypstDocument {
 					this.#resources = {};
 					const labels = new LabelBatch(this);
 					// The native probe uses Typst's default English language.
-					if (!this.language || this.language === 'en') this.labels = labels;
+					if (!this.lang || this.lang === 'en') this.labels = labels;
 					const prepared = await this.prepare(header, footer);
 					if (!prepared) throw new Error(this.diagnostics.errors[0].message);
 					const { sections, background, documentSettings, pdfStandard } =
@@ -297,7 +297,7 @@ export class SourceDocument extends TypstDocument {
 							)
 								node.templates = templates;
 							if (
-								!this.language &&
+								!this.lang &&
 								node instanceof Text &&
 								node.plainLabel &&
 								!node.settings.pageParts

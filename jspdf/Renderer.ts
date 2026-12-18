@@ -135,7 +135,7 @@ export class Renderer extends Document<Node> {
 		return name ?? this.#families.defaultName(face, warnings);
 	}
 	readonly fontSize: number;
-	readonly language?: string;
+	readonly lang?: string;
 	readonly headings?: Headings;
 	readonly autoLinkBehavior: AutoLinkBehavior;
 	readonly orderedList?: RendererOptions['orderedList'];
@@ -156,7 +156,7 @@ export class Renderer extends Document<Node> {
 		fontPreset = defaultFontPreset,
 		title,
 		author,
-		language,
+		lang,
 		...pageOptions
 	}: RendererOptions = {}) {
 		super(
@@ -181,7 +181,7 @@ export class Renderer extends Document<Node> {
 		if ('pdfStandard' in pageOptions && pageOptions.pdfStandard !== undefined)
 			throw new TypeError('pdfStandard requires the Typst renderer.');
 		this.fontSize = points(fontSize);
-		this.language = language;
+		this.lang = lang;
 		this.headings = headings;
 		this.autoLinkBehavior = autoLinkBehavior;
 		this.orderedList = orderedList;
@@ -199,8 +199,7 @@ export class Renderer extends Document<Node> {
 		});
 		this.doc.setProperties({ title, author });
 		// jsPDF accepts only its built-in list of language codes and ignores others.
-		if (language)
-			this.doc.setLanguage(language as Parameters<jsPDF['setLanguage']>[0]);
+		if (lang) this.doc.setLanguage(lang as Parameters<jsPDF['setLanguage']>[0]);
 		this.#backgroundColor = convertColor(backgroundColor);
 		this.#backgroundImage = backgroundImage;
 	}

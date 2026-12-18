@@ -1115,7 +1115,7 @@ export class Row extends Node {
 	hasFixedTextTracks() {
 		return (
 			this.splittable &&
-			!this.renderer.language &&
+			!this.renderer.lang &&
 			this.nodes.length > 1 &&
 			this.settings.flexWrap !== 'wrap' &&
 			this.settings.justifyContent !== 'center' &&
@@ -1493,8 +1493,8 @@ export class Text extends Node {
 	/** @internal */
 	get canUseNaturalWidth() {
 		return (
-			!this.renderer.language &&
-			!this.settings.language &&
+			!this.renderer.lang &&
+			!this.settings.lang &&
 			(!this.parent || this.parent instanceof Column) &&
 			this.settings.textAlign === 'left' &&
 			this.settings.writingMode === 'horizontal-tb' &&
@@ -1601,7 +1601,7 @@ export class Text extends Node {
 	get simpleParagraph() {
 		const s = this.settings;
 		if (
-			s.language ||
+			s.lang ||
 			s.headingLevel ||
 			s.href ||
 			s.writingMode !== 'horizontal-tb' ||
@@ -1762,9 +1762,7 @@ export class Text extends Node {
 			: 'pdf-lib-custom-text';
 		const paragraph = (body: string) => {
 			const source = `#${macro}(${family}, ${this.renderer.length(this.#fontSize)}, ${typstColor(s.color) ?? 'black'}, ${s.fontWeight === 'bold' ? '"bold"' : '"regular"'}, ${s.fontStyle === 'italic' ? '"italic"' : '"normal"'}, ${s.textAlign === 'justify'}${factor})[${body}]`;
-			return s.language
-				? `#text(${typstLanguage(s.language)})[${source}]`
-				: source;
+			return s.lang ? `#text(${typstLanguage(s.lang)})[${source}]` : source;
 		};
 		if (mode === 'measure') return paragraph(literal);
 		if (s.writingMode !== 'sideways-lr') {
@@ -2076,7 +2074,7 @@ export class RichTextFlow extends Node {
 				...r.paragraphFont(s.fontFamily),
 				fallbackFont: s.fallbackFont && r.fontFamily(s.fallbackFont),
 				fontSize: s.fontSize,
-				language: s.language,
+				lang: s.lang,
 				textAlign: s.textAlign,
 				headingStartLevel: s.headingStartLevel,
 				headings: Object.fromEntries(

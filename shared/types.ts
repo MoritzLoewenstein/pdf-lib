@@ -31,7 +31,7 @@ export interface DocumentMetadata {
 	title?: string;
 	author?: string;
 	/** BCP 47 language tag for metadata and hyphenation, e.g. 'de' or 'en-GB'. */
-	language?: string;
+	lang?: string;
 }
 
 export interface PageMargins {
@@ -193,7 +193,7 @@ export interface TextSettings
 	pageParts?: readonly ReferencePart[];
 	/** @internal */
 	wrapReferences?: boolean;
-	language?: string;
+	lang?: string;
 	fontSize?: Length;
 	/** Unitless baseline spacing, with a minimum of the font box height. */
 	lineHeight?: number;
@@ -206,7 +206,7 @@ export interface TextSettings
 }
 
 export interface ParagraphSettings extends NodeSettings {
-	language?: string;
+	lang?: string;
 	fontFamily?: string;
 	fontSize?: Length;
 	color?: ColorInput;

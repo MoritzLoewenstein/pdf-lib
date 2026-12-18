@@ -35,17 +35,17 @@ function renderCells(
 	filler = 0,
 	grid = false,
 	{
-		language,
+		lang,
 		columns = [],
 		decoration,
 		...cellDefaults
 	}: CellDefaults & {
-		language?: string;
+		lang?: string;
 		columns?: ColumnSettings[];
 		decoration?: 'header' | 'footer';
 	} = {},
 ) {
-	const options = { marginTop: 0, marginBottom: 0, language, ...cellDefaults };
+	const options = { marginTop: 0, marginBottom: 0, lang, ...cellDefaults };
 	const Renderer = engine === 'jsPDF' ? JsPdfRenderer : TypstRenderer;
 	const renderer = new Renderer(options);
 	const Layout = grid ? Grid : Table;
@@ -942,7 +942,7 @@ it.each(engines)(
 					},
 					0,
 					grid,
-					{ language: 'ar' },
+					{ lang: 'ar' },
 				),
 			);
 			expect(items.map(({ str }) => str)).toEqual([

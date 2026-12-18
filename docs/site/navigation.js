@@ -36,6 +36,9 @@ syncNavigation();
 if (document.querySelector('.install-tabs')) {
 	import('./install-tabs.js');
 }
+if (document.querySelector('.compat')) {
+	import('./web-filter.js');
+}
 
 for (const code of document.querySelectorAll('.article pre > code')) {
 	const button = document.createElement('button');

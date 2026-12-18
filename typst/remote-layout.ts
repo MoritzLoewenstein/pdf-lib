@@ -505,7 +505,7 @@ export class GridLayout extends GridBase {
 			!this.dynamicWidth &&
 			width > 0 &&
 			labels &&
-			!this.renderer.language &&
+			!this.renderer.lang &&
 			isPlainCell(content) &&
 			this.renderer.paragraphFont().bundledBase
 		) {
@@ -532,10 +532,10 @@ export class GridLayout extends GridBase {
 	protected autoTrack(index: number) {
 		if (this.dynamicWidth || this.contents) return;
 		const row = this.tracks.cellRows[index];
-		const { labels, language } = this.renderer;
+		const { labels, lang } = this.renderer;
 		if (
 			labels &&
-			!language &&
+			!lang &&
 			row.every(
 				(cell, j): cell is typeof cell & { content: string } =>
 					cell.child === undefined &&

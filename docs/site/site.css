@@ -258,6 +258,14 @@ h1 {
 	color: var(--muted);
 	font-size: 1.16rem;
 }
+.article:has(:where(.compat)) h1 {
+	font-size: 2.65rem;
+}
+.article:has(:where(.compat)) h1 + p {
+	font-size: 1rem;
+	max-width: none;
+	margin: 0;
+}
 .article li + li {
 	margin-top: 0.35rem;
 }
@@ -336,6 +344,131 @@ code {
 .article pre > code {
 	flex: 1;
 	overflow-x: auto;
+}
+
+.compat form:not([hidden]) {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.6rem;
+	margin: 0.9rem 0 0.25rem;
+}
+.compat input {
+	flex: 1 1 14rem;
+	min-width: 0;
+	font: inherit;
+	background: var(--panel);
+	color: inherit;
+	border: 1px solid var(--control);
+	border-radius: 0.35rem;
+	padding: 0.45rem 0.8rem;
+}
+.compat small {
+	font: 0.82rem var(--mono);
+	overflow-wrap: anywhere;
+	color: var(--muted);
+}
+.compat output {
+	font-size: 0.82rem;
+	color: var(--muted);
+}
+.compat section {
+	margin-top: 0.65rem;
+}
+.compat header,
+.compat summary {
+	display: grid;
+	grid-template-columns: minmax(15rem, 30%) repeat(2, 6.25rem) 1fr;
+	align-items: center;
+	gap: 0.6rem;
+	padding: 0.35rem 0.65rem;
+	line-height: 1.35;
+}
+.compat header {
+	background: var(--surface);
+	border-radius: 0.5rem 0.5rem 0 0;
+}
+.compat section header span {
+	font-size: 0.85rem;
+	font-weight: 600;
+}
+.compat header span:not(:last-child) {
+	text-align: center;
+}
+.compat details {
+	border-bottom: 1px solid var(--line);
+}
+.compat summary {
+	cursor: pointer;
+}
+.compat summary::-webkit-details-marker {
+	display: none;
+}
+.compat summary:hover,
+.compat details[open] summary {
+	background: var(--hover);
+}
+.compat .property {
+	display: flex;
+	align-items: center;
+	font: 600 0.9rem / 1.4 var(--mono);
+	overflow-wrap: anywhere;
+}
+.compat summary span::before {
+	content: "";
+	border: solid var(--accent);
+	border-width: 0 2px 2px 0;
+	width: 0.36rem;
+	height: 0.36rem;
+	flex: none;
+	transform: rotate(-45deg);
+	margin-right: 0.8rem;
+}
+.compat [open] summary span::before {
+	transform: rotate(45deg);
+}
+.compat b {
+	background: var(--accent-soft);
+	color: var(--accent-hover);
+	font-size: 0.79rem;
+	border-radius: 0.3rem;
+	padding: 0.14rem 0;
+	text-align: center;
+}
+.compat b[data-status="Partial"] {
+	background: light-dark(#f8ebc9, #493d24);
+	color: light-dark(#77500b, #ffdc94);
+}
+.compat b[data-status="Unsupported"] {
+	background: color-mix(in srgb, var(--error) 12%, transparent);
+	color: var(--error);
+}
+.compat .property-info {
+	padding: 0.25rem 1rem 1rem;
+	font-size: 0.94rem;
+}
+@media (max-width: 62rem) {
+	.compat header,
+	.compat summary {
+		grid-template-columns: 1fr repeat(2, 6rem);
+		padding: 0.55rem 0;
+		gap: 0.35rem;
+	}
+	.compat small,
+	.compat header span:last-child {
+		display: none;
+	}
+	.compat input {
+		grid-column: 1 / -1;
+	}
+	.compat form:not([hidden]) {
+		display: grid;
+		grid-template-columns: 1fr 1fr auto;
+		font-size: 0.88rem;
+	}
+	.compat select {
+		min-width: 0;
+		padding-inline: 0.15rem;
+	}
 }
 
 .install-tabs {

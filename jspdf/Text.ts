@@ -124,7 +124,7 @@ export class Text extends Node {
 			await this.renderer.prepareStandardFonts(this.settings.fontFamily);
 		}
 		this.#hyphenate = await loadHyphenation(
-			this.settings.language ?? this.renderer.language,
+			this.settings.lang ?? this.renderer.lang,
 		);
 		if (
 			!this.settings.linkFactory &&

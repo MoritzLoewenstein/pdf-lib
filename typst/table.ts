@@ -19,7 +19,7 @@ export function cellStyle(renderer: Renderer, warnings?: Diagnostic[]) {
 			...richTextSettings({ fontSize: renderer.fontSize }),
 			lineHeight: renderer.lineHeight,
 			...renderer.paragraphFont(),
-			language: renderer.language,
+			lang: renderer.lang,
 			autoLinkBehavior: renderer.autoLinkBehavior,
 		},
 		(face) => renderer.fontFamily(undefined, face, warnings),
@@ -190,7 +190,7 @@ export class GridBase extends Node {
 					node.settings.textAlign === 'left' &&
 					node.settings.writingMode === 'horizontal-tb' &&
 					!node.settings.alignSelf &&
-					!node.settings.language &&
+					!node.settings.lang &&
 					!node.settings.linkFactory &&
 					!node.settings.headingLevel &&
 					!node.settings.backgroundColor &&
@@ -306,7 +306,7 @@ export class GridBase extends Node {
 		};
 		const defaultInset = cellInset(cells[0][0]);
 		// Keep column order physical, but let paragraphs follow the document language.
-		const direction = renderer.language ? '#set text(dir: auto)\n' : '';
+		const direction = renderer.lang ? '#set text(dir: auto)\n' : '';
 		const cellSpec = (row: (typeof cells)[number], i: number) =>
 			row
 				.map((cell, j) => {

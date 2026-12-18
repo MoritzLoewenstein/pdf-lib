@@ -37,17 +37,17 @@ import {
 
 const heading: HeadingSettings = {
 	width: 'fit-content',
-	language: 'en-GB',
+	lang: 'en-GB',
 	color: [1, 2, 3] as const,
 };
 const title: H1 = new H1('Title', heading);
 const defaults: DocumentMetadata & PageMargins & CellDefaults = {
-	language: 'de-AT',
+	lang: 'de-AT',
 	margin: '1cm',
 	gridCell: { padding: 2 },
 };
 new Typst(defaults);
-new Typst({ pdfStandard: 'ua-1', title: 'Report', language: 'en' });
+new Typst({ pdfStandard: 'ua-1', title: 'Report', lang: 'en' });
 // @ts-expect-error Typst supports PDF/UA-1 only.
 new Typst({ pdfStandard: 'ua-2' });
 // @ts-expect-error jsPDF does not export tagged PDFs.
@@ -291,4 +291,4 @@ source.toArrayBuffer();
 // @ts-expect-error No compiler initialization.
 remote.init();
 // @ts-expect-error No WASM configuration, even via an options variable.
-new remote.Renderer({ ...{ language: 'en', wasmUrl: 'compiler.wasm' } });
+new remote.Renderer({ ...{ lang: 'en', wasmUrl: 'compiler.wasm' } });

@@ -56,7 +56,7 @@ export interface DeltaToTypstOptions extends ListOptions {
 	/** Output level for Quill H1 (default 1). Other headings shift by the same amount, capped at H6. */
 	headingStartLevel?: HeadingLevel;
 	/** BCP 47 language tag, e.g. 'de-AT' for Austrian German. */
-	language?: string;
+	lang?: string;
 	textAlign?: 'left' | 'center' | 'right' | 'justify';
 	fallbackFont?: string;
 	color?: ColorInput;
@@ -229,7 +229,7 @@ export function paragraphStyle(
 ) {
 	const {
 		fontFamily: font = bundledFontFamily,
-		language,
+		lang,
 		fallbackFont,
 		useBundledFonts = true,
 	} = options;
@@ -246,7 +246,7 @@ export function paragraphStyle(
 			? undefined
 			: points(options.textDecorationThickness);
 	const strokeArgs = thickness === undefined ? '' : `(stroke: ${thickness}pt)`;
-	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${language ? `, ${typstLanguage(language)}` : ''}${options.color ? `, fill: ${typstColor(options.color) ?? 'black'}` : ''})`;
+	const style = `#set text(font: ${fonts(font)}, size: ${fontSize}pt, top-edge: "ascender", bottom-edge: "descender"${lang ? `, ${typstLanguage(lang)}` : ''}${options.color ? `, fill: ${typstColor(options.color) ?? 'black'}` : ''})`;
 	function runs(
 		block: ParsedLineBlock,
 		headingStyle?: ReturnType<typeof resolveHeadingStyle>,

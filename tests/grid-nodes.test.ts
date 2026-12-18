@@ -61,7 +61,7 @@ describe('Typst grid height groups', () => {
 				{ length: count },
 				() => new Cell(new Text('Zero', { fontSize: 0 })),
 			);
-			const result = await new Typst({ language: 'en' })
+			const result = await new Typst({ lang: 'en' })
 				.add(
 					new Grid(cells, { ...tracks, rowGap }),
 					new PageBreak(),

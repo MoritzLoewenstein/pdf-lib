@@ -41,7 +41,7 @@ npm install svg2pdf.js@^2.9.0
 import { H1, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
-const renderer = new Renderer({ title: 'Quarterly report', language: 'en' });
+const renderer = new Renderer({ title: 'Quarterly report', lang: 'en' });
 renderer.add(new H1('Quarterly report'));
 renderer.add(
 	new Paragraph([
@@ -417,7 +417,7 @@ Heading sizes scale from H1 to H6 by 1.6, 1.4, 1.25, 1.15, 1.05 and 1 times the 
 
 Use `textAlign: 'left' | 'center' | 'right' | 'justify'` on `Text`, headings, `Paragraph`, both list types and `Delta`. For example, `new Paragraph('Total due', { width: '100%', textAlign: 'right' })` aligns each line to the right edge. List markers stay in their own column. The text aligns within the remaining width, and nested lists inherit the alignment unless they override it.
 
-Set `language` on the renderer for [dictionary hyphenation](./engines.md) with any alignment, or override it for one passage, e.g. `new Paragraph('Colour catalogue', { language: 'en-GB' })`.
+Set `lang` on the renderer for [dictionary hyphenation](./engines.md) with any alignment, or override it for one passage, e.g. `new Paragraph('Colour catalogue', { lang: 'en-GB' })`.
 
 `Paragraph`, lists and `Delta` copy their text runs, list entries and operations at construction. Editing the source arrays later does not change the PDF. Read the snapshots from `paragraph.content`, `list.items` or `delta.operations`. Nested lists keep their node identity. `Delta` accepts a readonly array of operations or an object with a readonly `ops` array.
 
@@ -581,10 +581,10 @@ const source = deltaToTypst(
 			{ insert: 'Übersicht über die wichtigsten Änderungen.\n' },
 		],
 	},
-	{ language: 'de', textAlign: 'justify' },
+	{ lang: 'de', textAlign: 'justify' },
 );
 ```
 
-It accepts `{ ops: [...] }` or an insert operation array. `DeltaToTypstOptions` supports `fontFamily`, `fontSize` (12 pt by default), `fallbackFont`, `color`, `lineHeight`, `language`, `textAlign`, `paragraph`, `headings`, `headingStartLevel`, `orderedList`, `unorderedList`, `linkStyle`, `autoLinkBehavior`, `textDecorationThickness`, `image`, and `imagePath`.
+It accepts `{ ops: [...] }` or an insert operation array. `DeltaToTypstOptions` supports `fontFamily`, `fontSize` (12 pt by default), `fallbackFont`, `color`, `lineHeight`, `lang`, `textAlign`, `paragraph`, `headings`, `headingStartLevel`, `orderedList`, `unorderedList`, `linkStyle`, `autoLinkBehavior`, `textDecorationThickness`, `image`, and `imagePath`.
 
 For an image insert, `imagePath(source)` must return a local Typst path; provide matching bytes in `files` when compiling. As in `Delta`, `image` accepts `margin` (default: 4 pt above, 1 pt below, 0 on either side), individual margins, `maxWidth` and `maxHeight`. `textAlign` positions the image within the remaining width. Quill image `attributes.alt` is preserved in the generated source. Unsupported formats and non-image embeds are ignored.

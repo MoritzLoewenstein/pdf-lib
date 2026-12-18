@@ -190,7 +190,7 @@ for (const [backend, engine] of [
 	});
 
 	it(`${backend} keeps wrapped left-aligned text at the column edge in RTL documents`, async () => {
-		const renderer = new engine.Renderer({ language: 'ar' });
+		const renderer = new engine.Renderer({ lang: 'ar' });
 		const column = new Column({ width: 100 });
 		column.add(new Text('Anchor', { width: 100, textAlign: 'left' }));
 		column.add(

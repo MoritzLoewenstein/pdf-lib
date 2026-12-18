@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { properties, webSupport } from './web-support.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const lib = join(root, 'node_modules', 'typescript-docs', 'lib');
@@ -60,7 +61,7 @@ function signatureText(name, parameters) {
 		: `new ${name}(\n${args.map((arg) => indent(`${arg},`)).join('\n')}\n)`;
 }
 
-function optionFields(checker, type) {
+function optionFields(checker, type, styles) {
 	// The instantiated type includes inherited properties, overrides, and the
 	// concrete arguments of generic bases (e.g. ImageSettings sizing).
 	return checker.getPropertiesOfType(type).flatMap((property) => {
@@ -68,16 +69,23 @@ function optionFields(checker, type) {
 		if (member?.kind !== SyntaxKind.PropertySignature) return [];
 		const resolved = checker.getTypeOfSymbolAtLocation(property, member);
 		// An optional `never` resolves to `undefined`, but is not a usable option.
-		if (
-			member.type.kind === SyntaxKind.NeverKeyword ||
-			resolved.flags & TypeFlags.Never
-		)
-			return [];
+		if (resolved.flags & (TypeFlags.Never | TypeFlags.Undefined)) return [];
 		const { text } = member.getSourceFile();
 		const comments = (getLeadingCommentRanges(text, member.pos) ?? [])
 			.map(({ pos, end }) => text.slice(pos, end))
 			.filter((comment) => comment.startsWith('/**'));
 		if (comments.some((comment) => comment.includes('@internal'))) return [];
+		if (styles && properties.has(property.name)) {
+			// Use the resolved union: Column and Page allow either gap or rowGap.
+			const value = checker.typeToString(
+				resolved,
+				member,
+				ts.TypeFormatFlags.NoTruncation,
+			);
+			styles.set(property.name, value.replace(/ \| undefined$/, ''));
+			// Keep required settings visible at the call site.
+			if (property.flags & SymbolFlags.Optional) return [];
+		}
 		const declared = checker.getTypeAtLocation(member.type);
 		// Avoid exposing private aliases such as Typst's Orientation.
 		const alias = resolved.aliasSymbol?.declarations?.[0];
@@ -128,6 +136,7 @@ function engineApi(program, entry) {
 		const lines = [];
 		const shapes = new Set();
 		const options = new Set();
+		const styles = new Map();
 		for (const signature of signatures) {
 			const declaration = signature.declaration;
 			if (!declaration?.parameters) {
@@ -148,7 +157,11 @@ function engineApi(program, entry) {
 				),
 			);
 			for (const parameter of parameters) {
-				const typeNode = parameter.type;
+				// Link adds a required href to TextSettings via an intersection.
+				const typeNode =
+					parameter.type?.kind === SyntaxKind.IntersectionType
+						? parameter.type.types[0]
+						: parameter.type;
 				if (
 					typeNode?.kind === SyntaxKind.TypeReference &&
 					/(Settings|Options)$/.test(typeNode.typeName.getText())
@@ -156,6 +169,7 @@ function engineApi(program, entry) {
 					const fields = optionFields(
 						checker,
 						checker.getTypeAtLocation(typeNode),
+						styles,
 					);
 					if (fields.length)
 						options.add(interfaceText(typeNode.typeName.getText(), fields));
@@ -176,6 +190,7 @@ function engineApi(program, entry) {
 			text: lines.join('\n'),
 			shape: [...shapes].join('\n'),
 			options: [...options],
+			styles,
 		});
 	}
 	if (entry !== 'index.ts') return { constructors, values: new Map() };
@@ -216,14 +231,22 @@ function engineApi(program, entry) {
 				exports.find((symbol) => symbol.name === name),
 			);
 			const declaration = symbol.declarations[0];
+			const styles = new Map();
 			if (ts.isTypeAliasDeclaration(declaration))
-				return [name, `type ${name} = ${declaration.type.getText()};`];
+				return [
+					name,
+					{ text: `type ${name} = ${declaration.type.getText()};`, styles },
+				];
+			const fields = optionFields(
+				checker,
+				checker.getDeclaredTypeOfSymbol(symbol),
+				name === 'Measurement' || name === 'MeasureOptions'
+					? undefined
+					: styles,
+			);
 			return [
 				name,
-				interfaceText(
-					name,
-					optionFields(checker, checker.getDeclaredTypeOfSymbol(symbol)),
-				),
+				{ text: fields.length ? interfaceText(name, fields) : '', styles },
 			];
 		}),
 	);
@@ -246,7 +269,15 @@ function renderEntries(collections, render, key) {
 							entry ? [`**${engines[i][0]}**`, render(entry)] : [],
 						)
 						.join('\n\n');
-		return { name, markdown: `### ${name}\n\n${details}` };
+		const styles = shared?.styles ?? first?.styles ?? second.styles;
+		const link = styles.size
+			? `[Web support for ${name}](./web-support.md#${name})`
+			: '';
+		return {
+			name,
+			styles,
+			markdown: [`### ${name}`, details, link].filter(Boolean).join('\n\n'),
+		};
 	});
 }
 
@@ -257,7 +288,7 @@ function contentsGroup(label, links) {
 }
 
 /** Generate the node API from the same public entry points consumers import. */
-export function apiReference() {
+export function apiReference(page) {
 	const fileExists = (path) => existsSync(path) && statSync(path).isFile();
 	const readFile = (path) =>
 		fileExists(path) ? readFileSync(path, 'utf8') : undefined;
@@ -298,9 +329,10 @@ export function apiReference() {
 	);
 	const values = renderEntries(
 		data.map(({ values }) => values),
-		code,
-		(text) => text,
+		({ text }) => text && code(text),
+		({ text }) => text,
 	);
+	if (page === 'web-support') return webSupport([...constructors, ...values]);
 	const layoutNames = [
 		'Node',
 		'Column',

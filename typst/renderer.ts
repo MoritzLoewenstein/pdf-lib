@@ -198,7 +198,7 @@ export class Renderer extends TypstDocument {
 	async #measureLabels(
 		...[items, mode]: [Node[], 'width' | 'fontBox'] | [LabelProbe[], 'height']
 	) {
-		if (!this.useBundledFonts || this.language)
+		if (!this.useBundledFonts || this.lang)
 			return mode === 'height' ? [] : items;
 		const remaining: Node[] = [];
 		const groups = new Map<
@@ -481,7 +481,7 @@ export class Renderer extends TypstDocument {
 	// Horizontal stacks cannot fragment. Only substitute them when the entire
 	// text layout starts on a fresh page and fits at its actual track widths.
 	async #fitStacks(nodes: Node[], available: number) {
-		if (!this.useBundledFonts || this.language) return;
+		if (!this.useBundledFonts || this.lang) return;
 		const probes: LabelProbe[] = [];
 		const pages: { sheet: Column; rows: Row[] }[] = [];
 		for (const [i, sheet] of nodes.entries()) {
@@ -808,7 +808,7 @@ export class Renderer extends TypstDocument {
 		const indices = sources.map(measure);
 		const textCells = measurementBatch();
 		const labels = new Set<string>();
-		if (!this.language && this.useBundledFonts) {
+		if (!this.lang && this.useBundledFonts) {
 			for (const { node } of limits)
 				if (node instanceof GridLayout) node.collectLabels(labels);
 		}
@@ -957,7 +957,7 @@ export class Renderer extends TypstDocument {
 	async #paragraphPages(nodes: Node[]) {
 		if (
 			!this.useBundledFonts ||
-			this.language ||
+			this.lang ||
 			nodes.length < 3 ||
 			nodes.length % 2 !== 1 ||
 			this.contentWidth <= 0

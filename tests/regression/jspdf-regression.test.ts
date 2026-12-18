@@ -147,9 +147,9 @@ describe('Renderer regression', () => {
 	it.each(['left', 'justify'] as const)(
 		'hyphenates a styled %s-aligned word using the document language across pages',
 		async (textAlign) => {
-			async function render(language: string) {
+			async function render(lang: string) {
 				const renderer = new Renderer({
-					language,
+					lang,
 					size: [140, 70],
 					marginTop: 20,
 					marginBottom: 20,

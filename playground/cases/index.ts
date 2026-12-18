@@ -9,7 +9,7 @@ import { textOrientationCase } from './text-orientation.ts';
 import type { PdfTestCase } from './types.ts';
 import { typographyCase } from './typography.ts';
 
-export const exampleOptions = { margin: 24, language: 'en' };
+export const exampleOptions = { margin: 24, lang: 'en' };
 
 export const pdfTestCases: PdfTestCase[] = [
 	basicLayoutCase,

@@ -292,8 +292,8 @@ it('keeps the same line spacing when a fitted row label wraps', async () => {
 
 it.each(['en', 'ar'])(
 	'keeps tagged labels and row direction inside a %s grid cell',
-	async (language) => {
-		const renderer = new Renderer({ language, margin: 0 });
+	async (lang) => {
+		const renderer = new Renderer({ lang, margin: 0 });
 		const row = (width: number, a: string, b: string) =>
 			new Row([new Text(a, { width: 60 }), new Text(b, { width: 40 })], {
 				width,
@@ -314,11 +314,8 @@ it.each(['en', 'ar'])(
 			assert(item);
 			return item.transform[4];
 		};
-		expect(x('Next') - x('First')).toBeCloseTo(language === 'en' ? 65 : -45, 2);
-		expect(x('Last') - x('Third')).toBeCloseTo(
-			language === 'en' ? 140 : -120,
-			2,
-		);
+		expect(x('Next') - x('First')).toBeCloseTo(lang === 'en' ? 65 : -45, 2);
+		expect(x('Last') - x('Third')).toBeCloseTo(lang === 'en' ? 140 : -120, 2);
 		expect(JSON.stringify(structure).match(/"role":"P"/g)).toHaveLength(4);
 	},
 );
@@ -337,7 +334,7 @@ it.each(['Text', 'Delta', 'Paragraph'] as const)(
 		]) {
 			async function render(explicit: boolean) {
 				const renderer = new jspdf.Renderer({
-					language: 'de-DE',
+					lang: 'de-DE',
 					size: [720, 180],
 					marginLeft: 24,
 					marginRight: 36,
@@ -431,7 +428,7 @@ it.each(['left', 'right', 'center'] as const)(
 	async (textAlign) => {
 		for (const width of [105, 'fit-content'] as const) {
 			const renderer = new jspdf.Renderer({
-				language: 'de-DE',
+				lang: 'de-DE',
 				size: [180, 70],
 				marginLeft: 24,
 				marginRight: 24,
@@ -499,7 +496,7 @@ it.each(['left', 'right', 'center'] as const)(
 
 it('keeps leading whitespace and unhyphenatable words within narrow Text widths', async () => {
 	for (const text of ['  Klimawandelanpassung', '       ', 'XXXXXXXXXXXX']) {
-		const renderer = new jspdf.Renderer({ language: 'de-DE' });
+		const renderer = new jspdf.Renderer({ lang: 'de-DE' });
 		const node = new Text(text, {
 			width: 17,
 			fontFamily: 'courier',
@@ -524,7 +521,7 @@ it('measures styled Delta hyphens in their actual fonts and preserves links', as
 		[57, 'Klima-'],
 		[60, 'Klimawan-'],
 	] as const) {
-		const renderer = new jspdf.Renderer({ language: 'de-DE', marginLeft: 24 });
+		const renderer = new jspdf.Renderer({ lang: 'de-DE', marginLeft: 24 });
 		renderer.add(
 			new Delta(
 				[
@@ -559,7 +556,7 @@ it('preserves justified German text lines and spacing across page fragments', as
 		'Die Stadt plant neue Maßnahmen zur Klimawandelanpassung. Straßen und Plätze sollen auch an heißen Tagen nutzbar bleiben.\r\n\r\nSchluss.';
 	async function render(height: number) {
 		const renderer = new jspdf.Renderer({
-			language: 'de-DE',
+			lang: 'de-DE',
 			size: [250, height],
 			marginTop: 20,
 			marginBottom: 20,
@@ -615,8 +612,8 @@ it.each([
 	['und', 'dictionary', ['dictiona', 'ry']],
 ])(
 	'selects hyphenation from document locale %s',
-	async (language, word, expected) => {
-		const renderer = new jspdf.Renderer({ language: language as string });
+	async (lang, word, expected) => {
+		const renderer = new jspdf.Renderer({ lang: lang as string });
 		const node = new Text(word as string, {
 			width: '15mm',
 			textAlign: 'justify',
@@ -628,9 +625,9 @@ it.each([
 );
 
 it('selects jsPDF dictionaries per node, inherits through lists and restores the document locale in cells', async () => {
-	const british = { language: 'en-Latn-GB', width: '15mm' } as const;
+	const british = { lang: 'en-Latn-GB', width: '15mm' } as const;
 	const word = 'dictionary';
-	const renderer = new JsPdfRenderer({ language: 'en-US' }).add(
+	const renderer = new JsPdfRenderer({ lang: 'en-US' }).add(
 		new Text(word, { width: british.width }),
 		new Text(word, british),
 		new H2(word, { ...british, fontSize: 12, fontWeight: 'normal' }),
@@ -638,11 +635,11 @@ it('selects jsPDF dictionaries per node, inherits through lists and restores the
 		new Delta([{ insert: word }], { ...british, textAlign: 'justify' }),
 		new OrderedList(['Start', new UnorderedList([word], { paddingLeft: 0 })], {
 			width: 63,
-			language: 'en-GB',
+			lang: 'en-GB',
 		}),
 		new Table([new Cell(word)], { gridTemplateColumns: [51] }),
 		new Paragraph('Donaudampfschifffahrtsgesellschaft', {
-			language: 'de-AT',
+			lang: 'de-AT',
 			width: 78,
 		}),
 	);
@@ -671,8 +668,8 @@ it('selects jsPDF dictionaries per node, inherits through lists and restores the
 
 it('hyphenates left-aligned Typst content with regional language tags', async () => {
 	const word = 'Donaudampfschifffahrtsgesellschaft';
-	const settings = { width: 78, language: 'de-DE' };
-	const renderer = new Renderer({ language: 'en-US' }).add(
+	const settings = { width: 78, lang: 'de-DE' };
+	const renderer = new Renderer({ lang: 'en-US' }).add(
 		new Text(word, settings),
 		new Paragraph(word, settings),
 		new Delta([{ insert: word }], settings),
@@ -687,7 +684,7 @@ it('hyphenates left-aligned Typst content with regional language tags', async ()
 			.replaceAll('-', ''),
 	).toBe(word.repeat(4));
 	expect(parts.every((i) => i.width <= 78)).toBe(true);
-	const source = deltaToTypst([{ insert: word }], { language: 'de-CH' });
+	const source = deltaToTypst([{ insert: word }], { lang: 'de-CH' });
 	expect(source).toContain('lang: "de", region: "CH"');
 	const raw = await firstPage(
 		await renderTypst(`#block(width:78pt)[${source}]`),
@@ -818,7 +815,7 @@ it.each([jspdf, typst])(
 	async (engine) => {
 		const title = 'Monatsbericht "Übersicht"';
 		const author = 'Jörg Example';
-		const renderer = new engine.Renderer({ title, author, language: 'de' });
+		const renderer = new engine.Renderer({ title, author, lang: 'de' });
 		const task = getDocument({
 			data: new Uint8Array(await renderPdf(renderer)),
 		});
@@ -838,7 +835,7 @@ it.each([jspdf, typst])(
 const ua = {
 	pdfStandard: 'ua-1',
 	title: 'Übersicht',
-	language: 'de-DE',
+	lang: 'de-DE',
 } as const;
 
 it.each(['ua-1', undefined] as const)(
@@ -852,7 +849,7 @@ it.each(['ua-1', undefined] as const)(
 		try {
 			const pdf = await task.promise;
 			const { info, metadata } = await pdf.getMetadata();
-			expect(info).toMatchObject({ Title: ua.title, Language: ua.language });
+			expect(info).toMatchObject({ Title: ua.title, Language: ua.lang });
 			expect(metadata?.get('pdfuaid:part') ?? null).toBe(
 				pdfStandard ? '1' : null,
 			);
@@ -868,8 +865,8 @@ it.each(['ua-1', undefined] as const)(
 it.each([
 	{ title: undefined },
 	{ title: '  ' },
-	{ language: undefined },
-	{ language: '\t' },
+	{ lang: undefined },
+	{ lang: '\t' },
 ])('PDF/UA requires explicit document metadata (%j)', async (missing) => {
 	const renderer = new Renderer({ ...ua, ...missing });
 	renderer.add(new H1('Heading'));
@@ -2067,7 +2064,7 @@ it('compiles converted Delta with literal text, formatted runs, lists, links, an
 				{ insert: '\nDanach\n', attributes: { link: '/relative' } },
 			],
 		},
-		{ language: 'de', textAlign: 'justify', imagePath: () => 'logo.png' },
+		{ lang: 'de', textAlign: 'justify', imagePath: () => 'logo.png' },
 	);
 	const data = await renderTypst(source, {
 		files: {
@@ -2153,7 +2150,7 @@ it.each(['typst', 'typst-util'])(
 
 it('flows a node-built German report across pages and numbers an explicit landscape page', async () => {
 	const renderer = new Renderer({
-		language: 'de',
+		lang: 'de',
 		marginLeft: 36,
 		marginBottom: 18,
 	});
@@ -4670,7 +4667,7 @@ testEngines(
 	'$name keeps the complete orientation example visible on the page',
 	async ({ engine }) => {
 		const renderer = new engine.Renderer({
-			language: 'en',
+			lang: 'en',
 			marginTop: 0,
 			marginBottom: 24,
 			marginLeft: 24,
@@ -4788,7 +4785,7 @@ testEngines(
 );
 
 it('aligns the outer list with body text and indents nested items without losing numbering', async () => {
-	const renderer = new Renderer({ language: 'de' });
+	const renderer = new Renderer({ lang: 'de' });
 	renderer.add(
 		new Delta(
 			[
@@ -4911,7 +4908,7 @@ testEngines(
 		const renderer = new engine.Renderer({
 			margin: 20,
 			orderedList: { paddingLeft: 6 },
-			language: 'en-GB',
+			lang: 'en-GB',
 		});
 		for (const textAlign of ['left', 'center', 'right'] as const) {
 			const settings = { width: 160, textAlign };

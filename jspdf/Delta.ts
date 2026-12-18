@@ -248,7 +248,7 @@ export class RichTextFlow extends Node {
 		if (faces.size) await this.renderer.prepareBundledFonts(faces);
 		const units: DeltaRenderUnit[] = [];
 		this.#hyphenate = await loadHyphenation(
-			this.settings.language ?? this.renderer.language,
+			this.settings.lang ?? this.renderer.lang,
 		);
 		const paragraphLayout =
 			this.settings.textAlign === 'justify' && !cellOverflow

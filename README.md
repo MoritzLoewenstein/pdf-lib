@@ -19,7 +19,7 @@ import { writeFile } from 'node:fs/promises';
 import { H1, Paragraph, Ref, Text } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
-const report = new Renderer({ title: 'Monthly report', language: 'en' });
+const report = new Renderer({ title: 'Monthly report', lang: 'en' });
 report.setFooter(
 	new Text([Ref.page(), ' / ', Ref.pages()], {
 		textAlign: 'right',
@@ -75,7 +75,7 @@ import {
 	Text,
 } from '@moritzloewenstein/pdf-lib/typst-remote';
 
-const report = new Renderer({ language: 'en', fontPreset: 'latin-greek' });
+const report = new Renderer({ lang: 'en', fontPreset: 'latin-greek' });
 report.setFooter(new Text([Ref.page(), ' / ', Ref.pages()]), {
 	firstPage: new Text('Monthly report'),
 });

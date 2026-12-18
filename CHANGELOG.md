@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** Rename `language` to `lang` on renderers, document metadata, text nodes and `deltaToTypst()` options. For example, use `{ lang: 'en-GB' }`. The BCP 47 tags and their effect on metadata and hyphenation are unchanged.
+
 ## 3.4.0
 
 ### Experimental remote Typst rendering

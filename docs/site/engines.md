@@ -14,7 +14,7 @@ To use Typst without downloading its compiler in the browser, [render on a serve
 
 ## Text and fonts
 
-Both renderers accept `title`, `author` and `language`. Set a BCP 47 tag such as `en-GB` on the renderer for document metadata and hyphenation. Override `language` on `Text`, `H1`–`H6`, `Paragraph`, lists or `Delta` without changing the document metadata. Typst receives the language, script and two-letter region separately and enables hyphenation even for left-aligned text.
+Both renderers accept `title`, `author` and `lang`. Set a BCP 47 tag such as `en-GB` on the renderer for document metadata and hyphenation. Override `lang` on `Text`, `H1`–`H6`, `Paragraph`, lists or `Delta` without changing the document metadata. Typst receives the language, script and two-letter region separately and enables hyphenation even for left-aligned text.
 
 jsPDF loads dictionaries on demand for `ca`, `da`, `de`, `de-1901`, `de-CH-1901`, `en`, `en-GB`, `es`, `fi`, `fr`, `gl`, `it`, `nl`, `pl`, `pt` and `sv`. `en` uses US patterns and `de` uses the 1996 spelling rules. `en-Latn-GB` selects British English; `de-AT` falls back to German. Unsupported languages wrap without dictionary hyphenation, even if the document uses a supported language.
 
@@ -58,7 +58,7 @@ Neither node API supports first-column row headers. Bold text in a data cell doe
 
 ### PDF/UA-1 export
 
-Set `pdfStandard: 'ua-1'` on the Typst renderer to enable Typst's accessibility checks and PDF/UA-1 metadata. Supply a non-empty `title` and `language`. Without this option Typst still tags the PDF, but does not declare PDF/UA conformance. jsPDF does not support this option.
+Set `pdfStandard: 'ua-1'` on the Typst renderer to enable Typst's accessibility checks and PDF/UA-1 metadata. Supply a non-empty `title` and `lang`. Without this option Typst still tags the PDF, but does not declare PDF/UA conformance. jsPDF does not support this option.
 
 ```ts
 import { H1, Text } from '@moritzloewenstein/pdf-lib';
@@ -67,7 +67,7 @@ import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 const renderer = new Renderer({
 	pdfStandard: 'ua-1',
 	title: 'Quarterly report',
-	language: 'en-GB',
+	lang: 'en-GB',
 });
 renderer.add(new H1('Sales'), new Text('Sales rose by 5%.'));
 const { pdf, diagnostics } = await renderer.toUint8Array();
