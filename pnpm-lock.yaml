@@ -189,8 +189,8 @@ importers:
         specifier: ^0.9.12
         version: 0.9.12
       fast-justify:
-        specifier: 0.0.2
-        version: 0.0.2
+        specifier: 0.0.7
+        version: 0.0.7
       hyphen:
         specifier: 1.14.1
         version: 1.14.1
@@ -923,8 +923,8 @@ packages:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
 
-  fast-justify@0.0.2:
-    resolution: {integrity: sha512-mrCI9L7YsTlsBKdRW8+l/ommabKIu2BhaTM2QaPpS8PejCa3JpNwZWk4UZYHNfvSoEnpHjxrWqUBA10wkEdM9w==}
+  fast-justify@0.0.7:
+    resolution: {integrity: sha512-n7EhqWLWCRvIvqU+4Xe8c0j59rrzJtYsznyI+hDtfgS4aW1bVSt6LRayn6AIcVReLdgT1bqs37ILb7Pn946AQw==}
 
   fast-png@6.4.0:
     resolution: {integrity: sha512-kAqZq1TlgBjZcLr5mcN6NP5Rv4V2f22z00c3g8vRrwkcqjerx7BEhPbOnWCPqaHUl2XWQBJQvOT/FQhdMT7X/Q==}
@@ -1886,7 +1886,7 @@ snapshots:
 
   expect-type@1.4.0: {}
 
-  fast-justify@0.0.2: {}
+  fast-justify@0.0.7: {}
 
   fast-png@6.4.0:
     dependencies:
