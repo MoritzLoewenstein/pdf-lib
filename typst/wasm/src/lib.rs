@@ -447,8 +447,9 @@ fn eval_selector(world: &Job, selector: &str) -> Result<LocatableSelector, Error
     typst_eval::eval_string(
         (world as &dyn World).track(),
         world.library(),
-        Sink::new().track_mut(),
         EmptyIntrospector.track(),
+        Sink::new().track_mut(),
+        Route::default().track(),
         Context::none().track(),
         selector,
         SpanMode::Uniform(Span::detached()),

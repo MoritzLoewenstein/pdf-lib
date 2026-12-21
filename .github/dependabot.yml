@@ -16,11 +16,3 @@ updates:
       npm-security:
         applies-to: security-updates
         patterns: ["*"]
-  - package-ecosystem: cargo
-    directory: /typst/wasm
-    schedule:
-      interval: weekly
-    groups:
-      cargo-security:
-        applies-to: security-updates
-        patterns: ["*"]

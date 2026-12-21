@@ -29,12 +29,12 @@ rustybuzz = "0.20"
 serde_json = "1"
 # Pin main-patched's Chromium-style rounded-border fixes.
 # https://github.com/typst/typst/issues/8583
-typst = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
-typst-eval = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
-typst-layout = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
-typst-library = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
-typst-pdf = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
-typst-utils = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "3cfc0b2afb956c813f78fc67915ac198b813d3e3" }
+typst = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "a864a0ab0d994100c715b9790c54c08ef265f591" }
+typst-eval = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "a864a0ab0d994100c715b9790c54c08ef265f591" }
+typst-layout = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "a864a0ab0d994100c715b9790c54c08ef265f591" }
+typst-library = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "a864a0ab0d994100c715b9790c54c08ef265f591" }
+typst-pdf = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "a864a0ab0d994100c715b9790c54c08ef265f591" }
+typst-utils = { git = "https://github.com/MoritzLoewenstein/typst.git", rev = "a864a0ab0d994100c715b9790c54c08ef265f591" }
 
 [profile.release]
 opt-level = "s"

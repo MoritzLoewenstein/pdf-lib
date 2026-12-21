@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 
 here=$(dirname "$(realpath "$0")")
-yoga_commit=b38f93241eed496eeceeec049f4f9da6c4b86a86 # unreleased Grid support
+yoga_commit=314274dac769a0be8ceea2251c80009823fecbd9 # unreleased Grid support
 emsdk_revision=8103ffedfb0c42d231c6af6859a5a1a832260b43 # 4.0.10, Linux x64
 
 work=$(mktemp -d)
@@ -18,7 +18,7 @@ fetch() {
 }
 
 fetch "https://codeload.github.com/facebook/yoga/tar.gz/$yoga_commit" yoga.tar.gz \
-  54bc914383527e97aed4808cb01ffc633cbce4dcb84a70e216a05f1889f3fa82
+  84f80a26f0cca3e5d937f3d4e170254dddfbd3a243cbb66b54dd0f4ff05a40cc
 fetch "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/$emsdk_revision/wasm-binaries.tar.xz" emsdk.tar.xz \
   0183f887b56c3f8d4b45826cb49856a3324afb66236ad3c13944c0fd2550cbbc
 
