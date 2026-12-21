@@ -64,8 +64,7 @@ export interface PageBreakSettings {
 
 /** A solid border with an explicit absolute length and a hex color. */
 export type BorderShorthand =
-	| `${Exclude<Length, number>} solid #${string}`
-	| 'none';
+	`${Exclude<Length, number>} solid #${string}` | 'none';
 
 export interface BorderSettings {
 	border?: BorderShorthand;
@@ -145,8 +144,7 @@ interface ContainerSettings
 
 /** Vertical space between children. Specify either gap or rowGap. */
 type VerticalGap =
-	| { gap?: Length; rowGap?: never }
-	| { gap?: never; rowGap?: Length };
+	{ gap?: Length; rowGap?: never } | { gap?: never; rowGap?: Length };
 
 export type ColumnSettings = ContainerSettings & VerticalGap;
 
