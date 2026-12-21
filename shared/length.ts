@@ -14,9 +14,7 @@ export type Length = number | UnitLength;
 type Pair = `${UnitLength} ${UnitLength}`;
 export type Gap = Length | Pair | readonly [Length, Length];
 export type BoxLengths =
-	| Gap
-	| `${Pair} ${Pair}`
-	| readonly [Length, Length, Length, Length];
+	Gap | `${Pair} ${Pair}` | readonly [Length, Length, Length, Length];
 export type Percentage = `${number}%`;
 
 export function isPercentage(value: unknown): value is Percentage {
