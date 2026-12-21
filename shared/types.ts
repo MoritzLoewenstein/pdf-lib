@@ -194,6 +194,14 @@ export interface TextSettings
 	pageParts?: readonly ReferencePart[];
 	/** @internal */
 	wrapReferences?: boolean;
+	/** Extra distance between letters, in points or an absolute length. */
+	letterSpacing?: Length;
+	whiteSpace?: 'normal' | 'nowrap';
+	/** Truncate at the fixed height, line clamp or unwrapped width. */
+	textOverflow?: 'clip' | 'ellipsis';
+	/** Maximum visible lines, including explicit breaks. Defaults to ellipsis unless textOverflow is 'clip'. */
+	lineClamp?: number;
+	textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
 	lang?: string;
 	fontSize?: Length;
 	/** Unitless baseline spacing, at least 1. */

@@ -5,7 +5,11 @@ import {
 } from '../shared/contents.ts';
 import { bundledFontFamily } from '../shared/font-assets.ts';
 import { fontFace } from '../shared/font-face.ts';
-import { applyTextDefaults, textSettings } from '../shared/headings.ts';
+import {
+	applyTextDefaults,
+	textSettings,
+	transformText,
+} from '../shared/headings.ts';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import { points } from '../shared/length.ts';
 import { fixedMargin } from '../shared/margins.ts';
@@ -18,7 +22,12 @@ import {
 import { pageOverflow } from '../shared/reference.ts';
 import type { TextSettings } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
-import { canEncode, fontMetrics, warnMissingGlyph } from './font.ts';
+import {
+	canEncode,
+	fontMetrics,
+	standardTextWidth,
+	warnMissingGlyph,
+} from './font.ts';
 import { addLink } from './Navigation.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
@@ -35,6 +44,8 @@ interface TextBox {
 	innerWidth: number;
 	renderedHeight: number;
 }
+
+let graphemeSegmenter: Intl.Segmenter | undefined;
 
 /**
  * @class Text
@@ -62,7 +73,7 @@ export class Text extends Node {
 		this.#inheritBottomMargin = settings.marginBottom === undefined;
 		this.#usesAvailableWidth =
 			settings.width === undefined && settings.textAlign === 'justify';
-		this.#literal = text;
+		this.#literal = transformText(text, settings);
 	}
 
 	protected onAttach(renderer: Renderer) {
@@ -123,10 +134,13 @@ export class Text extends Node {
 		} else if (this.settings.fontFamily) {
 			await this.renderer.prepareStandardFonts(this.settings.fontFamily);
 		}
-		this.#hyphenate = await loadHyphenation(
-			this.settings.lang ?? this.renderer.lang,
-		);
+		const nowrap = this.settings.whiteSpace === 'nowrap';
+		if (!nowrap)
+			this.#hyphenate = await loadHyphenation(
+				this.settings.lang ?? this.renderer.lang,
+			);
 		if (
+			!nowrap &&
 			!this.settings.linkFactory &&
 			this.settings.textAlign === 'justify' &&
 			this.settings.writingMode === 'horizontal-tb' &&
@@ -134,6 +148,7 @@ export class Text extends Node {
 			this.innerWidth > 0
 		) {
 			await this.#justifyParagraphs();
+			this.#limitLines(this.innerWidth);
 			this.#mapLineLinks();
 			this.#dimensions = this.#measureLines();
 		} else {
@@ -186,13 +201,16 @@ export class Text extends Node {
 	async #justifyParagraphs(): Promise<void> {
 		const { layout, getLineText } = await loadParagraphLayout(this.#hyphenate);
 		this.#setFont();
-		const { doc } = this.renderer;
 		const width = this.innerWidth;
-		const measure = (text: string) => doc.getTextWidth(text);
+		// The layout engine adds word and gap widths. Charge the spacing
+		// after each character, then allow for the last one at the line edge.
+		const tracking = this.settings.letterSpacing ?? 0;
+		const measure = (text: string) =>
+			this.#glyphWidth(text) + text.length * tracking;
 		const lines: string[] = [];
 		const wordSpacing: number[] = [];
 		for (const text of this.#text.split(/\r?\n/)) {
-			const result = layout(text, width, measure);
+			const result = layout(text, width + tracking, measure);
 			if (result) {
 				for (const line of result.lines) {
 					lines.push(getLineText(result.paragraph, line));
@@ -229,7 +247,7 @@ export class Text extends Node {
 			const height = this.#getVerticalAvailableHeight();
 			// Use the same padded measurement as the natural height before asking jsPDF to wrap.
 			const w = this.#lineWidth(lines);
-			if (w + padding <= height) {
+			if (w + padding <= height && !this.settings.lineClamp) {
 				this.#lines = lines;
 				this.#dimensions = { w, h: w ? this.#lineHeight(lines.length) : 0 };
 				return;
@@ -243,15 +261,115 @@ export class Text extends Node {
 					: this.innerWidth;
 			splitLimit = width;
 		}
-		this.#lines = this.#wrapText(this.#text, splitLimit);
+		this.#lines =
+			this.settings.whiteSpace === 'nowrap'
+				? this.#text.split(/\r?\n/)
+				: this.#wrapText(this.#text, splitLimit);
+		this.#limitLines(splitLimit);
 		this.#mapLineLinks();
 		this.#dimensions = this.#measureLines();
 	}
 
+	#limitLines(width: number) {
+		const { lineClamp, textOverflow, whiteSpace } = this.settings;
+		const nowrap = whiteSpace === 'nowrap';
+		if (!this.#needsExactWidth) return;
+		const lines = this.#lines;
+		let limit = lineClamp ?? Infinity;
+		if (
+			(textOverflow || lineClamp) &&
+			this.fixedHeight >= 0 &&
+			this.settings.writingMode === 'horizontal-tb'
+		) {
+			// Trim changes only the outer edges, not the distance between baselines.
+			const metrics = this.#fontMetrics();
+			const remaining =
+				this.fixedHeight - this.totalInsetY - this.#lineHeight(1, metrics);
+			const count = 1 + Math.floor((remaining + 1e-8) / metrics.lineAdvance);
+			limit = Math.min(limit, Math.max(0, count));
+		}
+		const clamped = lines.length > limit;
+		if (clamped) {
+			lines.length = limit;
+			if (this.#wordSpacing) this.#wordSpacing.length = limit;
+		}
+		// Emergency wrapping keeps at least one grapheme, even if it cannot
+		// fit. Recover the final line's source before trimming earlier lines.
+		const last = lines.length - 1;
+		for (let i = last; i >= 0; i--) {
+			const line = lines[i];
+			const fillLast = clamped && i === last;
+			if (!fillLast) {
+				const spacing = this.#wordSpacing?.[i] ?? 0;
+				const gaps = spacing ? (line.match(/[ \u00a0]/g)?.length ?? 0) : 0;
+				if (this.#advance(line) + gaps * spacing <= width + 0.01) continue;
+			}
+			if (!textOverflow)
+				throw new LayoutFitError(
+					nowrap
+						? 'Unwrapped text exceeds its available width.'
+						: 'A grapheme exceeds its available width.',
+					'horizontal-overflow',
+				);
+			lines[i] = this.#fitPrefix(
+				fillLast && !nowrap ? this.#lastLineSource(last) : line,
+				width,
+				textOverflow === 'ellipsis' ? '…' : '',
+			);
+			if (this.#wordSpacing) this.#wordSpacing[i] = 0;
+		}
+	}
+
+	// A soft wrap may leave room for part of the next word. Recover the
+	// remaining paragraph, skipping spaces and hyphens introduced by wrapping.
+	#lastLineSource(last: number) {
+		const source = this.#text;
+		let start = 0;
+		for (let i = 0; i < last; i++) {
+			for (const char of this.#lines[i]) {
+				if (/\s/.test(char)) continue;
+				while (/[^\S\n]/.test(source[start])) start++;
+				if (char === '-' && source[start] !== '-') continue;
+				start += char.length;
+			}
+			while (/[^\S\n]/.test(source[start])) start++;
+			if (source[start] === '\n') start++;
+		}
+		const end = source.indexOf('\n', start);
+		return source.slice(start, end < 0 ? undefined : end).trimEnd();
+	}
+
+	#fitPrefix(line: string, width: number, suffix: string) {
+		if (suffix && this.#advance(suffix) > width) return '';
+		graphemeSegmenter ??= new Intl.Segmenter(undefined, {
+			granularity: 'grapheme',
+		});
+		const clusters = /\P{ASCII}/u.test(line)
+			? graphemeSegmenter.segment(line)
+			: undefined;
+		let low = 0;
+		let high = line.length;
+		while (low < high) {
+			const mid = Math.floor((low + high) / 2);
+			const part = clusters?.containing(mid);
+			const end = part ? part.index + part.segment.length : mid + 1;
+			if (this.#advance(line.slice(0, end) + suffix) <= width) low = end;
+			else high = part?.index ?? mid;
+		}
+		const prefix = line.slice(0, low);
+		return suffix ? prefix.trimEnd() + suffix : prefix;
+	}
+
 	#wrapText(text: string, width: number): string[] {
-		const { doc } = this.renderer;
 		const hyphenate = this.#hyphenate;
-		if (hyphenate) {
+		if (
+			hyphenate ||
+			this.settings.letterSpacing ||
+			(this.#needsExactWidth &&
+				(this.renderer.doc.getFont().isStandardFont ||
+					width < this.#fontSize ||
+					/\P{ASCII}/u.test(text)))
+		) {
 			return text
 				.split(/\r?\n/)
 				.flatMap((paragraph) =>
@@ -259,10 +377,10 @@ export class Text extends Node {
 						paragraph,
 						width,
 						(start, end, hyphenated) =>
-							doc.getTextWidth(
+							this.#advance(
 								paragraph.slice(start, end) + (hyphenated ? '-' : ''),
 							),
-						hyphenate,
+						hyphenate ?? (() => []),
 					).map(
 						(line) =>
 							paragraph.slice(line.start, line.end) +
@@ -270,7 +388,7 @@ export class Text extends Node {
 					),
 				);
 		}
-		return doc.splitTextToSize(text, width, {
+		return this.renderer.doc.splitTextToSize(text, width, {
 			fontSize: this.#fontSize,
 		});
 	}
@@ -313,7 +431,41 @@ export class Text extends Node {
 		return ascent + descent + (count - 1) * lineAdvance;
 	}
 
+	get #needsExactWidth() {
+		const { letterSpacing, textOverflow, whiteSpace } = this.settings;
+		return Boolean(letterSpacing || textOverflow || whiteSpace === 'nowrap');
+	}
+
+	#glyphWidth(text: string): number {
+		const { doc } = this.renderer;
+		if (this.#needsExactWidth) {
+			const font = doc.getFont();
+			if (font.isStandardFont) {
+				const width = standardTextWidth(this.renderer, text, this.#fontSize);
+				if (width !== undefined) return width;
+			} else if (
+				typeof font.metadata.widthOfString === 'function' &&
+				/^[\p{Script=Latin}\d\p{P} ]*$/u.test(text)
+			) {
+				// Skip jsPDF's Arabic shaper for Latin runs, but preserve its
+				// unit-width rounding at exact wrap boundaries. #advance adds tracking.
+				const size = this.#fontSize;
+				return (font.metadata.widthOfString(text, size, 0) / size) * size;
+			}
+		}
+		return doc.getTextWidth(text);
+	}
+
+	#advance(text: string) {
+		return (
+			this.#glyphWidth(text) +
+			Math.max(0, text.length - 1) * (this.settings.letterSpacing ?? 0)
+		);
+	}
+
 	#lineWidth(text: string[]) {
+		if (this.#needsExactWidth)
+			return text.reduce((w, line) => Math.max(w, this.#advance(line)), 0);
 		// jsPDF accepts arrays of lines at runtime but declares only strings.
 		const doc = this.renderer.doc;
 		return (
@@ -581,6 +733,7 @@ export class Text extends Node {
 		lines: string[],
 		dimensions = this.#measureLines(lines),
 	) {
+		if (!lines.length) return;
 		this.#setFont();
 		if (
 			!this.renderer.useBundledFonts &&
@@ -593,7 +746,11 @@ export class Text extends Node {
 		const [red, green, blue, alpha] = convertColor(this.settings.color);
 		this.renderer.doc.setTextColor(red, green, blue);
 		if (alpha !== undefined) setOpacity(this.renderer.doc, alpha);
+		// PDF character spacing persists across text objects, even if the
+		// next jsPDF text call omits charSpace.
+		if (this.settings.letterSpacing) this.renderer.doc.saveGraphicsState();
 		this.#drawLines(box, lines, dimensions);
+		if (this.settings.letterSpacing) this.renderer.doc.restoreGraphicsState();
 		if (alpha !== undefined) setOpacity(this.renderer.doc, 1);
 	}
 
@@ -608,6 +765,13 @@ export class Text extends Node {
 			baseline: 'alphabetic',
 			lineHeightFactor: lineAdvance / this.#fontSize,
 		};
+		const tracking = this.settings.letterSpacing ?? 0;
+		if (tracking) textOptions.charSpace = tracking;
+		if (
+			textOptions.align === 'justify' &&
+			this.settings.whiteSpace === 'nowrap'
+		)
+			textOptions.align = 'left';
 		let textX =
 			x +
 			this.insets.left +
@@ -637,7 +801,7 @@ export class Text extends Node {
 			else if (this.settings.textAlign === 'right') textY -= spare;
 		} else {
 			if (
-				this.settings.textAlign === 'justify' &&
+				textOptions.align === 'justify' &&
 				this.settings.linkFactory === undefined
 			) {
 				// Without maxWidth, jsPDF justifies to the full page width.
@@ -656,18 +820,16 @@ export class Text extends Node {
 			const align = this.settings.textAlign;
 			const factor = align === 'right' ? 1 : align === 'center' ? 0.5 : 0;
 			for (const [i, links] of this.#lineLinks.entries()) {
-				const left = factor
-					? textX - doc.getTextWidth(lines[i]) * factor
-					: textX;
+				const left = factor ? textX - this.#advance(lines[i]) * factor : textX;
 				const spacing = this.#wordSpacing?.[i] ?? 0;
 				const advance = (text: string) =>
-					doc.getTextWidth(text) +
+					this.#advance(text) +
 					spacing * (text.match(/[ \u00a0]/g)?.length ?? 0);
 				for (const { href, start, end } of links) {
 					addLink(
 						this.renderer,
 						href,
-						left + advance(lines[i].slice(0, start)),
+						left + advance(lines[i].slice(0, start)) + (start ? tracking : 0),
 						textY - ascent + lineAdvance * i,
 						advance(lines[i].slice(start, end)),
 						ascent + descent,
@@ -676,19 +838,38 @@ export class Text extends Node {
 			}
 		}
 		if (this.#wordSpacing) {
+			const options = tracking ? { charSpace: tracking } : undefined;
 			for (const [i, line] of lines.entries()) {
 				const baseline = textY + i * lineAdvance;
 				const spacing = this.#wordSpacing[i];
 				if (spacing === 0) {
-					doc.text(line, textX, baseline);
+					doc.text(line, textX, baseline, options);
 					continue;
 				}
 				let x = textX;
 				for (const piece of line.split(/(?<=[ \u00a0])/u)) {
-					doc.text(piece, x, baseline);
-					x += doc.getTextWidth(piece) + spacing;
+					doc.text(piece, x, baseline, options);
+					x += this.#glyphWidth(piece) + piece.length * tracking + spacing;
 				}
 			}
+			return;
+		}
+		if (
+			!rotated &&
+			this.#needsExactWidth &&
+			(textOptions.align === 'center' || textOptions.align === 'right')
+		) {
+			// jsPDF includes the trailing character space for some fonts and
+			// ignores character spacing entirely for others.
+			const factor = textOptions.align === 'center' ? 0.5 : 1;
+			textOptions.align = 'left';
+			for (const [i, line] of lines.entries())
+				doc.text(
+					line,
+					textX - factor * this.#advance(line),
+					textY + i * lineAdvance,
+					textOptions,
+				);
 			return;
 		}
 		if (rotated && lines.length > 1 && this.settings.textAlign !== 'left') {
@@ -703,9 +884,10 @@ export class Text extends Node {
 			const innerHeight = renderedHeight - this.totalInsetY;
 			for (const [i, line] of lines.entries()) {
 				const lineX = textX + i * lineAdvance;
-				const lineWidth = doc.getTextWidth(line);
+				const lineWidth = this.#advance(line);
 				if (
 					this.settings.textAlign === 'justify' &&
+					this.settings.whiteSpace !== 'nowrap' &&
 					i < lines.length - 1 &&
 					lineWidth < innerHeight
 				) {
@@ -715,7 +897,9 @@ export class Text extends Node {
 						const extraGap = (innerHeight - lineWidth) / (words.length - 1);
 						for (const [j, word] of words.entries()) {
 							const offset =
-								doc.getTextWidth(line.slice(0, word.index)) + j * extraGap;
+								this.#glyphWidth(line.slice(0, word.index)) +
+								word.index * tracking +
+								j * extraGap;
 							doc.text(word[0], lineX, textY - offset, textOptions);
 						}
 						continue;

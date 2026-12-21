@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Plain `Text` and headings support `letterSpacing`, `textTransform`, `whiteSpace`, `lineClamp` and `textOverflow` in jsPDF and Typst. Use `textOverflow: 'ellipsis'` with a fixed height to mark the last complete line. `lineClamp` adds an ellipsis automatically when it truncates text. Set `textOverflow: 'clip'` to omit it.
+
 ## 3.5.0
 
 ### Upgrading from 3.4.0

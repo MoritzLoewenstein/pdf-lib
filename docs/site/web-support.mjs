@@ -221,8 +221,26 @@ const groups = {
 			1,
 			'An absolute length. Omit for automatic stroke thickness.',
 		],
-		letterSpacing: [null, 'The renderer controls glyph spacing.'],
-		whiteSpace: [null, 'Use explicit line breaks to start new lines.'],
+		letterSpacing: [
+			"'0.5pt'",
+			'Extra space between letters. Negative lengths tighten the spacing.',
+		],
+		whiteSpace: [
+			"'nowrap'",
+			'Defaults to normal. Both modes preserve explicit line breaks.',
+		],
+		textTransform: [
+			"'uppercase'",
+			'Use none, uppercase, lowercase or capitalize before measuring text.',
+		],
+		lineClamp: [
+			2,
+			"Maximum visible lines. Adds an ellipsis on truncation unless textOverflow is 'clip'.",
+		],
+		textOverflow: [
+			"'ellipsis'",
+			'Clip or add an ellipsis at a fixed height, line limit or nowrap width. Does not disable wrapping.',
+		],
 	},
 	'Borders and backgrounds': {
 		backgroundColor: [

@@ -207,18 +207,18 @@ export class Renderer extends TypstDocument {
 		const remaining: Node[] = [];
 		const groups = new Map<
 			string,
-			{ node: Text; label: string; probe?: LabelProbe }[]
+			{ node: Text; label: string; probe?: LabelProbe; hint: boolean }[]
 		>();
 		for (const item of items) {
 			const node = item instanceof Node ? item : item.node;
-			if (
-				mode === 'fontBox' &&
-				node instanceof Text &&
-				node.fontBox !== undefined
-			)
+			if (!(node instanceof Text)) {
+				remaining.push(node);
 				continue;
+			}
+			if (mode === 'fontBox' && node.fontBox !== undefined) continue;
+			const hint = mode === 'fontBox' && this.usesTextLimit && node.limitLabel;
 			const label =
-				node instanceof Text &&
+				hint ||
 				(mode === 'fontBox' && !(node.parent instanceof Row)
 					? node.plainParagraph
 					: node.plainLabel);
@@ -227,7 +227,7 @@ export class Renderer extends TypstDocument {
 				continue;
 			}
 			const { fontSize, fontWeight, fontStyle } = node.settings;
-			if (mode === 'fontBox') {
+			if (mode === 'fontBox' && !hint) {
 				node.fontBox = node.lineAdvance - node.leading;
 				if (
 					this.lang ||
@@ -238,9 +238,10 @@ export class Renderer extends TypstDocument {
 			}
 			const probe = item instanceof Node ? undefined : item;
 			let key = `${fontSize}:${fontWeight}:${fontStyle}`;
+			if (hint) key += ':hint';
 			if (probe) key += `:${probe.width}`;
 			const group = groups.get(key) ?? [];
-			group.push({ node, label, probe });
+			group.push({ node, label, probe, hint: !!hint });
 			groups.set(key, group);
 		}
 		if (groups.size) {
@@ -251,14 +252,27 @@ export class Renderer extends TypstDocument {
 					fontWeight,
 					fontStyle,
 				} = group[0].node.settings;
+				// Measure each distinct character just once per face and size.
+				const { hint } = group[0];
+				const labels = new Set<string>();
+				if (hint) labels.add('…');
+				for (const { label } of group) {
+					if (hint) {
+						for (const char of label) labels.add(char);
+					} else labels.add(label);
+				}
 				const sizes = measureLabels(
-					new Set(group.map((item) => item.label)),
+					labels,
 					fontSize,
 					fontWeight === 'bold',
 					fontStyle === 'italic',
 					group[0].probe?.width,
 				);
 				for (const { node, label, probe } of group) {
+					if (hint) {
+						node.limitWidths = sizes;
+						continue;
+					}
 					const measured = sizes.get(label);
 					if (!measured) {
 						remaining.push(node);
@@ -370,7 +384,12 @@ export class Renderer extends TypstDocument {
 		this.#place(await node.toTypst(last), x, y);
 	}
 
-	async #decoration(node: Node, path: string, prefix: string, sample = false) {
+	async #decoration(
+		node: Node,
+		path: string,
+		documentSettings: string,
+		sample = false,
+	) {
 		const entries = this.inspect(node, path);
 		if (this.diagnostics.errors.length) return '';
 		if (sample) for (const entry of entries) entry.node.measurementOnly = true;
@@ -384,7 +403,11 @@ export class Renderer extends TypstDocument {
 		);
 		const grids = entries.filter(({ node }) => node instanceof GridLayout);
 		if (grids.length && !this.diagnostics.errors.length)
-			await this.#checkLayout(grids, Infinity, prefix);
+			await this.#checkLayout(
+				grids,
+				Infinity,
+				documentSettings + this.textDefaults,
+			);
 		if (this.diagnostics.errors.length) return '';
 		this.#placement = [];
 		try {
@@ -692,6 +715,12 @@ export class Renderer extends TypstDocument {
 				(!(node instanceof Text) ||
 					parent instanceof Row ||
 					(!parent && node.maxWidth > this.contentWidth));
+			// The truncation macro already limits the paragraph to this box.
+			// Keep the parent and inset checks without fitting every prefix twice.
+			if (!width && node instanceof Text && node.limitsHeight) {
+				checkHeight(entry, node.fixedHeight, this.diagnostics.errors);
+				return [];
+			}
 			const known = heights.get(node);
 			if (height && !width && known !== undefined) {
 				if (!breakable) checkHeight(entry, known, this.diagnostics.errors);
@@ -1062,7 +1091,7 @@ export class Renderer extends TypstDocument {
 					: `${known[i]},`,
 			);
 			const [sizes] = await this.#query<number[]>(
-				`${prefix}#context [#metadata((${measures.join('')})) <pdf-lib-decoration>]`,
+				`${documentSettings}${this.textDefaults}#context [#metadata((${measures.join('')})) <pdf-lib-decoration>]`,
 				{ files: await this.#files() },
 				'<pdf-lib-decoration>',
 			);
@@ -1122,7 +1151,7 @@ export class Renderer extends TypstDocument {
 			const source = await this.#decoration(
 				node,
 				slot,
-				prefix,
+				documentSettings,
 				typeof decoration.node === 'function',
 			);
 			return { node, source, width: this.contentWidth };
@@ -1178,7 +1207,7 @@ export class Renderer extends TypstDocument {
 						pageNumber: i + 1,
 						totalPages: pageKeys.length,
 					});
-					const source = await this.#decoration(node, path, prefix);
+					const source = await this.#decoration(node, path, documentSettings);
 					if (this.diagnostics.errors.length) return;
 					fields.push(`${slot}: [${source}]`);
 					probes.push({

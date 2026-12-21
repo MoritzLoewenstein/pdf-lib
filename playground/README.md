@@ -26,6 +26,12 @@ Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version
 - `pnpm run test:pdf:update`
   Updates PDF regression snapshots when expected output changes.
 
+- `pnpm run benchmark --typography`
+  Compares 100 plain labels over ten pages with tracked uppercase text, nowrap,
+  two-line clamping and fixed-height truncation. Each engine runs two warmups
+  and five measured rounds with different labels. Results go to
+  `playground/output/benchmark-typography.json`.
+
 - `pnpm run benchmark`
   Runs 12 offline workloads per engine. Each engine runs in three fresh Node.js
   processes, one at a time. Each process warms up for two rounds, then measures

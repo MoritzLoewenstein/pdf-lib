@@ -5,6 +5,31 @@ import type { Renderer } from './Renderer.ts';
 
 export type PdfFont = ReturnType<Renderer['doc']['getFont']>;
 
+// jsPDF's standard-font measurements round advances and apply kerning, but
+// its PDF text operators paint the unkerned WinAnsi glyphs.
+export function standardTextWidth(
+	renderer: Renderer,
+	text: string,
+	size: number,
+) {
+	const { standardFonts, doc } = renderer;
+	if (!standardFonts) return;
+	const font = doc.getFont();
+	if (!font.isStandardFont || font.encoding !== 'WinAnsiEncoding') return;
+	const metrics = standardFonts.Font.load(font.postScriptName as FontNames);
+	const encoding = standardFonts.Encodings.WinAnsi;
+	let units = 0;
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (!encoding.canEncodeUnicodeCodePoint(code)) return;
+		const glyph = encoding.encodeUnicodeCodePoint(code);
+		const width = metrics.getWidthOfGlyph(glyph.name);
+		if (width === undefined) return;
+		units += width;
+	}
+	return (units * size) / 1000;
+}
+
 export function fontMetrics(
 	renderer: Renderer,
 	size: number,
