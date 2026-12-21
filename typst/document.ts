@@ -34,6 +34,7 @@ import type { LabelBatch } from './computations.ts';
 import {
 	bundledEdges,
 	quoted,
+	textOverflow,
 	typstImageAlt,
 	typstLanguage,
 	typstParagraphs,
@@ -74,7 +75,115 @@ export function imageDimensions(bytes: Uint8Array) {
 	return { width, height };
 }
 
+// Measure in the paragraph's actual font, tracking and region. Slicing the
+// source in JS would miss soft breaks and might cut a grapheme in half.
+const limitText = `#let pdf-lib-limit(value, clamp, nowrap, marker, advance, cap, available, hint, words-fit) = layout(region => {
+  let width = calc.min(region.width, cap)
+  let first = measure([H]).height
+  let limit = clamp
+  if available != none {
+    let count = 1 + calc.floor((available - first + 0.001pt) / advance)
+    if count < 1 { return [] }
+    limit = if clamp == none { count } else { calc.min(count, clamp) }
+  }
+  // Typst caps measured widths. Probe just beyond the edge to detect overflow.
+  let overwide(content) = measure(par(justify: false, content), width: width + 0.01pt).width > width + 0.005pt
+  let single(s) = measure(text(s)).width <= width + 0.001pt
+  let line(s) = if s == "" { box(width: 0pt, hide([H])) } else { text(s) }
+  let shorten(s, force, count, suffix: marker) = {
+    let fits(candidate) = {
+      if count == 1 { return single(candidate) }
+      let content = text(candidate)
+      let size = measure(content, width: width)
+      size.height <= first + (count - 1) * advance + 0.01pt and (size.width < width or not overwide(content))
+    }
+    if not force and fits(s) { return s }
+    if marker == none {
+      if fits(s) { return s }
+      panic("${textOverflow}")
+    }
+    let chars = s.clusters()
+    let prefix(n) = chars.slice(0, n).join("").trim(at: end) + suffix
+    let low = 0
+    let high = chars.len()
+    // Try the estimated boundary and its neighbor before bisecting.
+    if hint > 0 and hint < high {
+      if fits(prefix(hint + 1)) {
+        low = hint + 1
+        if low == high or not fits(prefix(low + 1)) { return prefix(low) }
+      } else {
+        if fits(prefix(hint)) { return prefix(hint) }
+        high = hint - 1
+      }
+    }
+    while low < high {
+      let mid = calc.ceil((low + high) / 2)
+      if fits(prefix(mid)) { low = mid } else { high = mid - 1 }
+    }
+    if low > 0 { return prefix(low) }
+    if count > 1 and suffix != "" {
+      // The last line can hold at most the marker. Keep preceding lines.
+      let previous = shorten(s, true, count - 1, suffix: "")
+      return text(previous) + linebreak() + line(if single(suffix) { suffix } else { "" })
+    }
+    if single(suffix) { suffix } else { "" }
+  }
+  if nowrap or limit == 1 {
+    let lines = value.split("\\n")
+    let count = if limit == none { lines.len() } else { calc.min(limit, lines.len()) }
+    range(count).map(i => box(text(shorten(lines.at(i), i + 1 == count and count < lines.len(), 1)))).join(linebreak())
+  } else {
+    // Split only words that overflow before adding the marker. Keep each
+    // fragment in one shaped run so tracking survives emergency breaks.
+    let wrap(s) = {
+      if (words-fit and width == cap) or not overwide(text(s)) { return s }
+      s.replace(regex("[^ ]+"), m => {
+        if single(m.text) { return m.text }
+        let parts = ()
+        let run = ""
+        for c in m.text.clusters() {
+          if not single(run + c) {
+            if run != "" { parts.push(run) }
+            if limit != none and parts.len() >= limit { return parts.join("\\n") + "\\n" + c }
+            if not single(c) {
+              if marker == none { panic("${textOverflow}") }
+              parts.push(if single(marker) { marker } else { "" })
+              run = ""
+              continue
+            }
+            run = ""
+          }
+          run += c
+        }
+        if run != "" { parts.push(run) }
+        parts.join("\\n")
+      })
+    }
+    let lines = if value.contains("\\n") { value.split("\\n").map(wrap).join("\\n") } else { wrap(value) }
+    if not lines.contains("\\n") {
+      return text(if limit == none { lines } else { shorten(lines, false, limit) })
+    }
+    let output = ()
+    let paragraphs = lines.split("\\n")
+    for (i, part) in paragraphs.enumerate() {
+      if limit != none {
+        let used = 1 + calc.max(0, calc.round((measure(text(part), width: width).height - first) / advance))
+        if used >= limit {
+          let last = shorten(part, i + 1 < paragraphs.len(), limit)
+          output.push(line(last))
+          break
+        }
+        limit -= used
+      }
+      output.push(line(part))
+    }
+    output.join(linebreak())
+  }
+})\n`;
+
 export abstract class TypstDocument extends Document<Node> {
+	/** @internal */
+	usesTextLimit = false;
 	/** @internal Nested and wrapped rows also emit markup during body probes. */
 	measuringBody = false;
 	protected readonly options: RendererOptions;
@@ -247,7 +356,7 @@ ${typstParagraphs('#body', 'justified', 'factor', bundled)}]\n`;
     if s == "\\n" { linebreak() } else if s.trim() == "" { s } else { word(s) }
   }
 }
-${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.hasCustomFonts || !this.useBundledFonts ? text('pdf-lib-custom-text', false) : ''}`;
+${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-text', true) : ''}${this.hasCustomFonts || !this.useBundledFonts ? text('pdf-lib-custom-text', false) : ''}`;
 	}
 
 	protected asset(source: string, complete?: Uint8Array) {

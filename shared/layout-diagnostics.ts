@@ -178,7 +178,8 @@ export function checkGeometry(
 			value === undefined ||
 			(typeof value === 'number' &&
 				Number.isFinite(value) &&
-				(key === 'lineHeight' ? value >= 1 : value >= 0)) ||
+				(key === 'letterSpacing' ||
+					(key === 'lineHeight' ? value >= 1 : value >= 0))) ||
 			((key === 'width' || key === 'maxWidth' || key === 'flexBasis') &&
 				isPercentage(value)) ||
 			(key === 'width' && (value === 'fit-content' || value === 'auto')) ||
@@ -189,7 +190,7 @@ export function checkGeometry(
 		errors.push({
 			code: 'invalid-geometry',
 			path,
-			message: `${key} must be a finite ${key === 'lineHeight' ? 'multiplier of at least 1' : 'nonnegative size'} (got ${String(value)}).`,
+			message: `${key} must be a finite ${key === 'lineHeight' ? 'multiplier of at least 1' : key === 'letterSpacing' ? 'length' : 'nonnegative size'} (got ${String(value)}).`,
 		});
 	}
 }

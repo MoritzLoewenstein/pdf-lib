@@ -109,6 +109,7 @@ export const nodeLengthKeys = [
 	'rowGap',
 	'gap',
 	'fontSize',
+	'letterSpacing',
 	'textDecorationThickness',
 ] as const;
 

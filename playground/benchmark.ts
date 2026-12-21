@@ -20,20 +20,23 @@ import {
 import type { PdfTestEngine } from './cases/types.ts';
 
 const pages = 10;
-const workloads = [
-	'text',
-	'rich text',
-	'tables',
-	'nested layout',
-	'intrinsic flex',
-	'vertical flex',
-	'wrapped cards',
-	'flex pagination',
-	'images',
-	'node grid',
-	'node grid (unique)',
-	'dynamic footers',
-] as const;
+const typography = process.argv.includes('--typography');
+const workloads = typography
+	? (['labels', 'tracking', 'nowrap', 'clamp', 'fixed height'] as const)
+	: ([
+			'text',
+			'rich text',
+			'tables',
+			'nested layout',
+			'intrinsic flex',
+			'vertical flex',
+			'wrapped cards',
+			'flex pagination',
+			'images',
+			'node grid',
+			'node grid (unique)',
+			'dynamic footers',
+		] as const);
 const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
 const observation =
 	'The field team recorded slope, drainage, vegetation, and access from the north. Repeat visits show how seasonal water and changing light affect the route.';
@@ -64,6 +67,28 @@ async function measure(
 		const sheet = new Column({ width: renderer.contentWidth });
 		sheet.add(new Text(`Landscape survey ${page}`, { fontSize: 20 }));
 		switch (workload) {
+			case 'labels':
+			case 'tracking':
+			case 'nowrap':
+			case 'clamp':
+			case 'fixed height': {
+				const styles = {
+					labels: {},
+					tracking: { letterSpacing: 0.5, textTransform: 'uppercase' },
+					nowrap: { whiteSpace: 'nowrap', textOverflow: 'ellipsis' },
+					clamp: { lineClamp: 2, textOverflow: 'ellipsis' },
+					'fixed height': { height: 28, textOverflow: 'ellipsis' },
+				} as const;
+				for (let i = 0; i < 10; i++)
+					sheet.add(
+						new Text(`Station ${page}.${i}: ${prose}`, {
+							width: 320,
+							fontSize: 10,
+							...styles[workload],
+						}),
+					);
+				break;
+			}
 			case 'text':
 				sheet.add(new Text(`${prose} `.repeat(16), { fontSize: 11 }));
 				break;
@@ -247,7 +272,7 @@ async function measure(
 }
 
 type Sample = Awaited<ReturnType<typeof measure>>;
-const roundsPerProcess = 4;
+const roundsPerProcess = typography ? workloads.length : 4;
 const warmups = 2;
 
 async function run(name: string, offset: number) {
@@ -272,7 +297,13 @@ async function run(name: string, offset: number) {
 		for (let i = 0; i < workloads.length; i++) {
 			const workload =
 				workloads[(i + offset + round + workloads.length) % workloads.length];
-			const sample = await measure(name, engine, workload);
+			// Vary the labels so cached Typst layouts don't hide truncation costs.
+			const sample = await measure(
+				name,
+				engine,
+				workload,
+				typography ? `${round + warmups}: ${observation}` : observation,
+			);
 			samples[workload] = sample;
 			total += sample.render;
 			if (engine === typst && workload === 'text')
@@ -310,7 +341,7 @@ function benchmark() {
 		for (const name of engines) {
 			const json = execFileSync(
 				process.execPath,
-				[import.meta.filename, name, String(offset)],
+				[import.meta.filename, name, String(offset), ...process.argv.slice(2)],
 				{ encoding: 'utf8' },
 			);
 			results[name].push(JSON.parse(json));
@@ -320,7 +351,7 @@ function benchmark() {
 	for (const [name, runs] of Object.entries(results)) {
 		const rounds = runs.flatMap((r) => r.rounds);
 		const label = name === 'Typst' ? 'Typst warm' : name;
-		if (name === 'Typst') {
+		if (name === 'Typst' && !typography) {
 			report(
 				'Typst cold / text',
 				runs.flatMap((r) => r.cold ?? []),
@@ -340,12 +371,15 @@ function benchmark() {
 	const output = new URL('./output/', import.meta.url);
 	mkdirSync(output, { recursive: true });
 	writeFileSync(
-		new URL('benchmark.json', output),
+		new URL(
+			typography ? 'benchmark-typography.json' : 'benchmark.json',
+			output,
+		),
 		JSON.stringify({ node: process.versions.node, warmups, results }, null, 2),
 	);
 }
 
-if (process.argv[2])
+if (process.argv[2] && process.argv[2] !== '--typography')
 	console.log(
 		JSON.stringify(await run(process.argv[2], Number(process.argv[3]))),
 	);

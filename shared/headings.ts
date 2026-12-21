@@ -45,14 +45,49 @@ export function headingStyle(
 }
 
 export function textSettings(settings: TextSettings): TextSettings {
+	if (
+		settings.lineClamp !== undefined &&
+		(!Number.isSafeInteger(settings.lineClamp) || settings.lineClamp < 1)
+	)
+		throw new LayoutFitError(
+			'lineClamp must be a positive integer.',
+			'invalid-geometry',
+		);
 	return {
 		...settings,
+		...(settings.lineClamp && {
+			textOverflow: settings.textOverflow ?? 'ellipsis',
+		}),
 		headingLevel: deltaHeadingLevel(settings.headingLevel),
 		width: settings.width ?? 'fit-content',
 		color: settings.color ?? '#000000',
 		textAlign: settings.textAlign ?? 'left',
 		writingMode: settings.writingMode ?? 'horizontal-tb',
 	};
+}
+
+export function transformText(
+	text: string,
+	{ textTransform, lang }: TextSettings,
+) {
+	switch (textTransform) {
+		case 'uppercase':
+			return text.toLocaleUpperCase(lang);
+		case 'lowercase':
+			return text.toLocaleLowerCase(lang);
+		case 'capitalize': {
+			const words = new Intl.Segmenter(lang, { granularity: 'word' });
+			return Array.from(words.segment(text), ({ segment, isWordLike }) =>
+				isWordLike
+					? segment.replace(/^\p{L}/u, (letter) =>
+							letter.toLocaleUpperCase(lang),
+						)
+					: segment,
+			).join('');
+		}
+		default:
+			return text;
+	}
 }
 
 const trims = ['none', 'trim-start', 'trim-end', 'trim-both'] as const;

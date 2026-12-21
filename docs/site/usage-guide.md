@@ -379,6 +379,27 @@ renderer.add(
 
 ### Text, headings, paragraphs, and lists
 
+For plain `Text` and headings, `textOverflow` controls how to cut off content. It does not change wrapping or set a line limit.
+
+```ts
+new Text(description, { height: 42, fontSize: 10, textOverflow: 'ellipsis' });
+new Text(title, { lineClamp: 2 });
+new Text(summary, { lineClamp: 3, textOverflow: 'clip' });
+new Text(code, { width: 90, whiteSpace: 'nowrap', textOverflow: 'clip' });
+new Text('Quarterly report', {
+	textTransform: 'uppercase',
+	letterSpacing: '0.5pt',
+});
+```
+
+With the default line height, the first example fits three complete lines. Padding and borders reduce the available height. `lineClamp` limits the number of lines without reserving space for missing lines. When both limits apply, the smaller one wins. `lineClamp` adds `…` only when it omits text. Use `textOverflow: 'clip'` to suppress the marker. Both engines reserve space for `…` inside the line and can show part of the next word before it. If even `…` is too wide, the line stays empty.
+
+`whiteSpace: 'nowrap'` keeps explicit line breaks but prevents automatic wrapping. Without `textOverflow`, a line that is too wide produces a layout error. `textTransform` accepts `'none'`, `'uppercase'`, `'lowercase'` and `'capitalize'`. The renderer applies it before measuring. `letterSpacing` accepts positive and negative lengths.
+
+**Differences from browser CSS.** CSS `text-overflow` marks overflow along a line, so `overflow: hidden` and a fixed height alone won't add `…` to a wrapped paragraph. In a PDF, `textOverflow: 'ellipsis'` also marks vertical truncation.
+
+CSS `white-space: normal` and `nowrap` collapse ordinary newlines in Latin text. Both PDF modes keep them. PDF `letterSpacing` adds space between letters only, so a three-letter label has two gaps. Chromium also includes trailing spacing in the measured width. Use absolute lengths here, not CSS-relative units like `em`.
+
 `lineHeight` defaults to `1.4` and must be a finite number of at least `1`. Set `new Renderer({ lineHeight: 1.6 })` for text, headings, rich text, lists and cells, or override it on a node. With `textBox: 'normal'` (the default), `new Text('First\nSecond', { fontSize: 10, lineHeight: 2 })` has two 20 pt lines and a total height of 40 pt before padding. Like CSS, the renderer splits the difference between the requested line height and the font's natural height evenly above and below the text. Tight lines can overlap, especially with accents or descenders.
 
 For a label with equal padding above the capitals and below the baseline, use `new Text('PAID', { textBox: 'trim-both cap alphabetic', padding: 6 })`. Set `textBox` on the renderer for all `Text` nodes and headings, or use `'normal'` on a node to restore the default. This setting does not apply to rich text or Delta.

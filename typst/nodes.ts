@@ -22,6 +22,7 @@ import {
 	headingStyle,
 	textEdges,
 	textSettings,
+	transformText,
 } from '../shared/headings.ts';
 import {
 	fitImageSize,
@@ -1472,10 +1473,94 @@ export class Text extends Node {
 	constructor(text: string, settings: TextSettings = {}) {
 		super(textSettings(settings));
 		this.#inheritBottomMargin = settings.marginBottom === undefined;
-		this.#literal = text;
+		this.#literal = transformText(text, settings);
 	}
 	protected onAttach(renderer: Renderer) {
 		applyTextDefaults(this.settings, renderer, this.#inheritBottomMargin);
+		if (this.#limited) renderer.usesTextLimit = true;
+	}
+	get limitsHeight() {
+		return (
+			(this.settings.textOverflow !== undefined ||
+				this.settings.lineClamp !== undefined) &&
+			this.fixedHeight >= 0 &&
+			this.settings.writingMode === 'horizontal-tb' &&
+			!this.settings.pageParts &&
+			!this.settings.linkFactory
+		);
+	}
+	get #limited() {
+		return (
+			this.settings.lineClamp !== undefined ||
+			this.settings.whiteSpace === 'nowrap' ||
+			!!this.settings.letterSpacing ||
+			this.settings.textOverflow !== undefined
+		);
+	}
+	// In bundled Source Sans, even the widest printable ASCII glyph plus
+	// kerning fits within two em. Short words need no emergency break probe.
+	#wordsFit(lines: string[], width: number) {
+		const s = this.settings;
+		if (
+			typeof s.width !== 'number' ||
+			!this.renderer.isBundledFont(this.renderer.fontFamily(s.fontFamily, s))
+		)
+			return false;
+		const bound = 2 * this.#fontSize + Math.max(0, s.letterSpacing ?? 0);
+		return lines.every(
+			(line) =>
+				/^[ -~]*$/.test(line) &&
+				line.split(' ').every((word) => word.length * bound <= width),
+		);
+	}
+	/** @internal Typst verifies the estimate with the actual shaped text. */
+	limitWidths?: ReadonlyMap<string, { width: number }>;
+	get limitLabel() {
+		const s = this.settings;
+		// Only estimate ordinary Latin paragraphs. Complex clusters, custom
+		// fonts and hard breaks go straight to the native layout search.
+		if (
+			this.#limited &&
+			(s.lineClamp || this.limitsHeight || s.whiteSpace === 'nowrap') &&
+			!s.pageParts &&
+			!s.linkFactory &&
+			/^[\p{Script=Latin}\d\p{P} ]+$/u.test(this.#literal) &&
+			this.renderer.isBundledFont(this.renderer.fontFamily(s.fontFamily, s))
+		)
+			return this.#literal;
+		return undefined;
+	}
+	#limitHint(width: number) {
+		const widths = this.limitWidths;
+		if (!widths) return 0;
+		const s = this.settings;
+		let lines = s.whiteSpace === 'nowrap' ? 1 : (s.lineClamp ?? Infinity);
+		if (this.limitsHeight)
+			lines = Math.min(
+				lines,
+				Math.floor(
+					(this.fixedHeight - this.totalInsetY + this.leading + 0.001) /
+						this.lineAdvance,
+				),
+			);
+		const marker =
+			s.textOverflow === 'ellipsis' ? (widths.get('…')?.width ?? 0) : 0;
+		if (lines < 1) return 0;
+		let used = 0;
+		let word = 0;
+		let index = 0;
+		for (const char of this.#literal) {
+			const advance = (widths.get(char)?.width ?? 0) + (s.letterSpacing ?? 0);
+			word = char === ' ' ? 0 : word + advance;
+			used += advance;
+			if (lines === 1 && used + marker > width) return index;
+			if (used > width) {
+				lines--;
+				used = word;
+			}
+			index++;
+		}
+		return 0;
 	}
 	get #fontSize() {
 		return this.settings.fontSize ?? this.renderer.fontSize;
@@ -1595,6 +1680,7 @@ export class Text extends Node {
 	get plainText() {
 		const s = this.settings;
 		return (
+			!this.#limited &&
 			this.constructor === Text &&
 			this.breakAfter === 'auto' &&
 			this.text.trim() !== '' &&
@@ -1624,6 +1710,7 @@ export class Text extends Node {
 	get simpleParagraph() {
 		const s = this.settings;
 		if (
+			this.#limited ||
 			s.lang ||
 			s.headingLevel ||
 			s.href ||
@@ -1765,6 +1852,30 @@ export class Text extends Node {
 				}
 			}`;
 		}
+		if (this.#limited && !s.pageParts && !s.linkFactory) {
+			const cap =
+				s.writingMode === 'sideways-lr'
+					? this.fixedHeight >= 0
+						? this.fixedHeight - this.totalInsetY
+						: this.renderer.contentHeight
+					: s.width === 'fit-content'
+						? Math.min(this.maxWidth, this.availableWidth) - this.totalInsetX
+						: this.innerWidth;
+			const marker =
+				s.textOverflow === 'ellipsis'
+					? '"…"'
+					: s.textOverflow === 'clip'
+						? '""'
+						: 'none';
+			const available = this.limitsHeight
+				? `${this.fixedHeight - this.totalInsetY}pt`
+				: 'none';
+			const wordsFit = s.whiteSpace !== 'nowrap' && this.#wordsFit(lines, cap);
+			if (!wordsFit || s.lineClamp || this.limitsHeight)
+				literal = `#pdf-lib-limit(${quoted(lines.join('\n'))}, ${s.lineClamp ?? 'none'}, ${s.whiteSpace === 'nowrap'}, ${marker}, ${this.lineAdvance}pt, ${cap}pt, ${available}, ${this.#limitHint(cap)}, ${wordsFit})`;
+		}
+		if (s.letterSpacing)
+			literal = `#text(tracking: ${s.letterSpacing}pt)[${literal}]`;
 		const text = this.anchor + literal;
 		if (
 			this.fontBox !== undefined &&
