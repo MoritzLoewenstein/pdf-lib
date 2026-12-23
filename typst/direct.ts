@@ -30,44 +30,83 @@ export type DirectItem = {
 	href?: string;
 };
 
-// Choose the backend before preparing rows: fitting a row mutates its tracks.
-// Stretched fragments and asymmetric corners need the source renderer's
-// per-fragment paint and hit regions, not a single Typst block stroke.
-export function needsSource(node: Node): boolean {
-	const s = node.settings;
-	const radii = borderRadii(s);
-	if (
-		radii.some((r) => r !== radii[0]) ||
-		Object.values(node.borders).some(
-			(edge) => edge?.width !== node.borders.top?.width,
-		)
-	)
-		return true;
-	if (
-		node instanceof Row &&
-		(node.settings.flexWrap === 'wrap' ||
-			node.nodes.some(
-				(child) => node.needsCellHeight(child) && child.fixedHeight < 0,
-			))
-	)
-		return true;
-	if (
-		node instanceof Text &&
-		(node.settings.fontSize === 0 ||
-			(node.settings.writingMode === 'sideways-lr' &&
-				(node.settings.linkFactory || node.settings.pageParts)) ||
-			(node.settings.pageParts && node.settings.textBoxTrim))
-	)
-		return true;
+// Resolve definite tracks before positioning artwork. Leave unknown text
+// bases to the typesetter rather than estimating them from character counts.
+function allocate(node: Node, heights: Map<Node, number>, target?: number) {
 	if (
 		node instanceof Column &&
-		((node.minHeight && node.needsHeight) ||
-			node.layoutChildren.some(
-				(child) => child instanceof Image && child.settings.flexGrow,
-			))
+		node.needsHeight &&
+		node.minHeight &&
+		node.fixedHeight < 0
 	)
-		return true;
-	return false;
+		target = Math.max(target ?? 0, node.minHeight);
+	if (target !== undefined && node.fixedHeight < 0 && node.height > target)
+		target = undefined;
+	if (target !== undefined) heights.set(node, target);
+	const height = target ?? node.fixedHeight;
+	if (node instanceof Row) {
+		for (const line of node.wraps.length ? node.wraps : [node]) {
+			const track =
+				height >= 0
+					? height - node.totalInsetY
+					: Math.max(
+							0,
+							line.minHeight - line.totalInsetY,
+							...line.nodes.map((child) => child.fixedHeight),
+						);
+			for (const child of line.nodes) {
+				const stretch =
+					track > 0 &&
+					line.needsCellHeight(child) &&
+					(child instanceof Row ||
+						(child instanceof Column && child.needsHeight) ||
+						(child instanceof Image && child.settings.objectFit) ||
+						(child instanceof Text && child.minHeight));
+				allocate(
+					child,
+					heights,
+					stretch ? Math.max(child.minHeight, track) : undefined,
+				);
+			}
+		}
+		return;
+	}
+	if (node instanceof Column && height >= 0 && node.needsHeight) {
+		const children = node.layoutChildren.filter((child) => !child.emptyFlowBox);
+		const weight = children.reduce(
+			(sum, child) => sum + (child.settings.flexGrow ?? 0),
+			0,
+		);
+		if (
+			weight &&
+			children.every(
+				(child) =>
+					child.fixedHeight >= 0 ||
+					child.constructor === Node ||
+					child instanceof Image ||
+					(child instanceof Column && child.needsHeight),
+			)
+		) {
+			const used = node.measuredStackHeight(
+				children,
+				new Map(children.map((child) => [child, child.height])),
+			);
+			const extra = Math.max(0, height - (used ?? height)) / weight;
+			for (const child of children) {
+				const grow = child.settings.flexGrow;
+				allocate(
+					child,
+					heights,
+					grow
+						? (child.fixedHeight >= 0 ? child.fixedHeight : child.height) +
+								grow * extra
+						: undefined,
+				);
+			}
+			return;
+		}
+	}
+	for (const child of node.layoutChildren) allocate(child, heights);
 }
 
 export function rgba(value: unknown) {
@@ -88,11 +127,12 @@ export async function directFlow(
 		Awaited<ReturnType<typeof directBackground>>
 	>();
 	const jobs: Promise<void>[] = [];
+	const allocated = new Map<Node, number>();
 	function assets(node: Node) {
 		if (node.measurementOnly) return;
 		if (node instanceof Image)
 			jobs.push(
-				directImage(node, renderer).then((image) => {
+				directImage(node, renderer, allocated.get(node)).then((image) => {
 					art.set(node, image);
 				}),
 			);
@@ -112,7 +152,10 @@ export async function directFlow(
 	await Promise.all(
 		roots.map((node) => node.measurementOnly || node.prepareForRender()),
 	);
-	for (const root of roots) assets(root);
+	for (const root of roots) {
+		allocate(root, allocated);
+		assets(root);
+	}
 	if (jobs.length) await Promise.all(jobs);
 
 	type Item = DirectItem;
@@ -125,8 +168,12 @@ export async function directFlow(
 			if (!text) return;
 			body = { text };
 		} else if (node instanceof Row || node instanceof GridBase) {
-			const grid = directGrid(node, renderer, lower, (settings) =>
-				paint.get(settings),
+			const grid = directGrid(
+				node,
+				renderer,
+				lower,
+				(settings) => paint.get(settings),
+				allocated.get(node),
 			);
 			if (!grid) return;
 			body = { grid };
@@ -159,13 +206,14 @@ export async function directFlow(
 				? alignment(node.parent.settings.alignItems, s.alignSelf)
 				: undefined;
 		const height =
-			node instanceof Image && node.measurementOnly
+			allocated.get(node) ??
+			(node instanceof Image && node.measurementOnly
 				? node.height
 				: node.fixedHeight >= 0 && !grow
 					? node.fixedHeight
-					: undefined;
+					: undefined);
 		const minimum =
-			height === undefined && !(node instanceof Row)
+			height === undefined && (!(node instanceof Row) || node.wraps.length)
 				? Math.max(0, node.minHeight - node.totalInsetY)
 				: 0;
 		return {
@@ -217,7 +265,10 @@ export async function directFlow(
 	): Item[] | undefined {
 		const result: Item[] = [];
 		const bounded =
-			parent && (parent.fixedHeight >= 0 || parent.settings.fillLastPage);
+			parent &&
+			(parent.fixedHeight >= 0 ||
+				allocated.has(parent) ||
+				parent.settings.fillLastPage);
 		const flex = bounded && nodes.some((node) => node.settings.flexGrow);
 		const auto =
 			bounded &&

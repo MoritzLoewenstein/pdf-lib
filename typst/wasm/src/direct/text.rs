@@ -53,6 +53,7 @@ struct Paragraph {
     padding: Option<[f64; 4]>,
     #[serde(default)]
     runs: Vec<Run>,
+    wrapped: Option<Vec<Run>>,
 }
 
 #[derive(Deserialize)]
@@ -188,6 +189,7 @@ impl Run {
         self,
         size: f64,
         thickness: Option<f64>,
+        trimmed: bool,
         fonts: &impl Fn(&str) -> FontList,
     ) -> SourceResult<Content> {
         let mut styles = Styles::new();
@@ -247,6 +249,10 @@ impl Run {
             } else {
                 LinkTarget::Dest(Destination::Url(Url::new(href).at(Span::detached())?))
             };
+            // Typst pads inline glyph links; a box uses the actual trimmed edges.
+            if trimmed {
+                body = BoxElem::new().with_body(Some(body)).pack();
+            }
             body = LinkElem::new(dest, body).pack();
         }
         Ok(body)
@@ -376,7 +382,24 @@ fn wrap(par: ParElem) -> Content {
     .pack()
 }
 
-fn checked_label<const LINK: bool>(par: ParElem) -> Content {
+fn reference(single: Content, wrapped: Content) -> Content {
+    let choices = Packed::new(SequenceElem::new(vec![single, wrapped]));
+    BlockElem::multi_layouter(choices, |choices, engine, locator, styles, regions| {
+        let unbounded = Region::new(Size::splat(Abs::inf()), Axes::splat(false));
+        let single = &choices.children[0];
+        let frame =
+            typst_layout::layout_frame(engine, single, locator.relayout(), styles, unbounded)?;
+        let body = if frame.width() > regions.size.x {
+            &choices.children[1]
+        } else {
+            single
+        };
+        typst_layout::layout_fragment(engine, body, locator, styles, regions)
+    })
+    .pack()
+}
+
+fn checked_label<const LINK: bool, const VERTICAL: bool>(par: ParElem) -> Content {
     BlockElem::single_layouter(Packed::new(par), |par, engine, locator, styles, region| {
         let unbounded = Region::new(Size::splat(Abs::inf()), Axes::splat(false));
         let frame = typst_layout::layout_frame(
@@ -387,7 +410,9 @@ fn checked_label<const LINK: bool>(par: ParElem) -> Content {
             unbounded,
         )?;
         if frame.width() > region.size.x + Abs::pt(0.01) {
-            let message = if LINK {
+            let message = if VERTICAL {
+                "vertical-overflow: Link text does not fit the reserved height."
+            } else if LINK {
                 "Link text does not fit the reserved width."
             } else {
                 "Page counter does not fit the reserved width."
@@ -540,10 +565,11 @@ impl Text {
                     base.set(TextElem::style, FontStyle::Italic);
                 }
             }
+            let trimmed = self.top.is_some() || self.bottom.is_some();
             let inline = |runs: Vec<Run>| {
                 let mut parts = Vec::with_capacity(runs.len());
                 for run in runs {
-                    parts.push(run.content(par.size, self.thickness, &fonts)?);
+                    parts.push(run.content(par.size, self.thickness, trimmed, &fonts)?);
                 }
                 Ok(Content::sequence(parts))
             };
@@ -553,17 +579,25 @@ impl Text {
             let mut body = if let Some(list) = par.list {
                 list.content(job, inline)?
             } else {
-                let mut runs = inline(par.runs)?;
-                if let Some(mark) = anchor.take() {
-                    runs = mark + runs;
-                }
-                if par.inline {
+                let mark = anchor.take();
+                let paragraph_runs = |runs| -> SourceResult<Content> {
+                    let mut body = inline(runs)?;
+                    if let Some(mark) = &mark {
+                        body = mark.clone() + body;
+                    }
+                    Ok(body)
+                };
+                let runs = paragraph_runs(par.runs)?;
+                if let Some(wrapped) = par.wrapped {
+                    reference(runs, paragraph_runs(wrapped)?)
+                } else if par.inline {
                     runs
                 } else {
                     let paragraph = ParElem::new(runs);
                     match par.check.as_deref() {
-                        Some("link") => checked_label::<true>(paragraph),
-                        Some("page") => checked_label::<false>(paragraph),
+                        Some("vertical") => checked_label::<true, true>(paragraph),
+                        Some("link") => checked_label::<true, false>(paragraph),
+                        Some("page") => checked_label::<false, false>(paragraph),
                         _ if par.wrap => wrap(paragraph),
                         _ => paragraph.pack(),
                     }

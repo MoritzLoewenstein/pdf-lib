@@ -105,6 +105,26 @@ export async function checkParity(render) {
 	form.set('document.json', new Blob(['#panic("private detail")']));
 	assert.equal(JSON.parse(await render(form, 422)).code, 'invalid-document');
 	const cases = {
+		'wrapped flex cells across a page break'(r, { Column, Row, Text, Node }) {
+			r.add(
+				new Node({ height: 218 }),
+				new Row(
+					[
+						...['Left', 'Right', 'A\nB\nC\nD'].map(
+							(label) => new Column([new Text(label)], { width: 100 }),
+						),
+						new Text('End', { width: 100, alignContent: 'end' }),
+					],
+					{ width: 220, gap: 10, flexWrap: 'wrap' },
+				),
+			);
+		},
+		'internal text link bounds'(r, { Text }) {
+			r.add(
+				new Text('Here', { href: '#there' }),
+				new Text('There', { id: 'there' }),
+			);
+		},
 		'nested column fragments'(r, { Column, Text, PageBreak }) {
 			r.add(
 				new Column(

@@ -103,7 +103,48 @@ impl Grid {
                         .pack(),
                 );
             }
+            let adaptive = self.row
+                && line.breakable
+                && line
+                    .cells
+                    .iter()
+                    .any(|c| matches!(c.align, Align::Center | Align::End));
             let mut content = line.content(job)?;
+            if adaptive && let Some(grid) = content.to_packed::<GridElem>() {
+                content = BlockElem::multi_layouter(
+                    grid.clone(),
+                    |grid, engine, locator, styles, regions| {
+                        let frames = typst_layout::layout_fragment(
+                            engine,
+                            grid.pack_ref(),
+                            locator.relayout(),
+                            styles,
+                            regions,
+                        )?;
+                        if frames.len() <= 1 {
+                            return Ok(frames);
+                        }
+                        // A split row has no single bottom edge to align against.
+                        let mut split = grid.clone();
+                        for child in &mut split.children {
+                            if let GridChild::Item(GridItem::Cell(cell)) = child {
+                                cell.align.set(Custom(Alignment::Both(
+                                    HAlignment::Left,
+                                    VAlignment::Top,
+                                )));
+                            }
+                        }
+                        typst_layout::layout_fragment(
+                            engine,
+                            split.pack_ref(),
+                            locator,
+                            styles,
+                            regions,
+                        )
+                    },
+                )
+                .pack();
+            }
             if self.contents {
                 // Each TOCI must be a direct child of the TOC, not of a grid.
                 let entry = ParElem::new(
@@ -249,29 +290,29 @@ impl Line {
         let mut grid = vec![];
         let mut header = vec![];
         for (index, mut cell) in self.cells.into_iter().enumerate() {
-            let mut breakable = self.breakable;
             let text = cell.text.is_some();
             let body = match (cell.item, cell.text, cell.minimum) {
                 (Some(mut item), None, None) => {
                     if cell.flex {
                         fit_track(&mut item);
                     }
-                    let mut overlay = Content::empty();
+                    let mut overlay = None;
                     if matches!(cell.align, Align::Stretch) {
                         if item.borders.is_some()
                             || item.radii.is_some()
                             || item.background.is_some()
+                            || item.href.is_some()
                         {
-                            // A placed frame sees the final track size, while the
-                            // original box still determines the natural height.
-                            breakable = false;
+                            // The grid expands a lone multi-layouter to every final
+                            // row region, even after this cell's text has ended.
+                            // Keep the link on the paint so it shares those bounds.
                             let mut frame = Item {
                                 body: Body::Column(Vec::new()),
                                 limit: None,
                                 borders: item.borders.take(),
                                 fill: item.fill.take(),
                                 radii: item.radii.take(),
-                                background: None,
+                                background: item.background.take(),
                                 inset: None,
                                 width: None,
                                 height: None,
@@ -279,25 +320,30 @@ impl Line {
                                 minimum: None,
                                 align: None,
                                 id: None,
-                                href: None,
+                                href: item.href.take(),
                                 sticky: false,
                                 unbreakable: true,
                                 gap: 0.,
                             }
                             .content(job)?;
-                            if let Some(block) = frame.to_packed_mut::<BlockElem>() {
+                            let paint = if let Some(link) = frame.to_packed_mut::<LinkElem>() {
+                                &mut link.body
+                            } else {
+                                &mut frame
+                            };
+                            if let Some(block) = paint.to_packed_mut::<BlockElem>() {
                                 block.width.set(Custom(Ratio::one().into()));
                                 block.height.set(Sizing::Rel(Ratio::one().into()));
                             }
-                            overlay = placed(frame);
-                            if let Some(image) = item.background.take() {
-                                overlay += placed(image.content(job)?);
-                            }
+                            overlay = Some(frame);
                         } else {
                             cell.fill = item.fill.take();
                         }
                     }
-                    let body = overlay + item.content(job)?;
+                    let mut body = item.content(job)?;
+                    if let Some(paint) = overlay {
+                        body = pdf_lib_background(paint, body);
+                    }
                     // Position the entire item vertically, not its descendants.
                     if matches!(cell.align, Align::Start | Align::Stretch) {
                         body
@@ -350,7 +396,7 @@ impl Line {
                             .with_fill(Custom(cell.fill.map(|v| color(v).into())))
                             .with_stroke(Sides::splat(Some(stroke)))
                             .with_colspan(cell.span.unwrap_or(NonZeroUsize::MIN))
-                            .with_breakable(Custom(breakable)),
+                            .with_breakable(Custom(self.breakable)),
                     )
                 };
             }

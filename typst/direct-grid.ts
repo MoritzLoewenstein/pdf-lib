@@ -6,7 +6,7 @@ import { rgba } from './direct.ts';
 import type { directBackground } from './direct-image.ts';
 import { directCellText, directText } from './direct-text.ts';
 import type { TypstDocument } from './document.ts';
-import { Node, RichTextFlow, Row } from './nodes.ts';
+import { Node, RichTextFlow, Row, Text } from './nodes.ts';
 import type { GridBase } from './table.ts';
 
 type Lower = (node: Node) => unknown;
@@ -55,7 +55,12 @@ export async function prepareDirectRow(row: Row) {
 
 // prepareRow has already distributed flex bases, caps and grow weights. Only
 // intrinsic widths and unclaimed justification space need native tracks.
-function rowLine(row: Row, lower: Lower, renderer: TypstDocument) {
+function rowLine(
+	row: Row,
+	lower: Lower,
+	renderer: TypstDocument,
+	allocated = row.fixedHeight,
+) {
 	const { columnGap, alignItems } = row.settings;
 	const justifyContent = row.nativeFlex ? 'start' : row.settings.justifyContent;
 	const columns: Track[] = [];
@@ -107,7 +112,15 @@ function rowLine(row: Row, lower: Lower, renderer: TypstDocument) {
 			{
 				item,
 				flex: grow ? true : undefined,
-				align,
+				align:
+					align === 'stretch' &&
+					child instanceof Text &&
+					!child.minHeight &&
+					child.fixedHeight < 0 &&
+					!s.href &&
+					child.settings.writingMode !== 'sideways-lr'
+						? (child.settings.alignContent ?? align)
+						: align,
 				inset:
 					child instanceof RichTextFlow
 						? [0, 0, 0, 0]
@@ -120,7 +133,7 @@ function rowLine(row: Row, lower: Lower, renderer: TypstDocument) {
 	if (minimum > 0) append(0, { minimum });
 	if (justifyContent === 'center') append({ fr: 1 }, {});
 	const height =
-		row.fixedHeight < 0 ? null : Math.max(0, row.fixedHeight - row.totalInsetY);
+		allocated < 0 ? null : Math.max(0, allocated - row.totalInsetY);
 	return { columns, gutters, cells, rows: [height], breakable: row.splittable };
 }
 
@@ -129,12 +142,13 @@ export function directGrid(
 	renderer: TypstDocument,
 	lower: Lower,
 	lookup?: (settings: BackgroundSettings) => Background,
+	allocated?: number,
 ) {
 	if (node instanceof Row) {
 		const lines = [];
 		for (const row of node.wraps.length ? node.wraps : [node]) {
 			if (!row.nodes.length) continue;
-			const line = rowLine(row, lower, renderer);
+			const line = rowLine(row, lower, renderer, allocated);
 			if (!line) return;
 			lines.push(line);
 		}

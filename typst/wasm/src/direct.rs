@@ -13,6 +13,7 @@ use typst::layout::{
 use typst::model::{Destination, DocumentElem, LinkElem, LinkTarget, Url};
 use typst::visualize::{Color, Stroke};
 
+mod border;
 mod grid;
 mod image;
 mod limit;
@@ -162,6 +163,7 @@ fn target(id: &str) -> Label {
 
 impl Item {
     fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+        let container = matches!(self.body, Body::Column(_) | Body::Grid(_));
         let mut body = match self.body {
             Body::Break(weak) => return Ok(PagebreakElem::new().with_weak(weak).pack()),
             Body::Space(weight) => return Ok(VElem::new(Fr::new(weight).into()).pack()),
@@ -218,10 +220,12 @@ impl Item {
         } else if let Some(weight) = self.grow {
             frame = frame.with_height(Sizing::Fr(Fr::new(weight)));
         }
-        if let Some(fill) = self.fill {
+        let image = self.background.is_some();
+        let paint = border::paint(self.borders, self.radii, self.fill.filter(|_| !image));
+        if let Some(fill) = self.fill.filter(|_| paint.is_none() || image) {
             frame = frame.with_fill(Some(color(fill).into()));
         }
-        if let Some(edges) = self.borders {
+        if let Some(edges) = self.borders.filter(|_| paint.is_none()) {
             frame = frame
                 .with_outset(
                     sides(edges).map(|edge| Some(Abs::pt(-edge.map_or(0., |e| e.0) / 2.).into())),
@@ -234,12 +238,12 @@ impl Item {
                     }))
                 }));
         }
-        if let Some([a, b, c, d]) = self.radii {
+        if let Some([a, b, c, d]) = self.radii.filter(|_| paint.is_none() || image) {
             frame = frame.with_radius(Corners::new(a, b, c, d).map(|v| Some(Abs::pt(v).into())));
         }
         if let Some(inset) = self.inset {
             let padding = sides(inset).map(|v| Some(Abs::pt(v).into()));
-            if self.background.is_some() {
+            if image || paint.is_some() {
                 let [l, t, r, b] = inset.map(Abs::pt);
                 body = typst::layout::PadElem::new(body)
                     .with_left(l.into())
@@ -251,6 +255,9 @@ impl Item {
                 frame = frame.with_inset(padding);
             }
         }
+        if let Some(paint) = paint {
+            body = pdf_lib_background(paint, body);
+        }
         if let Some(background) = self.background {
             body = pdf_lib_background(background.content(job)?, body);
         }
@@ -261,7 +268,15 @@ impl Item {
             } else {
                 Destination::Url(Url::new(href).at(Span::detached())?).into()
             };
-            content = LinkElem::new(dest, content).pack();
+            if container && matches!(dest, LinkTarget::Label(_)) {
+                // Resolving a label must not hide its own destination on pass one.
+                let area = BlockElem::new()
+                    .with_width(Custom(typst::layout::Ratio::one().into()))
+                    .with_height(Sizing::Rel(typst::layout::Ratio::one().into()));
+                content = pdf_lib_background(LinkElem::new(dest, area.pack()).pack(), content);
+            } else {
+                content = LinkElem::new(dest, content).pack();
+            }
         }
         if let Some(align) = self.align {
             let horizontal = match align.as_str() {
@@ -550,6 +565,11 @@ fn direct_files(files: Array<ArrayTuple<(JsString, Uint8Array)>>) -> HashMap<Str
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 impl Compiler {
+    // Age cached layouts once per batch, not once per cell measurement.
+    pub fn finish(&self) {
+        typst::comemo::evict(4);
+    }
+
     pub fn measure(
         &self,
         json: &str,
@@ -592,7 +612,6 @@ impl Compiler {
             )?;
             Ok(vec![frame.width().to_pt(), frame.height().to_pt()])
         })();
-        typst::comemo::evict(4);
         result.map_err(|errors| job.diagnostics(&errors, &sink.warnings()).into())
     }
 
@@ -608,7 +627,7 @@ impl Compiler {
             timestamp: Date::now(),
         };
         let compiled = job.direct(json, &[]);
-        let result = compiled
+        compiled
             .output
             .map_err(|errors| job.diagnostics(&errors, &compiled.warnings).into())
             .and_then(|doc| {
@@ -622,11 +641,15 @@ impl Compiler {
                         .and_then(|loc| doc.introspector().page(loc));
                     pages.push(&JsValue::from(page.map_or(0, |n| n.get())));
                 }
+                let sizes = Array::new();
+                for page in doc.pages() {
+                    sizes.push(&JsValue::from(page.frame.width().to_pt()));
+                    sizes.push(&JsValue::from(page.frame.height().to_pt()));
+                }
                 let result = job.export(doc, compiled.warnings)?;
                 result.unchecked_ref::<Array>().push(pages.as_ref());
+                result.unchecked_ref::<Array>().push(sizes.as_ref());
                 Ok(result)
-            });
-        typst::comemo::evict(4);
-        result
+            })
     }
 }

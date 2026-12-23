@@ -380,11 +380,11 @@ async function check(cookie) {
 		'Verified registration by invite, recovery, session invalidation, origin and rate limits, key-scoped files, native PDFs, scrape, rotation and revocation.',
 	);
 }
-async function benchmark(cookie, workers, reuse) {
+async function benchmark(cookie, workers, reuse, direct = false) {
 	const key = await makeKey(cookie, 'Benchmark');
 	const jobs = await Promise.all(
 		Array.from({ length: 61 }, async (_, n) => {
-			const r = new Renderer();
+			const r = new Renderer({ direct });
 			r.add(new Text(`Statement ${n}`));
 			for (let i = 0; i < 80; i++)
 				r.add(
@@ -394,7 +394,9 @@ async function benchmark(cookie, workers, reuse) {
 						new Text(`${i + 10}.00`),
 					]),
 				);
-			return r.toFormData();
+			const form = await r.toFormData();
+			assert.equal(form.has('document.json'), direct);
+			return form;
 		}),
 	);
 	for (const mode of ['same', 'changed']) {
@@ -417,6 +419,7 @@ async function benchmark(cookie, workers, reuse) {
 		const ms = performance.now() - start;
 		times.sort((a, b) => a - b);
 		console.log({
+			direct,
 			workers,
 			reuse,
 			mode,
@@ -427,8 +430,9 @@ async function benchmark(cookie, workers, reuse) {
 	}
 }
 const bench = process.argv.includes('--bench');
-for (const workers of bench ? [1, 2, 4] : [2])
-	for (const reuse of bench ? [false, true] : [false]) {
+const compare = bench && process.argv.includes('--direct');
+for (const workers of bench && !compare ? [1, 2, 4] : [2])
+	for (const reuse of bench && !compare ? [false, true] : [compare]) {
 		const child = spawn(
 			process.env.SERVER_BIN ?? 'server/target/release/pdf-server',
 			[],
@@ -464,8 +468,10 @@ for (const workers of bench ? [1, 2, 4] : [2])
 				).includes('log in'),
 			);
 			const cookie = session(await post('/account/login', { email, password }));
-			if (bench) await benchmark(cookie, workers, reuse);
-			else await check(cookie);
+			if (bench) {
+				await benchmark(cookie, workers, reuse);
+				if (compare) await benchmark(cookie, workers, reuse, true);
+			} else await check(cookie);
 		} finally {
 			if (child.exitCode === null) {
 				const stopped = once(child, 'exit');

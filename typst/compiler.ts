@@ -146,6 +146,7 @@ export async function withDirectCompiler<T>(
 	try {
 		return run(compiler, overrides);
 	} finally {
+		compiler.finish();
 		if (fonts.length) compiler.free();
 	}
 }

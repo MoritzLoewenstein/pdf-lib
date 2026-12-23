@@ -102,6 +102,8 @@ Open **Files** to upload a font or logo (8 MiB including form overhead, 32 MiB s
 
 ## Two warm workers led on changing reports
 
+Use `node server/check.mjs --bench --direct` to compare source and direct rendering over HTTP with two reusable workers.
+
 Run `pnpm build`, `node server/check.mjs` and `node server/check.mjs --bench` after building both binaries. The check starts an isolated in-memory service on port 18788. The benchmark sends one key's 80-row statements in 20 batches of three simultaneous HTTP requests per case after three warm-ups. It measures through PDF receipt, excluding `toFormData()`. The changing case varies only the statement heading. One Linux run on two vCPUs, no external downloads or TLS:
 
 | Slots | Reuse | Identical PDFs/s | Changed PDFs/s | Changed p50 / p95 (ms) |

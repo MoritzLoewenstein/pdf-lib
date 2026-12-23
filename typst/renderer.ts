@@ -149,26 +149,41 @@ export class Renderer extends TypstDocument {
 			children,
 			column,
 			column.settings.alignItems,
-			this.preparingDirect || (this.options.direct && column.measurementOnly)
-				? (items) => this.#fitDirect(items)
-				: (items) => this.fitRowItems(items),
+			(items) => this.fitRowItems(items, column),
 		);
 	}
 	/** @internal */
 	async prepareRow(item: Row) {
 		await prepareRow(item.nodes, item, item.settings, Node, (items) =>
-			this.preparingDirect || (this.options.direct && item.measurementOnly)
-				? this.#fitDirect(items)
-				: this.fitRowItems(items),
+			this.fitRowItems(items, item),
 		);
 		item.wrap();
 	}
 	async #fitDirect(items: Node[]) {
-		for (const node of items) {
-			if (!(node instanceof Text)) continue;
-			const { width, height } = await this.measureBox(node);
-			node.fitLabel({ width, height });
-		}
+		const labels = items.filter((node) => node instanceof Text);
+		if (!labels.length) return;
+		const flows = await Promise.all(
+			labels.map((node) => directFlow(this, [node])),
+		);
+		await withDirectCompiler(
+			this.options.fontPreset,
+			this.styles,
+			this.options.directWasmUrl,
+			this.fonts,
+			(compiler) => {
+				for (const [i, node] of labels.entries()) {
+					const flow = flows[i];
+					if (!flow) continue;
+					const region = node.parent?.innerWidth ?? this.contentWidth;
+					const [width, height] = compiler.measure(
+						JSON.stringify(flow),
+						region,
+						this.lang,
+					);
+					node.fitLabel({ width, height });
+				}
+			},
+		);
 	}
 
 	protected fontsChanged() {
@@ -249,6 +264,22 @@ export class Renderer extends TypstDocument {
 				this.options.directWasmUrl,
 				this.fonts,
 				(compiler) => {
+					// Repeated cells and their descendants share the same probe within a pass.
+					const measurements = new Map<string, Float64Array>();
+					// An isolated cell cannot resolve a destination elsewhere in the PDF.
+					const probeJson = (item: object) =>
+						JSON.stringify([item], (key, value) =>
+							key === 'href' && value?.startsWith('#') ? undefined : value,
+						);
+					const measure = (json: string, width: number) => {
+						const key = `${width}:${json}`;
+						let size = measurements.get(key);
+						if (!size) {
+							size = compiler.measure(json, width, this.lang);
+							measurements.set(key, size);
+						}
+						return size;
+					};
 					for (const entry of probes) {
 						const { node, parent } = entry;
 						if (node instanceof GridLayout) {
@@ -261,12 +292,10 @@ export class Renderer extends TypstDocument {
 											? { body: { text: directCellText(content, this) } }
 											: items.get(node.layoutChildren[child]);
 									if (!cell) return undefined;
-									const json = JSON.stringify([cell]);
-									const [, height] = compiler.measure(json, width, this.lang);
+									const json = probeJson(cell);
+									const [, height] = measure(json, width);
 									const measured =
-										child === undefined
-											? compiler.measure(json, width + 0.05, this.lang)[0]
-											: 0;
+										child === undefined ? measure(json, width + 0.05)[0] : 0;
 									return { height, width: measured };
 								}),
 							);
@@ -288,16 +317,14 @@ export class Renderer extends TypstDocument {
 							...item,
 							gap: undefined,
 							grow: undefined,
-							href: undefined,
 							height: undefined,
 							width: intrinsic ? undefined : item.width,
 						};
-						const [width, natural] = compiler.measure(
-							JSON.stringify([probe]),
+						const [width, natural] = measure(
+							probeJson(probe),
 							intrinsic
 								? Math.min(node.maxWidth, parent?.innerWidth ?? Infinity)
 								: (parent?.innerWidth ?? this.contentWidth),
-							this.lang,
 						);
 						if (intrinsic) {
 							widths.set(node, width);
@@ -362,7 +389,7 @@ export class Renderer extends TypstDocument {
 		);
 	}
 	#compiler?: ReturnType<typeof createCompiler>;
-	#directPagination?: { body: string; assetId: number; count: number };
+	#directPagination?: { body: string; assetId: number; sizes: number[] };
 	#pagination?: {
 		source: string;
 		compiler: ReturnType<typeof createCompiler>;
@@ -378,19 +405,16 @@ export class Renderer extends TypstDocument {
 	registerLink(factory: LinkFactory, id: string, node: Text) {
 		return this.#links.push({ factory, id, node }) - 1;
 	}
-	#explicitPageMargins?: number;
-	/** Vertical page margins in points, measured inside an addPage callback. */
-	get totalPageMargins() {
-		return this.#explicitPageMargins ?? super.totalPageMargins;
-	}
 	#widthBatch?: { items: Node[]; ready: Promise<void> };
 	/** @internal Independent rows share one query. Nested rows join the next batch once their parent has a width. */
-	fitRowItems(items: Node[]) {
+	fitRowItems(items: Node[], parent: Node) {
 		if (!this.#widthBatch) {
+			const direct =
+				this.preparingDirect || (this.options.direct && parent.measurementOnly);
 			const batch: Node[] = [];
 			const ready = Promise.resolve().then(() => {
 				this.#widthBatch = undefined;
-				return this.#measureWidths(batch);
+				return direct ? this.#fitDirect(batch) : this.#measureWidths(batch);
 			});
 			this.#widthBatch = { items: batch, ready };
 		}
@@ -1261,14 +1285,14 @@ export class Renderer extends TypstDocument {
 		if (!prepared) return null;
 		if ('direct' in prepared) {
 			let { direct } = prepared;
-			let count = 0;
+			let sizes: number[] = [];
 			if (
 				prepared.update &&
 				this.#directPagination?.body === direct &&
 				this.#directPagination.assetId === this.assetId
 			) {
-				count = this.#directPagination.count;
-				direct = await prepared.update(count);
+				sizes = this.#directPagination.sizes;
+				direct = await prepared.update(sizes);
 				if (
 					this.diagnostics.errors.length ||
 					headerHeights.needsLayout ||
@@ -1281,30 +1305,35 @@ export class Renderer extends TypstDocument {
 			for (let attempt = 0; attempt < 5; attempt++) {
 				const files = Object.entries(await this.#files());
 				const targets = this.directLinks.map((link) => link.id);
-				const [pdf, totalPages, warnings, , pages] = await withDirectCompiler(
-					this.options.fontPreset,
-					this.styles,
-					this.options.directWasmUrl,
-					this.fonts,
-					(compiler, overrides) => {
-						if (!attempt && this.useBundledFonts)
-							this.families.warnFallbackOverride(
-								this.diagnostics.warnings,
-								overrides,
+				const [pdf, totalPages, warnings, , pages, actual] =
+					await withDirectCompiler(
+						this.options.fontPreset,
+						this.styles,
+						this.options.directWasmUrl,
+						this.fonts,
+						(compiler, overrides) => {
+							if (!attempt && this.useBundledFonts)
+								this.families.warnFallbackOverride(
+									this.diagnostics.warnings,
+									overrides,
+								);
+							return timed(this.#metrics, () =>
+								compiler.render(direct, files, targets),
 							);
-						return timed(this.#metrics, () =>
-							compiler.render(direct, files, targets),
-						);
-					},
-				);
-				if (prepared.update && count !== totalPages) {
-					count = totalPages;
+						},
+					);
+				if (
+					prepared.update &&
+					(sizes.length !== actual.length ||
+						actual.some((v, i) => v !== sizes[i]))
+				) {
+					sizes = actual;
 					this.#directPagination = {
 						body: prepared.direct,
 						assetId: this.assetId,
-						count,
+						sizes,
 					};
-					direct = await prepared.update(count);
+					direct = await prepared.update(sizes);
 					if (
 						this.diagnostics.errors.length ||
 						headerHeights.needsLayout ||
@@ -1596,11 +1625,11 @@ export class Renderer extends TypstDocument {
 			);
 			if (this.diagnostics.errors.length) return null;
 			if (factory) {
-				this.#explicitPageMargins = pageMargins;
+				this.explicitPageMargins = pageMargins;
 				try {
 					nodes.push(await factory());
 				} finally {
-					this.#explicitPageMargins = undefined;
+					this.explicitPageMargins = undefined;
 				}
 				section.layout = this.inspect(
 					nodes[0],

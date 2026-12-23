@@ -6,10 +6,14 @@ import type { BackgroundSettings } from '../shared/types.ts';
 import type { TypstDocument } from './document.ts';
 import { type Image, type Node, Svg } from './nodes.ts';
 
-export async function directImage(node: Image, renderer: TypstDocument) {
+export async function directImage(
+	node: Image,
+	renderer: TypstDocument,
+	allocated = node.height,
+) {
 	renderer.validateAlt(node.settings.alt);
 	const width = node.innerWidth;
-	const height = node.height - node.totalInsetY;
+	const height = allocated - node.totalInsetY;
 	const art = await imagePlacement(node.settings, width, height, () =>
 		node.dimensions(),
 	);

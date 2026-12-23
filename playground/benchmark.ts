@@ -77,17 +77,16 @@ async function measure(
 ) {
 	const before = process.memoryUsage();
 	const start = performance.now();
+	const options = backgrounds
+		? {
+				size: [500, 700] as const,
+				margin: 20,
+				backgroundImage: workload === 'page' ? logo : null,
+			}
+		: {};
 	const renderer = direct
-		? new typst.Renderer({ direct })
-		: new Renderer(
-				backgrounds
-					? {
-							size: [500, 700],
-							margin: 20,
-							backgroundImage: workload === 'page' ? logo : null,
-						}
-					: {},
-			);
+		? new typst.Renderer({ ...options, direct })
+		: new Renderer(options);
 	if (workload === 'dynamic footers') {
 		renderer.setFooter(
 			({ pageNumber, totalPages }) =>
@@ -455,7 +454,7 @@ function benchmark() {
 }
 
 async function compareDirect() {
-	for (const workload of ['text', 'labels'] as const) {
+	for (const workload of workloads) {
 		const samples = { source: [] as Sample[], direct: [] as Sample[] };
 		for (let i = -warmups; i < 15; i++) {
 			// Alternate order and change the text to avoid measuring cached documents.
@@ -465,7 +464,9 @@ async function compareDirect() {
 					name,
 					typst,
 					workload,
-					`${i + warmups}: ${observation}`,
+					backgrounds
+						? `round ${i + warmups}`
+						: `${i + warmups}: ${observation}`,
 					direct,
 				);
 				if (i >= 0) samples[name].push(sample);

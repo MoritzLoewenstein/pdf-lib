@@ -4,6 +4,27 @@ import { Renderer } from '../typst.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
 import { renderPdf } from './render-pdf.ts';
 
+it('uses the physical page size for direct footers after flowing content', async () => {
+	const renderer = new Renderer({ direct: true, size: [200, 300], margin: 10 });
+	renderer.setFooter(
+		({ pageNumber, totalPages }) =>
+			new Text(`${pageNumber}/${totalPages} at ${renderer.contentWidth}`),
+		{ height: 20 },
+	);
+	renderer.add(new Text('Start'), new PageBreak(), new Text('Next'));
+	renderer.addPage(() => new Text(`Body ${renderer.contentHeight}`), {
+		size: [300, 240],
+	});
+	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+	expect(
+		pages.map(({ items }) => items.map((item) => item.text).filter(Boolean)),
+	).toEqual([
+		['Start', '1/3 at 180'],
+		['Next', '2/3 at 180'],
+		['Body 188', '3/3 at 280'],
+	]);
+});
+
 it('refreshes direct page and link callbacks while reusing pagination', async () => {
 	let label = 'Read';
 	const renderer = new Renderer({ direct: true, size: [240, 300], margin: 10 });

@@ -70,9 +70,9 @@ Pass `new Renderer({ direct: true })` to `/typst` or `/typst-remote`. This exper
 
 Try rich text, lists, headings, links, page references, grids, tables, rows, nested columns, images, backgrounds, custom fonts and page decorations. The local renderer also supports `measure()` and JavaScript page and link callbacks. The default renderer is unchanged.
 
-Direct mode falls back to the source compiler for the whole document when it needs custom layout nodes, wrapped or certain stretched rows, asymmetric borders or corners, some vertical flex layouts, or page factories that depend on decorations. Dynamic decorations on mixed-size flow documents, zero-size text and some rotated or trimmed page references also use source. Compare pagination and diagnostics on your documents before switching, especially for tightly constrained layouts.
+Custom layout nodes still use the source compiler for the whole document. Compare pagination and diagnostics on your documents before switching, especially for tightly constrained layouts.
 
-In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `directWasmUrl` and keep `wasmUrl` for fallback. Skip `init()` when measuring direct downloads: it warms the source compiler. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same ten-page documents.
+In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `directWasmUrl` and keep `wasmUrl` for fallback. Skip `init()` when measuring direct downloads: it warms the source compiler. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same documents. Add `--typography` or `--backgrounds` for the specialized suites.
 
 The remote client loads neither WASM module. Run the server and worker from this branch together.
 

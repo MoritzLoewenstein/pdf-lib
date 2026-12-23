@@ -117,17 +117,19 @@ export function directText(
 	if (node instanceof Text) {
 		const s = node.settings;
 		const text = node.lines.join('\n');
+		const linkCheck = s.writingMode === 'sideways-lr' ? 'vertical' : 'link';
 		const family = renderer.fontFamily(s.fontFamily, s, node.warnings);
 		const face = {
 			bold: s.fontWeight === 'bold',
 			italic: s.fontStyle === 'italic',
 		};
-		const runs = s.pageParts?.map((part) => ({
+		const parts = s.pageParts?.map((part) => ({
 			...face,
 			text: part.text.replaceAll('\r\n', '\n'),
 			href: part.href,
 			page: pageField(part.pageField),
-		})) ?? [
+		}));
+		let runs = parts ?? [
 			{
 				...face,
 				text,
@@ -137,6 +139,24 @@ export function directText(
 						: undefined,
 			},
 		];
+		const edges = textEdges(s);
+		// Keep one annotation per title unless the complete reference wraps.
+		let wrapped: typeof parts;
+		if (
+			edges &&
+			parts?.some((run) => run.href && !run.page && /[ \t\n]/.test(run.text))
+		) {
+			const words = parts.flatMap((run) => {
+				if (!run.href || run.page) return [run];
+				return (run.text.match(/[^ \t\n]+|[ \t]+|\n/g) ?? []).map((text) => ({
+					...run,
+					text,
+					href: text.trim() ? run.href : undefined,
+				}));
+			});
+			if (parts.some((run) => run.text.includes('\n'))) runs = words;
+			else wrapped = words;
+		}
 		const paragraph = {
 			size: fontSize,
 			heading: s.headingLevel,
@@ -149,9 +169,10 @@ export function directText(
 					? true
 					: undefined,
 			runs,
+			wrapped,
 			check:
 				s.linkFactory === pageLabel
-					? 'link'
+					? linkCheck
 					: s.pageParts && !s.wrapReferences
 						? 'page'
 						: undefined,
@@ -159,13 +180,17 @@ export function directText(
 		const content = {
 			...base,
 			...fonts(renderer, family),
-			...textEdges(s),
+			...edges,
 			anchor: s.headingLevel ? undefined : (s.id ?? undefined),
 			leading: node.leading,
 			tracking: s.letterSpacing,
-			paragraphs: text || s.linkFactory || s.pageParts ? [paragraph] : [],
+			paragraphs:
+				fontSize !== 0 && (text || s.linkFactory || s.pageParts)
+					? [paragraph]
+					: [],
 		};
 		if (
+			fontSize !== 0 &&
 			s.linkFactory &&
 			s.linkFactory !== pageLabel &&
 			s.href &&
@@ -189,7 +214,7 @@ export function directText(
 					return JSON.stringify([{ body: { text } }]);
 				},
 				resolve(label) {
-					paragraph.check = 'link';
+					paragraph.check = linkCheck;
 					runs[0].text = label;
 				},
 			});

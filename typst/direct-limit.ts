@@ -3,6 +3,7 @@ import type { Text } from './nodes.ts';
 
 export function directLimit(node: Text, renderer: TypstDocument) {
 	const s = node.settings;
+	if ((s.fontSize ?? renderer.fontSize) === 0) return;
 	const sideways = s.writingMode === 'sideways-lr';
 	const cross = s.alignContent ?? (sideways ? 'center' : 'start');
 	const nowrap = s.whiteSpace === 'nowrap';

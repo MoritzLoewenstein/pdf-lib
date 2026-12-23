@@ -43,7 +43,7 @@ import {
 	typstLanguage,
 	typstParagraphs,
 } from './delta-to-typst.ts';
-import { type DirectItem, directFlow, needsSource, rgba } from './direct.ts';
+import { type DirectItem, directFlow, rgba } from './direct.ts';
 import { directBackground } from './direct-image.ts';
 import {
 	Column,
@@ -192,6 +192,10 @@ const limitText = `#let pdf-lib-limit(value, clamp, nowrap, marker, advance, cap
 })\n`;
 
 export abstract class TypstDocument extends Document<Node> {
+	protected explicitPageMargins?: number;
+	get totalPageMargins() {
+		return this.explicitPageMargins ?? super.totalPageMargins;
+	}
 	/** @internal Prepare geometry without generating source or measurement queries. */
 	preparingDirect = false;
 	#customLayout = false;
@@ -503,54 +507,20 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 		firstFooter?: AuthoredNode,
 	) {
 		this.directLinks.length = 0;
-		if (
-			this.#customLayout ||
-			sections.some((section) =>
-				section.layout.some(({ node }) => needsSource(node)),
-			)
-		)
-			return;
-		// Page factories read the actual margins. Let the existing pagination
-		// loop negotiate auto-sized slots before invoking these callbacks.
-		if (
-			(this.placedHeader || this.placedFooter) &&
-			sections.some((section) => section.factory)
-		)
-			return;
+		if (this.#customLayout) return;
 		const { title, author, lang, pdfStandard, backgroundColor } = this.options;
 		const { marginLeft, marginTop, marginRight, marginBottom } = this.margins;
 		const pages = [];
 		const fixed = sections.every((section) => section.explicit);
-		const dynamic =
-			typeof this.placedHeader?.node === 'function' ||
-			typeof this.placedFooter?.node === 'function';
-		// A total page count alone cannot tell a callback the size of each
-		// page when flow and explicit pages of different sizes are mixed.
-		if (
-			dynamic &&
-			!fixed &&
-			sections.some(({ size }) => size.join(',') !== this.pageSize.join(','))
-		)
-			return;
 		const slots = new Map<
 			string,
 			{ items: object[]; height: number | undefined; gap: number }
 		>();
-		const updates: ((count: number) => Promise<void>)[] = [];
+		const updates: ((sizes: number[]) => Promise<void>)[] = [];
+		const decorations = [];
 		for (const [index, section] of sections.entries()) {
-			const { size, explicit, nodes } = section;
+			const { size } = section;
 			this.activePageSize = size;
-			if (section.factory) {
-				const node = await section.factory();
-				section.factory = undefined;
-				nodes.push(node);
-				section.layout = this.inspect(
-					node,
-					`pageFactory[${index}]`,
-					'page',
-					`explicitPage[${index + 1}]`,
-				);
-			}
 			const slot = async (
 				decoration: Decoration,
 				height: number | undefined,
@@ -629,10 +599,20 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 					if (!fixed) {
 						laidOutHeight = result.height;
 						items.splice(0, items.length, { body: { column: [] } });
-						updates.push(async (count) => {
+						updates.push(async (sizes) => {
+							const count = sizes.length / 2;
 							this.activePageSize = size;
 							items.length = 0;
 							for (let page = 1; page <= count; page++) {
+								if (
+									size.some(
+										(value, i) =>
+											Math.abs(value - sizes[2 * (page - 1) + i]) > 0.001,
+									)
+								) {
+									items.push({ body: { column: [] } });
+									continue;
+								}
 								if (!(await at(page, count)))
 									throw new Error(`Unsupported ${name} on page ${page}`);
 							}
@@ -662,6 +642,41 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 					'footer',
 				));
 			if ((head && !header) || (foot && !footer)) return;
+			decorations.push({ header, footer });
+		}
+		// Resolve the tallest slot per page size before factories read contentHeight.
+		for (const [index, section] of sections.entries()) {
+			const { size, explicit, nodes } = section;
+			this.activePageSize = size;
+			const { header, footer } = decorations[index];
+			const key = size.join(',');
+			if (fixed && header && headerHeights.get(key))
+				header.height = headerHeights.get(key);
+			if (fixed && footer && footerHeights.get(key))
+				footer.height = footerHeights.get(key);
+			const margins =
+				marginTop +
+				marginBottom +
+				(header?.height ?? 0) +
+				(footer?.height ?? 0) +
+				this.placedHeaderGap +
+				this.placedFooterGap;
+			const available = this.pageHeight - margins;
+			if (section.factory) {
+				this.explicitPageMargins = margins;
+				try {
+					nodes.push(await section.factory());
+					section.factory = undefined;
+				} finally {
+					this.explicitPageMargins = undefined;
+				}
+				section.layout = this.inspect(
+					nodes[0],
+					`pageFactory[${index}]`,
+					'page',
+					`explicitPage[${index + 1}]`,
+				);
+			}
 			const last = index === sections.length - 1;
 			const closing =
 				last && this.placedEnd
@@ -671,16 +686,9 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			const items = this.checkDirectLayout
 				? new Map<Node, DirectItem>()
 				: undefined;
-			const body = await directFlow(this, nodes, last && !closing, items);
+			const linkStart = this.directLinks.length;
+			let body = await directFlow(this, nodes, last && !closing, items);
 			if (!body) return;
-			const available =
-				this.pageHeight -
-				marginTop -
-				marginBottom -
-				(header?.height ?? 0) -
-				(footer?.height ?? 0) -
-				this.placedHeaderGap -
-				this.placedFooterGap;
 			checkPageBody(
 				this.contentWidth,
 				available,
@@ -694,18 +702,24 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 				for (const child of node.bodyDescendants)
 					if (!child.hasFlowBreak) this.omitEmptyBodyNode(child);
 			}
+			if (
+				items &&
+				nodes.some(
+					(node) => items.has(node) && node.emptyFlowBox && !node.hasFlowBreak,
+				)
+			) {
+				this.directLinks.length = linkStart;
+				body = await directFlow(
+					this,
+					nodes.filter((node) => !node.emptyFlowBox || node.hasFlowBreak),
+					last && !closing,
+				);
+				if (!body) return;
+			}
 			if (!explicit && !body.length && !closing && sections.length > 1)
 				continue;
 			pages.push({ size, explicit, body, header, footer, closing });
 		}
-		if (fixed)
-			for (const page of pages) {
-				const key = page.size.join(',');
-				if (page.header && headerHeights.get(key))
-					page.header.height = headerHeights.get(key);
-				if (page.footer && footerHeights.get(key))
-					page.footer.height = footerHeights.get(key);
-			}
 		const document = {
 			sections: pages,
 			margins: [marginLeft, marginTop, marginRight, marginBottom],
@@ -717,11 +731,11 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			ua: pdfStandard === 'ua-1',
 		};
 		const bodyLinks = this.directLinks.length;
-		const update = async (count: number) => {
+		const update = async (sizes: number[]) => {
 			this.preparingDirect = true;
 			try {
 				this.directLinks.length = bodyLinks;
-				for (const refresh of updates) await refresh(count);
+				for (const refresh of updates) await refresh(sizes);
 				return JSON.stringify(document);
 			} finally {
 				this.preparingDirect = false;

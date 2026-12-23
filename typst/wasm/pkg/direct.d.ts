@@ -4,6 +4,7 @@ export { default } from './compiler.js';
 export class Compiler {
 	constructor(fonts: Uint8Array[]);
 	free(): void;
+	finish(): void;
 	measure(
 		json: string,
 		width: number,
@@ -20,5 +21,6 @@ export class Compiler {
 		warnings: Diagnostic[],
 		exportMs: number,
 		pages: number[],
+		sizes: number[],
 	];
 }
