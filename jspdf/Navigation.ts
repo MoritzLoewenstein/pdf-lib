@@ -1,10 +1,10 @@
-import type { jsPDF } from 'jspdf';
+import type { jsPDF } from '@moritzloewenstein/jspdf';
 import { LayoutFitError } from '../shared/layout-diagnostics.ts';
 import type { Renderer } from './Renderer.ts';
 
 interface Target {
 	pageNumber: number;
-	yFromBottom: number;
+	top: number;
 }
 
 export class Navigation {
@@ -12,7 +12,7 @@ export class Navigation {
 	#pending: {
 		page: number;
 		id: string;
-		draw: (target: Target, outputHeight: number) => void;
+		draw: (target: Target) => void;
 	}[] = [];
 
 	clear() {
@@ -25,22 +25,17 @@ export class Navigation {
 		if (!this.#targets.has(id))
 			this.#targets.set(id, {
 				pageNumber: doc.getCurrentPageInfo().pageNumber,
-				yFromBottom: doc.internal.pageSize.height - y,
+				top: y,
 			});
 	}
 
-	defer(
-		doc: jsPDF,
-		id: string,
-		draw: (target: Target, outputHeight: number) => void,
-	) {
+	defer(doc: jsPDF, id: string, draw: (target: Target) => void) {
 		this.#pending.push({ page: doc.getCurrentPageInfo().pageNumber, id, draw });
 	}
 
 	finish(doc: jsPDF) {
 		if (!this.#pending.length) return;
 		const current = doc.getCurrentPageInfo().pageNumber;
-		const outputHeight = doc.internal.pageSize.height;
 		try {
 			for (const { page, id, draw } of this.#pending) {
 				const target = this.#targets.get(id);
@@ -50,7 +45,7 @@ export class Navigation {
 						'invalid-reference',
 					);
 				doc.setPage(page);
-				draw(target, outputHeight);
+				draw(target);
 			}
 		} finally {
 			doc.setPage(current);
@@ -71,12 +66,7 @@ export function addLink(
 		doc.link(x, y, width, height, { url: href });
 		return;
 	}
-	navigation.defer(doc, href.slice(1), (target, outputHeight) => {
-		// jsPDF converts XYZ top using the active page at output(), not the
-		// destination page. Compensate when pages have different heights.
-		doc.link(x, y, width, height, {
-			pageNumber: target.pageNumber,
-			top: outputHeight - target.yFromBottom,
-		});
+	navigation.defer(doc, href.slice(1), (target) => {
+		doc.link(x, y, width, height, target);
 	});
 }

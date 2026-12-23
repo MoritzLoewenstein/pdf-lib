@@ -48,7 +48,7 @@ const single = { gridTemplateColumns: ['1fr'] } as const;
 const grid = (node: Node) => new Grid([new Cell(node)], single);
 
 describe('Typst grid height groups', () => {
-	const tracks = { ...single, cellBorderWidth: 0, cell: { padding: 0 } };
+	const tracks = { ...single, cell: { padding: 0, borderWidth: 0 } };
 
 	it.each([
 		[1, 8, 1],
@@ -353,7 +353,7 @@ it('preserves literal labels and distinct widths in repeated Typst layouts', asy
 	renderer.add(
 		new Grid(
 			rows.map((row) => new Cell(row)),
-			{ ...single, cellBorderWidth: 0, cell: { padding: 0 } },
+			{ ...single, cell: { padding: 0, borderWidth: 0 } },
 		),
 	);
 	const [items] = await pages(await renderer.toArrayBuffer());
@@ -396,8 +396,7 @@ for (const [name, Renderer] of [
 				width: '80%',
 				maxWidth: '70%',
 				padding: 5,
-				cellBorderWidth: 1,
-				cell: { paddingLeft: 5, paddingRight: 11 },
+				cell: { paddingLeft: 5, paddingRight: 11, borderWidth: 1 },
 			});
 			const renderer = new Renderer({ margin: 0, size: 300 });
 			expect((await renderer.measure(node, { width: 250 })).width).toBeCloseTo(
@@ -428,8 +427,7 @@ for (const [name, Renderer] of [
 			);
 			const grid = new Grid(cells, {
 				gridTemplateColumns: ['1fr', '1fr'],
-				cell: { padding: 0 },
-				cellBorderWidth: 0,
+				cell: { padding: 0, borderWidth: 0 },
 			});
 			const [items] = await pages(await renderer.add(grid).toArrayBuffer());
 			const markers = items.filter(({ text }) => text === 'X');
@@ -455,8 +453,7 @@ for (const [name, Renderer] of [
 					],
 					{
 						...single,
-						cellBorderWidth: 0,
-						cell: { padding: 0 },
+						cell: { padding: 0, borderWidth: 0 },
 						gridTemplateRows: [30, 'auto', 30],
 					},
 				),
@@ -473,8 +470,7 @@ for (const [name, Renderer] of [
 						...single,
 						alignItems,
 						gridTemplateRows: [70],
-						cellBorderWidth: 0,
-						cell: { padding: 5 },
+						cell: { padding: 5, borderWidth: 0 },
 					}),
 				);
 			}

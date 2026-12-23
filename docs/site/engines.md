@@ -10,7 +10,7 @@ To use Typst without downloading its compiler in the browser, [render on a serve
 | Layout         | Native blocks, grids and page flow. `measure()` uses Typst for auto-sized text.            | Yoga positions row children. The renderer measures text and splits content into pages. |
 | PDF structure  | Tagged headings, tables and contents lists. Figures support alternative text.              | Untagged. Headings and repeated table headers are visual only.                         |
 | Custom drawing | Generate Typst source for body nodes.                                                      | Draw through `renderer.doc` in `render(x, y)`.                                         |
-| Vector SVG     | Node.js and browsers.                                                                      | Requires a browser DOM and `svg2pdf.js`.                                               |
+| Vector SVG     | Node.js and browsers.                                                                      | Requires a browser DOM. No extra package needed.                                       |
 
 ## Text and fonts
 

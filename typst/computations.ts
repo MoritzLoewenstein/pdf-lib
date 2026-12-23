@@ -9,6 +9,11 @@ export type Width =
 	| { min: [Width, Width] }
 	| { sub: [Width, Width, ...Width[]] };
 
+export interface ImageSizeCall {
+	op: 'image_size';
+	args: { path: string };
+}
+
 export interface LabelCall {
 	op: 'measure_labels';
 	args: {

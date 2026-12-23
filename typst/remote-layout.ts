@@ -131,6 +131,7 @@ export function cellStack(row: Row) {
 		s.alignSelf ||
 		s.href ||
 		s.backgroundColor ||
+		s.backgroundImage ||
 		row.fixedHeight >= 0 ||
 		row.minHeight ||
 		row.flowMarginBottom ||
@@ -364,7 +365,7 @@ export function rowSource(
 	cells: string[],
 	bounded: boolean,
 	checkFit: boolean,
-	links: boolean,
+	needsRowHeight: boolean,
 	allocation?: string,
 ) {
 	const { columnGap, rowGap, justifyContent } = row.settings;
@@ -379,7 +380,7 @@ export function rowSource(
 			bottom += parent.insets.bottom;
 			inset += parent.totalInsetY;
 		}
-		fit = `(cells: (${row.remoteFit.join(', ')},), width: region.width, bottom: ${row.renderer.pageHeight - bottom}pt - below, height: ${row.renderer.pageHeight - inset}pt - above - below, links: ${links})`;
+		fit = `(cells: (${row.remoteFit.join(', ')},), width: region.width, bottom: ${row.renderer.pageHeight - bottom}pt - below, height: ${row.renderer.pageHeight - inset}pt - above - below, links: ${needsRowHeight})`;
 	}
 	const tracks =
 		!row.dynamicWidth &&

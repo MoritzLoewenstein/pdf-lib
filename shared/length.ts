@@ -17,10 +17,14 @@ export type BoxLengths =
 	Gap | `${Pair} ${Pair}` | readonly [Length, Length, Length, Length];
 export type Percentage = `${number}%`;
 
-export function isPercentage(value: unknown): value is Percentage {
+export function isPercentage(
+	value: unknown,
+	signed = false,
+): value is Percentage {
 	return (
 		typeof value === 'string' &&
-		/^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(value) &&
+		(signed || !value.startsWith('-')) &&
+		/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(value) &&
 		Number.isFinite(Number(value.slice(0, -1)))
 	);
 }

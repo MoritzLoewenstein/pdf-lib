@@ -1,3 +1,4 @@
+import { validateBackgroundImage } from './background.ts';
 import {
 	boxValues,
 	gapValues,
@@ -41,6 +42,7 @@ export function nodeSettings(
 			Record<Exclude<(typeof nodeLengthKeys)[number], keyof Box>, Length>
 		>,
 ) {
+	validateBackgroundImage(input.backgroundImage);
 	const [top, right, bottom, left] = boxValues(input.padding, 'padding', 0);
 	const [tl, tr, br, bl] = boxValues(input.borderRadius, 'borderRadius');
 	const s = pointSettings(input, ...scalarKeys);

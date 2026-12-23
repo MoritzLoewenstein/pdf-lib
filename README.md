@@ -54,13 +54,15 @@ Use [inline page numbers](docs/site/usage-guide.md#inline-page-numbers) in heade
 | `/jspdf`        | Renderer with jsPDF and Yoga. Install the peers below.                                                                         |
 | `/typst-util`   | Compile trusted Typst source or convert Quill Delta to source without loading WASM for the conversion.                         |
 
-For jsPDF, install these additional packages:
+For this checkout's `/jspdf` renderer, install the [scoped jsPDF package](https://www.npmjs.com/package/@moritzloewenstein/jspdf), standard font metrics and image codecs:
 
 ```sh
-npm install jspdf@^4.2.1 @depup/pdf-lib__standard-fonts@1.0.0-depup.0
+npm install @moritzloewenstein/jspdf@^5.1.0 \
+  @depup/pdf-lib__standard-fonts@1.0.0-depup.0 fast-png@^8 fflate@^0.8.4 \
+  modern-gif@^2.1.0 @nktkas/webp@^1 @stacksjs/ts-bmp@^0.1.1 @stacksjs/ts-webp@^0.1.7
 ```
 
-For vector SVG with jsPDF, also install `svg2pdf.js@^2.9.0` and render in a browser. For SVG in Node.js, use Typst.
+jsPDF includes vector SVG rendering in browsers. For SVG in Node.js, use Typst. If you're using pdf-lib 3.5.0, follow the [3.5.0 installation instructions](docs/site/usage-guide.md#install-for-jspdf) instead.
 
 ## Generate Typst for a separate compiler
 

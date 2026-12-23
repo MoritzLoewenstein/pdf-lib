@@ -565,6 +565,7 @@ export class Renderer extends TypstDocument {
 					!node.layoutChildren.length ||
 					node.settings.href ||
 					node.settings.backgroundColor ||
+					node.settings.backgroundImage ||
 					node.borderFrame()
 				)
 					return false;
@@ -1330,9 +1331,9 @@ export class Renderer extends TypstDocument {
 			for (const node of descendants) this.omitEmptyBodyNode(node);
 			let body = await this.body(nodes, explicit, isLast);
 			if (isLast && this.placedEnd) {
-				await this.placedEnd.node.prepareForRender();
+				await this.placedEnd.prepareForRender();
 				await this.#checkLayout(
-					this.inspect(this.placedEnd.node, 'endOfDocument'),
+					this.inspect(this.placedEnd, 'endOfDocument'),
 					bodyHeight,
 					prefix,
 				);

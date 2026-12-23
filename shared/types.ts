@@ -95,10 +95,39 @@ export interface PaddingSettings {
 	paddingBottom?: Length;
 }
 
+type Offset = Length | Percentage;
+type SizeComponent = Offset | 'auto';
+type PositionX = Horizontal | Offset;
+type PositionY = Vertical | Offset;
+
+export interface BackgroundSettings {
+	backgroundColor?: ColorInput | null;
+	/** Raster source as for Image. Defaults to intrinsic size, repeated from the top left. */
+	backgroundImage?: string | null;
+	/** Relative to the padding box. One value centers the omitted axis. */
+	backgroundPosition?:
+		| PositionX
+		| PositionY
+		| `${Exclude<PositionX, number>} ${Exclude<PositionY, number>}`
+		| `${Vertical} ${Horizontal}`
+		| readonly [PositionX, PositionY];
+	backgroundPositionX?: PositionX;
+	backgroundPositionY?: PositionY;
+	/** One value sets width, preserving the intrinsic aspect ratio. */
+	backgroundSize?:
+		| 'cover'
+		| 'contain'
+		| SizeComponent
+		| `${Exclude<SizeComponent, number>} ${Exclude<SizeComponent, number>}`
+		| readonly [SizeComponent, SizeComponent];
+	backgroundRepeat?: 'repeat' | 'no-repeat' | 'repeat-x' | 'repeat-y';
+}
+
 export interface NodeSettings<
 	Width = Length | Percentage | 'auto',
 	Height = Length,
 > extends BorderSettings,
+		BackgroundSettings,
 		PaddingSettings {
 	width?: Width;
 	/** Percentages use the parent's inner width. Defaults to the active page's content width. */
@@ -108,7 +137,6 @@ export interface NodeSettings<
 	/** Outside the box. Omitted at the end of a page. */
 	marginBottom?: Length;
 	fillLastPage?: boolean;
-	backgroundColor?: ColorInput | null;
 	/** Unique target without #. Set null to exclude a heading from automatic contents. */
 	id?: string | null;
 	/** Absolute URL or a local fragment such as #overview. */
@@ -126,10 +154,6 @@ export interface NodeSettings<
 	alignSelf?: 'auto' | 'stretch' | 'start' | 'center' | 'end';
 	/** Avoid a page break after the box when possible. Defaults to `auto`, or `avoid` for headings. */
 	breakAfter?: 'auto' | 'avoid';
-}
-
-export interface EndOfDocumentBackground extends BorderSettings {
-	backgroundColor?: ColorInput | null;
 }
 
 interface ContainerSettings

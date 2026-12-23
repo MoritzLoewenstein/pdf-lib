@@ -1,3 +1,4 @@
+import { validateBackgroundImage } from './background.ts';
 import { LayoutFitError } from './layout-diagnostics.ts';
 import {
 	boxValues,
@@ -11,7 +12,7 @@ import {
 } from './length.ts';
 import { Node } from './nodes.ts';
 import type { RichText } from './rich-text.ts';
-import type { PaddingSettings } from './types.ts';
+import type { BackgroundSettings, PaddingSettings } from './types.ts';
 
 export function isEmptyCell(content: RichText): boolean {
 	const hasText = /[^ \t\n\r\f]/;
@@ -29,7 +30,9 @@ export function isPlainCell(content: RichText): content is string {
 	);
 }
 
-export interface CellSettings extends PaddingSettings {
+type CellStyle = PaddingSettings & BackgroundSettings;
+
+export interface CellSettings extends CellStyle {
 	/** Number of adjacent columns occupied by this cell. Defaults to one. */
 	colSpan?: number;
 }
@@ -39,18 +42,18 @@ export class Cell {
 	readonly content: RichText | Node;
 	readonly colSpan: number;
 	/** @internal */
-	readonly padding: PaddingSettings;
+	readonly style: CellStyle;
 	constructor(
 		content: RichText | Node,
-		{ colSpan = 1, ...padding }: CellSettings = {},
+		{ colSpan = 1, ...style }: CellSettings = {},
 	) {
 		this.content = content;
 		this.colSpan = colSpan;
-		this.padding = padding;
+		this.style = style;
 	}
 }
 
-export interface GridSettings extends PaddingSettings {
+export interface GridSettings extends PaddingSettings, BackgroundSettings {
 	id?: string;
 	href?: string;
 	gridTemplateColumns: string | readonly (Length | `${number}fr`)[];
@@ -67,10 +70,12 @@ export interface GridSettings extends PaddingSettings {
 	rowGap?: Length;
 	/** Vertical content alignment inside each cell. Defaults to 'start'. */
 	alignItems?: 'start' | 'center' | 'end';
-	/** Default padding for this node's cells, overriding renderer defaults. */
-	cell?: PaddingSettings;
-	cellBorderWidth?: Length;
-	/** Paint borders on empty cells ('show', the default), or omit them without changing layout. */
+	/** Default cell padding and backgrounds, plus one shared border width. */
+	cell?: CellStyle & {
+		/** Defaults to 0.5 pt for grids and tables, 0 for the built-in contents grid. */
+		borderWidth?: Length;
+	};
+	/** Paint borders and backgrounds on empty cells ('show', the default), or omit them without changing layout. */
 	emptyCells?: 'show' | 'hide';
 }
 
@@ -80,8 +85,25 @@ export interface TableSettings extends GridSettings {
 }
 
 export interface CellDefaults {
-	gridCell?: PaddingSettings;
-	tableCell?: PaddingSettings;
+	gridCell?: CellStyle;
+	tableCell?: CellStyle;
+}
+
+function backgroundOf(
+	settings: BackgroundSettings,
+): BackgroundSettings | undefined {
+	const { backgroundColor, backgroundImage } = settings;
+	validateBackgroundImage(backgroundImage);
+	if (backgroundColor == null && backgroundImage == null) return;
+	return {
+		backgroundColor,
+		backgroundImage,
+		backgroundSize: settings.backgroundSize,
+		backgroundPosition: settings.backgroundPosition,
+		backgroundPositionX: settings.backgroundPositionX,
+		backgroundPositionY: settings.backgroundPositionY,
+		backgroundRepeat: settings.backgroundRepeat,
+	};
 }
 
 function length(value: number | string, name: string, positive = false) {
@@ -211,11 +233,12 @@ export function gridTracks(
 		track === 'auto' ? track : length(track, 'Row track', true),
 	);
 	const cellBorderWidth = length(
-		settings.cellBorderWidth ?? 0.5,
-		'cellBorderWidth',
+		settings.cell?.borderWidth ?? 0.5,
+		'cell.borderWidth',
 	);
 	const [rowGap, columnGap] = gapValues(settings.gap);
 	const tracks = {
+		background: backgroundOf(settings),
 		columns,
 		rows,
 		headerRows,
@@ -238,17 +261,32 @@ export function gridTracks(
 			left: 4,
 		});
 		const cellPadding = resolvePadding(settings.cell ?? {}, rendererPadding);
+		const defaultStyle =
+			renderer || settings.cell ? { ...renderer, ...settings.cell } : undefined;
+		const defaultBackground = defaultStyle && backgroundOf(defaultStyle);
+		const cellBackgrounds = new Set<BackgroundSettings>();
 		const children: Node[] = [];
 		const resolved = cellRows.map((row) =>
-			row.map(({ content, colSpan, padding }) => {
-				const inset = resolvePadding(padding, cellPadding, cellBorderWidth);
-				if (!(content instanceof Node)) return { content, colSpan, inset };
+			row.map(({ content, colSpan, style }) => {
+				const inset = resolvePadding(style, cellPadding, cellBorderWidth);
+				let background = defaultBackground;
+				if (
+					emptyCells === 'hide' &&
+					!(content instanceof Node) &&
+					isEmptyCell(content)
+				)
+					background = undefined;
+				else if (Object.keys(style).some((key) => key.startsWith('background')))
+					background = backgroundOf({ ...defaultStyle, ...style });
+				if (background) cellBackgrounds.add(background);
+				if (!(content instanceof Node))
+					return { content, colSpan, inset, background };
 				const child = children.length;
 				children.push(content);
-				return { content: '', child, colSpan, inset };
+				return { content: '', child, colSpan, inset, background };
 			}),
 		);
-		return { ...tracks, cellRows: resolved, children };
+		return { ...tracks, cellRows: resolved, cellBackgrounds, children };
 	};
 }
 

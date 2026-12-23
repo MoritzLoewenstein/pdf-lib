@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import * as local from '../index.ts';
 import { typstFontInfo } from '../shared/font-face.ts';
 import { type BundledStyles, createCompiler } from '../typst/compiler.ts';
-import type { LabelCall, Width } from '../typst/computations.ts';
+import type { ImageSizeCall, LabelCall, Width } from '../typst/computations.ts';
 import { Renderer as LocalRenderer } from '../typst.ts';
 import * as remote from '../typst-remote.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
@@ -29,7 +29,8 @@ async function readUpload(renderer: remote.Renderer) {
 	const files: Record<string, Uint8Array> = {};
 	for (const [path, value] of form)
 		if (path.startsWith('assets/')) files[path] = await file(value).bytes();
-	const computations: Record<string, LabelCall> = JSON.parse(
+	const computations: Record<`m${number}`, LabelCall> &
+		Record<`assets/${string}`, ImageSizeCall> = JSON.parse(
 		await file(form.get('computations.json')).text(),
 	);
 	return {
@@ -55,8 +56,12 @@ async function compileUpload(upload: Awaited<ReturnType<typeof readUpload>>) {
 		if ('min' in w) return Math.min(...w.min.map(resolve));
 		return w.sub.map(resolve).reduce((a, b) => a - b);
 	}
-	for (const [id, { args }] of Object.entries(upload.computations)) {
-		const { labels, size, bold, italic, width, leading } = args;
+	for (const [id, call] of Object.entries(upload.computations)) {
+		if (call.op === 'image_size') {
+			computed[id] = [remote.rasterInfo(upload.files[call.args.path])];
+			continue;
+		}
+		const { labels, size, bold, italic, width, leading } = call.args;
 		const limit = width === undefined ? undefined : resolve(width);
 		computed[id] = [
 			...compiler
@@ -95,7 +100,7 @@ it('preserves trimmed baselines and normal overrides for bundled labels', async 
 		}),
 		new remote.Grid(
 			[new remote.Cell(new remote.Text('GRID'), { padding: 0 })],
-			{ gridTemplateColumns: [150], cellBorderWidth: 0 },
+			{ gridTemplateColumns: [150], cell: { borderWidth: 0 } },
 		),
 	);
 	const [pdf] = await compileUpload(await readUpload(renderer));
@@ -301,6 +306,61 @@ it('keeps page fields and unsupported typography in Typst', async () => {
 	expect(upload.computations).toEqual({});
 	expect(upload.source).not.toContain('computed.json');
 	expect(upload.source).toContain('measure(');
+});
+
+it('computes intrinsic backgrounds once per asset without client probes', async () => {
+	const fetch = vi.fn(async () => {
+		throw Error('unexpected fetch');
+	});
+	const backgroundImage = remote.keyFile('logo.png');
+	const renderer = new remote.Renderer({
+		backgroundImage,
+		fetch,
+		delegateResources: true,
+		lang: 'de',
+	});
+	for (const backgroundSize of [
+		'cover',
+		'contain',
+		'auto 10%',
+		'50% auto',
+	] as const)
+		renderer.add(new remote.Text('Logo', { backgroundImage, backgroundSize }));
+	renderer.add(
+		new remote.Text('URL', { backgroundImage: 'https://example.org/logo.png' }),
+		new remote.Text('Fixed', {
+			backgroundImage: remote.keyFile('fixed.png'),
+			backgroundSize: '100% 100%',
+		}),
+		new remote.Table(
+			[
+				new remote.Cell('Auto', { backgroundImage, backgroundSize: 'cover' }),
+				new remote.Cell('Centered', {
+					backgroundImage,
+					backgroundSize: 'cover',
+					backgroundPosition: 'center',
+					backgroundRepeat: 'no-repeat',
+				}),
+				new remote.Cell('Fixed', { backgroundImage }),
+			],
+			{
+				gridTemplateColumns: '1fr',
+				gridTemplateRows: ['auto', 'auto', 50],
+				backgroundImage,
+			},
+		),
+	);
+	const upload = await readUpload(renderer);
+	expect(fetch).not.toHaveBeenCalled();
+	expect(Object.keys(upload.computations)).toHaveLength(2);
+	for (const [path, url] of Object.entries(upload.resources)) {
+		const call = upload.computations[path as `assets/${string}`];
+		if (url === 'key-file:fixed.png') expect(call).toBeUndefined();
+		else expect(call).toEqual({ op: 'image_size', args: { path } });
+		upload.files[path] = await readFile('images/logo.png');
+	}
+	const [, pages] = await compileUpload(upload);
+	expect(pages).toBe(1);
 });
 
 it('uses supplied image info and key files without probing the network', async () => {

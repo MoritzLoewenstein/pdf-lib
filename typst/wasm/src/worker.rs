@@ -12,16 +12,21 @@ use std::time::{Instant, SystemTime};
     deny_unknown_fields
 )]
 enum Call {
-    MeasureLabels {
-        labels: Vec<String>,
-        family: String,
-        size: f64,
-        bold: bool,
-        italic: bool,
-        width: Option<Width>,
-        leading: f64,
-        hyphenate: bool,
-    },
+    MeasureLabels(LabelArgs),
+    ImageSize { path: String },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LabelArgs {
+    labels: Vec<String>,
+    family: String,
+    size: f64,
+    bold: bool,
+    italic: bool,
+    width: Option<Width>,
+    leading: f64,
+    hyphenate: bool,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +107,23 @@ fn messages(errors: &[SourceDiagnostic]) -> String {
 }
 
 impl Job<'_> {
+    fn image_size(&self, path: &str) -> Result<SizePt, String> {
+        use typst::visualize::{ExchangeFormat, RasterImage};
+        let file = self
+            .files
+            .get(&format!("/{path}"))
+            .filter(|_| path.starts_with("assets/"))
+            .ok_or_else(|| format!("Unknown image asset: {path}"))?;
+        let format = ExchangeFormat::detect(&file.bytes)
+            .ok_or_else(|| format!("Unsupported raster image: {path}"))?;
+        // Reuse Typst's memoized, EXIF-oriented raster for the subsequent paint.
+        let image = RasterImage::plain(file.bytes.clone(), format).map_err(|e| e.to_string())?;
+        Ok(SizePt {
+            width: image.width().into(),
+            height: image.height().into(),
+        })
+    }
+
     fn compute(&self, json: &[u8], families: &[String]) -> Result<Vec<u8>, String> {
         let mut pending: BTreeMap<String, Call> =
             serde_json::from_slice(json).map_err(|e| e.to_string())?;
@@ -112,18 +134,24 @@ impl Job<'_> {
         while !pending.is_empty() {
             let count = pending.len();
             for (id, call) in std::mem::take(&mut pending) {
-                let Call::MeasureLabels { ref width, .. } = call;
-                let width = match width {
+                let args = match call {
+                    Call::ImageSize { path } => {
+                        results.insert(id, vec![self.image_size(&path)?]);
+                        continue;
+                    }
+                    Call::MeasureLabels(args) => args,
+                };
+                let width = match &args.width {
                     None => None,
                     Some(expr) => match expr.resolve(&results)? {
                         None => {
-                            pending.insert(id, call);
+                            pending.insert(id, Call::MeasureLabels(args));
                             continue;
                         }
                         Some(value) => Some(value),
                     },
                 };
-                let Call::MeasureLabels {
+                let LabelArgs {
                     labels,
                     family,
                     size,
@@ -132,7 +160,7 @@ impl Job<'_> {
                     leading,
                     hyphenate,
                     ..
-                } = call;
+                } = args;
                 if size <= 0.0 || leading < 0.0 || width.is_some_and(|w| w <= 0.0 || !w.is_finite())
                 {
                     return Err(format!("Invalid dimensions for {id}"));
@@ -431,10 +459,12 @@ mod tests {
             .unwrap();
         let source = r#"#let c = json("computed.json")
             #assert(c.fonts == ("DejaVu Sans", "DejaVu Serif"))
+            #assert(c.i0.at(0).width == 1216 and c.i0.at(0).height == 192)
             #text(font:c.fonts.at(0))[Body]
             #text(font:c.fonts.at(1), weight:"bold")[Title]
             #image("assets/image-0", width:50pt)"#;
-        let result = worker.render(source.into(), assets, Some(b"{}")).unwrap();
+        let calls = br#"{"i0":{"op":"image_size","args":{"path":"assets/image-0"}}}"#;
+        let result = worker.render(source.into(), assets, Some(calls)).unwrap();
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 

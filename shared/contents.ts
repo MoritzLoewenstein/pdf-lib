@@ -65,6 +65,7 @@ function defaultContents(
 	entries: readonly Required<ContentsEntry>[],
 	options: Partial<GridSettings>,
 ) {
+	const defaults: GridSettings['cell'] = { padding: 0 };
 	return new Grid(
 		entries.flatMap(({ title, level, href }) => [
 			new Cell(
@@ -81,10 +82,13 @@ function defaultContents(
 		]),
 		{
 			gridTemplateColumns: ['1fr', 40],
-			cell: { padding: 0 },
-			cellBorderWidth: 0,
 			gap: [4, 6],
 			...options,
+			cell: {
+				...defaults,
+				...options.cell,
+				borderWidth: options.cell?.borderWidth ?? 0,
+			},
 		},
 	);
 }

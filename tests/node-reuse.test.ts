@@ -73,7 +73,7 @@ it('renders one definition concurrently with independent document defaults', asy
 		new Text('Body'),
 		new Table([new Cell('Cell')], {
 			gridTemplateColumns: [120],
-			cellBorderWidth: 0,
+			cell: { borderWidth: 0 },
 		}),
 	);
 	const renderers = [

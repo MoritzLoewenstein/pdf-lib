@@ -8,7 +8,9 @@ import {
 	isEmptyCell,
 	isPlainCell,
 } from '../shared/table.ts';
-import { paragraphStyle, quoted } from './delta-to-typst.ts';
+import type { BackgroundSettings } from '../shared/types.ts';
+import { cellImage } from './background.ts';
+import { paragraphStyle, quoted, typstColor } from './delta-to-typst.ts';
 import type { TypstDocument as Renderer } from './document.ts';
 import { Column, Node, Row, Text, typstInset } from './nodes.ts';
 import type { LayoutTemplates } from './templates.ts';
@@ -138,6 +140,7 @@ export class GridBase extends Node {
 		const { settings } = grid;
 		const { top, right, bottom, left } = tracks.padding;
 		super({
+			...tracks.background,
 			id: settings.id,
 			href: settings.href,
 			width: 0,
@@ -195,6 +198,7 @@ export class GridBase extends Node {
 					!node.settings.linkFactory &&
 					!node.settings.headingLevel &&
 					!node.settings.backgroundColor &&
+					!node.settings.backgroundImage &&
 					!node.borderFrame()
 				) {
 					node.settings.width = '100%';
@@ -214,6 +218,7 @@ export class GridBase extends Node {
 					if (
 						stack &&
 						!node.settings.backgroundColor &&
+						!node.settings.backgroundImage &&
 						!node.settings.href &&
 						!node.borderFrame() &&
 						node.breakAfter === 'auto'
@@ -306,12 +311,35 @@ export class GridBase extends Node {
 			);
 		};
 		const defaultInset = cellInset(cells[0][0]);
+		const paints = new Map<
+			BackgroundSettings,
+			{ fill?: string; layer?: string }
+		>();
+		for (const background of this.tracks.cellBackgrounds) {
+			const image =
+				background.backgroundImage &&
+				!this.measurementOnly &&
+				!renderer.measuringBody
+					? await cellImage(renderer, background)
+					: {};
+			paints.set(background, {
+				fill: typstColor(background.backgroundColor),
+				...image,
+			});
+		}
+		const first = cells[0][0].background;
+		const defaultFill = first && paints.get(first)?.fill;
 		// Keep column order physical, but let paragraphs follow the document language.
 		const direction = renderer.lang ? '#set text(dir: auto)\n' : '';
 		const cellSpec = (row: (typeof cells)[number], i: number) =>
 			row
 				.map((cell, j) => {
 					const { content, child, colSpan } = cell;
+					const paint = cell.background && paints.get(cell.background);
+					const fill =
+						paint?.fill === defaultFill ? undefined : (paint?.fill ?? 'none');
+					const image = paint?.layer;
+					const layer = image && (this.paintTemplates?.repeat(image) ?? image);
 					const sides = cellInset(cell);
 					const probeWidth =
 						child === undefined &&
@@ -328,6 +356,8 @@ export class GridBase extends Node {
 						);
 					if (
 						plain &&
+						!fill &&
+						!layer &&
 						!probeWidth &&
 						!perCellStroke &&
 						colSpan === 1 &&
@@ -341,11 +371,15 @@ export class GridBase extends Node {
 					}
 					const source =
 						child === undefined
-							? cellBody(content)
+							? plain && layer
+								? `#${quoted(content)}`
+								: cellBody(content)
 							: (this.probes[child] ?? this.sources[child]);
+					const inset = layer ? '0pt' : sides;
 					const args = [
 						colSpan > 1 && `colspan: ${colSpan}`,
-						sides !== defaultInset && `inset: ${sides}`,
+						inset !== defaultInset && `inset: ${inset}`,
+						fill && `fill: ${fill}`,
 						perCellStroke && source && `stroke: ${stroke}`,
 					].filter(Boolean);
 					const body =
@@ -353,7 +387,7 @@ export class GridBase extends Node {
 							? `#par[${source}]`
 							: source;
 					// Typst makes implicit cells unbreakable on fixed tracks.
-					if (this.rowHeights && !args.length && !direction && source)
+					if (this.rowHeights && !layer && !args.length && !direction && source)
 						return `[${body}]`;
 					const value = probeWidth
 						? probeWidth(direction + body)
@@ -365,14 +399,18 @@ export class GridBase extends Node {
 						track !== 'auto' && this.checkCell
 							? this.checkCell(value, track, i, j)
 							: value;
-					return `cell${args.length ? `(${args.join(', ')})` : ''}[${checked}]`;
+					// Give the image the full track and apply padding only to content.
+					const painted = layer
+						? `#place(top + left)[${layer}]#block(inset: ${sides})[${checked}]`
+						: checked;
+					return `cell${args.length ? `(${args.join(', ')})` : ''}[${painted}]`;
 				})
 				.join(',\n');
 		const rowSources = cells.map(cellSpec);
 		const header = headerRows
 			? `table.header(repeat: true, ${rowSources.slice(0, headerRows).join(',\n')}),\n`
 			: '';
-		const style = `inset: ${defaultInset}, column-gutter: ${renderer.length(columnGap)}, align: ${align} + left, stroke: ${perCellStroke ? 'none' : stroke}`;
+		const style = `inset: ${defaultInset}, column-gutter: ${renderer.length(columnGap)}, align: ${align} + left, stroke: ${perCellStroke ? 'none' : stroke}${defaultFill ? `, fill: ${defaultFill}` : ''}`;
 		const setup = `#let cell = ${this.element}.cell.with(breakable: false)\n${direction ? '#set text(dir: ltr)\n' : ''}`;
 		if (this.contents) {
 			// PDF/UA requires TOCI directly under TOC. Put the layout grid inside

@@ -1,4 +1,16 @@
-import { jsPDF } from 'jspdf';
+import { jsPDF } from '@moritzloewenstein/jspdf';
+import { bmp } from '@moritzloewenstein/jspdf/bmp';
+import { flate } from '@moritzloewenstein/jspdf/compression';
+import { gif } from '@moritzloewenstein/jspdf/gif';
+import { png } from '@moritzloewenstein/jspdf/png';
+import { webp } from '@moritzloewenstein/jspdf/webp';
+import {
+	backgroundGrid,
+	backgroundPlacement,
+	type NormalizedBackground,
+	normalizeBackground,
+	validateBackgroundImage,
+} from '../shared/background.ts';
 import {
 	type DecorationHeights,
 	Document,
@@ -36,7 +48,6 @@ import {
 	type AutoLinkBehavior,
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_FONT_SIZE,
-	type EndOfDocumentBackground,
 	type FontFaceOptions,
 } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
@@ -61,7 +72,10 @@ type ExplicitPage = {
 	size: PageDimensions;
 };
 
-type RasterImage = ReturnType<typeof rasterInfo> & { bytes: Uint8Array };
+type RasterImage = ReturnType<typeof rasterInfo> & {
+	bytes: Uint8Array;
+	patterns?: Map<string, string>;
+};
 
 /**
  * @class Renderer
@@ -81,13 +95,13 @@ export class Renderer extends Document<Node> {
 	#footerNodeFactory: HeaderFooterNodeFactory | null = null;
 
 	#endOfDocumentNode: Node | null = null;
-	#endOfDocumentBackground: EndOfDocumentBackground | undefined;
 	#backgroundColor: ReturnType<typeof convertColor>;
 	#backgroundImage: string | null;
+	#background: NormalizedBackground;
 
 	#rasters = new Map<string, Promise<RasterImage>>();
+	#patternCount = 0;
 	#svgPromises = new Map<string, Promise<string>>();
-	readonly #filters = ['FlateEncode'];
 	#fontPreset: FontPreset;
 	doc: jsPDF;
 	#families = new FontFamilies();
@@ -195,13 +209,16 @@ export class Renderer extends Document<Node> {
 			orientation: width > height ? 'landscape' : 'portrait',
 			format: [width, height],
 			putOnlyUsedFonts: true,
-			filters: this.#filters,
+			compress: true,
+			compression: flate,
+			imageCodecs: [png, gif, bmp, webp],
 		});
 		this.doc.setProperties({ title, author });
-		// jsPDF accepts only its built-in list of language codes and ignores others.
-		if (lang) this.doc.setLanguage(lang as Parameters<jsPDF['setLanguage']>[0]);
+		if (lang) this.doc.setLanguage(lang);
 		this.#backgroundColor = convertColor(backgroundColor);
+		validateBackgroundImage(backgroundImage);
 		this.#backgroundImage = backgroundImage;
+		this.#background = normalizeBackground(pageOptions);
 	}
 
 	/** @internal Register only the requested Source Sans 3 faces. */
@@ -216,9 +233,7 @@ export class Renderer extends Document<Node> {
 				const { default: data } = await faces[style]();
 				// Other nodes may have registered this face while the import was pending.
 				if (this.doc.getFontList()[bundledFontFamily]?.includes(style)) return;
-				const file = `${bundledFontFamily}-${style}.ttf`;
-				this.doc.addFileToVFS(file, data);
-				this.doc.addFont(file, bundledFontFamily, style);
+				this.doc.addFont(Uint8Array.fromBase64(data), bundledFontFamily, style);
 			}),
 		);
 		return bundledFontFamily;
@@ -235,11 +250,7 @@ export class Renderer extends Document<Node> {
 				'jsPDF does not support variable fonts. Use a static TrueType file for each weight and style, or use Typst.',
 			);
 		}
-		const { name, bytes } = face;
-		const style = fontFace(face);
-		const fileName = `${name}-${style}.ttf`;
-		this.doc.addFileToVFS(fileName, bytes.toBase64());
-		this.doc.addFont(fileName, name, style);
+		this.doc.addFont(face.bytes, face.name, fontFace(face));
 		this.#families.add(face);
 	}
 
@@ -271,21 +282,16 @@ export class Renderer extends Document<Node> {
 	): Promise<void> {
 		if (typeof document === 'undefined' || typeof DOMParser === 'undefined') {
 			throw new Error(
-				'jsPDF Svg rendering requires a browser DOM and svg2pdf.js. Use the Typst backend for SVG in Node.',
+				'jsPDF Svg rendering requires a browser DOM. Use the Typst backend for SVG in Node.',
 			);
 		}
-		const parsed = new DOMParser().parseFromString(
-			await this.#loadSvg(source),
-			'image/svg+xml',
-		);
-		if (
-			parsed.querySelector('parsererror') ||
-			parsed.documentElement.localName !== 'svg'
-		) {
-			throw new Error('Invalid SVG document.');
-		}
-		const { svg2pdf } = await import('svg2pdf.js');
-		await svg2pdf(parsed.documentElement, this.doc, { x, y, width, height });
+		const { addSvg } = await import('@moritzloewenstein/jspdf/svg');
+		await addSvg(this.doc, await this.#loadSvg(source), {
+			x,
+			y,
+			width,
+			height,
+		});
 	}
 
 	#loadRaster(url: string): Promise<RasterImage> {
@@ -327,36 +333,95 @@ export class Renderer extends Document<Node> {
 		width: number,
 		height: number,
 	): Promise<this> {
-		const { bytes, format, orientation } = await this.#loadRaster(url);
-		const { doc } = this;
-		if (orientation === 1) {
-			doc.addImage(bytes, format, x, y, width, height, url, 'FAST');
-			return this;
-		}
+		return this.#drawRaster(
+			url,
+			await this.#loadRaster(url),
+			x,
+			y,
+			width,
+			height,
+		);
+	}
 
-		// Map the unit image at the PDF's bottom-left origin into the target box.
-		const pageHeight = doc.internal.pageSize.getHeight();
-		const top = pageHeight - y;
-		const bottom = top - height;
-		const right = x + width;
-		const transforms: Record<number, Parameters<typeof doc.Matrix>> = {
-			2: [-width, 0, 0, height, right, bottom],
-			3: [-width, 0, 0, -height, right, top],
-			4: [width, 0, 0, -height, x, top],
-			5: [0, -height, -width, 0, right, top],
-			6: [0, -height, width, 0, x, top],
-			7: [0, height, width, 0, x, bottom],
-			8: [0, height, -width, 0, right, bottom],
-		};
-		doc.saveGraphicsState();
-		try {
-			doc.setCurrentTransformationMatrix(
-				doc.Matrix(...transforms[orientation]),
-			);
-			doc.addImage(bytes, format, 0, pageHeight - 1, 1, 1, url, 'FAST');
-		} finally {
-			doc.restoreGraphicsState();
+	/** @internal The caller clips to the outer border or page. */
+	async renderBackground(
+		url: string,
+		background: NormalizedBackground,
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+		borders?: Node['borders'],
+	) {
+		const left = borders?.left?.width ?? 0;
+		const top = borders?.top?.width ?? 0;
+		const areaWidth = width - left - (borders?.right?.width ?? 0);
+		const areaHeight = height - top - (borders?.bottom?.width ?? 0);
+		if (areaWidth <= 0 || areaHeight <= 0) return;
+		const raster = await this.#loadRaster(url);
+		const tile = backgroundPlacement(background, areaWidth, areaHeight, raster);
+		tile.x += left;
+		tile.y += top;
+		const grid = backgroundGrid(background, tile, width, height);
+		if (!grid) return;
+		const tx = x + grid.x;
+		const ty = y + grid.y;
+		const { width: w, height: h } = tile;
+		if (grid.columns === 1 && grid.rows === 1) {
+			this.#drawRaster(url, raster, tx, ty, w, h);
+			return;
 		}
+		// jsPDF writes 16 fractional digits. A zero pattern step is invalid PDF.
+		if (!Number(w.toFixed(16)) || !Number(h.toFixed(16))) return;
+
+		// PDF anchors patterns in default page space, not the current transform.
+		// Share one pattern for placements separated by whole tile periods.
+		const { doc } = this;
+		const phaseX = ((tx % w) + w) % w;
+		const phaseY = (((doc.internal.pageSize.height - ty) % h) + h) % h;
+		const placement = [w, h, phaseX, phaseY].join(',');
+		raster.patterns ??= new Map();
+		let key = raster.patterns.get(placement);
+		if (!key) {
+			key = `background${++this.#patternCount}`;
+			const pattern = doc.TilingPattern(
+				[0, 0, w, h],
+				w,
+				h,
+				undefined,
+				doc.Matrix(1, 0, 0, 1, phaseX, phaseY),
+			);
+			doc.advancedAPI();
+			doc.beginTilingPattern(pattern);
+			try {
+				this.#drawRaster(url, raster, 0, 0, w, h);
+			} finally {
+				doc.endTilingPattern(key, pattern);
+				doc.compatAPI();
+			}
+			raster.patterns.set(placement, key);
+		}
+		// A pattern repeats both ways; restrict the fill to one strip on a fixed axis.
+		doc
+			.rect(
+				background.repeatX ? x : tx,
+				background.repeatY ? y : ty,
+				background.repeatX ? width : w,
+				background.repeatY ? height : h,
+				null,
+			)
+			.fill({ key });
+	}
+
+	#drawRaster(
+		url: string,
+		{ bytes, format }: RasterImage,
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+	) {
+		this.doc.addImage(bytes, format, x, y, width, height, url, 'FAST');
 		return this;
 	}
 
@@ -418,7 +483,6 @@ export class Renderer extends Document<Node> {
 			footerHeights,
 		);
 		this.#endOfDocumentNode = closing ?? null;
-		this.#endOfDocumentBackground = this.end?.background;
 		this.#placeDecorations();
 		this.#decorationsPlaced = true;
 		this.#ignoredBodyNodes = new WeakSet();
@@ -658,8 +722,9 @@ export class Renderer extends Document<Node> {
 			);
 			if (alpha !== undefined) setOpacity(this.doc, 1);
 			if (this.#backgroundImage !== null) {
-				await this.renderImage(
+				await this.renderBackground(
 					this.#backgroundImage,
+					this.#background,
 					0,
 					0,
 					this.doc.internal.pageSize.width,
@@ -687,14 +752,6 @@ export class Renderer extends Document<Node> {
 			this.#footerHeight = defaultFooterHeight;
 		}
 		if (this.#endOfDocumentNode) {
-			if (this.#endOfDocumentBackground && lastPageIsEmpty) {
-				const backgroundNode = new Node({
-					width: this.contentWidth,
-					height: this.doc.internal.pageSize.height - this.totalPageMargins,
-					...this.#endOfDocumentBackground,
-				}).attach(this);
-				await backgroundNode.render(this.margins.marginLeft, this.#bodyTop);
-			}
 			await this.#endOfDocumentNode.render(
 				this.margins.marginLeft,
 				this.doc.internal.pageSize.height -
@@ -979,11 +1036,9 @@ export class Renderer extends Document<Node> {
 			if (!diagnostics.errors.length) {
 				const exportStart = performance.now();
 				try {
-					pdf = this.doc.output('arraybuffer');
+					pdf = this.doc.toUint8Array().buffer;
 				} finally {
 					metrics.exportMs = performance.now() - exportStart;
-					// jsPDF's image writer removes FlateEncode from the document's filter array.
-					if (!this.#filters.length) this.#filters.push('FlateEncode');
 				}
 			}
 		} catch (error) {

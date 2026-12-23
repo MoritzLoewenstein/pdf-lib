@@ -22,14 +22,26 @@ npm install @moritzloewenstein/pdf-lib
 
 ### Install for jsPDF
 
+For a build of pdf-lib from this checkout, install the scoped jsPDF package and the renderer's peers from npm. No separate jsPDF build is required.
+
+```sh
+npm install @moritzloewenstein/jspdf@^5.1.0 \
+  @depup/pdf-lib__standard-fonts@1.0.0-depup.0 fast-png@^8 fflate@^0.8.4 \
+  modern-gif@^2.1.0 @nktkas/webp@^1 @stacksjs/ts-bmp@^0.1.1 @stacksjs/ts-webp@^0.1.7
+```
+
+The scoped package includes vector SVG rendering in browsers. Use self-contained SVGs because the renderer ignores external images and stylesheets. For SVG in Node.js, use Typst.
+
+For the published pdf-lib 3.5.0 release, use upstream jsPDF instead:
+
 ```sh
 npm install \
-  @moritzloewenstein/pdf-lib \
+  @moritzloewenstein/pdf-lib@3.5.0 \
   jspdf@^4.2.1 \
   @depup/pdf-lib__standard-fonts@1.0.0-depup.0
 ```
 
-If you need SVG support with jsPDF, install this additional dependency and render in a browser:
+Only pdf-lib 3.5.0 with upstream jsPDF needs this additional package for browser SVG rendering:
 
 ```sh
 npm install svg2pdf.js@^2.9.0
@@ -113,7 +125,7 @@ Call `await renderer.addFont(source)` before measuring custom fonts. `measure()`
 - **`Page`** occupies one dedicated sheet and must be top-level. It arranges children like a column, with `gap` (or `rowGap`), `alignItems` and `justifyContent`. `add(page)` and `addPage(page)` both use `page.settings.size` or inherit the renderer's size. `addPage(page, { size })` overrides that size for one placement. Ordinary flow always resumes on a new sheet using the renderer's size, so `Page` has no `breakAfter` option.
 - **`addPage(() => node, { size })`** runs the factory with the selected page dimensions active. Set the size on `addPage()` because the factory cannot change it after layout starts. For example, `renderer.addPage(() => new Text('Plan', { width: renderer.contentWidth }), { size: 'a3 landscape' })`.
 - **`PageBreak`** starts a new page in the running flow. The default `skipIfEmpty: true` collapses weak breaks and avoids leading and trailing blank pages. Pass `false` for a strong break that preserves the empty page boundary. Breaks are only valid in document flow or in a chain of variable-height, breakable `Column` nodes—not inside rows, explicit pages, or decorations.
-- **`setEndOfDocument(node, background?)`** sets a separate closing node. Its optional background takes `backgroundColor` and border settings.
+- **`setEndOfDocument(node)`** sets a separate closing node. Set backgrounds and borders directly on that node. Use a `Column` around the content for a full-width closing box.
 - **`toUint8Array()`** and **`toArrayBuffer()`** return `{ pdf, totalPages, diagnostics, metrics }` in Node.js and browsers. `totalPages` counts physical pages in the exported PDF. Pass the `Uint8Array` directly to Node's `writeFile()`. In browsers, either format works with `new Blob([pdf], { type: 'application/pdf' })`. On failure, `pdf` and `totalPages` are both `null`. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
 
 Use one renderer per document. Each jsPDF render rebuilds the pages, so put custom drawing in a [custom layout](./engines.md#custom-nodes) to run it on every render.
@@ -268,7 +280,7 @@ const factory: TableOfContentsFactory = ({ entries }) => {
 				}),
 			),
 		]),
-		{ gridTemplateColumns: ['1fr', 56], cellBorderWidth: 0, rowGap: 6 },
+		{ gridTemplateColumns: ['1fr', 56], cell: { borderWidth: 0 }, rowGap: 6 },
 	);
 };
 
@@ -310,6 +322,30 @@ Three-value shorthands are unsupported. Cell padding follows the same rules. `Co
 **Page flow.** `Row`, `Column`, and horizontal `Text` default to `breakInside: 'auto'`. A `Row` starts in the remaining space when its content can split, even if the whole row would fit on the next page. Wrapped rows can break between tracks or within a track. Use `'avoid'` to keep a box and its descendants together. Fixed-height boxes and rotated text stay intact. Use `breakAfter: 'avoid'` to keep a node with the next one when possible, or `'auto'` to allow a break. These settings do not implement full CSS fragmentation or widow/orphan control. If a box still cannot fit on a fresh page or overflows its parent, rendering reports an error rather than silently shrinking it.
 
 **Vertical space.** `fillLastPage` lets the final body node expand into the remaining page body. To pin a footer inside a card, set `marginTop: 'auto'` on its last child. Auto margins share any space left after flexible children grow.
+
+### Background images
+
+Use a raster `Image` source directly, without CSS `url()`. The image paints over `backgroundColor` and behind the border and content. It never sets the size of a box. If a box splits across pages, each fragment gets its own background.
+
+```ts
+const cover = new Column({
+	height: 160,
+	padding: 16,
+	borderRadius: 12,
+	backgroundImage: 'coast.jpg',
+	backgroundSize: 'cover',
+	backgroundPosition: 'center bottom',
+	backgroundRepeat: 'no-repeat',
+});
+```
+
+- `backgroundSize` defaults to `'auto'` (one point per image pixel). `'cover'` fills the box and crops excess; `'contain'` fits the whole image. One length or percentage sets the width. A pair such as `'50% auto'` or `[80, 40]` sets width and height. `auto` preserves the aspect ratio when the other dimension is specified.
+- `backgroundPosition` defaults to `'0% 0%'`. Use keywords, lengths or percentages, for example `'top right'`, `'25% 75%'` or `[12, '5mm']`. One value centers the other axis. `backgroundPositionX` and `backgroundPositionY` override their respective axes. Percentages align corresponding points of the image and the box, even when cropping.
+- `backgroundRepeat` defaults to `'repeat'`. Choose `'repeat-x'`, `'repeat-y'` or `'no-repeat'` to limit tiling. Use `'no-repeat'` to show the background color around a contained image.
+
+The positioning area includes padding and excludes borders. The outer border, including rounded corners, clips the image. On a `Renderer` the positioning area is the whole page. Pages use the same defaults as boxes. To stretch an image to the page as in 3.5, set `backgroundSize: '100% 100%'` and `backgroundRepeat: 'no-repeat'`.
+
+For remote Typst rendering, update the worker alongside the client. The worker measures each background asset once when needed, including saved files and delegated URLs. The client does not need to probe those images.
 
 ## Choose a node
 
@@ -359,7 +395,11 @@ Use `Grid` for visual layout and `Table` for data. Both take a flat array of `Ce
 
 `Cell` accepts rich text or a layout node. For example, `new Cell(new Column([new Text('Total'), new Text('42')]), { colSpan: 2 })` stacks two labels across two tracks. The node gets the span's width including internal gaps, minus cell padding and borders. `Page` and `PageBreak` cannot appear inside a cell.
 
-Box padding on the `Grid` or `Table` surrounds the tracks. For padding **inside cells**, the per-cell option wins over the node's `cell` default, then the renderer's `gridCell` or `tableCell` default, then 4 pt. Within any one object a side-specific value wins over `padding`. `cellBorderWidth: 0` removes cell borders; `emptyCells: 'hide'` suppresses empty-cell borders without changing layout. Only `Table` accepts `headerRows` for repeated column headers. Rows stay intact; a row and any repeated headers must fit on a fresh page.
+Box padding on the `Grid` or `Table` surrounds the tracks. For padding **inside cells**, the per-cell option wins over the node's `cell` default, then the renderer's `gridCell` or `tableCell` default, then 4 pt. Within any one object a side-specific value wins over `padding`.
+
+Set `cell: { borderWidth: 0 }` to remove cell borders. The width applies to every cell and defaults to 0.5 pt on `Grid` and `Table`, or 0 on the built-in `TableOfContents` grid. Individual cells and renderer defaults cannot override it. `emptyCells: 'hide'` suppresses empty-cell borders and backgrounds without changing layout. Only `Table` accepts `headerRows` for repeated column headers. Rows stay intact; a row and any repeated headers must fit on a fresh page.
+
+`Grid` and `Table` paint their background behind the tracks, including gaps and outer padding, on each page. A `Cell` paints over it across the full row height and any spanned columns. Cell background properties follow the same precedence as cell padding. For example, set `cell: { backgroundColor: '#eef2fc' }` on a table and `backgroundColor: null` on one cell to reveal the table background there. Repeated headers keep their cell backgrounds.
 
 Fixed columns do not shrink to fit `width` or `maxWidth`. Use `fr` to share the space left after fixed columns, padding and gaps. `alignItems` positions content vertically (`'start'`, `'center'` or `'end'`). For example:
 

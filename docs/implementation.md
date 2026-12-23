@@ -15,7 +15,7 @@ The [usage guide](site/usage-guide.md) describes the public contract. The engine
 
 [Renderer](../jspdf/Renderer.ts) prepares assets, validates nodes, splits the flow into pages and draws them. [Yoga](../yoga/bridge.cpp) only returns horizontal offsets and wrap-line indices for fixed child widths. [Row](../jspdf/Row.ts) still handles heights and fragmentation. [Column](../jspdf/Column.ts) stacks children without Yoga.
 
-[Text](../jspdf/Text.ts) and [Delta](../jspdf/Delta.ts) use [paragraph layout](../shared/paragraph-layout.ts) for dictionary hyphenation and `fast-justify` for eligible justified paragraphs. Lists and rich-text headings use greedy wrapping. Check [PDF integration tests](../tests/pdf-integration.test.ts) for line positions and [regression snapshots](../tests/regression/README.md) for whole documents.
+[Text](../jspdf/Text.ts) and [Delta](../jspdf/Delta.ts) use [paragraph layout](../shared/paragraph-layout.ts) for dictionary hyphenation and `fast-justify` for eligible justified paragraphs. Lists and rich-text headings use greedy wrapping. Check [PDF integration tests](../tests/integration/) for cross-engine behavior and [jsPDF regression tests](../tests/regression/README.md) for playground pagination and layout geometry.
 
 ## Typst compiles document source
 

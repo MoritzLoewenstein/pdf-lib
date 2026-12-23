@@ -21,23 +21,50 @@ import type { PdfTestEngine } from './cases/types.ts';
 
 const pages = 10;
 const typography = process.argv.includes('--typography');
-const workloads = typography
-	? (['labels', 'tracking', 'nowrap', 'clamp', 'fixed height'] as const)
-	: ([
-			'text',
-			'rich text',
-			'tables',
-			'nested layout',
-			'intrinsic flex',
-			'vertical flex',
-			'wrapped cards',
-			'flex pagination',
-			'images',
-			'node grid',
-			'node grid (unique)',
-			'dynamic footers',
-		] as const);
+const backgrounds = process.argv.includes('--backgrounds');
 const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
+const cellStyles = {
+	tables: {},
+	'cells color': { backgroundColor: '#eefedd' },
+	'cells cover': {
+		backgroundImage: logo,
+		backgroundSize: 'cover',
+		backgroundPosition: 'center',
+		backgroundRepeat: 'no-repeat',
+	},
+	'cells repeat': { backgroundImage: logo, backgroundSize: '10pt 10pt' },
+} as const;
+const backgroundCases = [
+	'color',
+	'page',
+	'cover',
+	'contain',
+	'repeat-x',
+	'repeat',
+	'dense',
+	'tables',
+	'cells color',
+	'cells cover',
+	'cells repeat',
+] as const;
+const workloads = backgrounds
+	? backgroundCases
+	: typography
+		? (['labels', 'tracking', 'nowrap', 'clamp', 'fixed height'] as const)
+		: ([
+				'text',
+				'rich text',
+				'tables',
+				'nested layout',
+				'intrinsic flex',
+				'vertical flex',
+				'wrapped cards',
+				'flex pagination',
+				'images',
+				'node grid',
+				'node grid (unique)',
+				'dynamic footers',
+			] as const);
 const observation =
 	'The field team recorded slope, drainage, vegetation, and access from the north. Repeat visits show how seasonal water and changing light affect the route.';
 
@@ -49,7 +76,15 @@ async function measure(
 ) {
 	const before = process.memoryUsage();
 	const start = performance.now();
-	const renderer = new Renderer();
+	const renderer = new Renderer(
+		backgrounds
+			? {
+					size: [500, 700],
+					margin: 20,
+					backgroundImage: workload === 'page' ? logo : null,
+				}
+			: {},
+	);
 	if (workload === 'dynamic footers') {
 		renderer.setFooter(
 			({ pageNumber, totalPages }) =>
@@ -64,6 +99,32 @@ async function measure(
 			continue;
 		}
 		if (page > 1) renderer.add(new PageBreak());
+		if (backgrounds && workload !== 'text' && !(workload in cellStyles)) {
+			const fit = workload === 'cover' || workload === 'contain';
+			for (let i = 0; i < 10; i++)
+				renderer.add(
+					new Text(`Card ${page}.${i} ${prose}`, {
+						width: 440,
+						height: 60,
+						padding: 5,
+						backgroundColor: '#eefedd',
+						backgroundImage:
+							workload === 'color' || workload === 'page' ? null : logo,
+						backgroundSize: fit
+							? workload
+							: workload === 'dense'
+								? '10pt 10pt'
+								: '40pt 20pt',
+						backgroundPosition: fit ? 'center' : '0% 0%',
+						backgroundRepeat: fit
+							? 'no-repeat'
+							: workload === 'repeat-x'
+								? 'repeat-x'
+								: 'repeat',
+					}),
+				);
+			continue;
+		}
 		const sheet = new Column({ width: renderer.contentWidth });
 		sheet.add(new Text(`Landscape survey ${page}`, { fontSize: 20 }));
 		switch (workload) {
@@ -104,16 +165,19 @@ async function measure(
 					),
 				);
 				break;
-			case 'tables': {
+			case 'tables':
+			case 'cells color':
+			case 'cells cover':
+			case 'cells repeat': {
 				const cells = Array.from({ length: 20 }, (_, i) => [
 					new Cell(`Sector ${i + 1}`),
-					new Cell('North access'),
+					new Cell(backgrounds ? `North access ${prose}` : 'North access'),
 					new Cell(`${page * 20 + i} m`),
 				]).flat();
 				sheet.add(
 					new Table(cells, {
 						gridTemplateColumns: ['1fr', '2fr', '1fr'],
-						cell: { padding: 4 },
+						cell: { padding: 4, ...cellStyles[workload] },
 					}),
 				);
 				break;
@@ -272,7 +336,7 @@ async function measure(
 }
 
 type Sample = Awaited<ReturnType<typeof measure>>;
-const roundsPerProcess = typography ? workloads.length : 4;
+const roundsPerProcess = typography || backgrounds ? workloads.length : 4;
 const warmups = 2;
 
 async function run(name: string, offset: number) {
@@ -302,7 +366,11 @@ async function run(name: string, offset: number) {
 				name,
 				engine,
 				workload,
-				typography ? `${round + warmups}: ${observation}` : observation,
+				backgrounds
+					? `round ${round + warmups}.${i}`
+					: typography
+						? `${round + warmups}: ${observation}`
+						: observation,
 			);
 			samples[workload] = sample;
 			total += sample.render;
@@ -351,7 +419,7 @@ function benchmark() {
 	for (const [name, runs] of Object.entries(results)) {
 		const rounds = runs.flatMap((r) => r.rounds);
 		const label = name === 'Typst' ? 'Typst warm' : name;
-		if (name === 'Typst' && !typography) {
+		if (name === 'Typst' && !typography && !backgrounds) {
 			report(
 				'Typst cold / text',
 				runs.flatMap((r) => r.cold ?? []),
@@ -372,14 +440,18 @@ function benchmark() {
 	mkdirSync(output, { recursive: true });
 	writeFileSync(
 		new URL(
-			typography ? 'benchmark-typography.json' : 'benchmark.json',
+			backgrounds
+				? 'benchmark-backgrounds.json'
+				: typography
+					? 'benchmark-typography.json'
+					: 'benchmark.json',
 			output,
 		),
 		JSON.stringify({ node: process.versions.node, warmups, results }, null, 2),
 	);
 }
 
-if (process.argv[2] && process.argv[2] !== '--typography')
+if (process.argv[2] && !process.argv[2].startsWith('--'))
 	console.log(
 		JSON.stringify(await run(process.argv[2], Number(process.argv[3]))),
 	);

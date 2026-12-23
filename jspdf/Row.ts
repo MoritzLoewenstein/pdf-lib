@@ -137,6 +137,12 @@ export class Row extends Node {
 					? source.settings.href
 					: undefined,
 			backgroundColor: source.settings.backgroundColor,
+			backgroundImage: source.settings.backgroundImage,
+			backgroundSize: source.settings.backgroundSize,
+			backgroundPosition: source.settings.backgroundPosition,
+			backgroundPositionX: source.settings.backgroundPositionX,
+			backgroundPositionY: source.settings.backgroundPositionY,
+			backgroundRepeat: source.settings.backgroundRepeat,
 			border: source.settings.border,
 			borderWidth: source.settings.borderWidth,
 			borderColor: source.settings.borderColor,

@@ -30,12 +30,7 @@ import {
 import { isPlainCell } from '../shared/table.ts';
 import type { DeltaSettings, FontFaceOptions } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
-import {
-	canEncode,
-	fontMetrics,
-	type PdfFont,
-	warnMissingGlyph,
-} from './font.ts';
+import { canEncode, fontMetrics, warnMissingGlyph } from './font.ts';
 import { addLink } from './Navigation.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
@@ -1113,7 +1108,7 @@ export class RichTextFlow extends Node {
 				text,
 				font: style.font,
 				fontStyle: style.fontStyle,
-				width: this.#measureSpan(text, primary),
+				width: doc.getTextWidth(text, { exact: true }),
 			});
 		} else {
 			const styles = doc.getFontList()[this.#fallbackFont] ?? [];
@@ -1146,7 +1141,7 @@ export class RichTextFlow extends Node {
 			}
 			for (const span of spans) {
 				doc.setFont(span.font, span.fontStyle);
-				span.width = this.#measureSpan(span.text, doc.getFont());
+				span.width = doc.getTextWidth(span.text, { exact: true });
 			}
 			doc.setFont(primary.fontName, primary.fontStyle);
 		}
@@ -1156,32 +1151,6 @@ export class RichTextFlow extends Node {
 		};
 		this.#textLayoutCache.set(key, layout);
 		return layout;
-	}
-
-	#measureSpan(text: string, font: PdfFont): number {
-		const doc = this.renderer.doc;
-		if (
-			font.encoding === 'WinAnsiEncoding' &&
-			font.isStandardFont &&
-			this.renderer.standardFonts
-		) {
-			// WinAnsi text is emitted with Tj, without kerning adjustments.
-			// jsPDF's approximate, kerned widths can make the next span overlap.
-			const { Font, Encodings } = this.renderer.standardFonts;
-			const metrics = Font.load(font.postScriptName as FontNames);
-			let units = 0;
-			for (const char of text) {
-				const code = char.charCodeAt(0);
-				if (!Encodings.WinAnsi.canEncodeUnicodeCodePoint(code))
-					return doc.getTextWidth(text);
-				const glyph = Encodings.WinAnsi.encodeUnicodeCodePoint(code);
-				const width = metrics.getWidthOfGlyph(glyph.name);
-				if (typeof width !== 'number') return doc.getTextWidth(text);
-				units += width;
-			}
-			return (units * doc.getFontSize()) / 1000;
-		}
-		return doc.getTextWidth(text);
 	}
 
 	#applyFont(style: DeltaTextStyle): void {
@@ -1289,11 +1258,14 @@ export class RichTextFlow extends Node {
 					for (const { index, segment } of graphemes(span.text)) {
 						if (!/^[gjpqy]/.test(segment.normalize('NFD'))) continue;
 						gaps.push([
-							spanX + this.#measureSpan(span.text.slice(0, index), font),
 							spanX +
-								this.#measureSpan(
+								this.renderer.doc.getTextWidth(span.text.slice(0, index), {
+									exact: true,
+								}),
+							spanX +
+								this.renderer.doc.getTextWidth(
 									span.text.slice(0, index + segment.length),
-									font,
+									{ exact: true },
 								),
 						]);
 					}

@@ -72,13 +72,13 @@ export {
 } from './table.ts';
 export type {
 	AutoLinkBehavior,
+	BackgroundSettings,
 	BorderSettings,
 	BorderShorthand,
 	ColorInput,
 	ColumnSettings,
 	DeltaSettings,
 	DocumentMetadata,
-	EndOfDocumentBackground,
 	FontFaceOptions,
 	FontStyle,
 	FontWeight,

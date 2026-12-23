@@ -1,4 +1,4 @@
-import type { TextOptionsLight } from 'jspdf';
+import type { TextOptionsLight } from '@moritzloewenstein/jspdf';
 import {
 	referenceOverflow,
 	referenceVerticalOverflow,
@@ -22,12 +22,7 @@ import {
 import { pageOverflow } from '../shared/reference.ts';
 import type { TextSettings } from '../shared/types.ts';
 import { convertColor } from '../shared/util.ts';
-import {
-	canEncode,
-	fontMetrics,
-	standardTextWidth,
-	warnMissingGlyph,
-} from './font.ts';
+import { canEncode, fontMetrics, warnMissingGlyph } from './font.ts';
 import { addLink } from './Navigation.ts';
 import { Node, setOpacity } from './Node.ts';
 import type { Renderer } from './Renderer.ts';
@@ -206,7 +201,7 @@ export class Text extends Node {
 		// after each character, then allow for the last one at the line edge.
 		const tracking = this.settings.letterSpacing ?? 0;
 		const measure = (text: string) =>
-			this.#glyphWidth(text) + text.length * tracking;
+			this.#advance(text) + (text ? tracking : 0);
 		const lines: string[] = [];
 		const wordSpacing: number[] = [];
 		for (const text of this.#text.split(/\r?\n/)) {
@@ -436,41 +431,19 @@ export class Text extends Node {
 		return Boolean(letterSpacing || textOverflow || whiteSpace === 'nowrap');
 	}
 
-	#glyphWidth(text: string): number {
-		const { doc } = this.renderer;
-		if (this.#needsExactWidth) {
-			const font = doc.getFont();
-			if (font.isStandardFont) {
-				const width = standardTextWidth(this.renderer, text, this.#fontSize);
-				if (width !== undefined) return width;
-			} else if (
-				typeof font.metadata.widthOfString === 'function' &&
-				/^[\p{Script=Latin}\d\p{P} ]*$/u.test(text)
-			) {
-				// Skip jsPDF's Arabic shaper for Latin runs, but preserve its
-				// unit-width rounding at exact wrap boundaries. #advance adds tracking.
-				const size = this.#fontSize;
-				return (font.metadata.widthOfString(text, size, 0) / size) * size;
-			}
-		}
-		return doc.getTextWidth(text);
-	}
-
 	#advance(text: string) {
-		return (
-			this.#glyphWidth(text) +
-			Math.max(0, text.length - 1) * (this.settings.letterSpacing ?? 0)
-		);
+		const { doc } = this.renderer;
+		const charSpace = this.settings.letterSpacing;
+		const exact = this.#needsExactWidth;
+		return charSpace
+			? doc.getStringUnitWidth(text, { exact, charSpace }) * this.#fontSize
+			: doc.getTextWidth(text, { exact });
 	}
 
 	#lineWidth(text: string[]) {
 		if (this.#needsExactWidth)
 			return text.reduce((w, line) => Math.max(w, this.#advance(line)), 0);
-		// jsPDF accepts arrays of lines at runtime but declares only strings.
-		const doc = this.renderer.doc;
-		return (
-			doc.getTextDimensions as (value: string | string[]) => { w: number }
-		)(text).w;
+		return this.renderer.doc.getTextDimensions(text).w;
 	}
 
 	#measureLines(lines = this.#lines) {
@@ -746,11 +719,7 @@ export class Text extends Node {
 		const [red, green, blue, alpha] = convertColor(this.settings.color);
 		this.renderer.doc.setTextColor(red, green, blue);
 		if (alpha !== undefined) setOpacity(this.renderer.doc, alpha);
-		// PDF character spacing persists across text objects, even if the
-		// next jsPDF text call omits charSpace.
-		if (this.settings.letterSpacing) this.renderer.doc.saveGraphicsState();
 		this.#drawLines(box, lines, dimensions);
-		if (this.settings.letterSpacing) this.renderer.doc.restoreGraphicsState();
 		if (alpha !== undefined) setOpacity(this.renderer.doc, 1);
 	}
 
@@ -849,7 +818,7 @@ export class Text extends Node {
 				let x = textX;
 				for (const piece of line.split(/(?<=[ \u00a0])/u)) {
 					doc.text(piece, x, baseline, options);
-					x += this.#glyphWidth(piece) + piece.length * tracking + spacing;
+					x += this.#advance(piece) + tracking + spacing;
 				}
 			}
 			return;
@@ -857,10 +826,10 @@ export class Text extends Node {
 		if (
 			!rotated &&
 			this.#needsExactWidth &&
+			doc.getFont().encoding === 'WinAnsiEncoding' &&
 			(textOptions.align === 'center' || textOptions.align === 'right')
 		) {
-			// jsPDF includes the trailing character space for some fonts and
-			// ignores character spacing entirely for others.
+			// Align to the same exact WinAnsi advances used to truncate the line.
 			const factor = textOptions.align === 'center' ? 0.5 : 1;
 			textOptions.align = 'left';
 			for (const [i, line] of lines.entries())
@@ -873,7 +842,7 @@ export class Text extends Node {
 			return;
 		}
 		if (rotated && lines.length > 1 && this.settings.textAlign !== 'left') {
-			// jsPDF's native center/right offsets the page X coordinate before rotating.
+			// Each sideways line shares the same vertical content box.
 			const factor =
 				this.settings.textAlign === 'center'
 					? 0.5
@@ -897,8 +866,8 @@ export class Text extends Node {
 						const extraGap = (innerHeight - lineWidth) / (words.length - 1);
 						for (const [j, word] of words.entries()) {
 							const offset =
-								this.#glyphWidth(line.slice(0, word.index)) +
-								word.index * tracking +
+								this.#advance(line.slice(0, word.index)) +
+								(word.index ? tracking : 0) +
 								j * extraGap;
 							doc.text(word[0], lineX, textY - offset, textOptions);
 						}

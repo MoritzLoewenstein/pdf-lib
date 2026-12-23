@@ -124,6 +124,27 @@ for (const [backend, engine] of [
 	['jsPDF', jspdf],
 	['Typst', typst],
 ] as const) {
+	it(`${backend} keeps contents borders and padding independent`, async () => {
+		const renderer = new engine.Renderer({ margin: 10 });
+		renderer.add(
+			new TableOfContents([{ title: 'Padded', href: '#intro' }], {
+				cell: { padding: 3 },
+			}),
+			new TableOfContents([{ title: 'Bordered', href: '#intro' }], {
+				cell: { borderWidth: '2pt' },
+			}),
+			new Text('Intro', { id: 'intro' }),
+		);
+		const result = await renderer.toArrayBuffer();
+		assert(result.pdf, JSON.stringify(result.diagnostics.errors));
+		const { items } = (await extractPdfSnapshot(result.pdf)).pages[0];
+		expect(items.find((item) => item.text === 'Padded')?.x).toBeCloseTo(13, 1);
+		expect(items.find((item) => item.text === 'Bordered')?.x).toBeCloseTo(
+			12,
+			1,
+		);
+	});
+
 	it(`${backend} accepts standalone references with Text settings`, async () => {
 		const renderer = new engine.Renderer();
 		renderer.setHeader(new Text(Ref.page({ minDigits: 2 })));

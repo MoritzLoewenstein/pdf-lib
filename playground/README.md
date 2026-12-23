@@ -21,10 +21,17 @@ Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version
   Lists available case names.
 
 - `pnpm run test:pdf`
-  Runs the jsPDF snapshot-based regression tests for all cases.
+  Checks every example's pagination and content with jsPDF and runs the [focused layout tests](../tests/regression/README.md).
 
 - `pnpm run test:pdf:update`
-  Updates PDF regression snapshots when expected output changes.
+  Updates the small layout fixtures, not the playground examples.
+
+- `pnpm run benchmark --backgrounds`
+  Compares 100 cards on ten pages with solid fills, page images, cover, contain,
+  horizontal, full and dense tiling. Also compares ten 20-row tables (600 cells)
+  with no fill, solid colors, cover images and dense tiling on every cell.
+  Each engine runs two warmups and eleven
+  measured rounds. Results go to `playground/output/benchmark-backgrounds.json`.
 
 - `pnpm run benchmark --typography`
   Compares 100 plain labels over ten pages with tracked uppercase text, nowrap,

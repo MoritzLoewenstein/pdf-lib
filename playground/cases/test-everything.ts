@@ -262,8 +262,7 @@ export const testEverythingCase: PdfTestCase = {
 				columnGap: gap,
 				rowGap: 7,
 				marginBottom: 7,
-				cell: { padding: 0 },
-				cellBorderWidth: 0,
+				cell: { padding: 0, borderWidth: 0 },
 			}),
 		);
 		add(
@@ -346,8 +345,7 @@ export const testEverythingCase: PdfTestCase = {
 						gridTemplateRows: [38, 64, 'auto'],
 						columnGap: 8,
 						rowGap: 8,
-						cellBorderWidth: 0.8,
-						cell: { padding: 8, paddingLeft: 10 },
+						cell: { padding: 8, paddingLeft: 10, borderWidth: 0.8 },
 						alignItems: 'center',
 						emptyCells: 'hide',
 					},
@@ -392,8 +390,12 @@ export const testEverythingCase: PdfTestCase = {
 					{
 						headerRows: 1,
 						gridTemplateColumns: [70, '2fr', '1fr'],
-						cellBorderWidth: 0.6,
-						cell: { padding: 10, paddingTop: 8, paddingBottom: 8 },
+						cell: {
+							padding: 10,
+							paddingTop: 8,
+							paddingBottom: 8,
+							borderWidth: 0.6,
+						},
 						alignItems: 'center',
 					},
 				),

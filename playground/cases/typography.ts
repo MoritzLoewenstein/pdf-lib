@@ -144,9 +144,8 @@ export const typographyCase: PdfTestCase = {
 								{
 									id: 'contents',
 									gridTemplateColumns: ['1fr', 42],
-									cell: { padding: 0 },
+									cell: { padding: 0, borderWidth: 0 },
 									rowGap: 8,
-									cellBorderWidth: 0,
 								},
 							),
 					),

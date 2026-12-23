@@ -4,7 +4,7 @@ import { Image } from './Image.ts';
 
 export type { SvgSettings } from '../shared/types.ts';
 
-/** Vector SVG node. jsPDF SVG rendering requires a browser and svg2pdf.js. */
+/** Vector SVG node. jsPDF SVG rendering requires a browser DOM. */
 export class Svg extends Image {
 	constructor(source: string, settings: SvgSettings = {}) {
 		super(svgSource(source), settings);
@@ -19,7 +19,7 @@ export class Svg extends Image {
 	protected async draw(x: number, y: number, width: number, height: number) {
 		if (this.settings.objectFit !== 'fill')
 			return this.renderer.renderSvg(this.source, x, y, width, height);
-		// svg2pdf honors preserveAspectRatio. Stretch the resulting vector viewport instead.
+		// addSvg honors preserveAspectRatio. Stretch the resulting vector viewport instead.
 		const natural = await this.dimensions();
 		const viewport = (height * natural.width) / natural.height;
 		const { doc } = this.renderer;

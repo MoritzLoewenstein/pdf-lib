@@ -9,7 +9,7 @@ import {
 	VerbosityLevel,
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it, vi } from 'vitest';
-import { Column, Delta, Text } from '../../index.ts';
+import { Cell, Column, Delta, Ref, Row, Table, Text } from '../../index.ts';
 import { Renderer } from '../../jspdf.ts';
 import { exampleOptions, pdfTestCases } from '../../playground/cases/index.ts';
 import { renderPdf } from '../render-pdf.ts';
@@ -30,9 +30,36 @@ function firstPageCommands(pdf: ArrayBuffer) {
 	);
 }
 
-describe('PDF regression', () => {
+describe('Playground PDFs', () => {
+	// A body landmark per page catches missing content and unexpected page breaks
+	// without pinning the wording and position of every label in the gallery.
+	const landmarks: Record<string, string[]> = {
+		'basic-layout': ['Rows and page flow', 'Hang the edition'],
+		'delta-node': ['Quill Delta rich text'],
+		'image-auto-size': ['Automatic image sizing'],
+		'image-max-fit': ['Image size limits'],
+		'line-height': ['Line height & trim', 'Trim each side'],
+		'low-water': [
+			'TIDE FOLDOUT',
+			'PLATE A',
+			'TRANSECT B',
+			'Feeding fans emerge',
+			'official tide predictions',
+		],
+		'paginated-report': ['Report with a page break', 'Media inventory'],
+		'test-everything': ['Moon deck', 'Telescope lawn', 'JUSTIFIED'],
+		'text-orientation': ['Text orientation'],
+		typography: ['Pick up a book', 'Look at a letter', 'Listen to the page'],
+	};
+
+	it('covers every registered example', () => {
+		expect(pdfTestCases.map(({ name }) => name).sort()).toEqual(
+			Object.keys(landmarks).sort(),
+		);
+	});
+
 	for (const testCase of pdfTestCases) {
-		it(`${testCase.name} should match snapshot`, async () => {
+		it(`${testCase.name} renders its content on the expected pages`, async () => {
 			const renderer = new Renderer({
 				...exampleOptions,
 				marginTop: 0,
@@ -45,12 +72,107 @@ describe('PDF regression', () => {
 				deterministic: true,
 			});
 
-			const pdfBuffer = await renderPdf(renderer);
-			const snapshot = await extractPdfSnapshot(pdfBuffer);
-
-			expect(snapshot).toMatchSnapshot();
+			const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+			const expected = landmarks[testCase.name];
+			expect(pages).toHaveLength(expected.length);
+			for (const { pageNumber, width, height, items } of pages) {
+				const landscape = testCase.name === 'low-water' && pageNumber === 5;
+				expect([width, height]).toEqual(
+					landscape ? [841.9, 595.3] : [595.3, 841.9],
+				);
+				// PDF.js can split a word or synthesize spaces between styled runs.
+				const text = (runs: typeof items) =>
+					runs
+						.map((item) => item.text)
+						.join('')
+						.replace(/\s/g, '');
+				expect(text(items)).toContain(
+					expected[pageNumber - 1].replace(/\s/g, ''),
+				);
+				expect(text(items.filter((item) => item.y < 40))).toContain(
+					testCase.name === 'test-everything'
+						? `Page${pageNumber}of${pages.length}`
+						: `${pageNumber}/${pages.length}`,
+				);
+				expect(
+					items.filter(
+						({ text, x, y }) =>
+							text.trim() && !(x >= 0 && x <= width && y >= 0 && y <= height),
+					),
+				).toEqual([]);
+			}
 		});
 	}
+});
+
+async function layout(renderer: Renderer) {
+	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+	return pages
+		.flatMap(({ pageNumber, width, height, items }) => [
+			`Page ${pageNumber} (${width} × ${height} pt): x y width height text`,
+			...items.map(
+				({ x, y, width, height, text }) =>
+					`${x} ${y} ${width} ${height} ${JSON.stringify(text)}`,
+			),
+		])
+		.join('\n');
+}
+
+describe('Layout geometry', () => {
+	it('wraps styled runs next to a right-aligned label in a padded row', async () => {
+		const renderer = new Renderer({
+			size: [180, 120],
+			margin: 10,
+			fontSize: 10,
+		});
+		renderer.add(
+			new Row(
+				[
+					new Delta(
+						[
+							{ insert: 'Field ', attributes: { bold: true } },
+							{ insert: 'notes from the north shore' },
+						],
+						{ flex: 1 },
+					),
+					new Text('12 km', { width: 45, textAlign: 'right' }),
+				],
+				{ padding: 5, columnGap: 8 },
+			),
+		);
+		renderer.add(new Text('End'));
+		expect(await layout(renderer)).toMatchSnapshot();
+	});
+
+	it('flows table rows across pages with repeated page counters', async () => {
+		const renderer = new Renderer({
+			size: [160, 110],
+			margin: 8,
+			fontSize: 10,
+		});
+		renderer.setFooter(
+			new Text([Ref.page(), '/', Ref.pages()], {
+				width: '100%',
+				textAlign: 'center',
+			}),
+		);
+		renderer.add(
+			new Table(
+				[
+					new Cell('North'),
+					new Cell('Open'),
+					new Cell('East'),
+					new Cell('Closed for repairs'),
+					new Cell('South'),
+					new Cell('Open'),
+					new Cell('West'),
+					new Cell('Low tide only'),
+				],
+				{ gridTemplateColumns: ['1fr', '2fr'], cell: { padding: 4 } },
+			),
+		);
+		expect(await layout(renderer)).toMatchSnapshot();
+	});
 });
 
 describe('Renderer regression', () => {
@@ -624,7 +746,7 @@ describe('Renderer regression', () => {
 			new Delta([{ insert: 'München – 24 °C, m², m³, µm und €.\n' }]),
 		);
 		const raw = Buffer.from(await renderPdf(renderer)).toString('latin1');
-		expect(raw).toContain('/BaseFont /Source#20Sans#203');
+		expect(raw).toMatch(/\/BaseFont \/[A-Z]{6}\+SourceSans3-Roman\b/);
 		expect(raw).toContain('/FontFile2');
 	});
 
@@ -640,8 +762,7 @@ describe('Renderer regression', () => {
 					const file = readFileSync(
 						new URL(`../fixtures/${name}`, import.meta.url),
 					);
-					renderer.doc.addFileToVFS(name, file.toBase64());
-					renderer.doc.addFont(name, fallbackFont, style);
+					renderer.doc.addFont(file, fallbackFont, style);
 				}
 			}
 			const url = 'https://example.com/report';
@@ -697,11 +818,12 @@ describe('Renderer regression', () => {
 			);
 			expect(raw).toContain('/BaseFont /Helvetica-BoldOblique');
 			expect(raw).toContain('/FontFile2');
-			expect(raw).toContain(
-				`/BaseFont /${fallbackFont ?? 'Source#20Sans#203'}`,
-			);
-			if (fallbackFont)
-				expect(raw).not.toContain('/BaseFont /Source#20Sans#203');
+			if (fallbackFont) {
+				expect(raw).toMatch(/\/BaseFont \/[A-Z]{6}\+DejaVuSans\b/);
+				expect(raw).not.toMatch(/\/BaseFont \/[A-Z]{6}\+SourceSans3/);
+			} else {
+				expect(raw).toMatch(/\/BaseFont \/[A-Z]{6}\+SourceSans3-Roman\b/);
+			}
 			expect(firstPageCommands(pdf)).toMatch(/\bm\n[^\n]+ l\nS\n/);
 			const task = getDocument({
 				data: new Uint8Array(pdf),

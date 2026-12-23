@@ -1,3 +1,4 @@
+import { validateBackgroundImage } from '../shared/background.ts';
 import type { LinkFactory } from '../shared/contents.ts';
 import { type DecorationHeights, Document } from '../shared/document.ts';
 import { cachedResource } from '../shared/download.ts';
@@ -24,11 +25,11 @@ import {
 	type AutoLinkBehavior,
 	DEFAULT_DECORATION_MARGIN,
 	DEFAULT_FONT_SIZE,
-	type EndOfDocumentBackground,
 	type FontFaceOptions,
 	type FooterOptions,
 	type HeaderOptions,
 } from '../shared/types.ts';
+import { backgroundLayer } from './background.ts';
 import type { BundledStyles, TypstRendererOptions } from './compiler.ts';
 import type { LabelBatch } from './computations.ts';
 import {
@@ -195,7 +196,7 @@ export abstract class TypstDocument extends Document<Node> {
 		node: Decoration;
 		options: PointSettings<FooterOptions, keyof FooterOptions>;
 	};
-	protected placedEnd?: { node: Node; background?: EndOfDocumentBackground };
+	protected placedEnd?: Node;
 	protected assets = new Map<
 		string,
 		Promise<{ name: string; bytes: Uint8Array }>
@@ -240,6 +241,7 @@ export abstract class TypstDocument extends Document<Node> {
 			);
 		if (options.pdfStandard !== undefined && options.pdfStandard !== 'ua-1')
 			throw new TypeError('Only pdfStandard "ua-1" is supported.');
+		validateBackgroundImage(options.backgroundImage);
 		this.remote = remote;
 		this.options = options;
 		this.fontSize = points(options.fontSize ?? DEFAULT_FONT_SIZE);
@@ -394,6 +396,12 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 		return imageDimensions(bytes);
 	}
 
+	/** @internal Background sizing is deferred to paint and never affects layout. */
+	async backgroundDimensions(source: string) {
+		const { width, height } = await this.getImageDimensions(source);
+		return { width: `${width}pt`, ratio: String(width / height) };
+	}
+
 	/** @internal */
 	async image(
 		source: string,
@@ -475,11 +483,7 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 				node: this.placeDecoration(this.footer.node, true),
 				options: pointSettings(this.footer.options, 'height', 'marginTop'),
 			};
-		if (closing)
-			this.placedEnd = {
-				node: closing,
-				background: this.end?.background,
-			};
+		this.placedEnd = closing;
 		this.#ignoredBodyNodes = new WeakSet();
 		this.nativeEmptyNodes = new WeakSet();
 		checkGeometry(
@@ -538,11 +542,9 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			this.inspect(this.placedHeader.node, 'header');
 		if (this.placedFooter?.node instanceof Node)
 			this.inspect(this.placedFooter.node, 'footer');
-		if (this.placedEnd) this.inspect(this.placedEnd.node, 'endOfDocument');
+		if (this.placedEnd) this.inspect(this.placedEnd, 'endOfDocument');
 		if (this.diagnostics.errors.length) return null;
-		const background = this.options.backgroundImage
-			? await this.image(this.options.backgroundImage, '100%', '100%')
-			: '';
+		const background = await backgroundLayer(this, this.options);
 
 		const metadata = [
 			title === undefined ? '' : `title: text(${quoted(title)})`,
@@ -597,20 +599,8 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 		}
 		return body;
 	}
-	protected async closing(closing: {
-		node: Node;
-		background?: EndOfDocumentBackground;
-	}) {
-		const end = await closing.node.toTypst();
-		const decorated = closing.background
-			? await new Node({
-					width: this.contentWidth,
-					...closing.background,
-				})
-					.attach(this)
-					.toTypst(false, false, end)
-			: end;
-		return `\n#place(bottom, float: true, clearance: 0pt)[#align(top + left)[${decorated}]]`;
+	protected async closing(node: Node) {
+		return `\n#place(bottom, float: true, clearance: 0pt)[#align(top + left)[${await node.toTypst()}]]`;
 	}
 	protected fontsChanged?(): void;
 	/** @internal */

@@ -3,32 +3,7 @@ import { type TextBoxSettings, textEdges } from '../shared/headings.ts';
 import type { Diagnostic } from '../shared/layout-diagnostics.ts';
 import type { Renderer } from './Renderer.ts';
 
-export type PdfFont = ReturnType<Renderer['doc']['getFont']>;
-
-// jsPDF's standard-font measurements round advances and apply kerning, but
-// its PDF text operators paint the unkerned WinAnsi glyphs.
-export function standardTextWidth(
-	renderer: Renderer,
-	text: string,
-	size: number,
-) {
-	const { standardFonts, doc } = renderer;
-	if (!standardFonts) return;
-	const font = doc.getFont();
-	if (!font.isStandardFont || font.encoding !== 'WinAnsiEncoding') return;
-	const metrics = standardFonts.Font.load(font.postScriptName as FontNames);
-	const encoding = standardFonts.Encodings.WinAnsi;
-	let units = 0;
-	for (let i = 0; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		if (!encoding.canEncodeUnicodeCodePoint(code)) return;
-		const glyph = encoding.encodeUnicodeCodePoint(code);
-		const width = metrics.getWidthOfGlyph(glyph.name);
-		if (width === undefined) return;
-		units += width;
-	}
-	return (units * size) / 1000;
-}
+type PdfFont = ReturnType<Renderer['doc']['getFont']>;
 
 export function fontMetrics(
 	renderer: Renderer,
@@ -81,13 +56,8 @@ export function warnMissingGlyph(warnings?: Diagnostic[]) {
 }
 
 export function canEncode(font: PdfFont, text: string): boolean {
-	// jsPDF's TTF encoder operates on UTF-16 code units, and does not
-	// apply variation selectors or shape emoji sequences.
-	if (
-		/[\p{Surrogate}\p{Default_Ignorable_Code_Point}\u{10000}-\u{10FFFF}]/u.test(
-			text,
-		)
-	)
+	// A cmap entry alone cannot guarantee shaping for variation selectors or ZWJ.
+	if (/[\p{Surrogate}\p{Default_Ignorable_Code_Point}]/u.test(text))
 		return false;
 	const metadata = font.metadata;
 	if (
@@ -95,7 +65,7 @@ export function canEncode(font: PdfFont, text: string): boolean {
 		typeof metadata.characterToGlyph === 'function'
 	) {
 		return [...text].every(
-			(char) => metadata.characterToGlyph(char.charCodeAt(0)) !== 0,
+			(char) => metadata.characterToGlyph(char.codePointAt(0)) !== 0,
 		);
 	}
 	if (font.encoding === 'WinAnsiEncoding') {

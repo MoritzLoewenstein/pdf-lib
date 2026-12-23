@@ -260,8 +260,8 @@ export class Renderer {
 		this.#document.setFooter(unwrap(node), options);
 		return this;
 	}
-	setEndOfDocument(node: Node, background?: shared.EndOfDocumentBackground) {
-		this.#document.setEndOfDocument(unwrap(node), background);
+	setEndOfDocument(node: Node) {
+		this.#document.setEndOfDocument(unwrap(node));
 		return this;
 	}
 	/** Register synchronously. The first custom font sets the default family; fontFamily is an alias. */

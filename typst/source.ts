@@ -5,7 +5,7 @@ import { loadFont } from '../shared/font-source.ts';
 import { alignment } from '../shared/node-settings.ts';
 import type { Node as AuthoredNode } from '../shared/nodes.ts';
 import type { FontFaceOptions } from '../shared/types.ts';
-import { LabelBatch } from './computations.ts';
+import { type ImageSizeCall, LabelBatch } from './computations.ts';
 import { quoted, typstColor } from './delta-to-typst.ts';
 import {
 	imageDimensions,
@@ -22,6 +22,7 @@ export class SourceDocument extends TypstDocument {
 	readonly #delegateResources: boolean;
 	#paths = new Map<string, string>();
 	#resources: Record<string, string> = {};
+	#imageSizes: Record<string, ImageSizeCall> = {};
 	#files: Record<string, Uint8Array> = {};
 	#fonts: (string | Uint8Array)[] = [];
 	#aliases = new Map<string, number>();
@@ -118,6 +119,16 @@ export class SourceDocument extends TypstDocument {
 		const { name, bytes } = await this.asset(source);
 		this.#files[name] = bytes;
 		return name;
+	}
+
+	override async backgroundDimensions(source: string) {
+		const path = await this.imagePath(source);
+		this.#imageSizes[path] = { op: 'image_size', args: { path } };
+		const size = `pdf-lib-computed.at(${quoted(path)}).at(0)`;
+		return {
+			width: `(${size}.width * 1pt)`,
+			ratio: `(${size}.width / ${size}.height)`,
+		};
 	}
 
 	#dimensions = new Map<string, Promise<ReturnType<typeof imageDimensions>>>();
@@ -256,6 +267,7 @@ export class SourceDocument extends TypstDocument {
 				async (header, footer) => {
 					this.#files = {};
 					this.#resources = {};
+					this.#imageSizes = {};
 					const labels = new LabelBatch(this);
 					// The native probe uses Typst's default English language.
 					if (!this.lang || this.lang === 'en') this.labels = labels;
@@ -283,6 +295,8 @@ export class SourceDocument extends TypstDocument {
 						const templates = new LayoutTemplates();
 						const grids: GridBase[] = [];
 						for (const { node, breakable, parent } of layout) {
+							if (node.settings.backgroundImage)
+								node.paintTemplates = templates;
 							if (node instanceof GridBase) grids.push(node);
 							if (
 								!parent &&
@@ -321,7 +335,7 @@ export class SourceDocument extends TypstDocument {
 						let body = await this.body(nodes, explicit, last);
 						body = templates.definitions.join('') + body;
 						if (last && this.placedEnd) {
-							await this.placedEnd.node.prepareForRender();
+							await this.placedEnd.prepareForRender();
 							body += await this.closing(this.placedEnd);
 						}
 						if (
@@ -341,12 +355,13 @@ export class SourceDocument extends TypstDocument {
 					}
 					const standard = pdfStandard ? '#set pdf(standard: "ua-1")\n' : '';
 					const grids = remote.gridSource(labels);
+					const computations = { ...labels.calls, ...this.#imageSizes };
 					const computed =
-						this.hasCustomFonts || Object.keys(labels.calls).length
+						this.hasCustomFonts || Object.keys(computations).length
 							? '#let pdf-lib-computed = json("computed.json")\n'
 							: '';
 					return {
-						computations: labels.calls,
+						computations,
 						source: `${standard}${documentSettings}${computed}${this.textDefaults}#let pdf-lib-final = true\n${grids}${pages.some((page) => /pdf-lib-(lines|row)\(/.test(page)) ? flexSource : ''}${pages.join('\n')}`,
 						files: this.#files,
 						resources: this.#resources,

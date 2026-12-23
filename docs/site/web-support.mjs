@@ -249,7 +249,27 @@ const groups = {
 		],
 		backgroundImage: [
 			"'paper.png'",
-			'No image by default. Supply a page image source rather than a CSS url() value.',
+			'Supply a raster image source without CSS url(). Boxes and pages tile the image at its intrinsic size by default.',
+		],
+		backgroundSize: [
+			"'cover'",
+			'Use auto, contain, cover or a width and optional height. Defaults to auto.',
+		],
+		backgroundPosition: [
+			"'center bottom'",
+			'Align the image inside the padding box. Defaults to 0% 0%.',
+		],
+		backgroundPositionX: [
+			"'25%'",
+			'Override horizontal alignment with a keyword, length or percentage.',
+		],
+		backgroundPositionY: [
+			"'top'",
+			'Override vertical alignment with a keyword, length or percentage.',
+		],
+		backgroundRepeat: [
+			"'no-repeat'",
+			'Use repeat (default), repeat-x, repeat-y or no-repeat.',
 		],
 		border: [
 			"'1pt solid #555'",

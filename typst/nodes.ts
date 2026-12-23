@@ -55,6 +55,7 @@ import type {
 	TextSettings,
 } from '../shared/types.ts';
 import { parseLink } from '../shared/util.ts';
+import { backgroundLayer } from './background.ts';
 import {
 	bundledEdges,
 	bundledLeading,
@@ -309,7 +310,7 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 	/** Generate native layout, not coordinates or pre-wrapped text. */
 	async toTypst(
 		last = false,
-		stretchCell: boolean | 'frame' = false,
+		stretchCell: boolean | 'frame' | 'fragments' = false,
 		body?: string,
 		marginBottom = this.flowMarginBottom,
 		marginTop = this.flowMarginTop,
@@ -366,7 +367,9 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 		const native = rounded && nativeRounding(borders, radii);
 		const round = rounded ? `, radius: ${typstRadius(radii)}` : '';
 		const fill =
-			(!stretchCell || (stretchCell !== 'frame' && rounded)) &&
+			(!stretchCell ||
+				s.backgroundImage ||
+				(stretchCell !== 'frame' && rounded)) &&
 			typstColor(s.backgroundColor);
 		// In plain vertical flow the containing block already constrains text.
 		// An RTL language can right-anchor a narrower auto block after wrapping.
@@ -376,6 +379,7 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 			this.canUseNaturalWidth &&
 			!frame &&
 			!fill &&
+			!s.backgroundImage &&
 			!minHeight &&
 			(!height || allocation !== undefined) &&
 			!s.href;
@@ -386,6 +390,7 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 			!this.minHeight &&
 			!frame &&
 			!fill &&
+			!s.backgroundImage &&
 			!s.href &&
 			inset === '0pt' &&
 			this.breakAfter !== 'avoid' &&
@@ -467,13 +472,32 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 			!stretchCell &&
 			height !== '1fr' &&
 			(height || !this.splittable);
-		// The rounded overlay uses place(), so it cannot change a probe's size.
-		const paint =
-			customPaint && !r.measuringBody && !this.measurementOnly
-				? `#{ ${roundedBorderPaint(borders, radii, fill, this.paintTemplates, this.dynamicWidth ? 'track' : boxWidth, boxHeight)} }`
-				: '';
-		const block = customPaint
-			? `context {
+		const paintImage =
+			s.backgroundImage && !this.measurementOnly && !r.measuringBody;
+		let block: string;
+		if (paintImage) {
+			const layer = await backgroundLayer(r, s, this, round);
+			const border = !frame
+				? ''
+				: rounded && !native
+					? `#layout(size => { let (width: w, height: h) = size; ${roundedBorderPaint(borders, radii, false, this.paintTemplates)} })`
+					: `#place(top + left, rect(width: 100%, height: 100%, ${frame}))`;
+			const padded =
+				inset === '0pt'
+					? sized
+					: `#pad(${inset.startsWith('(') ? '..' : ''}${inset})[${sized}]`;
+			// The paint must span every fragment even if the content has a fixed height.
+			const fragments = stretchCell === 'fragments';
+			const painted = fragments
+				? `#block(width: ${width}${flow})[${padded}]`
+				: padded;
+			block = `block(width: ${width}${fragments ? ', height: row-height, breakable: true' : flow}${fill ? `, fill: ${fill}${round}` : ''})[#pdf-lib-background[${border ? `#place(top + left)[${layer}]${border}` : layer}][${painted}]]`;
+		} else if (customPaint) {
+			const paint =
+				!r.measuringBody && !this.measurementOnly
+					? `#{ ${roundedBorderPaint(borders, radii, fill, this.paintTemplates, this.dynamicWidth ? 'track' : boxWidth, boxHeight)} }`
+					: '';
+			block = `context {
 				let w = ${width}
 				let content = block(width: w, inset: ${inset}, spacing: 0pt, breakable: false${height ? `, height: ${height}` : ''})[\n${sized}\n]
 				let h = ${allocatedHeight ? `if ${allocatedHeight} == auto { measure(content).height } else { ${allocatedHeight} }` : (height ?? 'measure(content).height')}
@@ -481,16 +505,23 @@ export class Node<R extends Renderer = Renderer> extends LayoutNode<
 					${paint}
 					#content
 				]
-			}`
-			: separateFill
+			}`;
+		} else {
+			block = separateFill
 				? `block(width: ${width}${flow}, fill: ${fill}${round})[\n#block(width: ${width}, ${height ? 'height: 100%, ' : ''}inset: ${inset}, breakable: ${!height && this.splittable}, spacing: 0pt${frame ? `, ${frame}` : ''})[\n${sized}\n]\n]`
 				: `block(width: ${width}${flow}${inset === '0pt' ? '' : `, inset: ${inset}`}${fill ? `, fill: ${fill}` : ''}${frame ? `, ${frame}` : fill ? round : ''})[\n${sized}\n]`;
+		}
 		let source = this.measurementOnly
 			? `#${block}`
 			: withLink(`#${block}`, link);
 		// A single painted overlay has no page fragments. Use the normal
 		// breakable frame when a flex child receives no extra height.
-		if (allocatedHeight && this.splittable && (customPaint || separateFill)) {
+		if (
+			!paintImage &&
+			allocatedHeight &&
+			this.splittable &&
+			(customPaint || separateFill)
+		) {
 			const flowing = await this.toTypst(
 				last,
 				stretchCell,
@@ -703,6 +734,7 @@ export class Column extends Node {
 			this.flowMarginBottom ||
 			this.breakAfter !== 'auto' ||
 			this.settings.backgroundColor ||
+			this.settings.backgroundImage ||
 			this.settings.href ||
 			this.borderFrame() ||
 			typstInset(this.insets) !== inset ||
@@ -732,6 +764,7 @@ export class Column extends Node {
 			!this.settings.fillLastPage &&
 			!this.settings.href &&
 			!this.settings.backgroundColor &&
+			!this.settings.backgroundImage &&
 			this.breakAfter === 'auto' &&
 			this.width === this.renderer.contentWidth &&
 			!this.totalInsetX &&
@@ -956,6 +989,7 @@ export class Row extends Node {
 			node.settings.width !== 'fit-content' &&
 			node.width === this.innerWidth &&
 			!node.settings.backgroundColor &&
+			!node.settings.backgroundImage &&
 			!node.borderFrame() &&
 			alignment(this.settings.alignItems, node.settings.alignSelf) === 'stretch'
 		);
@@ -968,6 +1002,7 @@ export class Row extends Node {
 		);
 	}
 	private needsTrackHeight(node: Node) {
+		if (node.settings.backgroundImage) return true;
 		// Plain, top-aligned text can flow directly in the grid without knowing the track height.
 		if (!this.minHeight && node instanceof Text && node.plainText) return false;
 		// The grid paints a rectangular fill across the whole track. Padding
@@ -1283,11 +1318,11 @@ export class Row extends Node {
 			flow &&
 			!fragmented &&
 			(this.remoteFit !== undefined || this.latestGridStart !== undefined);
-		const canSplitLink =
+		const canSplitCell =
 			flow &&
 			(this.remoteFit || this.gridPageHeight !== undefined) &&
 			(fragmented || checkFit);
-		let linkFragments = false;
+		let needsRowHeight = false;
 		const stretchBorder = this.stretchBorder;
 		for (const node of this.nodes) {
 			if (spread && tracks.length) {
@@ -1313,11 +1348,15 @@ export class Row extends Node {
 						: '';
 			const borders = node.borders;
 			const radii = borderRadii(node.settings);
-			const frame = stretch && stretchBorder ? node.borderFrame(radii) : '';
+			const frame =
+				stretch && stretchBorder && !node.settings.backgroundImage
+					? node.borderFrame(radii)
+					: '';
 			const rounded = radii.some((radius) => radius > 0);
-			const fill = stretch
-				? typstColor(node.settings.backgroundColor)
-				: undefined;
+			const fill =
+				stretch && !node.settings.backgroundImage
+					? typstColor(node.settings.backgroundColor)
+					: undefined;
 			// Only a nonfragmenting cell exposes its final height to layout().
 			// Grid also calls the overlay while probing its unbounded natural size.
 			const hasOverlay = frame || (rounded && stretchBorder && fill);
@@ -1340,14 +1379,20 @@ export class Row extends Node {
 				(bounded ||
 					(node instanceof Image && !!node.settings.objectFit) ||
 					this.needsTrackHeight(node));
+			const splitImage =
+				canSplitCell && stretch && node.settings.backgroundImage;
 			const cellLink =
-				canSplitLink && stretch ? parseLink(node.settings.href) : null;
+				canSplitCell && stretch && !splitImage
+					? parseLink(node.settings.href)
+					: null;
+			if (splitImage || cellLink) needsRowHeight = true;
 			const breakable =
 				fillHeight && checkFit
 					? 'split-row'
 					: this.splittable && !stretchBorder && !fillHeight;
 			const body =
 				intrinsic &&
+				!node.settings.backgroundImage &&
 				stretch &&
 				!fillHeight &&
 				node instanceof Text &&
@@ -1355,7 +1400,7 @@ export class Row extends Node {
 					? node.textLayout(node.lines, compact ? 'inline' : 'auto')
 					: await node.toTypst(
 							false,
-							hasOverlay ? 'frame' : stretch,
+							splitImage ? 'fragments' : hasOverlay ? 'frame' : stretch,
 							undefined,
 							node.flowMarginBottom,
 							node.flowMarginTop,
@@ -1368,7 +1413,6 @@ export class Row extends Node {
 				? `#layout(size => { let cell-height = if ${checkFit ? 'not split-row and ' : ''}size.height / 1pt < calc.inf { size.height } else { ${natural} }; [${body}] })`
 				: body;
 			if (cellLink) {
-				linkFragments = true;
 				const width = node.settings.width === 'fit-content' ? 'auto' : '100%';
 				cell = withLink(
 					`#block(width: ${width}, height: row-height, breakable: true)[${cell}]`,
@@ -1388,7 +1432,7 @@ export class Row extends Node {
 				cells,
 				bounded,
 				checkFit,
-				linkFragments,
+				needsRowHeight,
 				allocation,
 			);
 			const grid =
@@ -1431,7 +1475,7 @@ export class Row extends Node {
 		let tracksGrid = `#grid(${rows}columns: (${tracks.join(', ')},), column-gutter: ${spacing}, ${cells.join(', ')})`;
 		// Breakable cells see the page region, not the final track height. Use the
 		// grid's end position to span exactly its fragments, including empty ones.
-		if (linkFragments)
+		if (needsRowHeight)
 			tracksGrid = `#context {
 			let start = here()
 			let marker = query(<pdf-lib-row-end>).find(it => it.value == start)
@@ -1690,6 +1734,7 @@ export class Text extends Node {
 			!s.headingLevel &&
 			!s.href &&
 			!s.backgroundColor &&
+			!s.backgroundImage &&
 			typstInset(this.insets) === '0pt' &&
 			!this.flowMarginTop &&
 			!this.flowMarginBottom &&

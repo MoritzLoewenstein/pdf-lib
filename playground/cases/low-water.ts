@@ -313,8 +313,7 @@ function logbook(width: number) {
 		gridTemplateColumns: [38, 54, 174, '1fr'],
 		gridTemplateRows: [30, 28, ...stations.map(() => 33)],
 		headerRows: 2,
-		cellBorderWidth: 0.35,
-		cell: { padding: 5 },
+		cell: { padding: 5, borderWidth: 0.35 },
 		alignItems: 'center',
 	});
 }
@@ -348,8 +347,7 @@ function key() {
 				{
 					gridTemplateColumns: [66, '1fr', '1.15fr'],
 					gap: 4,
-					cell: { padding: 5 },
-					cellBorderWidth: 0,
+					cell: { padding: 5, borderWidth: 0 },
 				},
 			),
 		],

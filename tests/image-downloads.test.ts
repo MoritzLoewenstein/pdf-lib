@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { decode, encode } from 'fast-png';
+import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import bold from '../fonts/bold.ts';
 import { Column, Image, PageBreak, Text } from '../index.ts';
@@ -6,6 +8,7 @@ import { Renderer as JsPdf } from '../jspdf/Renderer.ts';
 import { DownloadTracker } from '../shared/download.ts';
 import { loadImageBytes } from '../shared/image-source.ts';
 import { Renderer as Typst } from '../typst.ts';
+import { renderPdf } from './render-pdf.ts';
 
 const png = new Uint8Array(readFileSync('images/logo.png'));
 const font = Buffer.from(bold, 'base64');
@@ -16,6 +19,99 @@ const fixed = { width: 64, height: 10 };
 afterEach(() => {
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
+});
+
+// Inspect the embedded pixels before canvas scaling or alpha compositing.
+async function embeddedImage(source: string) {
+	const renderer = new JsPdf().add(new Image(source, fixed));
+	const task = getDocument({
+		data: new Uint8Array(await renderPdf(renderer)),
+		stopAtErrors: true,
+	});
+	try {
+		const page = await (await task.promise).getPage(1);
+		const { fnArray, argsArray } = await page.getOperatorList();
+		const [id] = argsArray[fnArray.indexOf(OPS.paintImageXObject)];
+		const image = await new Promise<{
+			width: number;
+			height: number;
+			data: Uint8Array | Uint8ClampedArray;
+		}>((resolve) => page.objs.get(id, resolve));
+		return {
+			width: image.width,
+			height: image.height,
+			data: Buffer.from(image.data),
+		};
+	} finally {
+		await task.destroy();
+	}
+}
+
+it.each(['images/fold.png', 'images/logo.png'])(
+	'jsPDF preserves all samples of %s at original resolution',
+	async (source) => {
+		// fold has seven IDAT chunks, logo has a separate PDF alpha mask.
+		const { width, height, data } = decode(readFileSync(source));
+		const embedded = await embeddedImage(source);
+		expect([embedded.width, embedded.height]).toEqual([width, height]);
+		expect(embedded.data.equals(Buffer.from(data))).toBe(true);
+	},
+);
+
+// Each 4×2 fixture contains two red columns followed by two blue columns.
+it.each([
+	['gif', 'R0lGODlhBAACAPAAAP8AAAAA/yH5BAAAAAAALAAAAAAEAAIAAAIEBBKGBQA7'],
+	['webp', 'UklGRiIAAABXRUJQVlA4TBYAAAAvA0AAAA8Q87//8x8OFAIIgIImov/x'],
+	[
+		'bmp',
+		'Qk1OAAAAAAAAADYAAAAoAAAABAAAAAIAAAABABgAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAD//wAA/wAAAAD/AAD//wAA/wAA',
+	],
+])('jsPDF embeds %s using its registered codec', async (format, data) => {
+	const image = await embeddedImage(`data:image/${format};base64,${data}`);
+	expect([image.width, image.height]).toEqual([4, 2]);
+	expect(image.data.toString('hex')).toBe('ff0000ff00000000ff0000ff'.repeat(2));
+});
+
+it.each([
+	[
+		'grayscale',
+		'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAAAAADRSSBWAAAAAnRSTlMAAHaTzTgAAAALSURBVHheY2B4BQAA7QDrI7hRKQAAAABJRU5ErkJggg==',
+		[0, 0, 0, 0, 234, 234, 234, 255],
+	],
+	[
+		'RGB',
+		'iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAIAAACUgoPjAAAABnRSTlMAAAAAAABupgeRAAAAD0lEQVR4XmMAAZ5LjAwMAAORAOAQIVSFAAAAAElFTkSuQmCC',
+		[0, 0, 0, 0, 0, 12, 210, 255, 1, 0, 0, 255],
+	],
+] as const)(
+	'jsPDF preserves a black tRNS key in %s PNGs',
+	async (_, data, rgba) => {
+		const image = await embeddedImage(`data:image/png;base64,${data}`);
+		expect([...image.data]).toEqual(rgba);
+	},
+);
+
+it('jsPDF validates the PNG checksum before reusing the compressed stream', () => {
+	const bytes = Buffer.from(
+		encode({ width: 1, height: 1, channels: 3, data: Uint8Array.of(1, 2, 3) }),
+	);
+	const idat = bytes.indexOf('IDAT');
+	bytes[idat + 4 + bytes.readUInt32BE(idat - 4)] ^= 1;
+	expect(() =>
+		new JsPdf().doc.addImage(bytes, 'PNG', 0, 0, 1, 1, undefined, 'FAST'),
+	).toThrow(/CRC mismatch for chunk IDAT/);
+});
+
+it('jsPDF preserves grayscale and alpha across row boundaries', async () => {
+	const data = Uint8Array.of(250, 0, 8, 128, 17, 255, 222, 1, 0, 254, 83, 64);
+	const bytes = encode({ width: 3, height: 2, channels: 2, data });
+	const embedded = await embeddedImage(
+		`data:image/png;base64,${Buffer.from(bytes).toString('base64')}`,
+	);
+	expect([...embedded.data]).toEqual([
+		250, 250, 250, 0, 8, 8, 8, 128, 17, 17, 17, 255, 222, 222, 222, 1, 0, 0, 0,
+		254, 83, 83, 83, 64,
+	]);
 });
 
 it('keeps jsPDF page streams compressed after exporting images', async () => {

@@ -2,3 +2,4 @@ allowBuilds:
   core-js: false
 minimumReleaseAgeExclude:
   - fast-justify@0.0.2
+  - "@moritzloewenstein/jspdf@5.1.0"

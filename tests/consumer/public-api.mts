@@ -127,8 +127,15 @@ const text = new Text('Body', { width: 'fit-content' });
 const settings: CellSettings = { colSpan: 2, padding: '2mm' };
 const cells = [new Cell('Name'), new Cell('Value'), new Cell(text, settings)];
 const grid = new Grid(cells, { gridTemplateColumns: ['1fr', '1fr'] });
+// @ts-expect-error Border width is shared by all cells in a grid.
+new Cell('Name', { borderWidth: 1 });
+// @ts-expect-error The top-level setting moved to cell.borderWidth.
+new Grid(cells, { gridTemplateColumns: ['1fr', '1fr'], cellBorderWidth: 0 });
+// @ts-expect-error Renderer cell defaults do not set borders.
+new Typst({ tableCell: { borderWidth: 1 } });
 const table = new Table(cells, {
 	gridTemplateColumns: ['1fr', '1fr'],
+	cell: { borderWidth: '1pt', padding: 4 },
 	headerRows: 1,
 });
 new TableOfContents({ depth: 2, rowGap: 4 });
@@ -269,6 +276,8 @@ new remote.TableOfContents(() => new remote.Text('wrong'));
 source.addPage(async () => prebuilt);
 // @ts-expect-error No engine-specific layout code.
 source.setEndOfDocument(new CustomNode((layout) => layout(dynamic)));
+// @ts-expect-error Closing backgrounds belong on the node.
+source.setEndOfDocument(new remote.Text('End'), { backgroundColor: '#fff' });
 // @ts-expect-error No destination callbacks.
 new remote.Link(() => 'unknown', { href: '#title' });
 const factoryOptions = { href: '#title', linkFactory: () => 'unknown' };

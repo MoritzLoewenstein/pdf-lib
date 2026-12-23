@@ -1,4 +1,5 @@
-import type { GState, jsPDF } from 'jspdf';
+import type { jsPDF } from '@moritzloewenstein/jspdf';
+import { normalizeBackground } from '../shared/background.ts';
 import {
 	borderArcs,
 	borderRadii,
@@ -7,14 +8,13 @@ import {
 } from '../shared/borders.ts';
 import { LayoutNode } from '../shared/layout-node.ts';
 import { fixedMargin } from '../shared/margins.ts';
+import type { BackgroundSettings } from '../shared/types.ts';
 import { convertColor, parseLink } from '../shared/util.ts';
 import { addLink } from './Navigation.ts';
 import type { Renderer } from './Renderer.ts';
 
 export function setOpacity(doc: jsPDF, opacity: number) {
-	// jsPDF exposes the constructor on the instance but declares it as a method.
-	const GraphicsState = doc.GState as unknown as typeof GState;
-	doc.setGState(new GraphicsState({ opacity, 'stroke-opacity': opacity }));
+	doc.setGState(new doc.GState({ opacity, 'stroke-opacity': opacity }));
 }
 
 function traceArcs(
@@ -29,6 +29,49 @@ function traceArcs(
 		if (curved) doc.curveTo(x1, y1, x2, y2, x3, y3);
 		move = false;
 	}
+}
+
+function traceOuter(doc: jsPDF, rounded: ReturnType<typeof roundedBorder>) {
+	for (const [i, side] of rounded.outer.entries())
+		traceArcs(doc, side, i === 0);
+	doc.close();
+}
+
+// Cell boxes share paint settings, but each track supplies its own geometry.
+export function backgroundPaint(
+	renderer: Renderer,
+	settings: BackgroundSettings,
+	borders?: Node['borders'],
+) {
+	const { backgroundImage, backgroundColor } = settings;
+	const color = backgroundColor != null && convertColor(backgroundColor);
+	const image = backgroundImage && normalizeBackground(settings);
+	return (
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+		rounded?: ReturnType<typeof roundedBorder>,
+	) => {
+		const { doc } = renderer;
+		if (color) {
+			doc.setFillColor(color[0], color[1], color[2]);
+			if (color[3] !== undefined) setOpacity(doc, color[3]);
+			if (rounded) {
+				traceOuter(doc, rounded);
+				doc.fill();
+			} else doc.rect(x, y, width, height, 'F');
+			if (color[3] !== undefined) setOpacity(doc, 1);
+		}
+		if (!image) return;
+		doc.saveGraphicsState();
+		if (rounded) traceOuter(doc, rounded);
+		else doc.rect(x, y, width, height, null);
+		doc.clip().discardPath();
+		return renderer
+			.renderBackground(backgroundImage, image, x, y, width, height, borders)
+			.finally(() => doc.restoreGraphicsState());
+	};
 }
 
 /**
@@ -150,16 +193,13 @@ export class Node extends LayoutNode<Renderer, Node> {
 			width > 0 && renderingHeight > 0 && radii.some((radius) => radius > 0)
 				? roundedBorder(width, renderingHeight, radii, borderArcs(edges), x, y)
 				: undefined;
-		if (this.settings.backgroundColor != null) {
-			const color = convertColor(this.settings.backgroundColor);
-			this.renderer.doc.setFillColor(color[0], color[1], color[2]);
-			if (color[3] !== undefined) setOpacity(doc, color[3]);
-			if (rounded) {
-				for (const [i, side] of rounded.outer.entries())
-					traceArcs(doc, side, i === 0);
-				doc.close().fill();
-			} else doc.rect(x, y, width, renderingHeight, 'F');
-			if (color[3] !== undefined) setOpacity(doc, 1);
+		if (
+			this.settings.backgroundColor != null ||
+			this.settings.backgroundImage != null
+		) {
+			const paint = backgroundPaint(this.renderer, this.settings, this.borders);
+			const pending = paint(x, y, width, renderingHeight, rounded);
+			if (pending) await pending;
 		}
 		this.#renderBorder(x, y, width, renderingHeight, edges, rounded);
 		if (this.settings.id)

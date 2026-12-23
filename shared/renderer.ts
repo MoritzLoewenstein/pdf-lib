@@ -6,6 +6,7 @@ import type { PageOptions } from './page-size.ts';
 import type { CellDefaults } from './table.ts';
 import {
 	type AutoLinkBehavior,
+	type BackgroundSettings,
 	type ColorInput,
 	DEFAULT_PAGE_MARGIN,
 	type DocumentMetadata,
@@ -16,6 +17,7 @@ import {
 
 export interface RendererOptions
 	extends PageOptions,
+		BackgroundSettings,
 		TextBoxSettings,
 		PageMargins,
 		DocumentMetadata,
@@ -33,7 +35,6 @@ export interface RendererOptions
 	/** Fetch remote images, SVGs and custom fonts. Defaults to globalThis.fetch. */
 	fetch?: (url: string, init?: RequestInit) => Promise<Response>;
 	backgroundColor?: ColorInput;
-	backgroundImage?: string | null;
 }
 
 export interface PageRenderContext {

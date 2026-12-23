@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { getDocument, OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it, vi } from 'vitest';
 import { Delta, Image as Raster } from '../index.ts';
 import { Image } from '../jspdf/Image.ts';
@@ -144,20 +145,26 @@ describe('Image loading', () => {
 				new RemoteRenderer(),
 			])
 				expect(await engine.getImageDimensions(source)).toEqual(expected);
-			const matrix = vi.spyOn(renderer.doc, 'Matrix');
 			await renderer.renderImage(source, 13, 17, 40, 80);
-			if (orientation === 6)
-				expect(matrix).toHaveBeenCalledWith(
-					0,
-					-80,
-					40,
-					0,
-					13,
-					renderer.doc.internal.pageSize.getHeight() - 17,
-				);
-			expect(
-				Buffer.from(renderer.doc.output('arraybuffer')).includes(bytes),
-			).toBe(true);
+			const data = renderer.doc.toUint8Array();
+			expect(Buffer.from(data).includes(bytes)).toBe(true);
+			if (orientation === 6) {
+				const task = getDocument({ data, stopAtErrors: true });
+				try {
+					const page = await (await task.promise).getPage(1);
+					const { fnArray, argsArray } = await page.getOperatorList();
+					const matrix = fnArray.reduce(
+						(current, op, i) =>
+							op === OPS.transform
+								? Util.transform(current, argsArray[i])
+								: current,
+						[1, 0, 0, 1, 0, 0],
+					);
+					expect(matrix).toEqual([0, -80, 40, 0, 13, page.view[3] - 17]);
+				} finally {
+					await task.destroy();
+				}
+			}
 		},
 	);
 

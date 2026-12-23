@@ -64,24 +64,44 @@
 		"playground": "node playground/render-test-pdfs.ts --engine=typst",
 		"benchmark": "node playground/benchmark.ts",
 		"benchmark:charts": "node playground/benchmark-releases.ts && node playground/render-charts.ts",
-		"test:pdf": "vitest run --dir tests jspdf-regression.test.ts",
-		"test:pdf:update": "vitest run --dir tests -u jspdf-regression.test.ts",
+		"test:pdf": "vitest run --dir tests/regression",
+		"test:pdf:update": "vitest run --dir tests/regression -u",
 		"test": "vitest run --dir tests",
 		"test:ui": "vitest --dir tests --ui"
 	},
 	"peerDependencies": {
 		"@depup/pdf-lib__standard-fonts": "1.0.0-depup.0",
-		"jspdf": "^4.2.1",
-		"svg2pdf.js": "^2.9.0"
+		"@moritzloewenstein/jspdf": "^5.1.0",
+		"@nktkas/webp": "^1.0.0",
+		"@stacksjs/ts-bmp": "^0.1.1",
+		"@stacksjs/ts-webp": "^0.1.7",
+		"fast-png": "^8.0.0",
+		"fflate": "^0.8.4",
+		"modern-gif": "^2.1.0"
 	},
 	"peerDependenciesMeta": {
 		"@depup/pdf-lib__standard-fonts": {
 			"optional": true
 		},
-		"jspdf": {
+		"@moritzloewenstein/jspdf": {
 			"optional": true
 		},
-		"svg2pdf.js": {
+		"@nktkas/webp": {
+			"optional": true
+		},
+		"@stacksjs/ts-bmp": {
+			"optional": true
+		},
+		"@stacksjs/ts-webp": {
+			"optional": true
+		},
+		"fast-png": {
+			"optional": true
+		},
+		"fflate": {
+			"optional": true
+		},
+		"modern-gif": {
 			"optional": true
 		}
 	},
@@ -91,18 +111,23 @@
 		"@codemirror/theme-one-dark": "^6.1.3",
 		"@codemirror/view": "^6.44.3",
 		"@depup/pdf-lib__standard-fonts": "1.0.0-depup.0",
+		"@moritzloewenstein/jspdf": "^5.1.0",
+		"@nktkas/webp": "^1.0.0",
 		"@parcel/plugin": "3.0.0-alpha.5",
+		"@stacksjs/ts-bmp": "^0.1.1",
+		"@stacksjs/ts-webp": "^0.1.7",
 		"@types/node": "^26.6.11",
 		"@vitest/ui": "^5.1.2",
 		"buffer": "6.0.3",
 		"codemirror": "^6.0.2",
-		"jspdf": "^4.2.1",
+		"fast-png": "^8.0.0",
+		"fflate": "^0.8.4",
+		"modern-gif": "^2.1.0",
 		"parcel": "3.0.0-alpha.5",
 		"parse5": "^8.1.1",
 		"pdfjs-dist": "^6.5.438",
 		"process": "0.11.10",
 		"shiki": "4.6.1",
-		"svg2pdf.js": "^2.9.0",
 		"typescript": "^7.0.2",
 		"typescript-docs": "npm:typescript@6.0.3",
 		"vite": "8.4.4",

@@ -7,10 +7,11 @@ use typst::comemo::Track;
 use typst::diag::{FileError, FileResult, SourceDiagnostic};
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{
-    Bytes, Content, Datetime, Duration, StyleChain, Styles, Target, TargetElem,
+    Bytes, Content, Datetime, Duration, NativeElement, Packed, SequenceElem, StyleChain, Styles,
+    Target, TargetElem,
 };
 use typst::introspection::{EmptyIntrospector, Location, Locator, LocatorLink};
-use typst::layout::{Abs, Axes, Region, Size};
+use typst::layout::{Abs, Axes, BlockElem, Point, Region, Size};
 use typst::model::{ParElem, PdfMarkerTag};
 use typst::syntax::{FileId, RootedPath, Source, Span, VirtualPath, VirtualRoot};
 use typst::text::{
@@ -57,9 +58,46 @@ fn pdf_lib_toc(body: Content) -> Content {
     PdfMarkerTag::Outline(body)
 }
 
+// Typst's layout() sees the available region, not the final size of a
+// breakable block. Paint behind each finished fragment without reflowing it.
+#[typst::foundations::func]
+fn pdf_lib_background(paint: Content, body: Content) -> Content {
+    let layers = Packed::new(SequenceElem::new(vec![paint, body]));
+    BlockElem::multi_layouter(layers, |layers, engine, locator, styles, regions| {
+        let mut locators = locator.split();
+        let mut frames = typst_layout::layout_fragment(
+            engine,
+            &layers.children[1],
+            locators.next(&"body"),
+            styles,
+            regions,
+        )?;
+        for (index, frame) in frames.iter_mut().enumerate() {
+            if frame.width() <= Abs::zero() || frame.height() <= Abs::zero() {
+                continue;
+            }
+            let region = Region::new(frame.size(), Axes::splat(true));
+            let background = typst_layout::layout_frame(
+                engine,
+                &layers.children[0],
+                locators.next(&index),
+                styles,
+                region,
+            )?;
+            frame.prepend_frame(Point::zero(), background);
+        }
+        Ok(frames)
+    })
+    .pack()
+}
+
 static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(|| {
     let mut library = Library::builder([typst_pdf::FORMAT]).build();
     library.global.scope_mut().define_func::<pdf_lib_toc>();
+    library
+        .global
+        .scope_mut()
+        .define_func::<pdf_lib_background>();
     LazyHash::new(library)
 });
 static MAIN: LazyLock<FileId> = LazyLock::new(|| {

@@ -58,12 +58,7 @@ import {
 	validateListOptions,
 } from './rich-text.ts';
 import type { CellDefaults, GridTracks } from './table.ts';
-import type {
-	EndOfDocumentBackground,
-	FooterOptions,
-	HeaderOptions,
-	NodeSettings,
-} from './types.ts';
+import type { FooterOptions, HeaderOptions, NodeSettings } from './types.ts';
 import { DEFAULT_DECORATION_MARGIN } from './types.ts';
 
 type PageContent = Node | (() => Node | Promise<Node>);
@@ -261,7 +256,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	abstract hasFontFamily(name: string): boolean;
 	protected header?: { node: Decoration; options: HeaderOptions };
 	protected footer?: { node: Decoration; options: FooterOptions };
-	protected end?: { node: Node; background?: EndOfDocumentBackground };
+	protected end?: Node;
 
 	protected constructor(backend: Backend<N>, options: RendererOptions) {
 		validateListOptions(options);
@@ -298,8 +293,8 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		this.footer = { node, options };
 		return this;
 	}
-	setEndOfDocument(node: Node, background?: EndOfDocumentBackground): this {
-		this.end = { node, background };
+	setEndOfDocument(node: Node): this {
+		this.end = node;
 		return this;
 	}
 
@@ -694,7 +689,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			};
 			return { size, content: create };
 		});
-		const closing = this.end && this.place(this.end.node, links);
+		const closing = this.end && this.place(this.end, links);
 		// Resolve forward titles before either engine measures the placed nodes.
 		const missingTitle = [...this.#titleParts.keys()].some(
 			(href) => !this.#titles.has(href.slice(1)),

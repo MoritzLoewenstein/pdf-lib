@@ -6,13 +6,15 @@ import {
 	isEmptyCell,
 	type GridTracks as Tracks,
 } from '../shared/table.ts';
+import type { BackgroundSettings } from '../shared/types.ts';
 import { layoutGrid } from '../yoga/layout.ts';
 import { CellLayout } from './Delta.ts';
-import { Node } from './Node.ts';
+import { backgroundPaint, Node } from './Node.ts';
 
 type CellText = ReturnType<CellLayout['prepareCell']>;
 type MeasuredRow = {
 	cells: {
+		background?: ReturnType<typeof backgroundPaint>;
 		body?: CellText | Node;
 		left: number;
 		width: number;
@@ -39,6 +41,7 @@ class GridFragment extends Node {
 	) {
 		const { top, right, bottom, left } = tracks.padding;
 		super({
+			...tracks.background,
 			id,
 			href,
 			width,
@@ -70,6 +73,16 @@ class GridFragment extends Node {
 		x += tracks.padding.left;
 		y += tracks.padding.top;
 		const doc = renderer.doc;
+		if (tracks.cellBackgrounds.size) {
+			let rowTop = y;
+			for (const row of this.rows) {
+				for (const { background, left, width } of row.cells) {
+					const pending = background?.(x + left, rowTop, width, row.height);
+					if (pending) await pending;
+				}
+				rowTop += row.height + gap;
+			}
+		}
 		if (tracks.cellBorderWidth) {
 			const stroke = tracks.cellBorderWidth;
 			const halfStroke = stroke / 2;
@@ -217,11 +230,17 @@ export class GridLayout extends GridFragment {
 			rowGap,
 			cells.map(({ colSpan }, i) => ({ height: heights[i], colSpan })),
 		);
+		const backgrounds = new Map<
+			BackgroundSettings,
+			ReturnType<typeof backgroundPaint>
+		>();
+		for (const style of tracks.cellBackgrounds)
+			backgrounds.set(style, backgroundPaint(renderer, style));
 		let next = 0;
 		const measured = cellRows.map((row, i) => {
 			return {
 				height: boxes[next].height,
-				cells: row.map(({ inset }) => {
+				cells: row.map(({ inset, background }) => {
 					const index = next++;
 					const box = boxes[index];
 					if (heights[index] > box.height + 0.01) {
@@ -230,6 +249,7 @@ export class GridLayout extends GridFragment {
 						);
 					}
 					return {
+						background: background && backgrounds.get(background),
 						body: bodies[index],
 						left: box.left,
 						width: box.width,

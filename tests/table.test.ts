@@ -185,8 +185,7 @@ it.each(engines)(
 						width: 236,
 						padding: '10pt 10pt 10pt 0',
 						paddingLeft: 16,
-						cell: { paddingTop: 9, paddingRight: 5 },
-						cellBorderWidth: 1,
+						cell: { paddingTop: 9, paddingRight: 5, borderWidth: 1 },
 					},
 					0,
 					grid,
@@ -1017,8 +1016,7 @@ it.each(engines)(
 								columnGap: 10,
 								rowGap: 5,
 								gridTemplateRows: [34, spacer, 40],
-								cell: { padding },
-								cellBorderWidth: border,
+								cell: { padding, borderWidth: border },
 								emptyCells,
 							},
 							0,
@@ -1081,8 +1079,7 @@ it.each(engines)(
 			const settings = {
 				gridTemplateColumns: [10],
 				gridTemplateRows: [10],
-				cell: { padding: 1 },
-				cellBorderWidth: 4,
+				cell: { padding: 1, borderWidth: 4 },
 				emptyCells: 'hide',
 			} as const;
 			await pdfPages(await renderCells(engine, cells, settings, 0, grid));
@@ -1101,23 +1098,12 @@ it.each(engines)(
 				expect(result.diagnostics.errors).toMatchObject([{ code }]);
 			}
 			const word = [new Cell('Watermelon')];
-			const column = { gridTemplateColumns: [70], cell: { padding: 1 } };
-			await pdfPages(
-				await renderCells(
-					engine,
-					word,
-					{ ...column, cellBorderWidth: 0 },
-					0,
-					grid,
-				),
-			);
-			const narrow = await renderCells(
-				engine,
-				word,
-				{ ...column, cellBorderWidth: 10 },
-				0,
-				grid,
-			);
+			const column = (borderWidth: number) => ({
+				gridTemplateColumns: [70],
+				cell: { padding: 1, borderWidth },
+			});
+			await pdfPages(await renderCells(engine, word, column(0), 0, grid));
+			const narrow = await renderCells(engine, word, column(10), 0, grid);
 			expect(narrow.pdf).toBeNull();
 			expect(narrow.diagnostics.errors).toMatchObject([
 				{
