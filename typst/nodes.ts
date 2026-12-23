@@ -757,8 +757,12 @@ export class Column extends Node {
 	}
 	get canUsePageBox() {
 		return (
+			this.templates !== undefined && this.plainPageColumn && !this.hasFlowBreak
+		);
+	}
+	get plainPageColumn() {
+		return (
 			this.constructor === Column &&
-			this.templates !== undefined &&
 			this.splittable &&
 			!this.minHeight &&
 			!this.settings.fillLastPage &&
@@ -768,8 +772,7 @@ export class Column extends Node {
 			this.breakAfter === 'auto' &&
 			this.width === this.renderer.contentWidth &&
 			!this.totalInsetX &&
-			!this.totalInsetY &&
-			!this.hasFlowBreak
+			!this.totalInsetY
 		);
 	}
 	/** @internal The enclosing page or grid cell can supply the box directly. */

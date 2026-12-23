@@ -41,6 +41,7 @@
 			"default": "./dist/typst-util.js"
 		},
 		"./typst-compiler.wasm": "./dist/typst/wasm/pkg/compiler_bg.wasm",
+		"./typst-direct.wasm": "./dist/typst/wasm/pkg/direct_bg.wasm",
 		"./package.json": "./package.json"
 	},
 	"files": [

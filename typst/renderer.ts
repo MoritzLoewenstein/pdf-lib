@@ -32,6 +32,7 @@ import type { FontFaceOptions } from '../shared/types.ts';
 import {
 	createCompiler,
 	getDefaultCompiler,
+	renderDirect,
 	type TypstDocumentOptions,
 } from './compiler.ts';
 import {
@@ -1042,6 +1043,17 @@ export class Renderer extends TypstDocument {
 		this.#links = [];
 		const prepared = await this.prepare(headerHeights, footerHeights);
 		if (!prepared) return null;
+		if (prepared.direct !== undefined) {
+			const [pdf, totalPages, warnings] = await renderDirect(
+				prepared.direct,
+				this.options.fontPreset,
+				this.styles,
+				this.#metrics,
+				this.options.directWasmUrl,
+			);
+			this.diagnostics.warnings.push(...warnings);
+			return { pdf: pdf.slice().buffer, totalPages };
+		}
 		const { sections, background, documentSettings, pdfStandard, flow } =
 			prepared;
 		const prefix = documentSettings + this.textDefaults;

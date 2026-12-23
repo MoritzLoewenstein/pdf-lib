@@ -58,10 +58,13 @@ fn preset(m: &Manifest) -> Vec<Vec<u8>> {
 }
 fn job(input: &mut impl Read) -> Result<Vec<u8>, String> {
     let header = frame(input)?;
-    let (origins, fields): (Vec<&str>, Vec<&str>) =
+    let (origins, fields, direct): (Vec<&str>, Vec<&str>, bool) =
         serde_json::from_slice(&header).map_err(|_| "header")?;
     let manifest = Manifest::parse(&frame(input)?, &origins).map_err(|_| "invalid-manifest")?;
     let urls: Vec<_> = manifest.urls().collect();
+    if direct && (!urls.is_empty() || !fields.is_empty()) {
+        return Err("invalid-manifest".into());
+    }
     if urls.len() > 32 {
         return Err("resource limit".into());
     }
@@ -86,6 +89,9 @@ fn job(input: &mut impl Read) -> Result<Vec<u8>, String> {
     let (worker, assets) = manifest
         .resolve(assets, uploads, downloads, fallback)
         .map_err(|_| "invalid-resource")?;
+    if direct {
+        return Ok(worker.render_direct(&source)?.pdf);
+    }
     Ok(worker.render(source, assets, Some(&calls))?.pdf)
 }
 // A failed frame starts with ! rather than a URL array or %PDF. Never echo

@@ -34,6 +34,7 @@ struct Key {
 }
 struct Job {
     manifest: Bytes,
+    direct: bool,
     source: Bytes,
     calls: Bytes,
     parts: Vec<(String, Bytes)>,
@@ -66,15 +67,24 @@ async fn read(mut body: Multipart, file_limit: usize, available: &mut usize) -> 
         let bytes = f.bytes().await.map_err(|_| LARGE)?;
         match name.as_str() {
             "manifest" if bytes.len() <= 65536 => manifest = Some(bytes),
-            "main.typ" => source = Some(bytes),
+            "main.typ" | "document.json" if source.is_none() => source = Some(bytes),
             "computations.json" => calls = Some(bytes),
             _ => return Err(INVALID),
         }
     }
+    let direct = seen.contains("document.json");
+    if direct && (!parts.is_empty() || calls.is_some()) {
+        return Err(INVALID);
+    }
     Ok(Job {
         manifest: manifest.ok_or(INVALID)?,
+        direct,
         source: source.ok_or(INVALID)?,
-        calls: calls.ok_or(INVALID)?,
+        calls: if direct {
+            Bytes::new()
+        } else {
+            calls.ok_or(INVALID)?
+        },
         parts,
     })
 }
@@ -227,7 +237,7 @@ impl Process {
     async fn prepare(&mut self, k: &Key, job: &Job) -> Result<Vec<String>> {
         let origins: Vec<_> = k.resources.split_whitespace().collect();
         let fields: Vec<_> = job.parts.iter().map(|(n, _)| n).collect();
-        self.send(&serde_json::to_vec(&(origins, fields)).map_err(|_| INVALID)?)
+        self.send(&serde_json::to_vec(&(origins, fields, job.direct)).map_err(|_| INVALID)?)
             .await?;
         self.send(&job.manifest).await?;
         let urls: Vec<String> =

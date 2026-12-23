@@ -10,33 +10,46 @@ use typst::foundations::{
     Bytes, Content, Datetime, Duration, NativeElement, Packed, SequenceElem, StyleChain, Styles,
     Target, TargetElem,
 };
-use typst::introspection::{EmptyIntrospector, Location, Locator, LocatorLink};
-use typst::layout::{Abs, Axes, BlockElem, Point, Region, Size};
+use typst::introspection::EmptyIntrospector;
+use typst::layout::{Abs, Axes, BlockElem, Point, Region};
 use typst::model::{ParElem, PdfMarkerTag};
 use typst::syntax::{FileId, RootedPath, Source, Span, VirtualPath, VirtualRoot};
 use typst::text::{
-    BottomEdge, BottomEdgeMetric, Font, FontBook, FontFamily, FontList, FontStyle, FontVariant,
-    FontWeight, TextElem, TextSize, TopEdge, TopEdgeMetric,
+    BottomEdge, Font, FontBook, FontFamily, FontList, FontStyle, FontWeight, TextElem, TextSize,
+    TopEdge,
 };
 use typst::utils::{LazyHash, Protected};
-use typst::{Library, LibraryExt, World};
+use typst::{Library, World};
+#[cfg(not(all(target_arch = "wasm32", feature = "direct-wasm")))]
+use typst::{
+    LibraryExt,
+    introspection::{Location, Locator, LocatorLink},
+    layout::Size,
+    text::{BottomEdgeMetric, FontVariant, TopEdgeMetric},
+};
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Array, ArrayTuple, Date, Error, JsString, Uint8Array},
+    js_sys::{Array, Date, Error, Uint8Array},
     serde_json::{Value, json},
     std::fmt::Write,
+    typst::{WorldExt, diag::Severity, syntax::DiagSpan},
+    wasm_bindgen::prelude::*,
+};
+#[cfg(all(target_arch = "wasm32", not(feature = "direct-wasm")))]
+use {
+    js_sys::{ArrayTuple, JsString},
     typst::{
-        WorldExt,
-        diag::Severity,
         foundations::{Context, LocatableSelector, Scope},
         introspection::Introspector,
         routines::SpanMode,
-        syntax::{DiagSpan, SyntaxMode},
+        syntax::SyntaxMode,
     },
-    wasm_bindgen::prelude::*,
 };
+
+#[cfg(any(not(target_arch = "wasm32"), feature = "direct-wasm"))]
+mod direct;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod worker;
@@ -91,6 +104,9 @@ fn pdf_lib_background(paint: Content, body: Content) -> Content {
     .pack()
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "direct-wasm"))]
+static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(direct::library);
+#[cfg(not(all(target_arch = "wasm32", feature = "direct-wasm")))]
 static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(|| {
     let mut library = Library::builder([typst_pdf::FORMAT]).build();
     library.global.scope_mut().define_func::<pdf_lib_toc>();
@@ -130,6 +146,7 @@ impl Compiler {
     }
 
     /// Interleaved width and height in points. Without a width, measure natural sizes.
+    #[cfg(not(feature = "direct-wasm"))]
     pub fn measure_labels(
         &self,
         labels: Array<JsString>,
@@ -160,6 +177,7 @@ impl Compiler {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", feature = "direct-wasm")))]
 impl Job<'_> {
     fn measure(
         &self,
@@ -284,7 +302,7 @@ impl Job<'_> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "direct-wasm")))]
 #[wasm_bindgen]
 impl Compiler {
     pub fn compile(
@@ -333,6 +351,7 @@ struct VirtualFile {
     source: OnceLock<FileResult<Source>>,
 }
 
+#[cfg(not(all(target_arch = "wasm32", feature = "direct-wasm")))]
 impl VirtualFile {
     fn new(bytes: Bytes) -> Self {
         Self {
@@ -362,30 +381,14 @@ impl Job<'_> {
 
 #[cfg(target_arch = "wasm32")]
 impl Job<'_> {
+    #[cfg(not(feature = "direct-wasm"))]
     fn compile(&self, selector: Option<&str>) -> Result<JsValue, JsValue> {
         let compiled = typst::compile::<PagedDocument>(self);
         let document = compiled
             .output
             .map_err(|errors| self.diagnostics(&errors, &compiled.warnings))?;
         let Some(selector) = selector else {
-            let start = now();
-            let exported = typst_pdf::pdf(&document, &PdfOptions::default());
-            let export_ms = JsValue::from(now() - start);
-            let mut warnings = compiled.warnings;
-            warnings.extend(exported.warnings);
-            let pdf = exported.output.map_err(|errors| {
-                let error = self.diagnostics(&errors, &warnings);
-                let _ = js_sys::Reflect::set(&error, &"typstExportMs".into(), &export_ms);
-                error
-            })?;
-            let bytes = Uint8Array::from(pdf.as_slice());
-            return Ok(Array::of4(
-                bytes.as_ref(),
-                &JsValue::from(document.pages().len()),
-                &self.details(&[], &warnings, &mut String::new()),
-                &export_ms,
-            )
-            .into());
+            return self.export(document, compiled.warnings);
         };
 
         // Evaluate the selector just as Typst's CLI does, then read the value
@@ -401,6 +404,30 @@ impl Job<'_> {
             Error::new(&format!("Failed to serialize Typst query result: {error}"))
         })?;
         js_sys::JSON::parse(&json)
+    }
+
+    fn export(
+        &self,
+        document: PagedDocument,
+        mut warnings: typst::ecow::EcoVec<SourceDiagnostic>,
+    ) -> Result<JsValue, JsValue> {
+        let start = now();
+        let exported = typst_pdf::pdf(&document, &PdfOptions::default());
+        let export_ms = JsValue::from(now() - start);
+        warnings.extend(exported.warnings);
+        let pdf = exported.output.map_err(|errors| {
+            let error = self.diagnostics(&errors, &warnings);
+            let _ = js_sys::Reflect::set(&error, &"typstExportMs".into(), &export_ms);
+            error
+        })?;
+        let bytes = Uint8Array::from(pdf.as_slice());
+        Ok(Array::of4(
+            bytes.as_ref(),
+            &JsValue::from(document.pages().len()),
+            &self.details(&[], &warnings, &mut String::new()),
+            &export_ms,
+        )
+        .into())
     }
 
     fn note(
@@ -480,7 +507,7 @@ impl Job<'_> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "direct-wasm")))]
 fn eval_selector(world: &Job, selector: &str) -> Result<LocatableSelector, Error> {
     typst_eval::eval_string(
         (world as &dyn World).track(),

@@ -273,6 +273,14 @@ export class SourceDocument extends TypstDocument {
 					if (!this.lang || this.lang === 'en') this.labels = labels;
 					const prepared = await this.prepare(header, footer);
 					if (!prepared) throw new Error(this.diagnostics.errors[0].message);
+					if (prepared.direct !== undefined)
+						return {
+							direct: prepared.direct,
+							resources: {},
+							fonts: [],
+							fontPreset: this.options.fontPreset ?? defaultFontPreset,
+							styles: this.styles,
+						};
 					const { sections, background, documentSettings, pdfStandard } =
 						prepared;
 					const pages = [];

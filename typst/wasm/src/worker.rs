@@ -396,7 +396,22 @@ impl Worker {
                 .insert("/computed.json".into(), VirtualFile::new(Bytes::new(bytes)));
         }
         let compute_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let compiled = typst::compile::<PagedDocument>(&job);
+        Self::export(typst::compile::<PagedDocument>(&job), compute_ms)
+    }
+
+    pub fn render_direct(&self, json: &str) -> Result<Rendered, String> {
+        let job = Job {
+            compiler: &self.0,
+            files: HashMap::new(),
+            timestamp: 0.0,
+        };
+        Self::export(job.direct(json), 0.0)
+    }
+
+    fn export(
+        compiled: typst::diag::Warned<typst::diag::SourceResult<PagedDocument>>,
+        compute_ms: f64,
+    ) -> Result<Rendered, String> {
         let document = compiled.output.map_err(|e| {
             typst::comemo::evict(10);
             messages(&e)

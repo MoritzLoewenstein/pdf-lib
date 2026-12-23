@@ -73,18 +73,21 @@ async function measure(
 	{ Renderer }: PdfTestEngine,
 	workload: (typeof workloads)[number],
 	prose = observation,
+	direct = false,
 ) {
 	const before = process.memoryUsage();
 	const start = performance.now();
-	const renderer = new Renderer(
-		backgrounds
-			? {
-					size: [500, 700],
-					margin: 20,
-					backgroundImage: workload === 'page' ? logo : null,
-				}
-			: {},
-	);
+	const renderer = direct
+		? new typst.Renderer({ direct })
+		: new Renderer(
+				backgrounds
+					? {
+							size: [500, 700],
+							margin: 20,
+							backgroundImage: workload === 'page' ? logo : null,
+						}
+					: {},
+			);
 	if (workload === 'dynamic footers') {
 		renderer.setFooter(
 			({ pageNumber, totalPages }) =>
@@ -451,7 +454,30 @@ function benchmark() {
 	);
 }
 
-if (process.argv[2] && !process.argv[2].startsWith('--'))
+async function compareDirect() {
+	for (const workload of ['text', 'labels'] as const) {
+		const samples = { source: [] as Sample[], direct: [] as Sample[] };
+		for (let i = -warmups; i < 15; i++) {
+			// Alternate order and change the text to avoid measuring cached documents.
+			for (const direct of [i % 2 === 0, i % 2 !== 0]) {
+				const name = direct ? 'direct' : 'source';
+				const sample = await measure(
+					name,
+					typst,
+					workload,
+					`${i + warmups}: ${observation}`,
+					direct,
+				);
+				if (i >= 0) samples[name].push(sample);
+			}
+		}
+		for (const [name, results] of Object.entries(samples))
+			report(`${name} / ${workload}`, results);
+	}
+}
+
+if (process.argv[2] === '--direct') await compareDirect();
+else if (process.argv[2] && !process.argv[2].startsWith('--'))
 	console.log(
 		JSON.stringify(await run(process.argv[2], Number(process.argv[3]))),
 	);

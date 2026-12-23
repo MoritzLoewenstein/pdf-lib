@@ -44,7 +44,10 @@ export function keyFile(name: string) {
 export type TextSettings = shared.TextSettings & { linkFactory?: never };
 export type HeadingSettings = Omit<TextSettings, 'headingLevel'>;
 
-export type RendererOptions = Omit<LocalOptions, 'wasmUrl'> & {
+export type RendererOptions = Omit<
+	LocalOptions,
+	'wasmUrl' | 'directWasmUrl'
+> & {
 	/** Send HTTPS URLs instead of bytes. The server authorizes each URL against the API key. */
 	delegateResources?: boolean;
 	wasmUrl?: never;
@@ -282,17 +285,22 @@ export class Renderer {
 			.finally(() => {
 				this.#pending = undefined;
 			});
-		const {
-			source,
-			computations,
-			files,
-			fonts,
-			uploads,
-			resources,
-			fontPreset,
-			styles,
-		} = await this.#pending;
+		const result = await this.#pending;
 		const form = new FormData();
+		const { fontPreset, styles, resources, fonts } = result;
+		form.set(
+			'manifest',
+			JSON.stringify({ version: 2, fontPreset, styles, resources, fonts }),
+		);
+		if (result.direct !== undefined) {
+			form.set(
+				'document.json',
+				new Blob([result.direct], { type: 'application/json' }),
+				'document.json',
+			);
+			return form;
+		}
+		const { source, computations, files, uploads } = result;
 		form.set(
 			'main.typ',
 			new Blob([source], { type: 'text/plain' }),
@@ -302,10 +310,6 @@ export class Renderer {
 			'computations.json',
 			new Blob([JSON.stringify(computations)], { type: 'application/json' }),
 			'computations.json',
-		);
-		form.set(
-			'manifest',
-			JSON.stringify({ version: 2, fontPreset, styles, resources, fonts }),
 		);
 		// Multipart parsers can strip directories from filenames. Keep paths in field names.
 		for (const [path, bytes] of Object.entries(files))

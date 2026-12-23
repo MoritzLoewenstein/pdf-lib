@@ -55,6 +55,55 @@ async function snapshot(bytes) {
 export async function checkParity(render) {
 	const font = await readFile('tests/fixtures/DejaVuSans.ttf');
 	const options = { size: [260, 300], margin: 12 };
+	const flow = {
+		size: [204, 147],
+		margin: '10pt 20pt 14pt 17pt',
+		backgroundColor: '#f5f5ff',
+	};
+	function buildFlow(renderer, { Column, Text, PageBreak }) {
+		return renderer.add(
+			new Column(
+				[
+					new Text('#panic("literal") [β]', {
+						fontWeight: 'bold',
+						color: '#3158ac',
+						marginBottom: 5,
+					}),
+					new Text('Wrapping across several lines. '.repeat(12), {
+						fontSize: 11,
+						lineHeight: 1.6,
+						marginTop: 3,
+					}),
+					new PageBreak(),
+					new Text('Last\r\npage', { fontStyle: 'italic' }),
+				],
+				{ gap: 4 },
+			),
+		);
+	}
+	const expectedFlow = await buildFlow(
+		new Renderer(flow),
+		local,
+	).toArrayBuffer();
+	assert.ok(expectedFlow.pdf, JSON.stringify(expectedFlow.diagnostics));
+	const expectedPages = await snapshot(expectedFlow.pdf);
+	assert.ok(expectedPages.length > 2);
+	const direct = { ...flow, direct: true };
+	const here = await buildFlow(new Renderer(direct), local).toArrayBuffer();
+	assert.ok(here.pdf, JSON.stringify(here.diagnostics));
+	assert.deepEqual(await snapshot(here.pdf), expectedPages, 'direct WASM flow');
+	const form = await buildFlow(
+		new remote.Renderer(direct),
+		remote,
+	).toFormData();
+	assert.ok(form.has('document.json'));
+	assert.deepEqual(
+		await snapshot(await render(form, 200)),
+		expectedPages,
+		'direct worker flow',
+	);
+	form.set('document.json', new Blob(['#panic("private detail")']));
+	assert.equal(JSON.parse(await render(form, 422)).code, 'invalid-document');
 	const cases = {
 		'rotated text wraps against the fixed height'(r, { Text }) {
 			r.add(

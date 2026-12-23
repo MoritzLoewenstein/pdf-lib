@@ -11,9 +11,15 @@ fi
 separator=$(printf '\037')
 # Only the native worker needs an rlib. Building it alongside the WASM
 # cdylib prevents whole-program optimization of the compiler.
-CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(pwd -P)=/pdf-lib/typst/wasm${separator}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
-    cargo rustc --lib --crate-type cdylib --locked --release --target wasm32-unknown-unknown --target-dir target
-wasm-bindgen target/wasm32-unknown-unknown/release/pdf_lib_typst.wasm \
-    --target web --out-dir pkg --out-name compiler --no-typescript --omit-default-module-path \
-    --remove-name-section
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(pwd -P)=/pdf-lib/typst/wasm${separator}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+build() {
+    name=$1
+    shift
+    cargo rustc --lib --crate-type cdylib --locked --release --target wasm32-unknown-unknown --target-dir target "$@"
+    wasm-bindgen target/wasm32-unknown-unknown/release/pdf_lib_typst.wasm \
+        --target web --out-dir pkg --out-name "$name" --no-typescript --omit-default-module-path \
+        --remove-name-section
+}
+build compiler
+build direct --features direct-wasm
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" RUST_LIBRARY_COPYRIGHT.html

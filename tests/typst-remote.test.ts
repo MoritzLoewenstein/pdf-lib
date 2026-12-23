@@ -80,6 +80,24 @@ async function compileUpload(upload: Awaited<ReturnType<typeof readUpload>>) {
 	});
 }
 
+it('sends literal text without source and falls back for the whole mixed document', async () => {
+	const renderer = new remote.Renderer({ direct: true });
+	const literal = '#panic("literal") [a] \\ β';
+	renderer.add(new remote.Text(literal, { fontStyle: 'italic' }));
+	const form = await renderer.toFormData();
+	expect([...form.keys()].sort()).toEqual(['document.json', 'manifest']);
+	expect(JSON.parse(String(form.get('manifest'))).styles).toBe('italic');
+	const file = form.get('document.json') as File;
+	expect(JSON.parse(await file.text()).body).toMatchObject([
+		{ text: literal, italic: true },
+	]);
+	renderer.add(new remote.Text('boxed', { padding: 4 }));
+	const mixed = await renderer.toFormData();
+	expect(mixed.has('document.json')).toBe(false);
+	expect(mixed.has('main.typ')).toBe(true);
+	expect(mixed.has('computations.json')).toBe(true);
+});
+
 it('preserves trimmed baselines and normal overrides for bundled labels', async () => {
 	const options = {
 		textBoxTrim: 'trim-both',

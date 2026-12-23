@@ -32,24 +32,35 @@ interface CompileOptions extends TypstDocumentOptions {
 	};
 }
 
-let wasm: Promise<typeof import('./wasm/pkg/compiler.js')> | undefined;
-
-function loadWasm(wasmUrl?: string | URL) {
-	wasm ??= import('./wasm/pkg/compiler.js')
-		.then(async (module) => {
-			const url =
-				wasmUrl ?? new URL('./wasm/pkg/compiler_bg.wasm', import.meta.url);
-			await module.default({
-				module_or_path: (await readLocalFile(url)) ?? url,
+function wasmLoader<
+	T extends { default: typeof import('./wasm/pkg/compiler.js').default },
+>(load: () => Promise<T>, defaultUrl: () => URL) {
+	let wasm: Promise<T> | undefined;
+	return (wasmUrl?: string | URL) => {
+		wasm ??= load()
+			.then(async (module) => {
+				const url = wasmUrl ?? defaultUrl();
+				await module.default({
+					module_or_path: (await readLocalFile(url)) ?? url,
+				});
+				return module;
+			})
+			.catch((error) => {
+				wasm = undefined;
+				throw error;
 			});
-			return module;
-		})
-		.catch((error) => {
-			wasm = undefined;
-			throw error;
-		});
-	return wasm;
+		return wasm;
+	};
 }
+
+const loadWasm = wasmLoader(
+	() => import('./wasm/pkg/compiler.js'),
+	() => new URL('./wasm/pkg/compiler_bg.wasm', import.meta.url),
+);
+const loadDirect = wasmLoader(
+	() => import('./wasm/pkg/direct.js'),
+	() => new URL('./wasm/pkg/direct_bg.wasm', import.meta.url),
+);
 
 export type BundledStyles = 'none' | 'normal' | 'italic' | 'both';
 
@@ -93,6 +104,68 @@ async function compilerFonts(
 		bytes: [...supplied, ...fallback],
 		overrides,
 	};
+}
+
+const directCompilers = new Map<
+	string,
+	Promise<import('./wasm/pkg/direct.js').Compiler>
+>();
+
+export async function renderDirect(
+	json: string,
+	preset = defaultFontPreset,
+	styles: BundledStyles,
+	metrics: CompileOptions['metrics'],
+	wasmUrl?: string | URL,
+) {
+	const key = `${preset}:${styles}`;
+	let pending = directCompilers.get(key);
+	if (!pending) {
+		pending = Promise.all([
+			loadDirect(wasmUrl),
+			compilerFonts([], preset, styles),
+		])
+			.then(([module, fonts]) => new module.Compiler(fonts.bytes))
+			.catch((error) => {
+				directCompilers.delete(key);
+				throw error;
+			});
+		directCompilers.set(key, pending);
+	}
+	const compiler = await pending;
+	return timed(metrics, () => compiler.render(json));
+}
+
+// Both WASM modules are synchronous and shared across renderers.
+function timed<T extends unknown[]>(
+	metrics: CompileOptions['metrics'],
+	run: () => T,
+	query = false,
+) {
+	const start = performance.now();
+	let exportMs = 0;
+	try {
+		const result = run();
+		if (!query) exportMs = result[3] as number;
+		return result;
+	} catch (error) {
+		if (
+			error instanceof Error &&
+			'typstExportMs' in error &&
+			typeof error.typstExportMs === 'number'
+		)
+			exportMs = error.typstExportMs;
+		throw error;
+	} finally {
+		if (metrics) {
+			metrics.typstCompilerCalls++;
+			metrics.typstCompilerMs += Math.max(
+				0,
+				performance.now() - start - exportMs,
+			);
+			metrics.typstExportMs += exportMs;
+		}
+	}
 }
 
 export async function createCompiler(
@@ -147,33 +220,13 @@ export async function createCompiler(
 				return [path, typeof data === 'string' ? encoder.encode(data) : data];
 			},
 		);
-		// The WASM call is synchronous. Keep counters on the render, since compilers are shared.
-		const start = performance.now();
-		let exportMs = 0;
-		try {
-			if (selector !== undefined)
-				return compiler.compile(source, virtualFiles, selector);
-			const result = compiler.compile(source, virtualFiles);
-			exportMs = result[3];
-			return result;
-		} catch (error) {
-			if (
-				error instanceof Error &&
-				'typstExportMs' in error &&
-				typeof error.typstExportMs === 'number'
-			)
-				exportMs = error.typstExportMs;
-			throw error;
-		} finally {
-			if (metrics) {
-				metrics.typstCompilerCalls++;
-				metrics.typstCompilerMs += Math.max(
-					0,
-					performance.now() - start - exportMs,
-				);
-				metrics.typstExportMs += exportMs;
-			}
-		}
+		if (selector !== undefined)
+			return timed(
+				metrics,
+				() => compiler.compile(source, virtualFiles, selector),
+				true,
+			);
+		return timed(metrics, () => compiler.compile(source, virtualFiles));
 	}
 	return {
 		compile,

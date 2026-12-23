@@ -40,6 +40,7 @@ import {
 	typstLanguage,
 	typstParagraphs,
 } from './delta-to-typst.ts';
+import { directFlow, rgba } from './direct.ts';
 import {
 	Column,
 	flowGap,
@@ -59,6 +60,10 @@ export interface RendererOptions
 		Pick<TypstRendererOptions, 'wasmUrl'> {
 	/** Export PDF/UA-1 with Typst's accessibility checks. Requires title and language. */
 	pdfStandard?: 'ua-1';
+	/** Experimental: lay out simple text flows directly. Other documents use the source compiler. */
+	direct?: boolean;
+	/** Browser URL for the optional direct layout module, separate from wasmUrl. */
+	directWasmUrl?: string | URL;
 }
 type Decoration = Node | ((context: PageRenderContext) => Node);
 type Section = {
@@ -544,6 +549,37 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			this.inspect(this.placedFooter.node, 'footer');
 		if (this.placedEnd) this.inspect(this.placedEnd, 'endOfDocument');
 		if (this.diagnostics.errors.length) return null;
+		if (
+			this.options.direct &&
+			!pdfStandard &&
+			!lang &&
+			!this.options.backgroundImage &&
+			!this.placedHeader &&
+			!this.placedFooter &&
+			!closing &&
+			!this.hasCustomFonts &&
+			this.useBundledFonts &&
+			sections.length === 1 &&
+			sections[0] === flow &&
+			this.contentWidth > 0 &&
+			this.contentHeight > 0
+		) {
+			const body = directFlow(flow.nodes, this.lineHeight, this.contentHeight);
+			if (body) {
+				const { marginLeft, marginTop, marginRight, marginBottom } =
+					this.margins;
+				return {
+					direct: JSON.stringify({
+						size: flow.size,
+						margins: [marginLeft, marginTop, marginRight, marginBottom],
+						fill: rgba(this.options.backgroundColor ?? '#fff'),
+						title,
+						author,
+						body,
+					}),
+				};
+			}
+		}
 		const background = await backgroundLayer(this, this.options);
 
 		const metadata = [

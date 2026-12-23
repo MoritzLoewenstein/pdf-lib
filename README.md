@@ -64,6 +64,16 @@ npm install @moritzloewenstein/jspdf@^6.0.0 @moritzloewenstein/svg-pdf@^0.2.0 \
 
 jsPDF 6 renders vector SVG in Node.js and browsers without a DOM. For pdf-lib 3.5 or 3.6, follow the [installation instructions for earlier versions](docs/site/usage-guide.md#install-for-jspdf).
 
+## Try direct Typst layout
+
+Pass `new Renderer({ direct: true })` to `/typst` or `/typst-remote`. This experiment sends literal text and dimensions to Typst's Rust layout engine without generating or evaluating Typst source. Try left-aligned `Text` nodes with the bundled fonts, `PageBreak`, and full-width `Column` layouts separated by page breaks. Text can wrap, span pages, and use different widths, margins, colors, sizes, weights and italics.
+
+If any part needs the source compiler, the whole document uses it. Examples include headings, rich paragraphs, rows, tables, artwork, custom fonts, language settings, explicit pages and headers or footers. The default renderer is unchanged.
+
+In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `directWasmUrl` and keep `wasmUrl` for fallback. Skip `init()` when measuring direct downloads: it warms the source compiler. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same ten-page documents.
+
+For remote rendering, run the server and worker from this branch together. Direct requests contain `manifest` and `document.json` instead of `manifest`, `main.typ` and `computations.json`. The remote client loads neither WASM module.
+
 ## Generate Typst for a separate compiler
 
 Import **both the renderer and all nodes** from `/typst-remote`. `await renderer.toFormData()` returns a `FormData` request body without compiling or sending it. Images and fonts registered with `addFont()` can still require downloads. Run the [Rust render service](server/README.md) and create an API key in its console. Keep private keys in your application backend. Treat a key shipped to a browser as public.
