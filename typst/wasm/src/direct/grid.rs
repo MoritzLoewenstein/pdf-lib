@@ -12,7 +12,7 @@ use typst::visualize::Stroke;
 
 // Wrapped flex lines have independent tracks. Tables and ordinary grids
 // instead use a single set of tracks across every row and page fragment.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Grid {
     lines: Vec<Line>,
@@ -24,9 +24,11 @@ pub(super) struct Grid {
     contents: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Line {
+    labels: Option<[f64; 2]>,
+    available: Option<f64>,
     columns: Vec<Option<Track>>,
     stack: Option<f64>,
     rows: Vec<Option<Track>>,
@@ -42,7 +44,7 @@ struct Line {
     breakable: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Track {
     Fixed(f64),
@@ -62,7 +64,7 @@ fn tracks(values: Vec<Option<Track>>) -> TrackSizings {
     )
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Align {
     #[default]
@@ -72,9 +74,10 @@ enum Align {
     End,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cell {
+    label: Option<String>,
     item: Option<Box<Item>>,
     text: Option<text::Text>,
     background: Option<image::Background>,
@@ -93,7 +96,67 @@ struct Cell {
 }
 
 impl Grid {
-    pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
+    pub(super) fn resolve_flex(
+        &mut self,
+        engine: &mut Engine,
+        styles: StyleChain,
+        width: Option<f64>,
+    ) -> SourceResult<()> {
+        for line in &mut self.lines {
+            for cell in &mut line.cells {
+                if let Some(item) = &mut cell.item {
+                    item.resolve_flex(engine, styles)?;
+                }
+            }
+            // Auto tracks normally shrink to leave space for fractions. A
+            // fit-content sibling must instead reserve its full natural width.
+            if self.row
+                && let Some(width) = width
+                && line.cells.iter().any(|c| c.flex)
+            {
+                let mut free = width - line.gutters.iter().sum::<f64>();
+                for (track, cell) in line.columns.iter_mut().zip(&line.cells) {
+                    if track.is_none()
+                        && let Some(item) = &cell.item
+                        && matches!(item.body, Body::Text(_))
+                    {
+                        let content = item.as_ref().clone().content(engine.world)?;
+                        let link = LocatorLink::measure(Location::new(1), Span::detached());
+                        let natural = Region::new(Size::splat(Abs::inf()), Axes::splat(false));
+                        let frame = typst_layout::layout_frame(
+                            engine,
+                            &content,
+                            Locator::link(&link),
+                            styles,
+                            natural,
+                        )?;
+                        *track = Some(Track::Fixed(frame.width().to_pt()));
+                    }
+                    if let Some(Track::Fixed(w)) = track {
+                        free -= *w;
+                    }
+                }
+                if free <= 0. {
+                    typst::diag::bail!(
+                        Span::detached(),
+                        "horizontal-overflow: No width remains for a flexible item in this row."
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_row_height(&mut self, height: f64) {
+        if self.row
+            && let [line] = self.lines.as_mut_slice()
+        {
+            line.rows = vec![Some(Track::Fixed(height))];
+        }
+    }
+
+    pub(super) fn content(self, job: Resources<'_>, path: Option<String>) -> SourceResult<Content> {
+        let path = path.map(Arc::<str>::from);
         let mut lines = Vec::new();
         for line in self.lines {
             if !lines.is_empty() && self.line_gap != 0. {
@@ -109,7 +172,7 @@ impl Grid {
                     .cells
                     .iter()
                     .any(|c| matches!(c.align, Align::Center | Align::End));
-            let mut content = line.content(job)?;
+            let mut content = line.content(job, path.clone())?;
             if adaptive && let Some(grid) = content.to_packed::<GridElem>() {
                 content = BlockElem::multi_layouter(
                     grid.clone(),
@@ -218,6 +281,12 @@ struct CheckedCellElem {
     #[required]
     #[internal]
     text: bool,
+    #[required]
+    #[internal]
+    position: Option<(usize, usize)>,
+    #[required]
+    #[internal]
+    path: Option<Arc<str>>,
 }
 
 impl Construct for CheckedCellElem {
@@ -226,8 +295,20 @@ impl Construct for CheckedCellElem {
     }
 }
 
-pub(super) fn checked_cell(body: Content, limit: Option<f64>, text: bool) -> Content {
-    let cell = Packed::new(CheckedCellElem::new(body, limit.map(Abs::pt), text));
+pub(super) fn checked_cell(
+    body: Content,
+    limit: Option<f64>,
+    text: bool,
+    position: Option<(usize, usize)>,
+    path: Option<Arc<str>>,
+) -> Content {
+    let cell = Packed::new(CheckedCellElem::new(
+        body,
+        limit.map(Abs::pt),
+        text,
+        position,
+        path,
+    ));
     BlockElem::single_layouter(cell, |cell, engine, locator, styles, region| {
         // Typst clamps overfull lines to the region. Probe a little wider to
         // detect unbreakable words, then wrap at the exact width.
@@ -239,6 +320,9 @@ pub(super) fn checked_cell(body: Content, limit: Option<f64>, text: bool) -> Con
             let measured =
                 typst_layout::layout_frame(engine, &cell.body, locator.relayout(), styles, probe)?;
             if measured.width() > region.size.x + Abs::pt(0.01) {
+                if let Some((row, col)) = cell.position {
+                    typst::diag::bail!(Span::detached(), "horizontal-overflow: {} row {row}, cell {col} content exceeds its available width.", cell.path.as_deref().unwrap_or("grid"));
+                }
                 typst::diag::bail!(
                     Span::detached(),
                     "horizontal-overflow: cell text exceeds track width"
@@ -256,7 +340,7 @@ pub(super) fn checked_cell(body: Content, limit: Option<f64>, text: bool) -> Con
         {
             typst::diag::bail!(
                 Span::detached(),
-                "vertical-overflow: content exceeds available track height"
+                "vertical-overflow: {} content exceeds available track height", cell.path.as_deref().unwrap_or("cell")
             );
         }
         Ok(frame)
@@ -265,7 +349,7 @@ pub(super) fn checked_cell(body: Content, limit: Option<f64>, text: bool) -> Con
 }
 
 impl Line {
-    fn content(self, job: Resources<'_>) -> SourceResult<Content> {
+    fn content(self, job: Resources<'_>, path: Option<Arc<str>>) -> SourceResult<Content> {
         if let Some(gap) = self.stack {
             use typst::layout::{StackChild, StackElem};
             let mut labels = Vec::with_capacity(self.cells.len());
@@ -275,10 +359,32 @@ impl Line {
                 };
                 labels.push(StackChild::Block(text.content(job)?));
             }
-            return Ok(StackElem::new(labels)
+            let stack = StackElem::new(labels)
                 .with_dir(Dir::LTR)
-                .with_spacing(Some(Abs::pt(gap).into()))
-                .pack());
+                .with_spacing(Some(Abs::pt(gap).into()));
+            // Size intrinsic labels together in their actual cell. A stack
+            // must not silently wrap its last label to hide an overfull row.
+            return Ok(BlockElem::single_layouter(
+                Packed::new(stack),
+                |stack, engine, locator, styles, region| {
+                    let natural = Region::new(Size::splat(Abs::inf()), Axes::splat(false));
+                    let frame = typst_layout::layout_frame(
+                        engine,
+                        stack.pack_ref(),
+                        locator,
+                        styles,
+                        natural,
+                    )?;
+                    if frame.width() > region.size.x + Abs::pt(0.01) {
+                        typst::diag::bail!(
+                            Span::detached(),
+                            "horizontal-overflow: row tracks exceed cell width"
+                        );
+                    }
+                    Ok(frame)
+                },
+            )
+            .pack());
         }
         if self.columns.is_empty()
             || self.header > self.cells.len()
@@ -289,8 +395,23 @@ impl Line {
         let mut table = vec![];
         let mut grid = vec![];
         let mut header = vec![];
+        // Plain cells share their entire paragraph style. Rich runs, links and
+        // custom faces continue to carry their own styles.
+        let labels = self
+            .labels
+            .map(|[size, factor]| text::label_styles(size, factor))
+            .transpose()?;
+        let (mut row, mut col, mut track) = (1, 1, 0usize);
         for (index, mut cell) in self.cells.into_iter().enumerate() {
-            let text = cell.text.is_some();
+            let position = self.available.map(|_| (row, col));
+            track = track.saturating_add(cell.span.unwrap_or(NonZeroUsize::MIN).get());
+            col += 1;
+            if track >= self.columns.len() {
+                row += 1;
+                col = 1;
+                track = 0;
+            }
+            let text = cell.text.is_some() || cell.label.is_some();
             let body = match (cell.item, cell.text, cell.minimum) {
                 (Some(mut item), None, None) => {
                     if cell.flex {
@@ -308,6 +429,8 @@ impl Line {
                             // Keep the link on the paint so it shares those bounds.
                             let mut frame = Item {
                                 body: Body::Column(Vec::new()),
+                                path: None,
+                                flex: false,
                                 limit: None,
                                 borders: item.borders.take(),
                                 fill: item.fill.take(),
@@ -355,11 +478,22 @@ impl Line {
                 (None, None, Some(pt)) => BlockElem::new()
                     .with_height(Sizing::Rel(Abs::pt(pt).into()))
                     .pack(),
-                (None, None, None) => Content::empty(),
+                (None, None, None) => match cell.label {
+                    Some(label) => {
+                        let Some(styles) = &labels else {
+                            typst::diag::bail!(Span::detached(), "Missing cell style");
+                        };
+                        TextElem::packed(label).styled_with_map(styles.clone())
+                    }
+                    None => Content::empty(),
+                },
                 _ => typst::diag::bail!(Span::detached(), "Conflicting cell contents"),
             };
-            let body = if text || cell.limit.is_some() {
-                checked_cell(body, cell.limit, text)
+            let limit = cell
+                .limit
+                .or_else(|| self.available.map(|h| h - cell.inset[1] - cell.inset[3]));
+            let body = if text || limit.is_some() {
+                checked_cell(body, limit, text, position, path.clone())
             } else {
                 body
             };

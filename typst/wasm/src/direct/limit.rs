@@ -6,7 +6,7 @@ use typst::layout::{Angle, BoxElem, HAlignment, HideElem, RotateElem, VAlignment
 use typst::text::LinebreakElem;
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Limit {
     cross: Cross,
@@ -14,7 +14,7 @@ pub(super) struct Limit {
     lines: Option<Lines>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Cross {
     Start,
@@ -22,7 +22,7 @@ enum Cross {
     End,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lines {
     cap: f64,

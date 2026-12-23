@@ -66,7 +66,18 @@ jsPDF 6 renders vector SVG in Node.js and browsers without a DOM. For pdf-lib 3.
 
 ## Try direct Typst layout
 
-Pass `new Renderer({ direct: true })` to `/typst` or `/typst-remote`. This experiment builds native Typst elements from a document tree instead of generating and evaluating Typst source. The remote client sends `document.json` with its manifest and assets instead of `main.typ` and measurement calls. Use a worker from the same revision as the client.
+Import the experimental renderer from `/typst-direct` to build native Typst elements without generating and evaluating Typst source. The normal `/typst` export still defaults to source rendering.
+
+```ts
+import { Text } from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/typst-direct';
+
+const { pdf, diagnostics } = await new Renderer()
+	.add(new Text('Hello'))
+	.toArrayBuffer();
+```
+
+For `/typst-remote`, pass `new Renderer({ direct: true })`. The remote client sends `document.json` with its manifest and assets instead of `main.typ` and measurement calls. Use a worker from the same revision as the client.
 
 Try rich text, lists, headings, links, page references, grids, tables, rows, nested columns, images, backgrounds, custom fonts and page decorations. The local renderer also supports `measure()` and JavaScript page and link callbacks. The default renderer is unchanged.
 
@@ -74,7 +85,7 @@ Locally, JavaScript prepares the tree and batches any measurements it needs befo
 
 Custom layout nodes still use the source compiler for the whole document. Compare pagination and diagnostics on your documents before switching, especially for tightly constrained layouts.
 
-In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `directWasmUrl` and keep `wasmUrl` for fallback. Skip `init()` when measuring direct downloads: it warms the source compiler. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same documents. Add `--typography` or `--backgrounds` for the specialized suites.
+In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `wasmUrl` to `/typst-direct`. Its optional `init()` loads only the direct module and default upright fonts. If using `/typst` with `direct: true`, use `directWasmUrl` instead and keep `wasmUrl` for source fallback. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same documents. Add `--typography` or `--backgrounds` for the specialized suites.
 
 The remote client loads neither WASM module. Run the server and worker from this branch together.
 

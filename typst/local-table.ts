@@ -17,6 +17,17 @@ export function cellMeasurement(renderer: Renderer, query: string) {
 }
 
 export class GridLayout extends GridBase {
+	/** @internal A potentially empty grid still needs a probe before omission. */
+	get canCheckRowsDuringLayout() {
+		const { rows, rowGap, headerRows } = this.tracks;
+		return (
+			!this.contents &&
+			!headerRows &&
+			rows.every((row) => row === 'auto') &&
+			(this.hasBodyContent || (rows.length > 1 && rowGap > 0))
+		);
+	}
+
 	/** @internal Fixed boxes and single-line labels need no second layout. */
 	cellStackHeight(index: number) {
 		const stack = this.stacks[index];

@@ -1,9 +1,91 @@
 import { expect, it } from 'vitest';
-import { Column, H1, Link, PageBreak, Svg, Text } from '../index.ts';
+import {
+	Cell,
+	Column,
+	Grid,
+	H1,
+	Link,
+	PageBreak,
+	Row,
+	Svg,
+	Table,
+	Text,
+} from '../index.ts';
 import { Renderer } from '../typst.ts';
+import { Renderer as Direct, init } from '../typst-direct.ts';
 import { openPdf, pagePixels } from './integration/helpers.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
 import { renderPdf } from './render-pdf.ts';
+
+it('lays out mixed grid labels, wrapping cells and unequal flex bases through the direct entry point', async () => {
+	await init();
+	const options = { size: [280, 370] as const, margin: 15 };
+	const render = async (renderer: Renderer) => {
+		renderer.add(
+			new Grid(
+				[
+					new Cell(
+						new Column([
+							new Row(
+								[new Text('Plot'), new Text('207', { fontWeight: 'bold' })],
+								{ width: 'fit-content', gap: 7 },
+							),
+						]),
+					),
+				],
+				{ gridTemplateColumns: ['1fr'] },
+			),
+			new Table(
+				[
+					new Cell('North access'),
+					new Cell('A path through the woods. '.repeat(3)),
+				],
+				{ gridTemplateColumns: ['1fr', '2fr'], cell: { padding: 3 } },
+			),
+			new Column(
+				[
+					new Row([new Text('Station')], { flex: 1, alignItems: 'center' }),
+					new Text('Review\ncompleted', { flex: 3 }),
+				],
+				{ height: 132, gap: 5, padding: 4 },
+			),
+		);
+		return extractPdfSnapshot(await renderPdf(renderer));
+	};
+	expect(await render(new Direct(options))).toEqual(
+		await render(new Renderer(options)),
+	);
+});
+
+it('rejects a row when the intrinsic label leaves no room for its flexible sibling', async () => {
+	const renderer = new Direct().add(
+		new Row(
+			[
+				new Text('The label must keep its full natural width'),
+				new Text('B', { flex: 1 }),
+			],
+			{ width: 90, gap: 2 },
+		),
+	);
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	expect(pdf).toBeNull();
+	expect(diagnostics.errors).toMatchObject([{ code: 'horizontal-overflow' }]);
+});
+
+it('shares the tallest automatic header only across explicit pages of the same size', async () => {
+	const renderer = new Direct({ margin: 12 });
+	renderer.setHeader(
+		({ pageNumber }) => new Text(pageNumber === 3 ? 'Two\nlines' : 'One'),
+	);
+	for (const width of [230, 260, 230])
+		renderer.addPage(new Text('Body'), { size: [width, 300] });
+	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+	const y = pages.map(
+		(page) => page.items.find((item) => item.text === 'Body')?.y,
+	);
+	expect(y[0]).toEqual(y[2]);
+	expect(y[1]).toBeGreaterThan(y[0] ?? Infinity);
+});
 
 it('reloads artwork when a new direct document reuses the same asset path', async () => {
 	for (const color of ['red', 'blue']) {

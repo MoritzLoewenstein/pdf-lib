@@ -32,6 +32,10 @@
 			"types": "./dist/typst.d.ts",
 			"default": "./dist/typst.js"
 		},
+		"./typst-direct": {
+			"types": "./dist/typst-direct.d.ts",
+			"default": "./dist/typst-direct.js"
+		},
 		"./typst-remote": {
 			"types": "./dist/typst-remote.d.ts",
 			"default": "./dist/typst-remote.js"

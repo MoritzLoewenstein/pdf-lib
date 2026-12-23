@@ -6,10 +6,8 @@ import { bundledFontFamily } from '../shared/font-preset.ts';
 import { loadImageBytes, rasterInfo } from '../shared/image-source.ts';
 import {
 	checkGeometry,
-	checkHeight,
 	checkPageBody,
 	checkWidths,
-	heightLimits,
 	inspectLayout,
 	type RenderDiagnostics,
 } from '../shared/layout-diagnostics.ts';
@@ -543,6 +541,14 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			!node.settings.href &&
 			!node.settings.pageParts &&
 			node.settings.writingMode === 'horizontal-tb';
+		// Only factories and dependent layouts need to know the reserved
+		// height before rendering. Rust measures explicit sheets in any case.
+		const nativeSheets =
+			fixed &&
+			sections.every(
+				({ factory, nodes }) =>
+					!factory && nodes.length === 1 && simple(nodes[0]),
+			);
 		const decorations = [];
 		for (const [index, section] of sections.entries()) {
 			const { size } = section;
@@ -585,6 +591,7 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 						);
 					if (
 						this.directHeights &&
+						(!nativeSheets || height !== undefined) &&
 						this.diagnostics.errors.length === previousErrors
 					) {
 						const reserve = (measured: number) => {
@@ -736,10 +743,6 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 						Row,
 						this.diagnostics.errors,
 						(node) => (node.settings.width === 'fit-content' ? 0 : node.width),
-					);
-					const [entry] = heightLimits(section.layout, available);
-					enqueue(body[0], (measured) =>
-						checkHeight(entry, measured, this.diagnostics.errors),
 					);
 				} else await this.checkDirectLayout?.(section.layout, items, available);
 			}

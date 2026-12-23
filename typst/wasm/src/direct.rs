@@ -70,6 +70,8 @@ struct Decoration {
     height: Option<f64>,
     gap: f64,
     items: Vec<Item>,
+    #[serde(skip)]
+    choices: Vec<Content>,
 }
 
 #[typst::foundations::func(contextual)]
@@ -93,7 +95,7 @@ fn decoration(
         .at(span)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Body {
     Break(bool),
@@ -106,10 +108,13 @@ enum Body {
 
 type Border = (f64, [u8; 4]);
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Item {
     body: Body,
+    path: Option<String>,
+    #[serde(default)]
+    flex: bool,
     limit: Option<limit::Limit>,
     width: Option<f64>,
     height: Option<f64>,
@@ -164,6 +169,66 @@ fn target(id: &str) -> Label {
 }
 
 impl Item {
+    // Measure a fixed column's children at their natural height before assigning
+    // the remaining space. Typst fractional tracks alone ignore those bases.
+    fn resolve_flex(&mut self, engine: &mut Engine, styles: StyleChain) -> SourceResult<()> {
+        if let Body::Grid(grid) = &mut self.body {
+            let [left, _, right, _] = self.inset.unwrap_or_default();
+            return grid.resolve_flex(engine, styles, self.width.map(|w| w - left - right));
+        }
+        let Body::Column(children) = &mut self.body else {
+            return Ok(());
+        };
+        for child in children.iter_mut() {
+            child.resolve_flex(engine, styles)?;
+        }
+        if !self.flex {
+            return Ok(());
+        }
+        let (Some(width), Some(height)) = (self.width, self.height) else {
+            typst::diag::bail!(Span::detached(), "Invalid flex dimensions");
+        };
+        let [left, top, right, bottom] = self.inset.unwrap_or_default();
+        let mut free = height - top - bottom;
+        let mut weight = 0.;
+        let mut bases = Vec::with_capacity(children.len());
+        for child in children.iter() {
+            let basis = if let Some(h) = child.height {
+                h
+            } else {
+                let mut probe = child.clone();
+                probe.grow = None;
+                let content = probe.content(engine.world)?;
+                measure(engine, styles, &content, width - left - right)?
+            };
+            free -= basis + child.gap;
+            weight += child.grow.unwrap_or_default();
+            bases.push(basis);
+        }
+        if free < -0.01 {
+            typst::diag::bail!(
+                Span::detached(),
+                "vertical-overflow: {} content exceeds fixed column height",
+                self.path.as_deref().unwrap_or("column")
+            );
+        }
+        if weight <= 0. {
+            return Ok(());
+        }
+        for (child, basis) in children.iter_mut().zip(bases) {
+            let Some(grow) = child.grow.take() else {
+                continue;
+            };
+            let height = basis + free.max(0.) * grow / weight;
+            child.height = Some(height);
+            if let Body::Grid(grid) = &mut child.body {
+                let [_, top, _, bottom] = child.inset.unwrap_or_default();
+                grid.set_row_height(height - top - bottom);
+            }
+        }
+        Ok(())
+    }
+
     fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let container = matches!(self.body, Body::Column(_) | Body::Grid(_));
         let mut body = match self.body {
@@ -180,13 +245,20 @@ impl Item {
                     && self.limit.is_none()
                 {
                     let [_, top, _, bottom] = self.inset.unwrap_or_default();
-                    grid::checked_cell(body, Some(height - top - bottom), false).aligned(align)
+                    grid::checked_cell(
+                        body,
+                        Some(height - top - bottom),
+                        false,
+                        None,
+                        self.path.map(Into::into),
+                    )
+                    .aligned(align)
                 } else {
                     body
                 }
             }
             Body::Column(items) => sequence(items, job)?,
-            Body::Grid(grid) => grid.content(job)?,
+            Body::Grid(grid) => grid.content(job, self.path)?,
             Body::Image(image) => image.content(job)?,
         };
         if let Some(limit) = self.limit {
@@ -339,17 +411,52 @@ impl Document {
             );
         }
         let background = self.background.map(|b| b.content(job)).transpose()?;
-        let mut pages = Vec::new();
-        for section in self.sections {
+        // Explicit pages of the same size share the tallest automatic slot.
+        // Measure before laying out any of them, keeping the content for reuse.
+        let mut maxima = HashMap::new();
+        let mut sections = self.sections;
+        for section in &mut sections {
             let [w, h] = section.size;
-            let [left, mut top, right, mut bottom] = self.margins;
-            if w > 14400. || h > 14400. || left + right >= w || self.margins.iter().any(|v| *v < 0.)
-            {
+            let width = w - self.margins[0] - self.margins[2];
+            if w > 14400. || h > 14400. || width <= 0. || self.margins.iter().any(|v| *v < 0.) {
                 typst::diag::bail!(Span::detached(), "Invalid page dimensions");
             }
+            for (header, slot) in [(true, &mut section.header), (false, &mut section.footer)] {
+                let Some(slot) = slot else { continue };
+                let mut measured = 0f64;
+                for mut item in slot.items.drain(..) {
+                    item.resolve_flex(engine, base.chain(&styles))?;
+                    let content = item.content(job)?;
+                    measured = measured.max(measure(engine, base.chain(&styles), &content, width)?);
+                    slot.choices.push(content);
+                }
+                if slot.height.is_some_and(|v| measured > v + 0.01) {
+                    typst::diag::bail!(
+                        Span::detached(),
+                        "vertical-overflow: decoration exceeds reserved height"
+                    );
+                }
+                if section.explicit && slot.height.is_none() {
+                    let value = maxima
+                        .entry((section.size.map(f64::to_bits), header))
+                        .or_insert(0f64);
+                    *value = value.max(measured);
+                } else {
+                    slot.height.get_or_insert(measured);
+                }
+            }
+        }
+        let mut pages = Vec::new();
+        for (index, mut section) in sections.into_iter().enumerate() {
+            let [w, h] = section.size;
+            let [left, mut top, right, mut bottom] = self.margins;
             let width = w - left - right;
+            for item in &mut section.body {
+                item.resolve_flex(engine, base.chain(&styles))?;
+            }
             let mut body = sequence(section.body, job)?;
-            if let Some(closing) = section.closing {
+            if let Some(mut closing) = section.closing {
+                closing.resolve_flex(engine, base.chain(&styles))?;
                 let closing = AlignElem::new(closing.content(job)?)
                     .with_alignment(Alignment::TOP)
                     .pack();
@@ -369,13 +476,7 @@ impl Document {
                 (false, section.footer, &mut bottom),
             ] {
                 let Some(slot) = slot else { continue };
-                let mut choices = Vec::new();
-                let mut measured = 0f64;
-                for item in slot.items {
-                    let content = item.content(job)?;
-                    measured = measured.max(measure(engine, base.chain(&styles), &content, width)?);
-                    choices.push(content);
-                }
+                let mut choices = slot.choices;
                 let content = match choices.len() {
                     0 => typst::diag::bail!(Span::detached(), "Empty decoration"),
                     1 => choices.pop().unwrap(),
@@ -386,14 +487,11 @@ impl Document {
                         ContextElem::new(decoration::func().with(&mut args)).pack()
                     }
                 };
-                if slot.height.is_some_and(|v| measured > v + 0.01) {
-                    typst::diag::bail!(
-                        Span::detached(),
-                        "vertical-overflow: decoration exceeds reserved height"
-                    );
-                }
                 let inset = Some(Abs::pt(*margin).into());
-                *margin += slot.height.unwrap_or(measured) + slot.gap;
+                let reserved = slot
+                    .height
+                    .unwrap_or_else(|| maxima[&(section.size.map(f64::to_bits), header)]);
+                *margin += reserved + slot.gap;
                 let align = if header {
                     Alignment::TOP
                 } else {
@@ -421,7 +519,11 @@ impl Document {
             if section.explicit {
                 let sheet = block(body).with_breakable(false).pack();
                 if measure(engine, base.chain(&styles), &sheet, width)? > h - top - bottom + 0.01 {
-                    typst::diag::bail!(Span::detached(), "vertical-overflow: explicit page");
+                    typst::diag::bail!(
+                        Span::detached(),
+                        "vertical-overflow: explicitPage[{}] exceeds its available height",
+                        index + 1
+                    );
                 }
                 body = sheet;
             }
@@ -644,7 +746,10 @@ impl Compiler {
             let styles = base.chain(&rules);
             let link = LocatorLink::measure(Location::new(1), Span::detached());
             let mut sizes = Vec::with_capacity(probes.len() * 2);
-            for (width, items) in probes {
+            for (width, mut items) in probes {
+                for item in &mut items {
+                    item.resolve_flex(&mut engine, styles)?;
+                }
                 let body = sequence(items, engine.world)?;
                 let size = Size::new(width.map_or(Abs::inf(), Abs::pt), Abs::inf());
                 let region = Region::new(size, Axes::splat(false));

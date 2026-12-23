@@ -29,6 +29,7 @@ import {
 	LayoutNode,
 	Renderer as Typst,
 } from '@moritzloewenstein/pdf-lib/typst';
+import { Renderer as Direct } from '@moritzloewenstein/pdf-lib/typst-direct';
 import * as remote from '@moritzloewenstein/pdf-lib/typst-remote';
 import {
 	createTypstRenderer,
@@ -47,6 +48,7 @@ const defaults: DocumentMetadata & PageMargins & CellDefaults = {
 	gridCell: { padding: 2 },
 };
 new Typst(defaults);
+new Direct(defaults).add(new Text('Direct'));
 new Typst({ pdfStandard: 'ua-1', title: 'Report', lang: 'en' });
 // @ts-expect-error Typst supports PDF/UA-1 only.
 new Typst({ pdfStandard: 'ua-2' });

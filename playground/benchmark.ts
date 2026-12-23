@@ -17,6 +17,7 @@ import {
 	Table,
 	Text,
 } from '../index.ts';
+import { Renderer as Direct } from '../typst-direct.ts';
 import type { PdfTestEngine } from './cases/types.ts';
 
 const pages = 10;
@@ -85,9 +86,7 @@ async function measure(
 				backgroundImage: workload === 'page' ? logo : null,
 			}
 		: {};
-	const renderer = direct
-		? new typst.Renderer({ ...options, direct })
-		: new Renderer(options);
+	const renderer = direct ? new Direct(options) : new Renderer(options);
 	if (workload === 'dynamic footers') {
 		renderer.setFooter(
 			({ pageNumber, totalPages }) =>

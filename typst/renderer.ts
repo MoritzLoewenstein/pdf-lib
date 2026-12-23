@@ -44,6 +44,7 @@ import {
 	typstColor,
 } from './delta-to-typst.ts';
 import { type DirectItem, directFlow } from './direct.ts';
+import { prepareDirectRow } from './direct-grid.ts';
 import { directCellText } from './direct-text.ts';
 import { type RendererOptions, TypstDocument } from './document.ts';
 import { cellMeasurement, GridLayout } from './local-table.ts';
@@ -155,6 +156,8 @@ export class Renderer extends TypstDocument {
 	}
 	/** @internal */
 	async prepareRow(item: Row) {
+		if (this.preparingDirect)
+			return prepareDirectRow(item, (items) => this.fitRowItems(items, item));
 		await prepareRow(item.nodes, item, item.settings, Node, (items) =>
 			this.fitRowItems(items, item),
 		);
@@ -222,6 +225,34 @@ export class Renderer extends TypstDocument {
 		const covered = new Set<Node>();
 		const probes = heightLimits(entries, height).filter((entry) => {
 			const { node, breakable, parent } = entry;
+			const item = items.get(node);
+			if (
+				item &&
+				(item.flex ||
+					(node instanceof Text && item.height !== undefined && !item.limit))
+			)
+				item.path = entry.path;
+			if (item?.flex || (parent && items.get(parent)?.flex)) {
+				covered.add(node);
+				checkHeight(entry, 0, errors);
+				return false;
+			}
+			// A breakable grid without repeated headers only needs to check
+			// each auto row against a fresh page, at the actual Typst track width.
+			if (
+				node instanceof GridLayout &&
+				breakable &&
+				!artwork.has(node) &&
+				node.canCheckRowsDuringLayout &&
+				item &&
+				'grid' in item.body
+			) {
+				const grid = item.body.grid as { lines: { available?: number }[] };
+				item.path = entry.path;
+				grid.lines[0].available = entry.limit - entry.insetHeight;
+				checkHeight(entry, 0, errors);
+				return false;
+			}
 			// The cell probe already measures its auto-height descendants together.
 			const inCell =
 				parent && (parent instanceof GridLayout || covered.has(parent));
@@ -249,17 +280,21 @@ export class Renderer extends TypstDocument {
 			const intrinsic =
 				node.settings.width === 'fit-content' &&
 				(node.settings.maxWidth !== undefined ||
-					parent instanceof Row ||
+					(parent instanceof Row &&
+						!parent.nativeFlex &&
+						!covered.has(parent)) ||
 					(!parent && node.maxWidth > this.contentWidth));
 			if (
-				items.has(node) &&
+				item &&
 				(intrinsic ||
 					(!breakable && (!inCell || node.fixedHeight >= 0)) ||
 					node instanceof GridLayout) &&
 				!artwork.has(node) &&
 				!(
 					node instanceof Text &&
-					(node.limitsHeight || node.settings.writingMode === 'sideways-lr')
+					(node.limitsHeight ||
+						node.settings.writingMode === 'sideways-lr' ||
+						(!parent && node.fixedHeight >= 0 && !intrinsic && !item.limit))
 				)
 			)
 				return true;
@@ -1935,13 +1970,18 @@ export class Renderer extends TypstDocument {
 							diagnostic.message === reason ||
 							diagnostic.message.includes(`panicked with: ${reason}`),
 					);
+					const nativeOverflow = diagnostic.message.match(
+						/^(vertical-overflow|horizontal-overflow): (?:([^ ]+\[\d+\]) )?/,
+					);
 					if (missing) {
 						diagnostic.code = 'invalid-reference';
 						diagnostic.message = `Unknown reference: #${missing[1]}`;
-					} else if (diagnostic.message.startsWith('vertical-overflow:')) {
-						diagnostic.code = 'vertical-overflow';
-					} else if (diagnostic.message.startsWith('horizontal-overflow:')) {
-						diagnostic.code = 'horizontal-overflow';
+					} else if (nativeOverflow) {
+						diagnostic.code =
+							nativeOverflow[1] === 'vertical-overflow'
+								? 'vertical-overflow'
+								: 'horizontal-overflow';
+						if (nativeOverflow[2]) diagnostic.path = nativeOverflow[2];
 					} else if (overflow) {
 						diagnostic.code =
 							overflow === referenceVerticalOverflow

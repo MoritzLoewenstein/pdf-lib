@@ -12,7 +12,7 @@ use typst::text::{
     BottomEdgeMetric, Lang, LinebreakElem, StrikeElem, TopEdgeMetric, UnderlineElem, WritingScript,
 };
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Text {
     family: String,
@@ -35,7 +35,7 @@ pub(super) struct Text {
     paragraphs: Vec<Paragraph>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Paragraph {
     size: f64,
@@ -56,7 +56,7 @@ struct Paragraph {
     wrapped: Option<Vec<Run>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct List {
     ordered: bool,
@@ -65,14 +65,14 @@ struct List {
     items: Vec<ItemText>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ItemText {
     runs: Vec<Run>,
     children: Vec<Text>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PageField {
     #[serde(default)]
@@ -81,7 +81,7 @@ struct PageField {
     digits: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Run {
     text: String,
@@ -462,6 +462,27 @@ fn custom_paragraph(body: Content, advance: f64) -> BlockElem {
             .styled(TextElem::bottom_edge.set(bottom));
         typst_layout::layout_fragment(engine, &body, locator, styles, regions)
     })
+}
+
+pub(super) fn label_styles(size: f64, factor: f64) -> SourceResult<Styles> {
+    if size <= 0. || factor < 1. {
+        typst::diag::bail!(Span::detached(), "Invalid cell typography");
+    }
+    let mut styles = Styles::new();
+    styles.set(AlignElem::alignment, Alignment::LEFT);
+    styles.set(TextElem::size, TextSize(Abs::pt(size).into()));
+    styles.set(TextElem::weight, FontWeight::REGULAR);
+    styles.set(
+        TextElem::top_edge,
+        TopEdge::Length(Em::new(factor / 2. + 0.312).into()),
+    );
+    styles.set(
+        TextElem::bottom_edge,
+        BottomEdge::Length(Em::new(0.312 - factor / 2.).into()),
+    );
+    styles.set(ParElem::spacing, Abs::zero().into());
+    styles.set(ParElem::leading, Abs::zero().into());
+    Ok(styles)
 }
 
 impl Text {

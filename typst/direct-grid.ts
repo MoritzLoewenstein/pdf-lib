@@ -1,18 +1,19 @@
 import { prepareRow } from '../shared/flex.ts';
 import { alignment } from '../shared/node-settings.ts';
-import { isEmptyCell } from '../shared/table.ts';
+import { isEmptyCell, isPlainCell } from '../shared/table.ts';
 import type { BackgroundSettings } from '../shared/types.ts';
 import { rgba } from './direct.ts';
 import type { directBackground } from './direct-image.ts';
 import { directCellText, directText } from './direct-text.ts';
 import type { TypstDocument } from './document.ts';
-import { Node, RichTextFlow, Row, Text } from './nodes.ts';
-import type { GridBase } from './table.ts';
+import { Column, Node, RichTextFlow, Row, Text } from './nodes.ts';
+import { GridBase } from './table.ts';
 
 type Lower = (node: Node) => unknown;
 type Background = Awaited<ReturnType<typeof directBackground>>;
 type Track = number | { fr: number } | null;
 type Cell = {
+	label?: string;
 	item?: unknown;
 	text?: unknown;
 	flex?: boolean;
@@ -26,12 +27,51 @@ type Cell = {
 	limit?: number;
 };
 
+// A cell's track already bounds its label stack. No sibling needs the
+// individual widths in JavaScript before Typst places the complete stack.
+function cellLabels(row: Row) {
+	if (
+		row.settings.width !== 'fit-content' ||
+		row.nodes.length < 2 ||
+		row.settings.flexWrap === 'wrap' ||
+		row.minHeight ||
+		row.fixedHeight >= 0 ||
+		!row.renderer.usesLatinDirection
+	)
+		return;
+	let parent = row.parent;
+	while (parent instanceof Column && parent.settings.width !== 'fit-content')
+		parent = parent.parent;
+	if (!(parent instanceof GridBase)) return;
+	if (
+		row.nodes.every(
+			(node): node is Text =>
+				node instanceof Text &&
+				node.plainText &&
+				node.settings.width === 'fit-content' &&
+				!node.settings.flexGrow &&
+				node.settings.maxWidth === undefined &&
+				['start', 'stretch'].includes(
+					alignment(row.settings.alignItems, node.settings.alignSelf) ??
+						'stretch',
+				),
+		)
+	)
+		return row.nodes;
+}
+
 // A fit-content sibling is still unmeasured here. Typst can resolve a zero-
 // basis grower against the space left over by an auto track in the same grid.
-export async function prepareDirectRow(row: Row) {
+export async function prepareDirectRow(
+	row: Row,
+	fit?: (items: Node[]) => Promise<void>,
+) {
 	const grows = ({ settings: s }: Node) =>
 		s.flexGrow || (s.width === undefined && s.flexBasis === undefined);
 	row.nativeFlex =
+		(!fit ||
+			(row.settings.width !== 'fit-content' &&
+				row.nodes.every((node) => node instanceof Text && node.plainText))) &&
 		row.settings.flexWrap !== 'wrap' &&
 		row.nodes.some((n) => !grows(n) && n.settings.width === 'fit-content') &&
 		row.nodes.some(grows) &&
@@ -45,11 +85,11 @@ export async function prepareDirectRow(row: Row) {
 					s.flexBasis === undefined
 				),
 		);
-	if (row.nativeFlex) {
+	if (row.nativeFlex || cellLabels(row)) {
 		await Promise.all(row.nodes.map((child) => child.prepareForRender()));
 		return;
 	}
-	await prepareRow(row.nodes, row, row.settings, Node);
+	await prepareRow(row.nodes, row, row.settings, Node, fit);
 	row.wrap();
 }
 
@@ -68,14 +108,17 @@ function rowLine(
 	const gutters: number[] = [];
 	// Intrinsic labels in an unbreakable table cell form one horizontal
 	// stack. A grid would add a separate tagged group around each label.
-	const labels = row.stackLabels();
+	const intrinsic = cellLabels(row);
+	const labels = intrinsic ?? row.stackLabels();
 	if (
 		labels?.length &&
-		labels.every(
-			(label) =>
-				label.intrinsicSize?.width === label.width &&
-				label.intrinsicSize.height <= label.lineAdvance - label.leading + 0.01,
-		)
+		(intrinsic ||
+			labels.every(
+				(label) =>
+					label.intrinsicSize?.width === label.width &&
+					label.intrinsicSize.height <=
+						label.lineAdvance - label.leading + 0.01,
+			))
 	) {
 		return {
 			columns,
@@ -155,6 +198,12 @@ export function directGrid(
 		return { row: true, lines, lineGap: node.settings.rowGap };
 	}
 	const { tracks, table, rows, contents } = node.directTracks;
+	const labels =
+		!contents &&
+		renderer.useBundledFonts &&
+		renderer.paragraphFont().bundledBase
+			? [renderer.fontSize, renderer.lineHeight]
+			: undefined;
 	const cells: Cell[] = [];
 	const lines = [];
 	let header = 0;
@@ -182,6 +231,8 @@ export function directGrid(
 			if (child !== undefined) {
 				cell.item = lower(node.layoutChildren[child]);
 				if (cell.item === undefined) return;
+			} else if (labels && isPlainCell(content)) {
+				cell.label = content;
 			} else if (!empty) {
 				cell.text = directCellText(content, renderer);
 				if (cell.text === undefined) return;
@@ -204,6 +255,7 @@ export function directGrid(
 		lines: [
 			{
 				table,
+				labels,
 				header,
 				cells,
 				columns: tracks.columns,

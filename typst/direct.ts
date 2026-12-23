@@ -23,6 +23,9 @@ import { GridBase } from './table.ts';
 
 export type DirectItem = {
 	body: object;
+	path?: string;
+	limit?: ReturnType<typeof directLimit>;
+	flex?: boolean;
 	height?: number;
 	width?: number;
 	gap?: number;
@@ -191,7 +194,22 @@ export async function directFlow(
 			body = node.measurementOnly ? { column: [] } : { image: art.get(node) };
 		} else if (node.constructor === Node) body = { column: [] };
 		else return;
-		const item = box(node, body, gap, grow);
+		const item: DirectItem = box(node, body, gap, grow);
+		if (
+			node instanceof Column &&
+			item.height !== undefined &&
+			item.width !== undefined &&
+			node.layoutChildren.some((child) => child.settings.flexGrow) &&
+			node.layoutChildren.every(
+				(child) =>
+					child.fixedHeight < 0 &&
+					!child.minHeight &&
+					(child instanceof Text || child instanceof Row) &&
+					!child.settings.href &&
+					!child.settings.backgroundImage,
+			)
+		)
+			item.flex = true;
 		placements?.set(node, item);
 		return item;
 	}

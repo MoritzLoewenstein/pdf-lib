@@ -37,7 +37,7 @@ fn sized(image: ImageElem, size: Size) -> Content {
         .pack()
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Image {
     path: String,
@@ -47,7 +47,7 @@ pub(super) struct Image {
     art: Artwork,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Artwork {
     x: f64,
@@ -134,7 +134,7 @@ impl BackgroundSize {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Background {
     path: String,
