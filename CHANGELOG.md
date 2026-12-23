@@ -1,16 +1,25 @@
 # Changelog
 
-## Unreleased
+## 3.6.0
+
+### Upgrading from 3.5.0
 
 - **Breaking:** The `/jspdf` renderer now requires `@moritzloewenstein/jspdf@^5.1.0` and its image codecs instead of upstream `jspdf`. Custom nodes that use `renderer.doc` directly should pass font bytes to `addFont()` and use `toUint8Array()` instead of `output()`.
-- Browser `Svg` nodes use jsPDF's built-in vector renderer. You no longer need to install `svg2pdf.js`. Embed images and styles in the SVG because the renderer ignores external references to them.
-- jsPDF embeds 8-bit RGB and grayscale PNGs faster while preserving resolution, colors and transparency.
 - **Breaking:** Replace `cellBorderWidth` with `cell: { borderWidth: … }` on `Grid`, `Table` and `TableOfContents`. The width still applies to all cells.
 - **Breaking:** `setEndOfDocument(node)` no longer accepts a second argument. Move backgrounds and borders to the closing node or a wrapping `Column`. The background covers that box, even on a separate closing page. Removed `EndOfDocumentBackground`.
-- `Grid`, `Table` and `Cell` support background colors and images in both engines. Configure cell defaults with `cell`, `gridCell` or `tableCell`. `emptyCells: 'hide'` hides cell backgrounds as well as borders.
 - **Breaking:** Renderer backgrounds now repeat at intrinsic size from the top left, just like box backgrounds. Set `backgroundSize: '100% 100%'` and `backgroundRepeat: 'no-repeat'` to restore page stretching.
-- jsPDF and Typst support raster backgrounds on boxes and pages with `backgroundImage`, `backgroundSize`, `backgroundPosition` (including `backgroundPositionX` and `backgroundPositionY`) and `backgroundRepeat`. Update the remote Typst worker before using backgrounds.
-- Plain `Text` and headings support `letterSpacing`, `textTransform`, `whiteSpace`, `lineClamp` and `textOverflow` in jsPDF and Typst. Use `textOverflow: 'ellipsis'` with a fixed height to mark the last complete line. `lineClamp` adds an ellipsis automatically when it truncates text. Set `textOverflow: 'clip'` to omit it.
+- Update the remote Typst worker before using backgrounds. The worker now measures image dimensions on the server.
+
+### Backgrounds and typography
+
+- jsPDF and Typst support raster backgrounds on boxes and pages with `backgroundImage`, `backgroundSize`, `backgroundPosition` (including `backgroundPositionX` and `backgroundPositionY`) and `backgroundRepeat`.
+- `Grid`, `Table` and `Cell` support background colors and images in both engines. Configure cell defaults with `cell`, `gridCell` or `tableCell`. `emptyCells: 'hide'` hides cell backgrounds as well as borders.
+- Plain `Text` and headings support `letterSpacing`, `textTransform`, `whiteSpace`, `lineClamp` and `textOverflow` in both engines. With a fixed height, `textOverflow: 'ellipsis'` marks the last complete line without disabling wrapping. `lineClamp` adds an ellipsis automatically when it truncates text. Set `textOverflow: 'clip'` to omit it.
+
+### jsPDF images
+
+- Browser `Svg` nodes use jsPDF's built-in vector renderer. You no longer need to install `svg2pdf.js`. Embed images and styles in the SVG because the renderer ignores external references to them.
+- jsPDF embeds 8-bit RGB and grayscale PNGs faster while preserving resolution, colors and transparency.
 
 ## 3.5.0
 

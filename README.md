@@ -54,7 +54,7 @@ Use [inline page numbers](docs/site/usage-guide.md#inline-page-numbers) in heade
 | `/jspdf`        | Renderer with jsPDF and Yoga. Install the peers below.                                                                         |
 | `/typst-util`   | Compile trusted Typst source or convert Quill Delta to source without loading WASM for the conversion.                         |
 
-For this checkout's `/jspdf` renderer, install the [scoped jsPDF package](https://www.npmjs.com/package/@moritzloewenstein/jspdf), standard font metrics and image codecs:
+For `/jspdf` in pdf-lib 3.6, install the [scoped jsPDF package](https://www.npmjs.com/package/@moritzloewenstein/jspdf), standard font metrics and image codecs:
 
 ```sh
 npm install @moritzloewenstein/jspdf@^5.1.0 \
@@ -163,9 +163,11 @@ TypeScript cannot inspect captured variables, recover erased settings, or prove 
   <img src="images/render-time.svg" alt="Median total warm render time in milliseconds for Typst and jsPDF across the shared playground examples, by release.">
 </picture>
 
-Each round times `toUint8Array()` across the [playground examples](playground/cases) common to all releases. The benchmark excludes startup and document construction. It uses each release’s examples, so the 3.3 result includes the switch to inline `Ref` counters.
+Each round times `toUint8Array()` across the [playground examples](playground/cases) common to all releases. The benchmark excludes startup and document construction. It uses each release’s examples and renderer, including inline `Ref` counters from 3.3 and the scoped jsPDF package from 3.6.
 
-### Individual examples in 3.5.0
+From 3.5 to 3.6, jsPDF took 41% less time in this run. Typst took 11% longer in the chart run, but the difference narrowed to 3% in a separate comparison that alternated the two versions over 30 measured rounds each (660 vs. 682 ms).
+
+### Individual examples in 3.6.0
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/render-time-examples-dark.svg">

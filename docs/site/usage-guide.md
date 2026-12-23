@@ -22,10 +22,10 @@ npm install @moritzloewenstein/pdf-lib
 
 ### Install for jsPDF
 
-For a build of pdf-lib from this checkout, install the scoped jsPDF package and the renderer's peers from npm. No separate jsPDF build is required.
+Starting with pdf-lib 3.6, install the scoped jsPDF package and the renderer's peers from npm:
 
 ```sh
-npm install @moritzloewenstein/jspdf@^5.1.0 \
+npm install @moritzloewenstein/pdf-lib@^3.6.0 @moritzloewenstein/jspdf@^5.1.0 \
   @depup/pdf-lib__standard-fonts@1.0.0-depup.0 fast-png@^8 fflate@^0.8.4 \
   modern-gif@^2.1.0 @nktkas/webp@^1 @stacksjs/ts-bmp@^0.1.1 @stacksjs/ts-webp@^0.1.7
 ```

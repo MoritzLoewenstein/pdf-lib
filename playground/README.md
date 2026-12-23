@@ -71,7 +71,9 @@ first. The script builds that version from the checkout when its entry contains
 only a version number. Replace that entry with the release pins after publishing.
 Use a full Git checkout with `tar` and access to the npm registry. The script
 downloads the pinned releases, verifies their SHA-512 hashes and extracts the
-matching cases and assets from Git. It uses the checkout’s installed dependencies.
+matching cases and assets from Git. For 3.0 through 3.5 it installs `jspdf@4.2.1`
+and `fast-justify@0.0.2` in a temporary directory with npm. Other dependencies
+come from the checkout.
 
 Each engine and release runs in two separate Node.js processes, reversing the
 order on the second pass. Each process warms up for two rounds, then measures
