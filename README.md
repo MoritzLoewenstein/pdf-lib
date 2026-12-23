@@ -54,15 +54,15 @@ Use [inline page numbers](docs/site/usage-guide.md#inline-page-numbers) in heade
 | `/jspdf`        | Renderer with jsPDF and Yoga. Install the peers below.                                                                         |
 | `/typst-util`   | Compile trusted Typst source or convert Quill Delta to source without loading WASM for the conversion.                         |
 
-For `/jspdf` in pdf-lib 3.6, install the [scoped jsPDF package](https://www.npmjs.com/package/@moritzloewenstein/jspdf), standard font metrics and image codecs:
+For `/jspdf` in pdf-lib 3.7, install the [scoped jsPDF package](https://www.npmjs.com/package/@moritzloewenstein/jspdf) and its peers:
 
 ```sh
-npm install @moritzloewenstein/jspdf@^5.1.0 \
+npm install @moritzloewenstein/jspdf@^6.0.0 @moritzloewenstein/svg-pdf@^0.2.0 \
   @depup/pdf-lib__standard-fonts@1.0.0-depup.0 fast-png@^8 fflate@^0.8.4 \
   modern-gif@^2.1.0 @nktkas/webp@^1 @stacksjs/ts-bmp@^0.1.1 @stacksjs/ts-webp@^0.1.7
 ```
 
-jsPDF includes vector SVG rendering in browsers. For SVG in Node.js, use Typst. If you're using pdf-lib 3.5.0, follow the [3.5.0 installation instructions](docs/site/usage-guide.md#install-for-jspdf) instead.
+jsPDF 6 renders vector SVG in Node.js and browsers without a DOM. For pdf-lib 3.5 or 3.6, follow the [installation instructions for earlier versions](docs/site/usage-guide.md#install-for-jspdf).
 
 ## Generate Typst for a separate compiler
 
@@ -165,9 +165,11 @@ TypeScript cannot inspect captured variables, recover erased settings, or prove 
 
 Each round times `toUint8Array()` across the [playground examples](playground/cases) common to all releases. The benchmark excludes startup and document construction. It uses each release’s examples and renderer, including inline `Ref` counters from 3.3 and the scoped jsPDF package from 3.6.
 
-From 3.5 to 3.6, jsPDF took 41% less time in this run. Typst took 11% longer in the chart run, but the difference narrowed to 3% in a separate comparison that alternated the two versions over 30 measured rounds each (660 vs. 682 ms).
+In this run, the eight shared examples took 601 ms with jsPDF in 3.7, down from 631 ms in 3.6. Typst took 672 ms, up from 667 ms. These examples don't use SVG.
 
-### Individual examples in 3.6.0
+In a separate Chromium benchmark, rendering 30 copies of the [vector SVG fixture](tests/fixtures/vector.svg) with jsPDF took **18.8 ms in 3.7 versus 40.0 ms in 3.6** (median of 80 warm renders per version). Both versions preserved vector paths and gradients. Version 3.7 also rendered the same document in Node.js in 21.6 ms.
+
+### Individual examples in 3.7.0
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/render-time-examples-dark.svg">

@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.7.0
+
+- **Breaking:** The `/jspdf` renderer now requires `@moritzloewenstein/jspdf@^6.0.0`. Install `@moritzloewenstein/svg-pdf@^0.2.0` for SVG support. Custom drawing code that called `addSvg` directly should use `renderSvg` from `@moritzloewenstein/jspdf/svg` instead.
+- `Svg` now renders vector paths, gradients and selectable text in Node.js and browsers without a browser DOM. The jsPDF renderer reports skipped external images and other SVG warnings as `svg-warning` in `diagnostics.warnings`.
+- Fixed misplaced links inside SVGs stretched with `objectFit: 'fill'` in jsPDF.
+
 ## 3.6.0
 
 ### Upgrading from 3.5.0

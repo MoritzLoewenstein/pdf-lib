@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { Svg } from '../index.ts';
 import * as jspdf from '../jspdf.ts';
 import * as typst from '../typst.ts';
+import { firstPage } from './integration/helpers.ts';
 import { renderPdf } from './render-pdf.ts';
 
 const fixture = new URL('./fixtures/vector.svg', import.meta.url);
@@ -110,51 +111,101 @@ describe.each([
 	});
 });
 
-it('gives an actionable error for jsPDF Svg rendering in Node', async () => {
+it('scales embedded jsPDF links with stretched SVG artwork', async () => {
 	const renderer = new jspdf.Renderer();
-	renderer.add(new Svg(source));
+	renderer.add(
+		new Svg(source, {
+			width: 120,
+			height: 120,
+			objectFit: 'fill',
+			href: 'https://example.org/node',
+		}),
+	);
+	const { annotations } = await firstPage(
+		new Uint8Array(await renderPdf(renderer)),
+	);
+	const [left, , , top] = annotations.find(
+		(a) => a.url === 'https://example.org/node',
+	).rect;
+	const circle = annotations.find(
+		(a) => a.url === 'https://example.org/inside-svg',
+	);
+	// The circle spans x=162..214, y=19..71. Only its width is halved.
+	expect(circle.rect).toEqual(
+		[left + 81, top - 71, left + 107, top - 19].map((n) => expect.closeTo(n)),
+	);
+});
+
+it('reports skipped external SVG images without failing the PDF', async () => {
+	const renderer = new jspdf.Renderer();
+	renderer.add(
+		new Svg(
+			'<svg><image href="https://example.org/x.png" width="20" height="10"/></svg>',
+		),
+	);
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	expect(pdf).not.toBeNull();
+	expect(diagnostics.warnings).toContainEqual({
+		code: 'svg-warning',
+		message: 'External image skipped',
+	});
+});
+
+it('reports malformed SVG during jsPDF rendering with fixed dimensions', async () => {
+	const renderer = new jspdf.Renderer();
+	renderer.add(new Svg('<svg><g></svg>', { width: 60, height: 30 }));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	expect(pdf).toBeNull();
 	expect(diagnostics.errors).toMatchObject([
 		{
 			code: 'render-failed',
-			message: expect.stringContaining('Use the Typst backend for SVG in Node'),
+			message: expect.stringContaining('Invalid SVG'),
 		},
 	]);
 });
 
-it('embeds Typst SVG vectors, node links and alt text without rasterizing', async () => {
-	const renderer = new typst.Renderer();
-	renderer.add(
-		new Svg(source, {
-			width: 240,
-			height: 'auto',
-			href: 'https://example.org/node',
-			alt: 'Vector artwork',
-		}),
-	);
-	const task = getDocument({
-		data: new Uint8Array(await renderPdf(renderer)),
-	});
-	try {
-		const pdf = await task.promise;
-		expect(pdf.numPages).toBe(1);
-		const page = await pdf.getPage(1);
-		const operations = await page.getOperatorList();
-		expect(operations.fnArray).toContain(OPS.constructPath);
-		expect(operations.fnArray).not.toContain(OPS.paintImageXObject);
-		expect(
-			(await page.getTextContent()).items.flatMap((item) =>
-				'str' in item ? [item.str] : [],
-			),
-		).toContain('SVG label');
-		expect(
-			(await page.getAnnotations()).map((annotation) => annotation.url),
-		).toContain('https://example.org/node');
-		expect(JSON.stringify(await page.getStructTree())).toContain(
-			'Vector artwork',
+it.each([
+	['jsPDF', jspdf],
+	['Typst', typst],
+] as const)(
+	'%s embeds SVG vectors, text and node links without rasterizing',
+	async (name, api) => {
+		const renderer = new api.Renderer();
+		renderer.add(
+			new Svg(source, {
+				width: 240,
+				height: 'auto',
+				href: 'https://example.org/node',
+				alt: 'Vector artwork',
+			}),
 		);
-	} finally {
-		await task.destroy();
-	}
-});
+		const task = getDocument({
+			data: new Uint8Array(await renderPdf(renderer)),
+		});
+		try {
+			const pdf = await task.promise;
+			expect(pdf.numPages).toBe(1);
+			const page = await pdf.getPage(1);
+			const operations = await page.getOperatorList();
+			expect(operations.fnArray).toContain(OPS.constructPath);
+			expect(operations.fnArray).toContain(OPS.clip);
+			if (name === 'jsPDF')
+				expect(operations.fnArray).toContain(OPS.shadingFill);
+			expect(operations.fnArray).not.toContain(OPS.paintImageXObject);
+			expect(
+				(await page.getTextContent()).items.flatMap((item) =>
+					'str' in item ? [item.str] : [],
+				),
+			).toContain('SVG label');
+			expect(
+				(await page.getAnnotations()).map((annotation) => annotation.url),
+			).toContain('https://example.org/node');
+			if (name === 'Typst')
+				expect(JSON.stringify(await page.getStructTree())).toContain(
+					'Vector artwork',
+				);
+		} finally {
+			await task.destroy();
+		}
+	},
+);

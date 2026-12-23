@@ -43,7 +43,7 @@ import { points } from '../shared/length.ts';
 import type { Node as AuthoredNode } from '../shared/nodes.ts';
 import type { PageDimensions } from '../shared/page-size.ts';
 import type { PageRenderContext, RendererOptions } from '../shared/renderer.ts';
-import { svgDimensions, svgSource } from '../shared/svg.ts';
+import { stretchSvg, svgDimensions, svgSource } from '../shared/svg.ts';
 import {
 	type AutoLinkBehavior,
 	DEFAULT_DECORATION_MARGIN,
@@ -272,26 +272,29 @@ export class Renderer extends Document<Node> {
 		return svgDimensions(await this.#loadSvg(source));
 	}
 
-	/** @internal Render trusted SVG as vector PDF content, using browser SVG text measurement. */
+	/** @internal Render SVG as vector PDF content. */
 	async renderSvg(
 		source: string,
 		x: number,
 		y: number,
 		width: number,
 		height: number,
+		stretch = false,
 	): Promise<void> {
-		if (typeof document === 'undefined' || typeof DOMParser === 'undefined') {
-			throw new Error(
-				'jsPDF Svg rendering requires a browser DOM. Use the Typst backend for SVG in Node.',
-			);
-		}
-		const { addSvg } = await import('@moritzloewenstein/jspdf/svg');
-		await addSvg(this.doc, await this.#loadSvg(source), {
-			x,
-			y,
-			width,
-			height,
-		});
+		const { renderSvg } = await import('@moritzloewenstein/jspdf/svg');
+		const xml = await this.#loadSvg(source);
+		const warnings = renderSvg(
+			this.doc,
+			stretch ? await stretchSvg(xml) : xml,
+			{
+				x,
+				y,
+				width,
+				height,
+			},
+		);
+		for (const message of warnings)
+			this.#diagnostics.warnings.push({ code: 'svg-warning', message });
 	}
 
 	#loadRaster(url: string): Promise<RasterImage> {

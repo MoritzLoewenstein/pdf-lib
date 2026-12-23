@@ -1,6 +1,6 @@
 # jsPDF or Typst?
 
-Choose **Typst** for native typesetting, tagged content or vector SVG in Node.js. Choose **jsPDF** for direct drawing or to avoid downloading the Typst compiler in a browser. Both accept the same document nodes from the package root, but line breaks and page counts can differ. Compare your document in the [Playground](./playground.html).
+Choose **Typst** for native typesetting or tagged content. Choose **jsPDF** for direct drawing or to avoid downloading the Typst compiler in a browser. Both accept the same document nodes from the package root, but line breaks and page counts can differ. Compare your document in the [Playground](./playground.html).
 
 To use Typst without downloading its compiler in the browser, [render on a server](./usage-guide.md#render-typst-on-a-server) with the experimental `/typst-remote` entry point. It has its own nodes and sends document content to a service you host. Choose one of the two local renderers below if the document must stay on the device.
 
@@ -10,7 +10,7 @@ To use Typst without downloading its compiler in the browser, [render on a serve
 | Layout         | Native blocks, grids and page flow. `measure()` uses Typst for auto-sized text.            | Yoga positions row children. The renderer measures text and splits content into pages. |
 | PDF structure  | Tagged headings, tables and contents lists. Figures support alternative text.              | Untagged. Headings and repeated table headers are visual only.                         |
 | Custom drawing | Generate Typst source for body nodes.                                                      | Draw through `renderer.doc` in `render(x, y)`.                                         |
-| Vector SVG     | Node.js and browsers.                                                                      | Requires a browser DOM. No extra package needed.                                       |
+| Vector SVG     | Node.js and browsers.                                                                      | Node.js and browsers with jsPDF 6 and `@moritzloewenstein/svg-pdf`.                    |
 
 ## Text and fonts
 
@@ -87,7 +87,7 @@ jsPDF converts WebP, GIF and BMP to JPEG, so it loses transparency and uses only
 
 Typst fits SVG artwork proportionally inside its viewport. jsPDF follows the SVG's `preserveAspectRatio`. Use the node's `href` for a clickable graphic across engines. Internal SVG links may be lost, and neither engine turns `<title>` or `<desc>` into PDF alternative text automatically.
 
-Use trusted SVG only. The jsPDF converter can load external resources. Embed assets and test filters, clipping, fonts and other browser-specific features with your actual artwork.
+Use self-contained SVGs. jsPDF 6 skips external images inside SVGs and reports rendering warnings as `svg-warning` in `diagnostics.warnings`. Filters and masks are unsupported. For pdf-lib 3.6.0 with jsPDF 5.1, SVG rendering requires a browser DOM.
 
 ## Custom nodes
 

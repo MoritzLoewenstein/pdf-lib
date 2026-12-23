@@ -66,7 +66,7 @@ it('does not enlarge scale-down SVGs and centers the omitted axis', async () => 
 		objectPosition: '25%',
 	});
 	await svg.attach(renderer).render(0, 0);
-	expect(draw).toHaveBeenCalledWith(vector, 40, 40, 240, 120);
+	expect(draw).toHaveBeenCalledWith(vector, 40, 40, 240, 120, false);
 });
 
 it('reserves the numeric flexGrow basis and centers capped artwork in the allocated width', async () => {
@@ -81,7 +81,7 @@ it('reserves the numeric flexGrow basis and centers capped artwork in the alloca
 	await row.attach(renderer).prepareForRender();
 	await svg.render(0, 0);
 	expect([svg.width, svg.height, image.width]).toEqual([180, 30, 120]);
-	expect(draw).toHaveBeenCalledWith(vector, 60, 0, 60, 30);
+	expect(draw).toHaveBeenCalledWith(vector, 60, 0, 60, 30, false);
 });
 
 it('keeps the same flex basis and capped width in Typst', async () => {

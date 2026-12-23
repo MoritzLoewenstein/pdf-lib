@@ -214,8 +214,11 @@ importers:
         specifier: 1.0.0-depup.0
         version: 1.0.0-depup.0
       '@moritzloewenstein/jspdf':
-        specifier: ^5.1.0
-        version: 5.1.0(@nktkas/webp@1.0.0)(@stacksjs/ts-bmp@0.1.1)(@stacksjs/ts-webp@0.1.7)(fast-png@8.0.0)(fflate@0.8.4)(modern-gif@2.1.0)
+        specifier: ^6.0.0
+        version: 6.0.0(@moritzloewenstein/svg-pdf@0.2.0)(@nktkas/webp@1.0.0)(@stacksjs/ts-bmp@0.1.1)(@stacksjs/ts-webp@0.1.7)(fast-png@8.0.0)(fflate@0.8.4)(modern-gif@2.1.0)
+      '@moritzloewenstein/svg-pdf':
+        specifier: ^0.2.0
+        version: 0.2.0
       '@nktkas/webp':
         specifier: ^1.0.0
         version: 1.0.0
@@ -406,10 +409,11 @@ packages:
   '@marijn/find-cluster-break@1.0.4':
     resolution: {integrity: sha512-Wy0V7+SGUjnF9/TkiM1hKVDPj7jKXduPNboMVtHTA8dySMURWqfg/JZ9E2Sq8JgSJmkl7k7Qe9FLeMSrSraWmQ==}
 
-  '@moritzloewenstein/jspdf@5.1.0':
-    resolution: {integrity: sha512-9gli9m6iak6KnqaF8rCFLp1WYhXpqPYJ6NN9b+J48aF6VYUPxxxQHCFufu/jJM0Qf1hY/sCtmb7YbMrXxpVvgQ==}
+  '@moritzloewenstein/jspdf@6.0.0':
+    resolution: {integrity: sha512-pU0D/8DFGAVn9frJYxI5UnBBYQx9d5fAT8B8wg+JS132eL/IMtKoqctoHzKftGpIW2r4w5N/Z6+krZbmlu4txQ==}
     engines: {node: '>=26.0.0'}
     peerDependencies:
+      '@moritzloewenstein/svg-pdf': ^0.2.0
       '@nktkas/webp': ^1.0.0
       '@stacksjs/ts-bmp': ^0.1.1
       '@stacksjs/ts-webp': ^0.1.7
@@ -417,6 +421,8 @@ packages:
       fflate: ^0.8.4
       modern-gif: ^2.1.0
     peerDependenciesMeta:
+      '@moritzloewenstein/svg-pdf':
+        optional: true
       '@nktkas/webp':
         optional: true
       '@stacksjs/ts-bmp':
@@ -429,6 +435,9 @@ packages:
         optional: true
       modern-gif:
         optional: true
+
+  '@moritzloewenstein/svg-pdf@0.2.0':
+    resolution: {integrity: sha512-fHExHXxvfY6EGmdZjz5SsqxlN2my9hrD/eAXk6bLEjkgdi1qlD0iDhHIKUvh1njzLxaIGq+rQKfbarTeGK7tXw==}
 
   '@napi-rs/canvas-android-arm64@1.2.1':
     resolution: {integrity: sha512-CtM+0Xieqc8jMyIm6sPLbnvDut4/BmSAP+HQnbbwPcw3ZG+bY1NhwndtpOzAPcNbIPyWuiShSF99/Ja7vYeXbw==}
@@ -884,6 +893,10 @@ packages:
   base64-js@1.5.1:
     resolution: {integrity: sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==}
 
+  boolbase@2.0.0:
+    resolution: {integrity: sha512-DkVaaQHymRhpYEYo9x1oo7Q7B0Y6KJUsjm3c9eTyFDby4MHLBTwZ6ZDWBel5zrYxj1WsZgC5oLpiz+93MluXeA==}
+    engines: {node: '>=20.19.0'}
+
   buffer@6.0.3:
     resolution: {integrity: sha512-FTiCpNxtwiZZHEZbcbTIcZjERVICn9yq/pDFkTl95/AxzD1naBctN7YO68riM/gLSDY7sdrMby8hofADYuuqOA==}
 
@@ -912,6 +925,14 @@ packages:
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
 
+  css-select@7.0.0:
+    resolution: {integrity: sha512-snmjEVXy+1LnwXdxhYvTMj1d9tOh4HxkA1YmoayVBeeyR2C14Pum7fcxJIm4SswYspVy866eYNwlH6xC3/VH5g==}
+    engines: {node: '>=20.19.0'}
+
+  css-what@8.1.0:
+    resolution: {integrity: sha512-P7VMq265N8+Qgb8o6dPpyGgq4oPa8kLaLKOadQva5Tk+JwPALXRh9TIqN3U4moxXJIUFrMFbgqg9D54FuWpGgQ==}
+    engines: {node: '>=20.19.0'}
+
   dequal@2.0.3:
     resolution: {integrity: sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==}
     engines: {node: '>=6'}
@@ -922,6 +943,22 @@ packages:
 
   devlop@1.1.0:
     resolution: {integrity: sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==}
+
+  dom-serializer@3.2.0:
+    resolution: {integrity: sha512-qSwy2wBIDAEcElArdIvo2TIarfWJuyKrtmNFPQ43l3ADeEdvXxTcmjFKb+Xw+1ryolATMQLCsecVnypTnFeHKg==}
+    engines: {node: '>=20.19.0'}
+
+  domelementtype@3.0.0:
+    resolution: {integrity: sha512-umCQid3jKbDmVjx8jGaW7uUykm4DEUeyV21hPxNMo2nV955DhUThwqyOIDtreepP31hl84X7G5U9ZfsWvIB3Pg==}
+    engines: {node: '>=20.19.0'}
+
+  domhandler@6.0.1:
+    resolution: {integrity: sha512-gYzvtM72ZtxQO0T048kd6HWSbbGCNOUwcnfQ01cqIJ4X2IYKFFHZ5mKvrQETcFXxsRObZulDaKmy//R7TPtsBg==}
+    engines: {node: '>=20.19.0'}
+
+  domutils@4.1.2:
+    resolution: {integrity: sha512-oSgrKh9KaGyxAsJSThQksmgAExC1H+pns6jiR63KYshmOIO96L5mt77RwcjsVT9SyRH/AyjLOVqORK49HQ+XAg==}
+    engines: {node: '>=20.19.0'}
 
   entities@9.0.0:
     resolution: {integrity: sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==}
@@ -1099,6 +1136,10 @@ packages:
     engines: {node: '>=20'}
     cpu: [x64, arm64]
     os: [win32]
+
+  nth-check@3.0.1:
+    resolution: {integrity: sha512-GX0gsdbGVCgnRgbeGaubfjpBXyYRWOOCVeYh08bSQvDZqxz5ndXs1OTfAt/h36G1xvI94YIspsI0sVFqAV9+RQ==}
+    engines: {node: '>=20.19.0'}
 
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
@@ -1478,14 +1519,21 @@ snapshots:
 
   '@marijn/find-cluster-break@1.0.4': {}
 
-  '@moritzloewenstein/jspdf@5.1.0(@nktkas/webp@1.0.0)(@stacksjs/ts-bmp@0.1.1)(@stacksjs/ts-webp@0.1.7)(fast-png@8.0.0)(fflate@0.8.4)(modern-gif@2.1.0)':
+  '@moritzloewenstein/jspdf@6.0.0(@moritzloewenstein/svg-pdf@0.2.0)(@nktkas/webp@1.0.0)(@stacksjs/ts-bmp@0.1.1)(@stacksjs/ts-webp@0.1.7)(fast-png@8.0.0)(fflate@0.8.4)(modern-gif@2.1.0)':
     optionalDependencies:
+      '@moritzloewenstein/svg-pdf': 0.2.0
       '@nktkas/webp': 1.0.0
       '@stacksjs/ts-bmp': 0.1.1
       '@stacksjs/ts-webp': 0.1.7
       fast-png: 8.0.0
       fflate: 0.8.4
       modern-gif: 2.1.0
+
+  '@moritzloewenstein/svg-pdf@0.2.0':
+    dependencies:
+      '@xmldom/xmldom': 0.9.12
+      css-select: 7.0.0
+      css-what: 8.1.0
 
   '@napi-rs/canvas-android-arm64@1.2.1':
     optional: true
@@ -1785,6 +1833,8 @@ snapshots:
 
   base64-js@1.5.1: {}
 
+  boolbase@2.0.0: {}
+
   buffer@6.0.3:
     dependencies:
       base64-js: 1.5.1
@@ -1814,6 +1864,16 @@ snapshots:
 
   crelt@1.0.7: {}
 
+  css-select@7.0.0:
+    dependencies:
+      boolbase: 2.0.0
+      css-what: 8.1.0
+      domhandler: 6.0.1
+      domutils: 4.1.2
+      nth-check: 3.0.1
+
+  css-what@8.1.0: {}
+
   dequal@2.0.3: {}
 
   detect-libc@2.1.2: {}
@@ -1821,6 +1881,24 @@ snapshots:
   devlop@1.1.0:
     dependencies:
       dequal: 2.0.3
+
+  dom-serializer@3.2.0:
+    dependencies:
+      domelementtype: 3.0.0
+      domhandler: 6.0.1
+      entities: 9.0.0
+
+  domelementtype@3.0.0: {}
+
+  domhandler@6.0.1:
+    dependencies:
+      domelementtype: 3.0.0
+
+  domutils@4.1.2:
+    dependencies:
+      dom-serializer: 3.2.0
+      domelementtype: 3.0.0
+      domhandler: 6.0.1
 
   entities@9.0.0: {}
 
@@ -1972,6 +2050,10 @@ snapshots:
 
   napi-windows-process-start-time@0.1.0:
     optional: true
+
+  nth-check@3.0.1:
+    dependencies:
+      boolbase: 2.0.0
 
   obug@3.0.0: {}
 

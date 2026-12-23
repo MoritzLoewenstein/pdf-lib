@@ -27,6 +27,7 @@ export interface Diagnostic extends DiagnosticNote {
 		| 'invalid-reference'
 		| 'invalid-page-break'
 		| 'empty-body-node'
+		| 'svg-warning'
 		| 'typst-warning'
 		| 'typst-error'
 		| 'render-failed';

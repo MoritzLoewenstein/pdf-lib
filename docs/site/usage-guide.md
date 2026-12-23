@@ -22,17 +22,18 @@ npm install @moritzloewenstein/pdf-lib
 
 ### Install for jsPDF
 
-Starting with pdf-lib 3.6, install the scoped jsPDF package and the renderer's peers from npm:
+For pdf-lib 3.7, install jsPDF 6 and its peers. The `Svg` node works in Node.js and browsers.
 
 ```sh
-npm install @moritzloewenstein/pdf-lib@^3.6.0 @moritzloewenstein/jspdf@^5.1.0 \
+npm install @moritzloewenstein/pdf-lib@^3.7.0 @moritzloewenstein/jspdf@^6.0.0 \
+  @moritzloewenstein/svg-pdf@^0.2.0 \
   @depup/pdf-lib__standard-fonts@1.0.0-depup.0 fast-png@^8 fflate@^0.8.4 \
   modern-gif@^2.1.0 @nktkas/webp@^1 @stacksjs/ts-bmp@^0.1.1 @stacksjs/ts-webp@^0.1.7
 ```
 
-The scoped package includes vector SVG rendering in browsers. Use self-contained SVGs because the renderer ignores external images and stylesheets. For SVG in Node.js, use Typst.
+For pdf-lib 3.6.0, pin `@moritzloewenstein/pdf-lib@3.6.0`, use `@moritzloewenstein/jspdf@^5.1.0` and omit `@moritzloewenstein/svg-pdf`. This version of jsPDF supports SVG only in browsers.
 
-For the published pdf-lib 3.5.0 release, use upstream jsPDF instead:
+For pdf-lib 3.5.0, use upstream jsPDF instead:
 
 ```sh
 npm install \

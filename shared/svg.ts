@@ -7,11 +7,7 @@ export function svgSource(source: string): string {
 		: source;
 }
 
-/** Intrinsic dimensions in CSS pixels; auto sizing uses one point per intrinsic pixel. */
-export async function svgDimensions(source: string): Promise<{
-	width: number;
-	height: number;
-}> {
+async function svgRoot(source: string) {
 	const document =
 		typeof DOMParser !== 'undefined'
 			? new DOMParser().parseFromString(source, 'image/svg+xml')
@@ -25,6 +21,22 @@ export async function svgDimensions(source: string): Promise<{
 	const root = document.documentElement;
 	if (root?.localName !== 'svg')
 		throw new Error('Expected an SVG root element.');
+	return root;
+}
+
+/** Stretch in SVG coordinates so link annotations scale with the artwork. */
+export async function stretchSvg(source: string) {
+	const root = await svgRoot(source);
+	root.setAttribute('preserveAspectRatio', 'none');
+	return 'outerHTML' in root ? root.outerHTML : root.toString();
+}
+
+/** Intrinsic dimensions in CSS pixels; auto sizing uses one point per intrinsic pixel. */
+export async function svgDimensions(source: string): Promise<{
+	width: number;
+	height: number;
+}> {
+	const root = await svgRoot(source);
 	const length = (attribute: string) => {
 		const value = root.getAttribute(attribute)?.trim();
 		if (!value) return;

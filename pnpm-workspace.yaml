@@ -2,4 +2,5 @@ allowBuilds:
   core-js: false
 minimumReleaseAgeExclude:
   - fast-justify@0.0.2
-  - "@moritzloewenstein/jspdf@5.1.0"
+  - "@moritzloewenstein/jspdf@6.0.0"
+  - "@moritzloewenstein/svg-pdf@0.2.0"

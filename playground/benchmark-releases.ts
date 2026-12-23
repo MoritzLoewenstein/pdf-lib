@@ -44,7 +44,13 @@ const releases = [
 		sha512:
 			'OR4gMMlvQ0hEO3At0jPuol0ANbli0DSZyZGWANgsxTl6WOGJC58Iz0Lk/5MRrUSBve+rZxI/iDcA6l1TgX9b7w==',
 	},
-	{ version: '3.6.0' },
+	{
+		version: '3.6.0',
+		commit: '548c2650ca6f9774115dd71d5259e46f1c610465',
+		sha512:
+			'p08ax1TBmviy5pI0uJ4/vh1gSKVSyRL5oyJYGETEK46MbeySUXCC4l+GigcTbbaf4mUZPvmalSiQ2U7bfet6yA==',
+	},
+	{ version: '3.7.0' },
 ];
 
 async function prepare(
@@ -131,22 +137,34 @@ async function benchmark() {
 	mkdirSync(output, { recursive: true });
 	const temp = mkdtempSync(join(output, 'releases-'));
 	const legacy = join(temp, 'legacy');
+	const jspdf5 = join(temp, 'jspdf5');
 	const directory = (version: string) =>
-		join(/^3\.[0-5]\./.test(version) ? legacy : temp, version);
+		join(
+			/^3\.[0-5]\./.test(version)
+				? legacy
+				: version === '3.6.0'
+					? jspdf5
+					: temp,
+			version,
+		);
 	const results: Results = {};
 	try {
 		// Only 3.0–3.5 used upstream jsPDF and the older justification algorithm.
-		mkdirSync(legacy);
-		execFileSync('npm', [
-			'install',
-			'--prefix',
-			legacy,
-			'--ignore-scripts',
-			'--no-audit',
-			'--no-fund',
-			'jspdf@4.2.1',
-			'fast-justify@0.0.2',
-		]);
+		for (const [dir, ...packages] of [
+			[legacy, 'jspdf@4.2.1', 'fast-justify@0.0.2'],
+			[jspdf5, '@moritzloewenstein/jspdf@5.1.0'],
+		]) {
+			mkdirSync(dir);
+			execFileSync('npm', [
+				'install',
+				'--prefix',
+				dir,
+				'--ignore-scripts',
+				'--no-audit',
+				'--no-fund',
+				...packages,
+			]);
+		}
 		for (const release of releases) {
 			console.log(`Preparing ${release.version}`);
 			await prepare(directory(release.version), release);
