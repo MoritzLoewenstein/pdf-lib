@@ -1,8 +1,30 @@
 import { expect, it } from 'vitest';
-import { Column, H1, Link, PageBreak, Text } from '../index.ts';
+import { Column, H1, Link, PageBreak, Svg, Text } from '../index.ts';
 import { Renderer } from '../typst.ts';
+import { openPdf, pagePixels } from './integration/helpers.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
 import { renderPdf } from './render-pdf.ts';
+
+it('reloads artwork when a new direct document reuses the same asset path', async () => {
+	for (const color of ['red', 'blue']) {
+		const renderer = new Renderer({ direct: true, margin: 10 });
+		renderer.add(
+			new Svg(
+				`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`,
+				{ width: 40, height: 40 },
+			),
+		);
+		const task = openPdf(new Uint8Array(await renderPdf(renderer)));
+		try {
+			const pixel = await pagePixels(await task.promise, 1);
+			expect(pixel(30, 30)).toEqual(
+				color === 'red' ? [255, 0, 0] : [0, 0, 255],
+			);
+		} finally {
+			await task.destroy();
+		}
+	}
+});
 
 it('uses the physical page size for direct footers after flowing content', async () => {
 	const renderer = new Renderer({ direct: true, size: [200, 300], margin: 10 });

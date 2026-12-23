@@ -146,7 +146,6 @@ export async function withDirectCompiler<T>(
 	try {
 		return run(compiler, overrides);
 	} finally {
-		compiler.finish();
 		if (fonts.length) compiler.free();
 	}
 }
@@ -245,30 +244,48 @@ export async function createCompiler(
 	}
 	return {
 		compile,
-		measureLabels(
-			labels: Set<string>,
-			size: number,
-			bold = false,
-			italic = false,
-			width?: number,
-			leading = 0,
-		) {
-			const values = compiler.measure_labels(
-				[...labels],
-				bundledFontFamily,
-				size,
-				bold,
-				italic,
-				width,
-				leading,
-			);
-			const sizes = new Map<string, { width: number; height: number }>();
-			let i = 0;
-			for (const label of labels)
-				sizes.set(label, { width: values[i++], height: values[i++] });
-			return sizes;
-		},
+		measureLabels: labelMeasurer(compiler),
 		overrides: fontData.overrides,
+	};
+}
+
+/** @internal */
+export function labelMeasurer(
+	compiler:
+		| import('./wasm/pkg/compiler.js').Compiler
+		| import('./wasm/pkg/direct.js').Compiler,
+) {
+	return function measureLabels(
+		labels: Set<string>,
+		size: number,
+		bold = false,
+		italic = false,
+		width?: number,
+		leading = 0,
+	) {
+		const values =
+			'measure_labels_json' in compiler
+				? compiler.measure_labels_json(
+						JSON.stringify([...labels]),
+						bundledFontFamily,
+						size,
+						bold,
+						italic,
+					)
+				: compiler.measure_labels(
+						[...labels],
+						bundledFontFamily,
+						size,
+						bold,
+						italic,
+						width,
+						leading,
+					);
+		const sizes = new Map<string, { width: number; height: number }>();
+		let i = 0;
+		for (const label of labels)
+			sizes.set(label, { width: values[i++], height: values[i++] });
+		return sizes;
 	};
 }
 

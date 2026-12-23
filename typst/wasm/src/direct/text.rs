@@ -262,7 +262,7 @@ impl Run {
 impl List {
     fn content(
         self,
-        job: &Job<'_>,
+        job: Resources<'_>,
         inline: impl Fn(Vec<Run>) -> SourceResult<Content>,
     ) -> SourceResult<Content> {
         let mut items = Vec::with_capacity(self.items.len());
@@ -465,7 +465,7 @@ fn custom_paragraph(body: Content, advance: f64) -> BlockElem {
 }
 
 impl Text {
-    pub(super) fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+    pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let span = Span::detached();
         if self.factor < 1. {
             typst::diag::bail!(span, "Invalid line height");

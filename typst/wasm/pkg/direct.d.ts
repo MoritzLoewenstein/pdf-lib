@@ -4,10 +4,15 @@ export { default } from './compiler.js';
 export class Compiler {
 	constructor(fonts: Uint8Array[]);
 	free(): void;
-	finish(): void;
-	measure(
+	measure_labels_json(
 		json: string,
-		width: number,
+		family: string,
+		size: number,
+		bold: boolean,
+		italic: boolean,
+	): Float64Array;
+	measure_batch(
+		json: string,
 		lang?: string,
 		files?: [string, Uint8Array][],
 	): Float64Array;
@@ -21,6 +26,6 @@ export class Compiler {
 		warnings: Diagnostic[],
 		exportMs: number,
 		pages: number[],
-		sizes: number[],
+		sizes: Float64Array,
 	];
 }

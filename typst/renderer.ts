@@ -32,6 +32,7 @@ import type { FontFaceOptions } from '../shared/types.ts';
 import {
 	createCompiler,
 	getDefaultCompiler,
+	labelMeasurer,
 	type TypstDocumentOptions,
 	timed,
 	withDirectCompiler,
@@ -160,28 +161,29 @@ export class Renderer extends TypstDocument {
 		item.wrap();
 	}
 	async #fitDirect(items: Node[]) {
-		const labels = items.filter((node) => node instanceof Text);
+		const remaining = await this.#measureLabels(items, 'direct');
+		const labels = remaining.filter((node) => node instanceof Text);
 		if (!labels.length) return;
 		const flows = await Promise.all(
 			labels.map((node) => directFlow(this, [node])),
 		);
+		const requests = flows.map((flow, i) => [
+			labels[i].parent?.innerWidth ?? this.contentWidth,
+			flow ?? [],
+		]);
 		await withDirectCompiler(
 			this.options.fontPreset,
 			this.styles,
 			this.options.directWasmUrl,
 			this.fonts,
 			(compiler) => {
-				for (const [i, node] of labels.entries()) {
-					const flow = flows[i];
-					if (!flow) continue;
-					const region = node.parent?.innerWidth ?? this.contentWidth;
-					const [width, height] = compiler.measure(
-						JSON.stringify(flow),
-						region,
-						this.lang,
-					);
-					node.fitLabel({ width, height });
-				}
+				const sizes = compiler.measure_batch(
+					JSON.stringify(requests),
+					this.lang,
+				);
+				for (const [i, node] of labels.entries())
+					if (flows[i])
+						node.fitLabel({ width: sizes[2 * i], height: sizes[2 * i + 1] });
 			},
 		);
 	}
@@ -190,7 +192,7 @@ export class Renderer extends TypstDocument {
 		this.#compiler = undefined;
 		this.#directPagination = undefined;
 	}
-	protected async directHeight(item: DirectItem) {
+	protected async directHeights(requests: [number, DirectItem[]][]) {
 		const files = Object.entries(await this.#files());
 		return withDirectCompiler(
 			this.options.fontPreset,
@@ -198,12 +200,7 @@ export class Renderer extends TypstDocument {
 			this.options.directWasmUrl,
 			this.fonts,
 			(compiler) =>
-				compiler.measure(
-					JSON.stringify([item]),
-					this.contentWidth,
-					this.lang,
-					files,
-				)[1],
+				compiler.measure_batch(JSON.stringify(requests), this.lang, files),
 		);
 	}
 	protected async checkDirectLayout(
@@ -222,8 +219,18 @@ export class Renderer extends TypstDocument {
 				artwork.add(node);
 			if (parent && artwork.has(node)) artwork.add(parent);
 		}
+		const covered = new Set<Node>();
 		const probes = heightLimits(entries, height).filter((entry) => {
 			const { node, breakable, parent } = entry;
+			// The cell probe already measures its auto-height descendants together.
+			const inCell =
+				parent && (parent instanceof GridLayout || covered.has(parent));
+			if (
+				inCell &&
+				node.fixedHeight < 0 &&
+				(node instanceof Column || node instanceof Row)
+			)
+				covered.add(node);
 			if (node instanceof Image || node.constructor === Node) {
 				heights.set(entry.node, entry.node.height);
 				checkHeight(entry, entry.node.height, errors);
@@ -246,7 +253,9 @@ export class Renderer extends TypstDocument {
 					(!parent && node.maxWidth > this.contentWidth));
 			if (
 				items.has(node) &&
-				(intrinsic || !breakable || node instanceof GridLayout) &&
+				(intrinsic ||
+					(!breakable && (!inCell || node.fixedHeight >= 0)) ||
+					node instanceof GridLayout) &&
 				!artwork.has(node) &&
 				!(
 					node instanceof Text &&
@@ -264,22 +273,23 @@ export class Renderer extends TypstDocument {
 				this.options.directWasmUrl,
 				this.fonts,
 				(compiler) => {
-					// Repeated cells and their descendants share the same probe within a pass.
-					const measurements = new Map<string, Float64Array>();
+					const labels = new Set<string>();
+					if (!this.lang && this.useBundledFonts)
+						for (const { node } of probes)
+							if (node instanceof GridLayout) node.collectLabels(labels);
+					const natural = labels.size
+						? labelMeasurer(compiler)(labels, this.fontSize)
+						: undefined;
+					const batch = measurementBatch();
+					const checks: ((sizes: Float64Array) => void)[] = [];
 					// An isolated cell cannot resolve a destination elsewhere in the PDF.
-					const probeJson = (item: object) =>
-						JSON.stringify([item], (key, value) =>
-							key === 'href' && value?.startsWith('#') ? undefined : value,
+					const measure = (item: object, width: number) =>
+						2 *
+						batch.measure(
+							JSON.stringify([width, [item]], (key, value) =>
+								key === 'href' && value?.startsWith('#') ? undefined : value,
+							),
 						);
-					const measure = (json: string, width: number) => {
-						const key = `${width}:${json}`;
-						let size = measurements.get(key);
-						if (!size) {
-							size = compiler.measure(json, width, this.lang);
-							measurements.set(key, size);
-						}
-						return size;
-					};
 					for (const entry of probes) {
 						const { node, parent } = entry;
 						if (node instanceof GridLayout) {
@@ -287,27 +297,46 @@ export class Renderer extends TypstDocument {
 							const cells = tracks.cellRows.map((row, i) =>
 								row.map(({ content, child }, j) => {
 									const width = cellWidths[i][j];
+									if (child !== undefined) {
+										const height = node.cellStackHeight(child);
+										if (height !== undefined) return { width, height };
+									} else if (typeof content === 'string') {
+										const size = natural?.get(content);
+										if (size && size.width <= width)
+											return {
+												width: size.width,
+												height: this.fontSize * this.lineHeight,
+											};
+									}
 									const cell =
 										child === undefined
 											? { body: { text: directCellText(content, this) } }
 											: items.get(node.layoutChildren[child]);
 									if (!cell) return undefined;
-									const json = probeJson(cell);
-									const [, height] = measure(json, width);
-									const measured =
-										child === undefined ? measure(json, width + 0.05)[0] : 0;
-									return { height, width: measured };
+									const h = measure(cell, width) + 1;
+									const w =
+										child === undefined
+											? measure(cell, width + 0.05)
+											: undefined;
+									const size = { height: 0, width: 0 };
+									checks.push((sizes) => {
+										size.height = sizes[h];
+										if (w !== undefined) size.width = sizes[w];
+									});
+									return size;
 								}),
 							);
-							const error = node.checkFit(
-								cells,
-								[],
-								[],
-								entry.limit,
-								entry.breakable,
-							);
-							if (error) errors.push({ ...error, path: entry.path });
-							else checkHeight(entry, node.measuredHeight ?? 0, errors);
+							checks.push(() => {
+								const error = node.checkFit(
+									cells,
+									[],
+									[],
+									entry.limit,
+									entry.breakable,
+								);
+								if (error) errors.push({ ...error, path: entry.path });
+								else checkHeight(entry, node.measuredHeight ?? 0, errors);
+							});
 							continue;
 						}
 						const item = items.get(node);
@@ -320,25 +349,36 @@ export class Renderer extends TypstDocument {
 							height: undefined,
 							width: intrinsic ? undefined : item.width,
 						};
-						const [width, natural] = measure(
-							probeJson(probe),
+						const offset = measure(
+							probe,
 							intrinsic
 								? Math.min(node.maxWidth, parent?.innerWidth ?? Infinity)
 								: (parent?.innerWidth ?? this.contentWidth),
 						);
-						if (intrinsic) {
-							widths.set(node, width);
-							if (node.settings.maxWidth !== undefined)
-								item.width = Math.min(width, node.maxWidth);
-						}
-						heights.set(node, natural);
-						if (
-							node instanceof Column &&
-							node.layoutChildren.some((child) => child.settings.flexGrow)
-						)
-							continue;
-						checkHeight(entry, natural, errors);
+						checks.push((sizes) => {
+							const width = sizes[offset],
+								natural = sizes[offset + 1];
+							if (intrinsic) {
+								widths.set(node, width);
+								if (node.settings.maxWidth !== undefined)
+									item.width = Math.min(width, node.maxWidth);
+							}
+							heights.set(node, natural);
+							if (
+								node instanceof Column &&
+								node.layoutChildren.some((child) => child.settings.flexGrow)
+							)
+								return;
+							checkHeight(entry, natural, errors);
+						});
 					}
+					const sizes = batch.expressions.size
+						? compiler.measure_batch(
+								`[${[...batch.expressions.keys()].join(',')}]`,
+								this.lang,
+							)
+						: new Float64Array();
+					for (const check of checks) check(sizes);
 				},
 			);
 		// Fractional blocks consume the entire track. CSS flex-grow instead
@@ -423,7 +463,9 @@ export class Renderer extends TypstDocument {
 	}
 
 	async #measureLabels(
-		...[items, mode]: [Node[], 'width' | 'fontBox'] | [LabelProbe[], 'height']
+		...[items, mode]:
+			| [Node[], 'width' | 'fontBox' | 'direct']
+			| [LabelProbe[], 'height']
 	) {
 		// Language affects shaping and hyphenation, but not the bundled line box.
 		if (
@@ -472,59 +514,69 @@ export class Renderer extends TypstDocument {
 			groups.set(key, group);
 		}
 		if (groups.size) {
-			const { measureLabels } = await this.#loadCompiler();
-			for (const group of groups.values()) {
-				const {
-					fontSize = this.fontSize,
-					fontWeight,
-					fontStyle,
-				} = group[0].node.settings;
-				// Measure each distinct character just once per face and size.
-				const { hint } = group[0];
-				const labels = new Set<string>();
-				if (hint) labels.add('…');
-				for (const { label } of group) {
-					if (hint) {
-						for (const char of label) labels.add(char);
-					} else labels.add(label);
+			const run = (measureLabels: ReturnType<typeof labelMeasurer>) => {
+				for (const group of groups.values()) {
+					const {
+						fontSize = this.fontSize,
+						fontWeight,
+						fontStyle,
+					} = group[0].node.settings;
+					// Measure each distinct character just once per face and size.
+					const { hint } = group[0];
+					const labels = new Set<string>();
+					if (hint) labels.add('…');
+					for (const { label } of group) {
+						if (hint) {
+							for (const char of label) labels.add(char);
+						} else labels.add(label);
+					}
+					const sizes = measureLabels(
+						labels,
+						fontSize,
+						fontWeight === 'bold',
+						fontStyle === 'italic',
+						group[0].probe?.width,
+					);
+					for (const { node, label, probe } of group) {
+						if (hint) {
+							node.limitWidths = sizes;
+							continue;
+						}
+						const measured = sizes.get(label);
+						if (!measured) {
+							remaining.push(node);
+							continue;
+						}
+						// The compiler returns stacked natural font boxes at zero leading.
+						const size = {
+							width: measured.width,
+							height:
+								(measured.height / bundledFontBoxEm) *
+									(node.settings.lineHeight ?? this.lineHeight) -
+								node.leading,
+						};
+						if (mode === 'width' || mode === 'direct') node.fitLabel(size);
+						else if (probe) probe.measuredHeight = size.height;
+						else if (node.parent instanceof Row) {
+							node.fittedWidth = Math.min(
+								node.maxWidth,
+								node.parent.innerWidth,
+								size.width,
+							);
+							if (node.fittedWidth === size.width) node.intrinsicSize = size;
+						}
+					}
 				}
-				const sizes = measureLabels(
-					labels,
-					fontSize,
-					fontWeight === 'bold',
-					fontStyle === 'italic',
-					group[0].probe?.width,
+			};
+			if (mode === 'direct')
+				await withDirectCompiler(
+					this.options.fontPreset,
+					this.styles,
+					this.options.directWasmUrl,
+					this.fonts,
+					(compiler) => run(labelMeasurer(compiler)),
 				);
-				for (const { node, label, probe } of group) {
-					if (hint) {
-						node.limitWidths = sizes;
-						continue;
-					}
-					const measured = sizes.get(label);
-					if (!measured) {
-						remaining.push(node);
-						continue;
-					}
-					// The compiler returns stacked natural font boxes at zero leading.
-					const size = {
-						width: measured.width,
-						height:
-							(measured.height / bundledFontBoxEm) *
-								(node.settings.lineHeight ?? this.lineHeight) -
-							node.leading,
-					};
-					if (mode === 'width') node.fitLabel(size);
-					else if (probe) probe.measuredHeight = size.height;
-					else if (node.parent instanceof Row) {
-						node.fittedWidth = Math.min(
-							node.maxWidth,
-							node.parent.innerWidth,
-							size.width,
-						);
-						if (node.fittedWidth === size.width) node.intrinsicSize = size;
-					}
-				}
-			}
+			else run((await this.#loadCompiler()).measureLabels);
 		}
 		return remaining;
 	}
@@ -593,7 +645,10 @@ export class Renderer extends TypstDocument {
 					this.options.directWasmUrl,
 					this.fonts,
 					(compiler) =>
-						compiler.measure(JSON.stringify(items), region, this.lang),
+						compiler.measure_batch(
+							JSON.stringify([[region, items]]),
+							this.lang,
+						),
 				);
 				return { width, height };
 			}
@@ -1327,7 +1382,7 @@ export class Renderer extends TypstDocument {
 					(sizes.length !== actual.length ||
 						actual.some((v, i) => v !== sizes[i]))
 				) {
-					sizes = actual;
+					sizes = Array.from(actual);
 					this.#directPagination = {
 						body: prepared.direct,
 						assetId: this.assetId,
@@ -1343,6 +1398,7 @@ export class Renderer extends TypstDocument {
 					continue;
 				}
 				let changed = false;
+				const comparisons: { id: string; pair: string }[] = [];
 				for (const [
 					i,
 					{ factory, id, sample, resolve, probe },
@@ -1353,32 +1409,31 @@ export class Renderer extends TypstDocument {
 					)
 						continue;
 					const label = this.linkText(factory, id, pages[i], totalPages);
-					if (sample !== undefined && sample !== label) {
-						const resized = await withDirectCompiler(
-							this.options.fontPreset,
-							this.styles,
-							this.options.directWasmUrl,
-							this.fonts,
-							(compiler) => {
-								const before = compiler.measure(
-									probe(sample),
-									Infinity,
-									this.lang,
-								);
-								const after = compiler.measure(
-									probe(label),
-									Infinity,
-									this.lang,
-								);
-								return before.some(
-									(value, i) => Math.abs(value - after[i]) > 0.01,
-								);
-							},
-						);
-						if (resized) this.changedLinks.add(`#${id}`);
-					}
+					if (sample !== undefined && sample !== label)
+						comparisons.push({
+							id,
+							pair: `[null,${probe(sample)}],[null,${probe(label)}]`,
+						});
 					resolve(label);
 					changed = true;
+				}
+				if (comparisons.length) {
+					const sizes = await withDirectCompiler(
+						this.options.fontPreset,
+						this.styles,
+						this.options.directWasmUrl,
+						this.fonts,
+						(compiler) =>
+							compiler.measure_batch(
+								`[${comparisons.map(({ pair }) => pair).join(',')}]`,
+								this.lang,
+							),
+					);
+					for (const [i, { id }] of comparisons.entries()) {
+						const [w, h, w2, h2] = sizes.subarray(4 * i, 4 * i + 4);
+						if (Math.abs(w - w2) > 0.01 || Math.abs(h - h2) > 0.01)
+							this.changedLinks.add(`#${id}`);
+					}
 				}
 				if (this.changedLinks.size) return null;
 				if (changed) {

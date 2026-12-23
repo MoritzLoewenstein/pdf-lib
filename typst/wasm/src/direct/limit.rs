@@ -41,7 +41,7 @@ enum Overflow {
 }
 
 impl Limit {
-    pub(super) fn content(self, mut body: Content, _job: &Job<'_>) -> SourceResult<Content> {
+    pub(super) fn content(self, mut body: Content) -> SourceResult<Content> {
         let span = Span::detached();
         if let Some(lines) = self.lines {
             if lines.advance <= 0. || lines.clamp == Some(0) {

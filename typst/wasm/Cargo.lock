@@ -1381,6 +1381,7 @@ name = "pdf-lib-typst"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "comemo",
  "js-sys",
  "rustybuzz",
  "serde",

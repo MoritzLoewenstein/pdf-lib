@@ -6,8 +6,10 @@ import { bundledFontFamily } from '../shared/font-preset.ts';
 import { loadImageBytes, rasterInfo } from '../shared/image-source.ts';
 import {
 	checkGeometry,
+	checkHeight,
 	checkPageBody,
 	checkWidths,
+	heightLimits,
 	inspectLayout,
 	type RenderDiagnostics,
 } from '../shared/layout-diagnostics.ts';
@@ -498,7 +500,9 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 		height: number,
 	): Promise<void>;
 
-	protected directHeight?(item: DirectItem): Promise<number>;
+	protected directHeights?(
+		requests: [number, DirectItem[]][],
+	): Promise<Float64Array>;
 
 	async #direct(
 		sections: Section[],
@@ -517,6 +521,28 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			{ items: object[]; height: number | undefined; gap: number }
 		>();
 		const updates: ((sizes: number[]) => Promise<void>)[] = [];
+		// Independent pages share a batch. Flush before a factory can read the
+		// reserved space, and again after callbacks replace provisional slots.
+		const requests: [number, DirectItem[]][] = [];
+		const checks: ((height: number) => void)[] = [];
+		const enqueue = (item: DirectItem, check: (height: number) => void) => {
+			requests.push([this.contentWidth, [item]]);
+			checks.push(check);
+		};
+		const flush = async () => {
+			if (!requests.length || !this.directHeights) return;
+			const sizes = await this.directHeights(requests);
+			for (const [i, check] of checks.entries()) check(sizes[2 * i + 1]);
+			requests.length = checks.length = 0;
+		};
+		const simple = (node: Node) =>
+			node instanceof Text &&
+			node.fixedHeight < 0 &&
+			node.settings.maxWidth === undefined &&
+			!node.settings.backgroundImage &&
+			!node.settings.href &&
+			!node.settings.pageParts &&
+			node.settings.writingMode === 'horizontal-tb';
 		const decorations = [];
 		for (const [index, section] of sections.entries()) {
 			const { size } = section;
@@ -546,7 +572,7 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 					const placements = new Map<Node, DirectItem>();
 					const flow = await directFlow(this, [node], false, placements);
 					if (flow?.length !== 1) return false;
-					if (this.checkDirectLayout)
+					if (this.checkDirectLayout && !simple(node))
 						await this.checkDirectLayout(entries, placements, Infinity);
 					else
 						checkWidths(
@@ -558,23 +584,23 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 								child.settings.width === 'fit-content' ? 0 : child.width,
 						);
 					if (
-						this.directHeight &&
+						this.directHeights &&
 						this.diagnostics.errors.length === previousErrors
 					) {
-						const measured =
-							node instanceof Image
-								? node.height
-								: await this.directHeight(flow[0]);
-						if (height !== undefined && measured > height + 0.01)
-							this.diagnostics.errors.push({
-								code: 'vertical-overflow',
-								path,
-								message: `${path} needs ${measured.toFixed(2)} pt; reserved height is ${height.toFixed(2)} pt.`,
-							});
-						if (sample) heights.sample(key, measured);
-						else if (height === undefined && page)
-							heights.reserve(key, page, measured, laidOutHeight);
-						result.height = height ?? (page ? heights.get(key) : measured);
+						const reserve = (measured: number) => {
+							if (height !== undefined && measured > height + 0.01)
+								this.diagnostics.errors.push({
+									code: 'vertical-overflow',
+									path,
+									message: `${path} needs ${measured.toFixed(2)} pt; reserved height is ${height.toFixed(2)} pt.`,
+								});
+							if (sample) heights.sample(key, measured);
+							else if (height === undefined && page)
+								heights.reserve(key, page, measured, laidOutHeight);
+							result.height = height ?? (page ? heights.get(key) : measured);
+						};
+						if (node instanceof Image) reserve(node.height);
+						else enqueue(flow[0], reserve);
 					}
 					items.push(flow[0]);
 					return true;
@@ -597,9 +623,9 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 						result.height = height ?? heights.get(key);
 					} else if (!(await at(index + 1, sections.length, !fixed))) return;
 					if (!fixed) {
-						laidOutHeight = result.height;
 						items.splice(0, items.length, { body: { column: [] } });
 						updates.push(async (sizes) => {
+							laidOutHeight = result.height;
 							const count = sizes.length / 2;
 							this.activePageSize = size;
 							items.length = 0;
@@ -644,6 +670,7 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			if ((head && !header) || (foot && !footer)) return;
 			decorations.push({ header, footer });
 		}
+		await flush();
 		// Resolve the tallest slot per page size before factories read contentHeight.
 		for (const [index, section] of sections.entries()) {
 			const { size, explicit, nodes } = section;
@@ -695,8 +722,27 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 				`section[${index}]`,
 				this.diagnostics.errors,
 			);
-			if (items && available > 0)
-				await this.checkDirectLayout?.(section.layout, items, available);
+			if (items && available > 0) {
+				if (
+					explicit &&
+					this.directHeights &&
+					section.layout.length === 1 &&
+					body.length === 1 &&
+					simple(nodes[0])
+				) {
+					checkWidths(
+						section.layout,
+						this.contentWidth,
+						Row,
+						this.diagnostics.errors,
+						(node) => (node.settings.width === 'fit-content' ? 0 : node.width),
+					);
+					const [entry] = heightLimits(section.layout, available);
+					enqueue(body[0], (measured) =>
+						checkHeight(entry, measured, this.diagnostics.errors),
+					);
+				} else await this.checkDirectLayout?.(section.layout, items, available);
+			}
 			for (const node of nodes) {
 				if (!node.hasFlowBreak) this.omitEmptyBodyNode(node);
 				for (const child of node.bodyDescendants)
@@ -720,6 +766,7 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 				continue;
 			pages.push({ size, explicit, body, header, footer, closing });
 		}
+		await flush();
 		const document = {
 			sections: pages,
 			margins: [marginLeft, marginTop, marginRight, marginBottom],
@@ -736,6 +783,7 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			try {
 				this.directLinks.length = bodyLinks;
 				for (const refresh of updates) await refresh(sizes);
+				await flush();
 				return JSON.stringify(document);
 			} finally {
 				this.preparingDirect = false;

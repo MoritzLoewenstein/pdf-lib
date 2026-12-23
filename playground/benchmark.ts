@@ -74,6 +74,7 @@ async function measure(
 	workload: (typeof workloads)[number],
 	prose = observation,
 	direct = false,
+	revision = '',
 ) {
 	const before = process.memoryUsage();
 	const start = performance.now();
@@ -128,7 +129,9 @@ async function measure(
 			continue;
 		}
 		const sheet = new Column({ width: renderer.contentWidth });
-		sheet.add(new Text(`Landscape survey ${page}`, { fontSize: 20 }));
+		sheet.add(
+			new Text(`Landscape survey ${page}${revision}`, { fontSize: 20 }),
+		);
 		switch (workload) {
 			case 'labels':
 			case 'tracking':
@@ -468,6 +471,7 @@ async function compareDirect() {
 						? `round ${i + warmups}`
 						: `${i + warmups}: ${observation}`,
 					direct,
+					` / ${i + warmups}`,
 				);
 				if (i >= 0) samples[name].push(sample);
 			}

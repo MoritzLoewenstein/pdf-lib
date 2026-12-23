@@ -70,6 +70,8 @@ Pass `new Renderer({ direct: true })` to `/typst` or `/typst-remote`. This exper
 
 Try rich text, lists, headings, links, page references, grids, tables, rows, nested columns, images, backgrounds, custom fonts and page decorations. The local renderer also supports `measure()` and JavaScript page and link callbacks. The default renderer is unchanged.
 
+Locally, JavaScript prepares the tree and batches any measurements it needs before layout. Each render pass sends the whole tree, assets and link targets to WASM. Typst returns the PDF, diagnostics, page sizes and destination pages. JavaScript callbacks that depend on pagination can trigger another pass. Remote rendering needs one multipart request and no client WASM.
+
 Custom layout nodes still use the source compiler for the whole document. Compare pagination and diagnostics on your documents before switching, especially for tightly constrained layouts.
 
 In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `directWasmUrl` and keep `wasmUrl` for fallback. Skip `init()` when measuring direct downloads: it warms the source compiler. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same documents. Add `--typography` or `--backgrounds` for the specialized suites.

@@ -17,6 +17,12 @@ export function cellMeasurement(renderer: Renderer, query: string) {
 }
 
 export class GridLayout extends GridBase {
+	/** @internal Fixed boxes and single-line labels need no second layout. */
+	cellStackHeight(index: number) {
+		const stack = this.stacks[index];
+		return stack?.sizes ? undefined : stack?.height;
+	}
+
 	/** @internal Both parent and cell probes need only the link sample. */
 	async prepareLinkProbes() {
 		for (const [child, body] of this.layoutChildren.entries()) {

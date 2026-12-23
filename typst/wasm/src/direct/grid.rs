@@ -93,7 +93,7 @@ struct Cell {
 }
 
 impl Grid {
-    pub(super) fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+    pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let mut lines = Vec::new();
         for line in self.lines {
             if !lines.is_empty() && self.line_gap != 0. {
@@ -265,7 +265,7 @@ pub(super) fn checked_cell(body: Content, limit: Option<f64>, text: bool) -> Con
 }
 
 impl Line {
-    fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+    fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         if let Some(gap) = self.stack {
             use typst::layout::{StackChild, StackElem};
             let mut labels = Vec::with_capacity(self.cells.len());

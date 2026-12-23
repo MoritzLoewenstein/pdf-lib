@@ -1,7 +1,7 @@
 //! Construct native Typst elements from placed nodes, without a source file.
 use super::*;
 use serde::Deserialize;
-use typst::comemo::Tracked;
+use typst::comemo::{Tracked, TrackedMut};
 use typst::diag::{At, SourceResult, Warned};
 use typst::foundations::{Args, Context, ContextElem, NativeFunc};
 use typst::foundations::{Label, OneOrMultiple, Smart::Custom, Value};
@@ -143,7 +143,9 @@ fn block(body: Content) -> BlockElem {
     BlockElem::new().with_body(Some(BlockBody::Content(body)))
 }
 
-fn sequence(items: Vec<Item>, job: &Job<'_>) -> SourceResult<Content> {
+type Resources<'a> = Tracked<'a, dyn World + 'a>;
+
+fn sequence(items: Vec<Item>, job: Resources<'_>) -> SourceResult<Content> {
     let mut children = Vec::with_capacity(items.len());
     for item in items {
         if item.gap > 0. {
@@ -162,7 +164,7 @@ fn target(id: &str) -> Label {
 }
 
 impl Item {
-    fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+    fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let container = matches!(self.body, Body::Column(_) | Body::Grid(_));
         let mut body = match self.body {
             Body::Break(weak) => return Ok(PagebreakElem::new().with_weak(weak).pack()),
@@ -188,7 +190,7 @@ impl Item {
             Body::Image(image) => image.content(job)?,
         };
         if let Some(limit) = self.limit {
-            body = limit.content(body, job)?;
+            body = limit.content(body)?;
         }
         if let Some(id) = self.id {
             body = MetadataElem::new(Value::None).pack().labelled(target(&id)) + body;
@@ -320,12 +322,8 @@ fn defaults(lang: Option<&str>) -> SourceResult<Styles> {
 }
 
 impl Document {
-    fn content(
-        self,
-        job: &Job<'_>,
-        engine: &mut Engine,
-        base: StyleChain,
-    ) -> SourceResult<Content> {
+    fn content(self, engine: &mut Engine, base: StyleChain) -> SourceResult<Content> {
+        let job = engine.world;
         let mut styles = defaults(self.lang.as_deref())?;
         if let Some(title) = self.title {
             styles.set(DocumentElem::title, Some(TextElem::packed(title)));
@@ -478,6 +476,39 @@ fn resolve_fonts(value: &mut serde_json::Value, families: &[String]) {
     }
 }
 
+// Cache element construction like Typst's source evaluation. Reads through
+// World make a new image or font invalidate a hit even at the same path.
+#[comemo::memoize]
+fn prepare(
+    json: &str,
+    families: &[String],
+    world: Tracked<dyn World + '_>,
+    sink: TrackedMut<Sink>,
+    styles: StyleChain,
+) -> SourceResult<Content> {
+    let parsed = if families.is_empty() {
+        serde_json::from_str::<Document>(json)
+    } else {
+        serde_json::from_str(json).and_then(|mut value| {
+            resolve_fonts(&mut value, families);
+            serde_json::from_value(value)
+        })
+    };
+    let Ok(doc) = parsed else {
+        typst::diag::bail!(Span::detached(), "Invalid flow document");
+    };
+    let traced = Traced::default();
+    let mut engine = Engine {
+        world,
+        library: &LIBRARY,
+        introspector: Protected::new(EmptyIntrospector.track()),
+        traced: traced.track(),
+        sink,
+        route: Route::default(),
+    };
+    doc.content(&mut engine, styles)
+}
+
 impl Job<'_> {
     pub(super) fn direct(
         &self,
@@ -486,30 +517,17 @@ impl Job<'_> {
     ) -> Warned<SourceResult<PagedDocument>> {
         let mut sink = Sink::new();
         let output = (|| {
-            let parsed = if families.is_empty() {
-                serde_json::from_str::<Document>(json)
-            } else {
-                serde_json::from_str(json).and_then(|mut value| {
-                    resolve_fonts(&mut value, families);
-                    serde_json::from_value(value)
-                })
-            };
-            let Ok(doc) = parsed else {
-                typst::diag::bail!(Span::detached(), "Invalid flow document");
-            };
             let traced = Traced::default();
             let target = TargetElem::target.set(Target::Paged).wrap();
             let base = StyleChain::new(&LIBRARY.styles);
             let styles = base.chain(&target);
-            let mut engine = Engine {
-                world: (self as &dyn World).track(),
-                library: &LIBRARY,
-                introspector: Protected::new(EmptyIntrospector.track()),
-                traced: traced.track(),
-                sink: sink.track_mut(),
-                route: Route::default(),
-            };
-            let content = doc.content(self, &mut engine, styles)?;
+            let content = prepare(
+                json,
+                families,
+                (self as &dyn World).track(),
+                sink.track_mut(),
+                styles,
+            )?;
             // Only repeat layout when a reference actually depends on another pass.
             let mut previous: Option<PagedDocument> = None;
             for _ in 0..5 {
@@ -565,15 +583,39 @@ fn direct_files(files: Array<ArrayTuple<(JsString, Uint8Array)>>) -> HashMap<Str
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 impl Compiler {
-    // Age cached layouts once per batch, not once per cell measurement.
-    pub fn finish(&self) {
-        typst::comemo::evict(4);
-    }
-
-    pub fn measure(
+    // Passing a JS array would call back into JS twice for every label.
+    pub fn measure_labels_json(
         &self,
         json: &str,
-        width: f64,
+        family: &str,
+        size: f64,
+        bold: bool,
+        italic: bool,
+    ) -> Result<Vec<f64>, JsValue> {
+        let labels: Vec<String> =
+            serde_json::from_str(json).map_err(|_| JsValue::from_str("Invalid labels"))?;
+        let job = Job {
+            compiler: self,
+            files: HashMap::new(),
+            timestamp: Date::now(),
+        };
+        job.measure(
+            labels.into_iter(),
+            family,
+            size,
+            bold,
+            italic,
+            None,
+            0.,
+            false,
+        )
+        .map_err(|errors| job.diagnostics(&errors, &[]).into())
+    }
+
+    // One world and style chain for every independent probe in a layout pass.
+    pub fn measure_batch(
+        &self,
+        json: &str,
         lang: Option<String>,
         files: Option<Array<ArrayTuple<(JsString, Uint8Array)>>>,
     ) -> Result<Vec<f64>, JsValue> {
@@ -584,10 +626,9 @@ impl Compiler {
         };
         let mut sink = Sink::new();
         let result = (|| -> SourceResult<Vec<f64>> {
-            let Ok(items) = serde_json::from_str(json) else {
+            let Ok(probes) = serde_json::from_str::<Vec<(Option<f64>, Vec<Item>)>>(json) else {
                 typst::diag::bail!(Span::detached(), "Invalid measurement")
             };
-            let body = sequence(items, &job)?;
             let traced = Traced::default();
             let mut engine = Engine {
                 world: (&job as &dyn World).track(),
@@ -602,16 +643,23 @@ impl Compiler {
             let base = StyleChain::new(&LIBRARY.styles);
             let styles = base.chain(&rules);
             let link = LocatorLink::measure(Location::new(1), Span::detached());
-            let region = Region::new(Size::new(Abs::pt(width), Abs::inf()), Axes::splat(false));
-            let frame = typst_layout::layout_frame(
-                &mut engine,
-                &body,
-                Locator::link(&link),
-                styles,
-                region,
-            )?;
-            Ok(vec![frame.width().to_pt(), frame.height().to_pt()])
+            let mut sizes = Vec::with_capacity(probes.len() * 2);
+            for (width, items) in probes {
+                let body = sequence(items, engine.world)?;
+                let size = Size::new(width.map_or(Abs::inf(), Abs::pt), Abs::inf());
+                let region = Region::new(size, Axes::splat(false));
+                let frame = typst_layout::layout_frame(
+                    &mut engine,
+                    &body,
+                    Locator::link(&link),
+                    styles,
+                    region,
+                )?;
+                sizes.extend([frame.width().to_pt(), frame.height().to_pt()]);
+            }
+            Ok(sizes)
         })();
+        typst::comemo::evict(4);
         result.map_err(|errors| job.diagnostics(&errors, &sink.warnings()).into())
     }
 
@@ -627,7 +675,7 @@ impl Compiler {
             timestamp: Date::now(),
         };
         let compiled = job.direct(json, &[]);
-        compiled
+        let result = compiled
             .output
             .map_err(|errors| job.diagnostics(&errors, &compiled.warnings).into())
             .and_then(|doc| {
@@ -641,15 +689,18 @@ impl Compiler {
                         .and_then(|loc| doc.introspector().page(loc));
                     pages.push(&JsValue::from(page.map_or(0, |n| n.get())));
                 }
-                let sizes = Array::new();
+                let mut sizes = Vec::with_capacity(2 * doc.pages().len());
                 for page in doc.pages() {
-                    sizes.push(&JsValue::from(page.frame.width().to_pt()));
-                    sizes.push(&JsValue::from(page.frame.height().to_pt()));
+                    sizes.extend([page.frame.width().to_pt(), page.frame.height().to_pt()]);
                 }
                 let result = job.export(doc, compiled.warnings)?;
                 result.unchecked_ref::<Array>().push(pages.as_ref());
-                result.unchecked_ref::<Array>().push(sizes.as_ref());
+                result
+                    .unchecked_ref::<Array>()
+                    .push(&js_sys::Float64Array::from(sizes.as_slice()));
                 Ok(result)
-            })
+            });
+        typst::comemo::evict(4);
+        result
     }
 }

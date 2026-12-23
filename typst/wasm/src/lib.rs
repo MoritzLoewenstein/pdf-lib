@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, OnceLock};
 
+#[cfg(not(all(target_arch = "wasm32", feature = "direct-wasm")))]
+use typst::LibraryExt;
 use typst::comemo::Track;
 use typst::diag::{FileError, FileResult, SourceDiagnostic};
 use typst::engine::{Engine, Route, Sink, Traced};
@@ -20,19 +22,17 @@ use typst::text::{
 };
 use typst::utils::{LazyHash, Protected};
 use typst::{Library, World};
-#[cfg(not(all(target_arch = "wasm32", feature = "direct-wasm")))]
-use typst::{
-    LibraryExt,
-    introspection::{Location, Locator, LocatorLink},
-    layout::Size,
-    text::{BottomEdgeMetric, FontVariant, TopEdgeMetric},
-};
 #[cfg(all(target_arch = "wasm32", not(feature = "direct-wasm")))]
 use typst::{
     foundations::{Context, LocatableSelector, Scope},
     introspection::Introspector,
     routines::SpanMode,
     syntax::SyntaxMode,
+};
+use typst::{
+    introspection::{Location, Locator, LocatorLink},
+    layout::Size,
+    text::{BottomEdgeMetric, FontVariant, TopEdgeMetric},
 };
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
@@ -174,7 +174,6 @@ impl Compiler {
     }
 }
 
-#[cfg(not(all(target_arch = "wasm32", feature = "direct-wasm")))]
 impl Job<'_> {
     fn measure(
         &self,

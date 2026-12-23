@@ -197,8 +197,8 @@ export class GridBase extends Node {
 		await Promise.all(
 			this.#children.map(async (body, child) => {
 				await body.prepareForRender();
-				if (this.renderer.preparingDirect) return;
 				this.stacks[child] = stackHeight(body, body.width);
+				if (this.renderer.preparingDirect) return;
 				const [node] = body.layoutChildren;
 				// A plain left-aligned label has no visible right edge. Let the
 				// cell constrain it instead of measuring its intrinsic width.

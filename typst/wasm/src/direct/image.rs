@@ -10,19 +10,20 @@ use typst::syntax::Spanned;
 use typst::visualize::{Geometry, ImageElem, ImageFit, Paint, RelativeTo, Tiling};
 use typst_utils::Numeric;
 
-fn asset(job: &Job<'_>, path: &str) -> SourceResult<ImageElem> {
+fn asset(job: Resources<'_>, path: &str) -> SourceResult<ImageElem> {
     let key = format!("/{path}");
-    let Some(file) = job.files.get(&key).filter(|_| path.starts_with("assets/")) else {
-        typst::diag::bail!(Span::detached(), "Unknown image asset: {path}");
-    };
-    let Ok(vpath) = VirtualPath::new(key) else {
+    let Ok(vpath) = VirtualPath::new(&key) else {
         typst::diag::bail!(Span::detached(), "Invalid image path: {path}");
     };
+    if !path.starts_with("assets/") || vpath.get_with_slash() != key {
+        typst::diag::bail!(Span::detached(), "Invalid image path: {path}");
+    }
     let root = RootedPath::new(VirtualRoot::Project, vpath);
-    let loaded = Loaded::new(
-        Spanned::detached(LoadSource::Path(root.clone().intern())),
-        file.bytes.clone(),
-    );
+    let id = root.clone().intern();
+    let Ok(bytes) = job.file(id) else {
+        typst::diag::bail!(Span::detached(), "Unknown image asset: {path}");
+    };
+    let loaded = Loaded::new(Spanned::detached(LoadSource::Path(id)), bytes);
     Ok(ImageElem::new(Derived::new(
         DataSource::Path(PathOrStr::Path(root)),
         loaded,
@@ -57,7 +58,7 @@ struct Artwork {
 }
 
 impl Image {
-    pub(super) fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+    pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let [w, h] = self.viewport;
         let Artwork {
             x,
@@ -171,7 +172,7 @@ impl Construct for BackgroundElem {
 }
 
 impl Background {
-    pub(super) fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+    pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let image = asset(job, &self.path)?
             .with_alt(Some("".into()))
             .with_fit(ImageFit::Stretch);
