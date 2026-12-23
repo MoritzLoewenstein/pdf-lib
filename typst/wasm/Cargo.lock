@@ -1394,6 +1394,7 @@ dependencies = [
  "typst-pdf",
  "typst-realize",
  "typst-utils",
+ "unicode-segmentation",
  "url",
  "wasm-bindgen",
 ]

@@ -1,0 +1,601 @@
+use super::*;
+use std::num::NonZeroUsize;
+use typst::comemo::Tracked;
+use typst::foundations::{
+    Args, Context, ContextElem, NativeFunc, Recipe, Resolve, Selector, Smart, Transformation, dict,
+};
+use typst::foundations::{Regex, Str};
+use typst::introspection::{Counter, CounterKey, QueryFirstIntrospection};
+use typst::layout::{BoxElem, HAlignment, Ratio};
+use typst::model::{EnumElem, EnumItem, HeadingElem, ListElem, ListItem};
+use typst::text::{
+    BottomEdgeMetric, Lang, LinebreakElem, StrikeElem, TopEdgeMetric, UnderlineElem, WritingScript,
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Text {
+    family: String,
+    fallback: Option<String>,
+    bundled: bool,
+    custom: bool,
+    factor: f64,
+    pub(super) align: String,
+    color: [u8; 4],
+    lang: Option<String>,
+    anchor: Option<String>,
+    top: Option<String>,
+    bottom: Option<String>,
+    #[serde(default)]
+    leading: f64,
+    tracking: Option<f64>,
+    thickness: Option<f64>,
+    #[serde(default)]
+    rich: bool,
+    paragraphs: Vec<Paragraph>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Paragraph {
+    size: f64,
+    #[serde(default)]
+    inline: bool,
+    #[serde(default)]
+    gap: f64,
+    heading: Option<NonZeroUsize>,
+    id: Option<String>,
+    check: Option<String>,
+    #[serde(default)]
+    wrap: bool,
+    list: Option<List>,
+    image: Option<Box<Item>>,
+    padding: Option<[f64; 4]>,
+    #[serde(default)]
+    runs: Vec<Run>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct List {
+    ordered: bool,
+    indent: f64,
+    spacing: f64,
+    items: Vec<ItemText>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemText {
+    runs: Vec<Run>,
+    children: Vec<Text>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageField {
+    #[serde(default)]
+    total: bool,
+    target: Option<String>,
+    digits: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Run {
+    text: String,
+    page: Option<PageField>,
+    family: Option<String>,
+    #[serde(default)]
+    auto_offset: bool,
+    bold: bool,
+    italic: bool,
+    color: Option<[u8; 4]>,
+    #[serde(default)]
+    underline: bool,
+    #[serde(default)]
+    strike: bool,
+    href: Option<String>,
+}
+
+// Match typstLanguage: a local override also clears an inherited script or region.
+pub(super) fn language(styles: &mut Styles, tag: &str) -> SourceResult<()> {
+    let span = Span::detached();
+    let mut parts = tag.trim().split('-').peekable();
+    let lang = parts.next().unwrap_or_default().parse::<Lang>().at(span)?;
+    let script = match parts.next_if(|s| s.len() == 4) {
+        Some(s) => Custom(s.parse::<WritingScript>().at(span)?),
+        None => Smart::Auto,
+    };
+    let region = parts
+        .next_if(|s| s.len() == 2)
+        .map(str::parse::<typst::text::Region>)
+        .transpose()
+        .at(span)?;
+    styles.set(TextElem::lang, lang);
+    styles.set(TextElem::script, script);
+    styles.set(TextElem::region, region);
+    styles.set(TextElem::hyphenate, Custom(true));
+    Ok(())
+}
+
+// Native contextual content is reevaluated when a page break or a destination
+// moves, including in repeated headers and footers. No source evaluation.
+#[typst::foundations::func(contextual)]
+fn page_value(
+    engine: &mut Engine,
+    context: Tracked<Context>,
+    span: Span,
+    total: bool,
+    label: Option<Label>,
+    digits: usize,
+) -> SourceResult<Content> {
+    let width = if total || digits == 0 {
+        let count = Counter::new(CounterKey::Page)
+            .final_(engine, context, span)?
+            .first()
+            .to_string();
+        if total {
+            return Ok(TextElem::packed(count));
+        }
+        count.len()
+    } else {
+        digits
+    };
+    let location = if let Some(label) = label {
+        let item = engine.introspect(QueryFirstIntrospection(Selector::Label(label), span));
+        if item.is_none() {
+            engine.sink.delayed_error(typst::diag::error!(
+                span,
+                "missing link target {}",
+                label.resolve()
+            ));
+        }
+        item.and_then(|item| item.location())
+    } else {
+        Some(context.location().at(span)?)
+    };
+    let page = location
+        .and_then(|loc| loc.page(engine, span))
+        .map_or(1, NonZeroUsize::get);
+    Ok(TextElem::packed(format!("{page:0width$}")))
+}
+
+impl PageField {
+    fn content(self) -> SourceResult<Content> {
+        let span = Span::detached();
+        if self.digits.is_some_and(|v| !(1..=21).contains(&v)) {
+            typst::diag::bail!(span, "Invalid minimum digits");
+        }
+        let label = self
+            .target
+            .as_deref()
+            .map_or(Value::None, |id| Value::Label(target(id)));
+        let mut args = Args::new(
+            span,
+            [
+                Value::Bool(self.total),
+                label,
+                Value::Int(self.digits.unwrap_or_default() as i64),
+            ],
+        );
+        Ok(ContextElem::new(page_value::func().with(&mut args)).pack())
+    }
+}
+
+impl Run {
+    fn content(
+        self,
+        size: f64,
+        thickness: Option<f64>,
+        fonts: &impl Fn(&str) -> FontList,
+    ) -> SourceResult<Content> {
+        let mut styles = Styles::new();
+        if let Some(family) = self.family {
+            styles.set(TextElem::font, fonts(&family));
+        }
+        // A heading's default bold must not override an explicitly regular run.
+        styles.set(
+            TextElem::weight,
+            if self.bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::REGULAR
+            },
+        );
+        if self.italic {
+            styles.set(TextElem::style, FontStyle::Italic);
+        }
+        if let Some(fill) = self.color {
+            styles.set(TextElem::fill, color(fill).into());
+        }
+        let mut body = if let Some(page) = self.page {
+            page.content()?
+        } else {
+            let mut lines = vec![];
+            for line in self.text.split('\n') {
+                if !lines.is_empty() {
+                    lines.push(LinebreakElem::new().pack());
+                }
+                lines.push(TextElem::packed(line));
+            }
+            Content::sequence(lines)
+        }
+        .styled_with_map(styles);
+        if self.strike {
+            let mut strike = StrikeElem::new(body);
+            if let Some(width) = thickness {
+                strike = strike.with_stroke(Custom(Stroke::from_thickness(Abs::pt(width))));
+            }
+            body = strike.pack();
+        }
+        if self.underline {
+            let mut line = UnderlineElem::new(body);
+            if !self.auto_offset {
+                let width = thickness.unwrap_or(size * 0.05);
+                line = line
+                    .with_stroke(Custom(Stroke::from_thickness(Abs::pt(width))))
+                    .with_offset(Custom(Abs::pt(size * 0.05 + width / 2.).into()));
+            } else if let Some(width) = thickness {
+                line = line.with_stroke(Custom(Stroke::from_thickness(Abs::pt(width))));
+            }
+            body = line.pack();
+        }
+        if let Some(href) = self.href {
+            let dest = if let Some(id) = href.strip_prefix('#') {
+                LinkTarget::Label(target(id))
+            } else {
+                LinkTarget::Dest(Destination::Url(Url::new(href).at(Span::detached())?))
+            };
+            body = LinkElem::new(dest, body).pack();
+        }
+        Ok(body)
+    }
+}
+
+impl List {
+    fn content(
+        self,
+        job: &Job<'_>,
+        inline: impl Fn(Vec<Run>) -> SourceResult<Content>,
+    ) -> SourceResult<Content> {
+        let mut items = Vec::with_capacity(self.items.len());
+        for item in self.items {
+            let mut body = wrap(ParElem::new(inline(item.runs)?));
+            for child in item.children {
+                body += child.content(job)?;
+            }
+            items.push(body);
+        }
+        let spacing = Custom(Abs::pt(self.spacing).into());
+        let indent = Abs::pt(self.indent).into();
+        Ok(if self.ordered {
+            EnumElem::new(
+                items
+                    .into_iter()
+                    .map(|body| Packed::new(EnumItem::new(body)))
+                    .collect(),
+            )
+            .with_indent(indent)
+            .with_spacing(spacing)
+            .pack()
+        } else {
+            ListElem::new(
+                items
+                    .into_iter()
+                    .map(|body| Packed::new(ListItem::new(body)))
+                    .collect(),
+            )
+            .with_indent(indent)
+            .with_spacing(spacing)
+            .pack()
+        })
+    }
+}
+
+// As in pdf-lib-wrap, first split just overlong words. If a word spans
+// multiple styled runs, a second pass permits breaks at their boundaries.
+#[typst::foundations::func(contextual)]
+fn break_word(
+    engine: &mut Engine,
+    context: Tracked<Context>,
+    span: Span,
+    width: f64,
+    all: bool,
+    word: Content,
+) -> SourceResult<Content> {
+    if !all {
+        // The probe must not invoke its own regex rule recursively.
+        let probe: Styles = context
+            .styles()
+            .at(span)?
+            .to_map()
+            .as_slice()
+            .iter()
+            .filter(|style| style.recipe().is_none())
+            .cloned()
+            .collect();
+        let styles = StyleChain::new(&probe);
+        let link = LocatorLink::measure(Location::new(1), span);
+        let region = Region::new(Size::splat(Abs::inf()), Axes::splat(false));
+        if typst_layout::layout_frame(engine, &word, Locator::link(&link), styles, region)?
+            .width()
+            .to_pt()
+            <= width
+        {
+            return Ok(word);
+        }
+    }
+    let gap = BoxElem::new()
+        .with_width(Sizing::Rel(Abs::zero().into()))
+        .pack();
+    let mut text = Vec::new();
+    for cluster in Str::from(word.plain_text()).clusters().iter() {
+        if !text.is_empty() {
+            text.push(gap.clone());
+        }
+        text.push(cluster.clone().display());
+    }
+    if all {
+        text.push(gap);
+    }
+    Ok(Content::sequence(text))
+}
+
+fn wrap(par: ParElem) -> Content {
+    BlockElem::multi_layouter(Packed::new(par), |par, engine, locator, styles, regions| {
+        let width = regions.size.x;
+        let span = Span::detached();
+        let mut fits = |body: &Content| -> SourceResult<bool> {
+            let probe = body.clone().styled(ParElem::justify.set(false));
+            let region = Region::new(
+                Size::new(width + Abs::pt(0.01), Abs::inf()),
+                Axes::splat(false),
+            );
+            let frame =
+                typst_layout::layout_frame(engine, &probe, locator.relayout(), styles, region)?;
+            Ok(frame.width() <= width + Abs::pt(0.005))
+        };
+        if fits(par.pack_ref())? {
+            return typst_layout::layout_fragment(engine, par.pack_ref(), locator, styles, regions);
+        }
+        for all in [false, true] {
+            let mut args = Args::new(span, [Value::Float(width.to_pt()), Value::Bool(all)]);
+            let rule = Recipe::new(
+                Some(Selector::Regex(Regex::new("[^ ]+").at(span)?)),
+                Transformation::Func(break_word::func().with(&mut args)),
+                span,
+            );
+            let body = par.pack_ref().clone().styled(rule);
+            if fits(&body)? {
+                return typst_layout::layout_fragment(engine, &body, locator, styles, regions);
+            }
+        }
+        typst::diag::bail!(span, "Text does not fit within the available width.");
+    })
+    .pack()
+}
+
+fn checked_label<const LINK: bool>(par: ParElem) -> Content {
+    BlockElem::single_layouter(Packed::new(par), |par, engine, locator, styles, region| {
+        let unbounded = Region::new(Size::splat(Abs::inf()), Axes::splat(false));
+        let frame = typst_layout::layout_frame(
+            engine,
+            par.pack_ref(),
+            locator.relayout(),
+            styles,
+            unbounded,
+        )?;
+        if frame.width() > region.size.x + Abs::pt(0.01) {
+            let message = if LINK {
+                "Link text does not fit the reserved width."
+            } else {
+                "Page counter does not fit the reserved width."
+            };
+            engine
+                .sink
+                .delayed_error(typst::diag::error!(Span::detached(), "{}", message));
+        }
+        typst_layout::layout_frame(engine, par.pack_ref(), locator, styles, region)
+    })
+    .pack()
+}
+
+// Custom faces need the actual H metrics, including fallback. Defer this until
+// layout so the probe and paragraph have the same font book and style chain.
+fn custom_paragraph(body: Content, advance: f64) -> BlockElem {
+    let par = ParElem::new(body).with_leading(Abs::pt(advance).into());
+    BlockElem::multi_layouter(Packed::new(par), |par, engine, locator, styles, regions| {
+        let advance = par.leading.get(styles).resolve(styles).to_pt();
+        let mut height = |top, bottom| {
+            let probe = TextElem::packed("H")
+                .styled(TextElem::top_edge.set(top))
+                .styled(TextElem::bottom_edge.set(bottom));
+            measure(engine, styles, &probe, f64::INFINITY)
+        };
+        let ascender = TopEdge::Metric(TopEdgeMetric::Ascender);
+        let ascent = height(ascender, BottomEdge::Metric(BottomEdgeMetric::Baseline))?;
+        let natural = height(ascender, BottomEdge::Metric(BottomEdgeMetric::Descender))?;
+        let line_ascent = ascent + (advance - natural) / 2.;
+        let top = match styles.get(TextElem::top_edge) {
+            TopEdge::Length(_) => TopEdge::Length(Abs::pt(line_ascent).into()),
+            metric => metric,
+        };
+        let bottom = match styles.get(TextElem::bottom_edge) {
+            BottomEdge::Length(_) => BottomEdge::Length(Abs::pt(line_ascent - advance).into()),
+            metric => metric,
+        };
+        let leading = match (top, bottom) {
+            (TopEdge::Length(_), BottomEdge::Length(_)) => 0.,
+            _ => advance - height(top, bottom)?,
+        };
+        let body = par
+            .body
+            .clone()
+            .styled(ParElem::leading.set(Abs::pt(leading).into()))
+            .styled(TextElem::top_edge.set(top))
+            .styled(TextElem::bottom_edge.set(bottom));
+        typst_layout::layout_fragment(engine, &body, locator, styles, regions)
+    })
+}
+
+impl Text {
+    pub(super) fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+        let span = Span::detached();
+        if self.factor < 1. {
+            typst::diag::bail!(span, "Invalid line height");
+        }
+        let mut styles = Styles::new();
+        if let Some(tag) = self.lang {
+            language(&mut styles, &tag)?;
+        }
+        let align = match self.align.as_str() {
+            "center" => HAlignment::Center,
+            "right" => HAlignment::Right,
+            "left" | "justify" => HAlignment::Left,
+            _ => typst::diag::bail!(span, "Invalid text alignment"),
+        };
+        styles.set(AlignElem::alignment, Alignment::H(align));
+        let fonts = |family: &str| {
+            let mut list = vec![FontFamily::new(family)];
+            for name in [
+                self.fallback.as_deref(),
+                self.bundled.then_some("Source Sans 3"),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let font = FontFamily::new(name);
+                if !list.contains(&font) {
+                    list.push(font);
+                }
+            }
+            FontList(list)
+        };
+        styles.set(TextElem::font, fonts(&self.family));
+        styles.set(TextElem::fill, color(self.color).into());
+        if let Some(tracking) = self.tracking {
+            styles.set(TextElem::tracking, Abs::pt(tracking).into());
+        }
+        // Center Source Sans 3's 1.024em ascender and -0.4em descender on the line.
+        let top = match self.top.as_deref() {
+            None => TopEdge::Length(Em::new(self.factor / 2. + 0.312).into()),
+            Some("ascender") => TopEdge::Metric(TopEdgeMetric::Ascender),
+            Some("cap-height") => TopEdge::Metric(TopEdgeMetric::CapHeight),
+            Some("x-height") => TopEdge::Metric(TopEdgeMetric::XHeight),
+            _ => typst::diag::bail!(span, "Invalid top edge"),
+        };
+        let bottom = match self.bottom.as_deref() {
+            None => BottomEdge::Length(Em::new(0.312 - self.factor / 2.).into()),
+            Some("baseline") => BottomEdge::Metric(BottomEdgeMetric::Baseline),
+            Some("descender") => BottomEdge::Metric(BottomEdgeMetric::Descender),
+            _ => typst::diag::bail!(span, "Invalid bottom edge"),
+        };
+        styles.set(TextElem::top_edge, top);
+        styles.set(TextElem::bottom_edge, bottom);
+        if self.rich {
+            let costs = Value::Dict(dict!["widow" => Ratio::zero(), "orphan" => Ratio::zero()]);
+            styles.set(TextElem::costs, costs.cast().at(span)?);
+        }
+        let mut children = vec![];
+        let mut anchor = self
+            .anchor
+            .map(|id| MetadataElem::new(Value::None).pack().labelled(target(&id)));
+        for par in self.paragraphs {
+            if par.size <= 0. || par.heading.is_some_and(|level| level.get() > 6) {
+                typst::diag::bail!(span, "Invalid paragraph dimensions");
+            }
+            if par.gap != 0. {
+                children.push(VElem::new(Abs::pt(par.gap).into()).with_weak(true).pack());
+            }
+            if let Some(image) = par.image {
+                let [left, top, right, bottom] = par.padding.unwrap_or_default().map(Abs::pt);
+                children.push(
+                    typst::layout::PadElem::new(image.content(job)?)
+                        .with_left(left.into())
+                        .with_top(top.into())
+                        .with_right(right.into())
+                        .with_bottom(bottom.into())
+                        .pack(),
+                );
+                continue;
+            }
+            let mut base = Styles::new();
+            base.set(TextElem::size, TextSize(Abs::pt(par.size).into()));
+            if self.custom && self.rich && par.heading.is_some() {
+                base.set(TextElem::weight, FontWeight::BOLD);
+            } else if self.custom
+                && !self.rich
+                && let [run] = par.runs.as_slice()
+            {
+                base.set(
+                    TextElem::weight,
+                    if run.bold {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::REGULAR
+                    },
+                );
+                if run.italic {
+                    base.set(TextElem::style, FontStyle::Italic);
+                }
+            }
+            let inline = |runs: Vec<Run>| {
+                let mut parts = Vec::with_capacity(runs.len());
+                for run in runs {
+                    parts.push(run.content(par.size, self.thickness, &fonts)?);
+                }
+                Ok(Content::sequence(parts))
+            };
+            base.set(ParElem::justify, self.align == "justify");
+            base.set(ParElem::spacing, Abs::zero().into());
+            base.set(ParElem::leading, Abs::pt(self.leading).into());
+            let mut body = if let Some(list) = par.list {
+                list.content(job, inline)?
+            } else {
+                let mut runs = inline(par.runs)?;
+                if let Some(mark) = anchor.take() {
+                    runs = mark + runs;
+                }
+                if par.inline {
+                    runs
+                } else {
+                    let paragraph = ParElem::new(runs);
+                    match par.check.as_deref() {
+                        Some("link") => checked_label::<true>(paragraph),
+                        Some("page") => checked_label::<false>(paragraph),
+                        _ if par.wrap => wrap(paragraph),
+                        _ => paragraph.pack(),
+                    }
+                }
+            };
+            if let Some(level) = par.heading {
+                body = body.styled(TextElem::size.set(TextSize(Abs::pt(par.size).into())));
+                body = HeadingElem::new(body).with_level(Custom(level)).pack();
+                if let Some(id) = par.id {
+                    body = body.labelled(target(&id));
+                }
+                // Override Typst's built-in heading gaps, retaining semantic PDF headings.
+                let mut block = Styles::new();
+                block.set(BlockElem::above, Custom(Abs::zero().into()));
+                block.set(BlockElem::below, Custom(Abs::zero().into()));
+                block.set(BlockElem::sticky, self.rich);
+                body = body.styled(Recipe::new(
+                    Some(Selector::Elem(HeadingElem::ELEM, None)),
+                    Transformation::Style(block),
+                    span,
+                ));
+            }
+            // Keep the heading's text visible to Typst's outline extractor.
+            if self.custom {
+                body = custom_paragraph(body, par.size * self.factor)
+                    .with_sticky(self.rich && par.heading.is_some())
+                    .pack();
+            }
+            children.push(body.styled_with_map(base));
+        }
+        // An empty plain Text can still be a destination.
+        children.extend(anchor);
+        Ok(Content::sequence(children).styled_with_map(styles))
+    }
+}

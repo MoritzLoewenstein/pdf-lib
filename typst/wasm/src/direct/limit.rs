@@ -1,0 +1,396 @@
+use super::*;
+use typst::foundations::{
+    Args, Construct, NativeFunc, Recipe, Selector, StyledElem, Transformation,
+};
+use typst::layout::{Angle, BoxElem, HAlignment, HideElem, RotateElem, VAlignment};
+use typst::text::LinebreakElem;
+use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Limit {
+    cross: Cross,
+    sideways: Option<String>,
+    lines: Option<Lines>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Cross {
+    Start,
+    Center,
+    End,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lines {
+    cap: f64,
+    advance: f64,
+    available: Option<f64>,
+    clamp: Option<usize>,
+    nowrap: bool,
+    overflow: Option<Overflow>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Hash)]
+#[serde(rename_all = "lowercase")]
+enum Overflow {
+    Clip,
+    Ellipsis,
+}
+
+impl Limit {
+    pub(super) fn content(self, mut body: Content, _job: &Job<'_>) -> SourceResult<Content> {
+        let span = Span::detached();
+        if let Some(lines) = self.lines {
+            if lines.advance <= 0. || lines.clamp == Some(0) {
+                typst::diag::bail!(span, "Invalid text limits");
+            }
+            let config = LimitElem::new(
+                Abs::pt(lines.cap),
+                Abs::pt(lines.advance),
+                lines.available.map(Abs::pt),
+                lines.clamp,
+                lines.nowrap,
+                lines.overflow,
+                String::new(),
+            );
+            // A show rule reaches the actual paragraph inside heading and custom-font
+            // wrappers, after the font edges and paragraph leading are resolved.
+            let mut args = Args::new(span, [Value::Content(config.pack())]);
+            body = body.styled(Recipe::new(
+                Some(Selector::Elem(ParElem::ELEM, None)),
+                Transformation::Func(limit_paragraph::func().with(&mut args)),
+                span,
+            ));
+        }
+        let alignment = if let Some(align) = self.sideways {
+            let (reading, vertical) = match align.as_str() {
+                "right" => (HAlignment::Right, VAlignment::Top),
+                "center" => (HAlignment::Center, VAlignment::Horizon),
+                "left" | "justify" => (HAlignment::Left, VAlignment::Bottom),
+                _ => typst::diag::bail!(span, "Invalid sideways alignment"),
+            };
+            let horizontal = match self.cross {
+                Cross::Start => HAlignment::Left,
+                Cross::Center => HAlignment::Center,
+                Cross::End => HAlignment::Right,
+            };
+            let inner =
+                AlignElem::new(body).with_alignment(Alignment::Both(reading, VAlignment::Top));
+            body = RotateElem::new(inner.pack())
+                .with_angle(Angle::deg(-90.))
+                .with_reflow(true)
+                .pack();
+            Alignment::Both(horizontal, vertical)
+        } else {
+            match self.cross {
+                Cross::Start => return Ok(body),
+                Cross::Center => Alignment::HORIZON,
+                Cross::End => Alignment::BOTTOM,
+            }
+        };
+        Ok(AlignElem::new(body).with_alignment(alignment).pack())
+    }
+}
+
+/// Plain text and its constraints captured by the native paragraph layouter.
+#[typst::foundations::elem(Construct)]
+struct LimitElem {
+    #[required]
+    #[internal]
+    cap: Abs,
+    #[required]
+    #[internal]
+    advance: Abs,
+    #[required]
+    #[internal]
+    available: Option<Abs>,
+    #[required]
+    #[internal]
+    clamp: Option<usize>,
+    #[required]
+    #[internal]
+    nowrap: bool,
+    #[required]
+    #[internal]
+    overflow: Option<Overflow>,
+    #[required]
+    #[internal]
+    text: String,
+}
+
+impl Construct for LimitElem {
+    fn construct(_: &mut Engine, args: &mut Args) -> SourceResult<Content> {
+        typst::diag::bail!(args.span, "Internal paragraph limit");
+    }
+}
+
+#[typst::foundations::func]
+fn limit_paragraph(config: Content, paragraph: Content) -> SourceResult<Content> {
+    let Some(par) = paragraph.to_packed::<ParElem>() else {
+        return Ok(paragraph);
+    };
+    // Only the explicit single styled run from direct::text. Measurement and
+    // final layout create implicit paragraphs and must not reapply the rule.
+    let (anchor, body) = if let Some(seq) = par.body.to_packed::<SequenceElem>()
+        && let [mark, run] = seq.children.as_slice()
+        && mark.is::<MetadataElem>()
+    {
+        (Some(mark), run)
+    } else {
+        (None, &par.body)
+    };
+    let Some(run) = body.to_packed::<StyledElem>() else {
+        return Ok(paragraph);
+    };
+    let Some(mut data) = config.to_packed::<LimitElem>().cloned() else {
+        typst::diag::bail!(Span::detached(), "Invalid text limit");
+    };
+    run.child.sequence_recursive_for_each(&mut |part| {
+        if let Some(text) = part.to_packed::<TextElem>() {
+            data.text.push_str(&text.text);
+        } else if part.is::<LinebreakElem>() {
+            data.text.push('\n');
+        }
+    });
+    let block = BlockElem::multi_layouter(data, |data, engine, locator, styles, regions| {
+        let width = regions.size.x.min(data.cap);
+        let mut probe = Probe {
+            engine,
+            styles,
+            width,
+            first: Abs::zero(),
+            advance: data.advance,
+        };
+        if data.available.is_some() || data.clamp.is_some_and(|n| n > 1 && !data.nowrap) {
+            probe.first = probe.measure("H", Abs::inf())?.y;
+        }
+        let body = probe.render(data)?;
+        typst_layout::layout_fragment(engine, &body, locator, styles, regions)
+    });
+    let body = block.pack().styled_with_map(run.styles.clone());
+    Ok(if let Some(mark) = anchor {
+        mark.clone() + body
+    } else {
+        body
+    })
+}
+
+struct Probe<'a, 'b, 'c> {
+    engine: &'a mut Engine<'b>,
+    styles: StyleChain<'c>,
+    width: Abs,
+    first: Abs,
+    advance: Abs,
+}
+
+impl Probe<'_, '_, '_> {
+    fn measure(&mut self, s: &str, width: Abs) -> SourceResult<Size> {
+        let link = LocatorLink::measure(Location::new(1), Span::detached());
+        let region = Region::new(Size::new(width, Abs::inf()), Axes::splat(false));
+        let text = TextElem::packed(s);
+        Ok(typst_layout::layout_frame(
+            self.engine,
+            &text,
+            Locator::link(&link),
+            self.styles,
+            region,
+        )?
+        .size())
+    }
+
+    fn single(&mut self, s: &str) -> SourceResult<bool> {
+        Ok(self.measure(s, Abs::inf())?.x <= self.width + Abs::pt(0.001))
+    }
+
+    fn overwide(&mut self, s: &str) -> SourceResult<bool> {
+        // Typst caps a measured width at the region. Probe just beyond its edge.
+        let styles = ParElem::justify.set(false).wrap();
+        let mut probe = Probe {
+            engine: self.engine,
+            styles: self.styles.chain(&styles),
+            ..*self
+        };
+        Ok(probe.measure(s, self.width + Abs::pt(0.01))?.x > self.width + Abs::pt(0.005))
+    }
+
+    fn fits(&mut self, s: &str, count: usize) -> SourceResult<bool> {
+        if count == 1 {
+            return self.single(s);
+        }
+        let size = self.measure(s, self.width)?;
+        Ok(
+            size.y <= self.first + self.advance * (count - 1) as f64 + Abs::pt(0.01)
+                && (size.x < self.width || !self.overwide(s)?),
+        )
+    }
+
+    fn shorten(
+        &mut self,
+        s: &str,
+        force: bool,
+        count: usize,
+        marker: Option<&str>,
+    ) -> SourceResult<String> {
+        if (!force || marker.is_none()) && self.fits(s, count)? {
+            return Ok(s.into());
+        }
+        let Some(suffix) = marker else {
+            return overflow();
+        };
+        let mut boundaries: Vec<_> = s.grapheme_indices(true).map(|(i, _)| i).collect();
+        boundaries.push(s.len());
+        let prefix = |n: usize| format!("{}{suffix}", s[..boundaries[n]].trim_end());
+        let mut low = 0;
+        let mut high = boundaries.len() - 1;
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if self.fits(&prefix(mid), count)? {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        if low != 0 {
+            return Ok(prefix(low));
+        }
+        let last = if self.single(suffix)? { suffix } else { "" };
+        if count > 1 && !suffix.is_empty() {
+            let earlier = self.shorten(s, true, count - 1, Some(""))?;
+            return Ok(format!("{earlier}\n{last}"));
+        }
+        Ok(last.into())
+    }
+
+    fn wrap(
+        &mut self,
+        s: &str,
+        limit: Option<usize>,
+        marker: Option<&str>,
+    ) -> SourceResult<String> {
+        if !self.overwide(s)? {
+            return Ok(s.into());
+        }
+        let mut output = String::new();
+        for (i, word) in s.split(' ').enumerate() {
+            if i != 0 {
+                output.push(' ');
+            }
+            if word.is_empty() || self.single(word)? {
+                output.push_str(word);
+                continue;
+            }
+            // Keep each fragment in a single shaped run to preserve tracking and kerning.
+            let mut parts = Vec::new();
+            let mut start = 0;
+            for (index, cluster) in word.grapheme_indices(true) {
+                let end = index + cluster.len();
+                if !self.single(&word[start..end])? {
+                    if start < index {
+                        parts.push(&word[start..index]);
+                    }
+                    if limit.is_some_and(|n| parts.len() >= n) {
+                        parts.push(cluster);
+                        start = word.len();
+                        break;
+                    }
+                    start = index;
+                    if !self.single(cluster)? {
+                        let Some(marker) = marker else {
+                            return overflow();
+                        };
+                        parts.push(if self.single(marker)? { marker } else { "" });
+                        start = end;
+                    }
+                }
+            }
+            if start < word.len() {
+                parts.push(&word[start..]);
+            }
+            output.push_str(&parts.join("\n"));
+        }
+        Ok(output)
+    }
+
+    fn render(&mut self, data: &LimitElem) -> SourceResult<Content> {
+        let mut remaining = data.clamp.unwrap_or(usize::MAX);
+        if let Some(height) = data.available {
+            let count = 1. + ((height - self.first + Abs::pt(0.001)) / self.advance).floor();
+            if count < 1. {
+                return Ok(Content::empty());
+            }
+            remaining = remaining.min(count as usize);
+        }
+        let marker = data.overflow.map(|m| match m {
+            Overflow::Clip => "",
+            Overflow::Ellipsis => "…",
+        });
+        let mut output = vec![];
+        let mut lines = data.text.split('\n').peekable();
+        if data.nowrap || remaining == 1 {
+            for i in 0..remaining {
+                let Some(line) = lines.next() else { break };
+                let force = i + 1 == remaining && lines.peek().is_some();
+                let text = self.shorten(line, force, 1, marker)?;
+                if i != 0 {
+                    output.push(LinebreakElem::new().pack());
+                }
+                output.push(
+                    BoxElem::new()
+                        .with_body(Some(TextElem::packed(text)))
+                        .pack(),
+                );
+            }
+            return Ok(Content::sequence(output));
+        }
+        let bounded = remaining != usize::MAX;
+        while let Some(line) = lines.next() {
+            let wrapped = self.wrap(line, bounded.then_some(remaining), marker)?;
+            let mut parts = wrapped.split('\n').peekable();
+            while let Some(part) = parts.next() {
+                let more = parts.peek().is_some() || lines.peek().is_some();
+                let used = if bounded {
+                    let extra = (self.measure(part, self.width)?.y - self.first) / self.advance;
+                    1usize.saturating_add(extra.round() as usize)
+                } else {
+                    0
+                };
+                let shortened;
+                let text = if used >= remaining {
+                    shortened = self.shorten(part, more, remaining, marker)?;
+                    &shortened[..]
+                } else {
+                    part
+                };
+                for line in text.split('\n') {
+                    if !output.is_empty() {
+                        output.push(LinebreakElem::new().pack());
+                    }
+                    output.push(if line.is_empty() {
+                        // Preserve the line's metrics even if no marker fits.
+                        BoxElem::new()
+                            .with_width(Abs::zero().into())
+                            .with_body(Some(HideElem::new(TextElem::packed("H")).pack()))
+                            .pack()
+                    } else {
+                        TextElem::packed(line)
+                    });
+                }
+                if used >= remaining {
+                    return Ok(Content::sequence(output));
+                }
+                remaining -= used;
+            }
+        }
+        Ok(Content::sequence(output))
+    }
+}
+
+fn overflow<T>() -> SourceResult<T> {
+    typst::diag::bail!(
+        Span::detached(),
+        "horizontal-overflow: panicked with: Text does not fit within the available width."
+    );
+}

@@ -73,7 +73,7 @@ async fn read(mut body: Multipart, file_limit: usize, available: &mut usize) -> 
         }
     }
     let direct = seen.contains("document.json");
-    if direct && (!parts.is_empty() || calls.is_some()) {
+    if direct && calls.is_some() {
         return Err(INVALID);
     }
     Ok(Job {

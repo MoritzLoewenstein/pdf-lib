@@ -1,0 +1,42 @@
+import type { TypstDocument } from './document.ts';
+import type { Text } from './nodes.ts';
+
+export function directLimit(node: Text, renderer: TypstDocument) {
+	const s = node.settings;
+	const sideways = s.writingMode === 'sideways-lr';
+	const cross = s.alignContent ?? (sideways ? 'center' : 'start');
+	const nowrap = s.whiteSpace === 'nowrap';
+	const limited =
+		!s.pageParts &&
+		!s.linkFactory &&
+		(nowrap || s.lineClamp || s.textOverflow || s.letterSpacing);
+	if (!limited && !sideways && cross === 'start') return;
+	const height =
+		node.fixedHeight < 0 ? undefined : node.fixedHeight - node.totalInsetY;
+	const cap = sideways
+		? (height ?? renderer.contentHeight)
+		: s.width === 'fit-content'
+			? Math.min(
+					node.maxWidth,
+					node.parent?.innerWidth ??
+						node.measurementWidth ??
+						renderer.contentWidth,
+				) -
+				node.insets.left -
+				node.insets.right
+			: node.innerWidth;
+	return {
+		cross,
+		sideways: sideways ? s.textAlign : undefined,
+		lines: limited
+			? {
+					cap,
+					advance: node.lineAdvance,
+					available: node.limitsHeight ? height : undefined,
+					clamp: s.lineClamp,
+					nowrap,
+					overflow: s.textOverflow,
+				}
+			: undefined,
+	};
+}

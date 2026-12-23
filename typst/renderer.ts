@@ -32,8 +32,9 @@ import type { FontFaceOptions } from '../shared/types.ts';
 import {
 	createCompiler,
 	getDefaultCompiler,
-	renderDirect,
 	type TypstDocumentOptions,
+	timed,
+	withDirectCompiler,
 } from './compiler.ts';
 import {
 	bundledFontBoxEm,
@@ -41,6 +42,8 @@ import {
 	textOverflow,
 	typstColor,
 } from './delta-to-typst.ts';
+import { type DirectItem, directFlow } from './direct.ts';
+import { directCellText } from './direct-text.ts';
 import { type RendererOptions, TypstDocument } from './document.ts';
 import { cellMeasurement, GridLayout } from './local-table.ts';
 import {
@@ -146,21 +149,220 @@ export class Renderer extends TypstDocument {
 			children,
 			column,
 			column.settings.alignItems,
-			(items) => this.fitRowItems(items),
+			this.preparingDirect || (this.options.direct && column.measurementOnly)
+				? (items) => this.#fitDirect(items)
+				: (items) => this.fitRowItems(items),
 		);
 	}
 	/** @internal */
 	async prepareRow(item: Row) {
 		await prepareRow(item.nodes, item, item.settings, Node, (items) =>
-			this.fitRowItems(items),
+			this.preparingDirect || (this.options.direct && item.measurementOnly)
+				? this.#fitDirect(items)
+				: this.fitRowItems(items),
 		);
 		item.wrap();
+	}
+	async #fitDirect(items: Node[]) {
+		for (const node of items) {
+			if (!(node instanceof Text)) continue;
+			const { width, height } = await this.measureBox(node);
+			node.fitLabel({ width, height });
+		}
 	}
 
 	protected fontsChanged() {
 		this.#compiler = undefined;
+		this.#directPagination = undefined;
+	}
+	protected async directHeight(item: DirectItem) {
+		const files = Object.entries(await this.#files());
+		return withDirectCompiler(
+			this.options.fontPreset,
+			this.styles,
+			this.options.directWasmUrl,
+			this.fonts,
+			(compiler) =>
+				compiler.measure(
+					JSON.stringify([item]),
+					this.contentWidth,
+					this.lang,
+					files,
+				)[1],
+		);
+	}
+	protected async checkDirectLayout(
+		entries: ReturnType<typeof inspectLayout<Node>>,
+		items: Map<Node, DirectItem>,
+		height: number,
+	) {
+		const errors = this.diagnostics.errors;
+		const widths = new Map<Node, number>();
+		const heights = new Map<Node, number>();
+		// Intrinsic probes have no file store. Artwork is checked during layout.
+		const artwork = new Set<Node>();
+		for (let i = entries.length - 1; i >= 0; i--) {
+			const { node, parent } = entries[i];
+			if (node instanceof Image || node.settings.backgroundImage)
+				artwork.add(node);
+			if (parent && artwork.has(node)) artwork.add(parent);
+		}
+		const probes = heightLimits(entries, height).filter((entry) => {
+			const { node, breakable, parent } = entry;
+			if (node instanceof Image || node.constructor === Node) {
+				heights.set(entry.node, entry.node.height);
+				checkHeight(entry, entry.node.height, errors);
+				return false;
+			}
+			if (
+				breakable &&
+				node instanceof Text &&
+				node.lineAdvance - node.leading + entry.insetHeight > entry.limit + 0.01
+			)
+				checkHeight(
+					{ ...entry, breakable: false },
+					node.lineAdvance - node.leading + entry.insetHeight,
+					errors,
+				);
+			const intrinsic =
+				node.settings.width === 'fit-content' &&
+				(node.settings.maxWidth !== undefined ||
+					parent instanceof Row ||
+					(!parent && node.maxWidth > this.contentWidth));
+			if (
+				items.has(node) &&
+				(intrinsic || !breakable || node instanceof GridLayout) &&
+				!artwork.has(node) &&
+				!(
+					node instanceof Text &&
+					(node.limitsHeight || node.settings.writingMode === 'sideways-lr')
+				)
+			)
+				return true;
+			checkHeight(entry, 0, errors);
+			return false;
+		});
+		if (probes.length)
+			await withDirectCompiler(
+				this.options.fontPreset,
+				this.styles,
+				this.options.directWasmUrl,
+				this.fonts,
+				(compiler) => {
+					for (const entry of probes) {
+						const { node, parent } = entry;
+						if (node instanceof GridLayout) {
+							const { tracks, cellWidths } = node.directTracks;
+							const cells = tracks.cellRows.map((row, i) =>
+								row.map(({ content, child }, j) => {
+									const width = cellWidths[i][j];
+									const cell =
+										child === undefined
+											? { body: { text: directCellText(content, this) } }
+											: items.get(node.layoutChildren[child]);
+									if (!cell) return undefined;
+									const json = JSON.stringify([cell]);
+									const [, height] = compiler.measure(json, width, this.lang);
+									const measured =
+										child === undefined
+											? compiler.measure(json, width + 0.05, this.lang)[0]
+											: 0;
+									return { height, width: measured };
+								}),
+							);
+							const error = node.checkFit(
+								cells,
+								[],
+								[],
+								entry.limit,
+								entry.breakable,
+							);
+							if (error) errors.push({ ...error, path: entry.path });
+							else checkHeight(entry, node.measuredHeight ?? 0, errors);
+							continue;
+						}
+						const item = items.get(node);
+						if (!item) continue;
+						const intrinsic = node.settings.width === 'fit-content';
+						const probe = {
+							...item,
+							gap: undefined,
+							grow: undefined,
+							href: undefined,
+							height: undefined,
+							width: intrinsic ? undefined : item.width,
+						};
+						const [width, natural] = compiler.measure(
+							JSON.stringify([probe]),
+							intrinsic
+								? Math.min(node.maxWidth, parent?.innerWidth ?? Infinity)
+								: (parent?.innerWidth ?? this.contentWidth),
+							this.lang,
+						);
+						if (intrinsic) {
+							widths.set(node, width);
+							if (node.settings.maxWidth !== undefined)
+								item.width = Math.min(width, node.maxWidth);
+						}
+						heights.set(node, natural);
+						if (
+							node instanceof Column &&
+							node.layoutChildren.some((child) => child.settings.flexGrow)
+						)
+							continue;
+						checkHeight(entry, natural, errors);
+					}
+				},
+			);
+		// Fractional blocks consume the entire track. CSS flex-grow instead
+		// divides only the space left after each child's natural basis.
+		for (const entry of probes) {
+			const column = entry.node;
+			if (!(column instanceof Column) || column.fixedHeight < 0) continue;
+			const children = column.layoutChildren.filter((child) =>
+				items.has(child),
+			);
+			const shares = children.reduce(
+				(sum, child) => sum + (child.settings.flexGrow ?? 0),
+				0,
+			);
+			if (!shares) continue;
+			const used = column.measuredStackHeight(children, heights);
+			if (used === undefined) continue;
+			checkHeight(entry, used, errors);
+			const allocated = items.get(column)?.height ?? column.fixedHeight;
+			const extra = Math.max(0, allocated - used) / shares;
+			for (const child of children) {
+				const item = items.get(child);
+				if (!item?.grow) continue;
+				const basis =
+					child.fixedHeight >= 0
+						? child.fixedHeight
+						: (heights.get(child) ?? 0);
+				item.height = Math.max(child.minHeight, basis) + extra * item.grow;
+				item.grow = undefined;
+				if (child instanceof Row && 'grid' in item.body) {
+					const grid = item.body.grid as { lines: { rows: number[] }[] };
+					if (grid.lines.length === 1)
+						grid.lines[0].rows = [item.height - child.totalInsetY];
+				}
+			}
+		}
+		checkWidths(
+			entries,
+			this.contentWidth,
+			Row,
+			errors,
+			(node) =>
+				widths.get(node) ??
+				(node.settings.width === 'fit-content' ||
+				(node.parent instanceof Row && node.parent.nativeFlex)
+					? 0
+					: node.width),
+		);
 	}
 	#compiler?: ReturnType<typeof createCompiler>;
+	#directPagination?: { body: string; assetId: number; count: number };
 	#pagination?: {
 		source: string;
 		compiler: ReturnType<typeof createCompiler>;
@@ -354,12 +556,26 @@ export class Renderer extends TypstDocument {
 				height: layout.fixedHeight >= 0 ? layout.fixedHeight : layout.height,
 			};
 		}
-		const body = await layout.toTypst(false, false, undefined, 0, 0);
-		const available = this.length(
+		const region =
 			layout instanceof Page
 				? layout.width
-				: (layout.parent?.innerWidth ?? this.contentWidth),
-		);
+				: (layout.parent?.innerWidth ?? this.contentWidth);
+		if (this.options.direct) {
+			const items = await directFlow(this, [layout]);
+			if (items) {
+				const [width, height] = await withDirectCompiler(
+					this.options.fontPreset,
+					this.styles,
+					this.options.directWasmUrl,
+					this.fonts,
+					(compiler) =>
+						compiler.measure(JSON.stringify(items), region, this.lang),
+				);
+				return { width, height };
+			}
+		}
+		const body = await layout.toTypst(false, false, undefined, 0, 0);
+		const available = this.length(region);
 		const [[width, height]] = await this.#query<[number, number]>(
 			`${this.textDefaults}#context {let size = measure([${body}], width: ${available}); [#metadata((size.width / 1pt, size.height / 1pt)) <pdf-lib-size>]}`,
 			{ files: await this.#files() },
@@ -1043,16 +1259,109 @@ export class Renderer extends TypstDocument {
 		this.#links = [];
 		const prepared = await this.prepare(headerHeights, footerHeights);
 		if (!prepared) return null;
-		if (prepared.direct !== undefined) {
-			const [pdf, totalPages, warnings] = await renderDirect(
-				prepared.direct,
-				this.options.fontPreset,
-				this.styles,
-				this.#metrics,
-				this.options.directWasmUrl,
-			);
-			this.diagnostics.warnings.push(...warnings);
-			return { pdf: pdf.slice().buffer, totalPages };
+		if ('direct' in prepared) {
+			let { direct } = prepared;
+			let count = 0;
+			if (
+				prepared.update &&
+				this.#directPagination?.body === direct &&
+				this.#directPagination.assetId === this.assetId
+			) {
+				count = this.#directPagination.count;
+				direct = await prepared.update(count);
+				if (
+					this.diagnostics.errors.length ||
+					headerHeights.needsLayout ||
+					footerHeights.needsLayout
+				)
+					return null;
+			}
+			let resolved: number[] = [];
+			let resolvedCount = 0;
+			for (let attempt = 0; attempt < 5; attempt++) {
+				const files = Object.entries(await this.#files());
+				const targets = this.directLinks.map((link) => link.id);
+				const [pdf, totalPages, warnings, , pages] = await withDirectCompiler(
+					this.options.fontPreset,
+					this.styles,
+					this.options.directWasmUrl,
+					this.fonts,
+					(compiler, overrides) => {
+						if (!attempt && this.useBundledFonts)
+							this.families.warnFallbackOverride(
+								this.diagnostics.warnings,
+								overrides,
+							);
+						return timed(this.#metrics, () =>
+							compiler.render(direct, files, targets),
+						);
+					},
+				);
+				if (prepared.update && count !== totalPages) {
+					count = totalPages;
+					this.#directPagination = {
+						body: prepared.direct,
+						assetId: this.assetId,
+						count,
+					};
+					direct = await prepared.update(count);
+					if (
+						this.diagnostics.errors.length ||
+						headerHeights.needsLayout ||
+						footerHeights.needsLayout
+					)
+						return null;
+					continue;
+				}
+				let changed = false;
+				for (const [
+					i,
+					{ factory, id, sample, resolve, probe },
+				] of this.directLinks.entries()) {
+					if (
+						!pages[i] ||
+						(resolvedCount === totalPages && resolved[i] === pages[i])
+					)
+						continue;
+					const label = this.linkText(factory, id, pages[i], totalPages);
+					if (sample !== undefined && sample !== label) {
+						const resized = await withDirectCompiler(
+							this.options.fontPreset,
+							this.styles,
+							this.options.directWasmUrl,
+							this.fonts,
+							(compiler) => {
+								const before = compiler.measure(
+									probe(sample),
+									Infinity,
+									this.lang,
+								);
+								const after = compiler.measure(
+									probe(label),
+									Infinity,
+									this.lang,
+								);
+								return before.some(
+									(value, i) => Math.abs(value - after[i]) > 0.01,
+								);
+							},
+						);
+						if (resized) this.changedLinks.add(`#${id}`);
+					}
+					resolve(label);
+					changed = true;
+				}
+				if (this.changedLinks.size) return null;
+				if (changed) {
+					resolved = pages;
+					resolvedCount = totalPages;
+					direct = prepared.serialize();
+					continue;
+				}
+				this.diagnostics.warnings.push(...warnings);
+				return { pdf: pdf.slice().buffer, totalPages };
+			}
+			throw new Error('Page decorations did not stabilize.');
 		}
 		const { sections, background, documentSettings, pdfStandard, flow } =
 			prepared;
@@ -1527,20 +1836,28 @@ export class Renderer extends TypstDocument {
 						diagnostics.warnings.push(diagnostic);
 						continue;
 					}
-					const missing = diagnostic.message.match(
-						/label `<pdf-lib-target:(.*?)>` does not exist/,
-					);
+					const missing =
+						diagnostic.message.match(
+							/label `<pdf-lib-target:(.*?)>` does not exist/,
+						) ??
+						diagnostic.message.match(/missing link target pdf-lib-target:(.+)/);
 					const overflow = [
 						textOverflow,
 						pageOverflow,
 						referenceOverflow,
 						referenceVerticalOverflow,
-					].find((reason) =>
-						diagnostic.message.includes(`panicked with: ${reason}`),
+					].find(
+						(reason) =>
+							diagnostic.message === reason ||
+							diagnostic.message.includes(`panicked with: ${reason}`),
 					);
 					if (missing) {
 						diagnostic.code = 'invalid-reference';
 						diagnostic.message = `Unknown reference: #${missing[1]}`;
+					} else if (diagnostic.message.startsWith('vertical-overflow:')) {
+						diagnostic.code = 'vertical-overflow';
+					} else if (diagnostic.message.startsWith('horizontal-overflow:')) {
+						diagnostic.code = 'horizontal-overflow';
 					} else if (overflow) {
 						diagnostic.code =
 							overflow === referenceVerticalOverflow

@@ -70,7 +70,9 @@ Create a key or open its details to configure these limits. Existing keys keep t
 
 Both request limits share one UTC period. Reaching either returns HTTP 429 without consuming the other quota. Existing keys start with a total of 5,000 or their current per-IP limit, whichever is higher. Total counting starts at upgrade; existing per-IP counts stay in effect.
 
-Uploaded images and fonts, referenced saved files and URL downloads share the two per-render file limits. The manifest, Typst source, computations and built-in fonts do not count. The worker accepts at most 32 saved files and URL downloads combined, even if the key allows more uploads.
+Uploaded images and fonts, referenced saved files and URL downloads share the two per-render file limits. The manifest, Typst source, direct document tree, computations and built-in fonts do not count. The worker accepts at most 32 saved files and URL downloads combined, even if the key allows more uploads.
+
+The experimental `direct: true` client sends `document.json` instead of `main.typ` and `computations.json` for supported documents. The manifest and asset fields stay the same. Deploy the server and worker from the same revision as the client because the document tree format is experimental.
 
 The 25-second request deadline includes upload, queueing, fetches and worker time. Fetches run sequentially and do not consume the worker time budget. Hard caps are 24 MiB multipart input and 32 MiB PDF output. A full queue returns 503, exceeding the key's file limits returns 413, an invalid document or missing file 422, and a timeout 504.
 

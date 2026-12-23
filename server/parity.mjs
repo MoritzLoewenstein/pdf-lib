@@ -105,6 +105,48 @@ export async function checkParity(render) {
 	form.set('document.json', new Blob(['#panic("private detail")']));
 	assert.equal(JSON.parse(await render(form, 422)).code, 'invalid-document');
 	const cases = {
+		'nested column fragments'(r, { Column, Text, PageBreak }) {
+			r.add(
+				new Column(
+					[
+						new Text('Before'),
+						new Column(
+							[new Text('First'), new PageBreak(), new Text('Second')],
+							{ padding: 3, backgroundColor: '#eee' },
+						),
+						new Text('After'),
+					],
+					{ gap: 4, padding: 5 },
+				),
+			);
+		},
+		'rich paragraphs, lists and clamping'(r, { Delta, OrderedList, Text }) {
+			r.add(
+				new Delta([
+					{ insert: 'Bold ', attributes: { bold: true } },
+					{ insert: 'and italic', attributes: { italic: true } },
+					{ insert: '\nMore text\n' },
+				]),
+				new OrderedList(['alpha', 'beta']),
+				new Text('A long descriptive text '.repeat(4), {
+					width: 130,
+					lineClamp: 2,
+					textOverflow: 'ellipsis',
+				}),
+			);
+		},
+		'background and explicit sizes'(r, { Node, Text }) {
+			r.addPage(
+				new Node({
+					width: 140,
+					height: 72,
+					backgroundImage: 'images/logo.png',
+					backgroundSize: 'cover',
+					backgroundRepeat: 'no-repeat',
+				}),
+			);
+			r.addPage(new Text('Landscape'), { size: [300, 210] });
+		},
 		'rotated text wraps against the fixed height'(r, { Text }) {
 			r.add(
 				new Text('A GUIDE TO PRINTED PAGE SIZES', {
@@ -181,9 +223,57 @@ export async function checkParity(render) {
 		const expected = await snapshot(pdf);
 		const actual = await snapshot(await render(await there.toFormData(), 200));
 		assert.deepEqual(actual, expected, name);
+		const wasm = new Renderer({ ...options, direct: true });
+		const worker = new remote.Renderer({ ...options, direct: true });
+		await build(wasm, local);
+		await build(worker, remote);
+		const upload = await worker.toFormData();
+		assert.ok(upload.has('document.json'), name);
+		const result = await wasm.toArrayBuffer();
+		assert.ok(result.pdf, JSON.stringify(result.diagnostics.errors));
+		assert.deepEqual(
+			await snapshot(result.pdf),
+			expected,
+			`direct WASM: ${name}`,
+		);
+		assert.deepEqual(
+			await snapshot(await render(upload, 200)),
+			expected,
+			`direct worker: ${name}`,
+		);
 	}
+	const dynamic = async (direct) => {
+		const r = new Renderer({ ...options, direct });
+		const measured = await r.measure(
+			new local.Text('Measured text', { width: 'fit-content', padding: 3 }),
+		);
+		r.setFooter(
+			({ pageNumber, totalPages }) =>
+				new local.Text(`Footer ${pageNumber}/${totalPages}`),
+		);
+		r.add(
+			new local.Link(({ pageNumber }) => `See ${pageNumber}`, {
+				width: 100,
+				href: '#end',
+			}),
+			new local.PageBreak(),
+			new local.Text('Destination', { id: 'end' }),
+		);
+		const result = await r.toArrayBuffer();
+		assert.ok(result.pdf, JSON.stringify(result.diagnostics.errors));
+		return { measured, pages: await snapshot(result.pdf) };
+	};
+	const callback = await dynamic(true),
+		reference = await dynamic(false);
+	assert.deepEqual(callback.pages, reference.pages, 'JS callbacks');
+	for (const key of ['width', 'height', 'totalHeight'])
+		assert.ok(
+			Math.abs(callback.measured[key] - reference.measured[key]) < 1e-6,
+			key,
+		);
 	const lines = Array.from({ length: 16 }, (_, i) => `Line ${i}`).join('\n');
-	const small = () => new remote.Renderer({ size: [240, 150], margin: 10 });
+	const small = (direct = false) =>
+		new remote.Renderer({ size: [240, 150], margin: 10, direct });
 	const missing = small();
 	missing.addFont(font);
 	missing.add(new remote.Text('Missing', { fontFamily: 'Unregistered' }));
@@ -191,6 +281,20 @@ export async function checkParity(render) {
 	decorated.setFooter(new remote.Text('Footer', { height: 30 }));
 	decorated.addPage(new remote.Node({ height: 115 }));
 	for (const [doc, code] of [
+		[small(true).addPage(new remote.Text(lines)), 'vertical-overflow'],
+		[
+			small(true).add(new remote.Text(lines, { height: 40 })),
+			'vertical-overflow',
+		],
+		[
+			small(true).add(
+				new remote.Table(
+					[new remote.Cell('A'.repeat(45)), new remote.Cell('Other')],
+					{ gridTemplateColumns: [60, 160] },
+				),
+			),
+			'horizontal-overflow',
+		],
 		[decorated, 'vertical-overflow'],
 		[small().addPage(new remote.Text(lines)), 'vertical-overflow'],
 		[small().add(new remote.Text(lines, { height: 40 })), 'vertical-overflow'],

@@ -161,6 +161,20 @@ export class GridBase extends Node {
 	get layoutChildren() {
 		return this.#children;
 	}
+	/** @internal Resolve shared image resources once per cell style. */
+	get cellBackgrounds() {
+		return this.tracks.cellBackgrounds;
+	}
+	/** @internal */
+	get directTracks() {
+		return {
+			cellWidths: this.cellWidths,
+			tracks: this.tracks,
+			table: this.element === 'table',
+			contents: this.contents,
+			rows: this.rowHeights ?? this.tracks.rows,
+		};
+	}
 	async prepareForRender() {
 		const { width, cellWidths } = gridGeometry(
 			this.tracks,
@@ -183,6 +197,7 @@ export class GridBase extends Node {
 		await Promise.all(
 			this.#children.map(async (body, child) => {
 				await body.prepareForRender();
+				if (this.renderer.preparingDirect) return;
 				this.stacks[child] = stackHeight(body, body.width);
 				const [node] = body.layoutChildren;
 				// A plain left-aligned label has no visible right edge. Let the

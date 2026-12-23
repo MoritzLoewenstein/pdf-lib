@@ -7,6 +7,7 @@ import type { Node as AuthoredNode } from '../shared/nodes.ts';
 import type { FontFaceOptions } from '../shared/types.ts';
 import { type ImageSizeCall, LabelBatch } from './computations.ts';
 import { quoted, typstColor } from './delta-to-typst.ts';
+import { prepareDirectRow } from './direct-grid.ts';
 import {
 	imageDimensions,
 	type RendererOptions,
@@ -74,6 +75,10 @@ export class SourceDocument extends TypstDocument {
 		this.requireStyle(face?.fontStyle ?? 'normal');
 		if (!this.hasCustomFonts && !this.useBundledFonts)
 			throw new Error('Register a font with addFont() before rendering text.');
+		if (this.preparingDirect && this.hasCustomFonts) {
+			const index = name ? this.#aliases.get(name) : 0;
+			if (index !== undefined) return `\0font:${index}`;
+		}
 		return name ?? this.baseFamily ?? bundledFontFamily;
 	}
 	override readonly fontExpression = (name: string) => {
@@ -102,7 +107,7 @@ export class SourceDocument extends TypstDocument {
 	override async preloadImage(source: string) {
 		if (!this.#delegate(source)) await super.preloadImage(source);
 	}
-	protected override async imagePath(source: string) {
+	override async imagePath(source: string) {
 		const url = this.#delegate(source);
 		if (url) {
 			let path = this.#paths.get(url);
@@ -193,6 +198,7 @@ export class SourceDocument extends TypstDocument {
 		);
 	}
 	async prepareRow(row: Row) {
+		if (this.preparingDirect) return prepareDirectRow(row);
 		row.cellStack = remote.cellStack(row);
 		if (row.cellStack) return;
 		row.flexLabelHeight = remote.flexLabelHeight(row);
@@ -271,13 +277,14 @@ export class SourceDocument extends TypstDocument {
 					const labels = new LabelBatch(this);
 					// The native probe uses Typst's default English language.
 					if (!this.lang || this.lang === 'en') this.labels = labels;
-					const prepared = await this.prepare(header, footer);
+					const prepared = await this.prepare(header, footer, firstFooter);
 					if (!prepared) throw new Error(this.diagnostics.errors[0].message);
-					if (prepared.direct !== undefined)
+					if ('direct' in prepared)
 						return {
 							direct: prepared.direct,
-							resources: {},
-							fonts: [],
+							resources: this.#resources,
+							files: this.#files,
+							...(await this.#fontFiles()),
 							fontPreset: this.options.fontPreset ?? defaultFontPreset,
 							styles: this.styles,
 						};

@@ -6,6 +6,8 @@ import { bundledFontFamily } from '../shared/font-preset.ts';
 import { loadImageBytes, rasterInfo } from '../shared/image-source.ts';
 import {
 	checkGeometry,
+	checkPageBody,
+	checkWidths,
 	inspectLayout,
 	type RenderDiagnostics,
 } from '../shared/layout-diagnostics.ts';
@@ -15,6 +17,7 @@ import {
 	pointSettings,
 	points,
 } from '../shared/length.ts';
+import type { Node as AuthoredNode } from '../shared/nodes.ts';
 import type { PageDimensions } from '../shared/page-size.ts';
 import type {
 	PageRenderContext,
@@ -40,7 +43,8 @@ import {
 	typstLanguage,
 	typstParagraphs,
 } from './delta-to-typst.ts';
-import { directFlow, rgba } from './direct.ts';
+import { type DirectItem, directFlow, needsSource, rgba } from './direct.ts';
+import { directBackground } from './direct-image.ts';
 import {
 	Column,
 	flowGap,
@@ -60,7 +64,7 @@ export interface RendererOptions
 		Pick<TypstRendererOptions, 'wasmUrl'> {
 	/** Export PDF/UA-1 with Typst's accessibility checks. Requires title and language. */
 	pdfStandard?: 'ua-1';
-	/** Experimental: lay out simple text flows directly. Other documents use the source compiler. */
+	/** Experimental: build native Typst elements instead of generating source. */
 	direct?: boolean;
 	/** Browser URL for the optional direct layout module, separate from wasmUrl. */
 	directWasmUrl?: string | URL;
@@ -188,6 +192,17 @@ const limitText = `#let pdf-lib-limit(value, clamp, nowrap, marker, advance, cap
 })\n`;
 
 export abstract class TypstDocument extends Document<Node> {
+	/** @internal Prepare geometry without generating source or measurement queries. */
+	preparingDirect = false;
+	#customLayout = false;
+	/** @internal Resolve JavaScript labels against native destination pages. */
+	readonly directLinks: {
+		factory: LinkFactory;
+		id: string;
+		sample?: string;
+		probe(label: string): string;
+		resolve(label: string): void;
+	}[] = [];
 	/** @internal */
 	usesTextLimit = false;
 	/** @internal Nested and wrapped rows also emit markup during body probes. */
@@ -226,7 +241,10 @@ export abstract class TypstDocument extends Document<Node> {
 			{
 				sourceOnly: !!remote,
 				// Custom nodes may emit arbitrary Typst, including emphasis.
-				onCustomNode: () => this.requireStyle('both'),
+				onCustomNode: () => {
+					this.#customLayout = true;
+					this.requireStyle('both');
+				},
 				Node,
 				Column,
 				Row,
@@ -417,17 +435,20 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 	) {
 		const name = await this.imagePath(source);
 		const image = `#image(${quoted(name)}, width: ${width}, height: ${height}, fit: ${quoted(fit)}${typstImageAlt(alt)})`;
-		if (this.options.pdfStandard === 'ua-1') {
-			if (alt === '') return `#pdf.artifact[${image}]`;
-			if (typeof alt === 'string' && !alt.trim())
-				throw new Error(
-					'PDF/UA-1: provide meaningful alt text or use alt: "" for a decorative image.',
-				);
-		}
+		this.validateAlt(alt);
+		if (this.options.pdfStandard === 'ua-1' && alt === '')
+			return `#pdf.artifact[${image}]`;
 		return image;
 	}
+	/** @internal */
+	validateAlt(alt?: string) {
+		if (this.options.pdfStandard === 'ua-1' && alt && !alt.trim())
+			throw new Error(
+				'PDF/UA-1: provide meaningful alt text or use alt: "" for a decorative image.',
+			);
+	}
 
-	protected async imagePath(source: string) {
+	async imagePath(source: string) {
 		return (await this.asset(source)).name;
 	}
 
@@ -467,9 +488,257 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 		return true;
 	}
 
+	protected checkDirectLayout?(
+		layout: Section['layout'],
+		items: Map<Node, DirectItem>,
+		height: number,
+	): Promise<void>;
+
+	protected directHeight?(item: DirectItem): Promise<number>;
+
+	async #direct(
+		sections: Section[],
+		headerHeights: DecorationHeights,
+		footerHeights: DecorationHeights,
+		firstFooter?: AuthoredNode,
+	) {
+		this.directLinks.length = 0;
+		if (
+			this.#customLayout ||
+			sections.some((section) =>
+				section.layout.some(({ node }) => needsSource(node)),
+			)
+		)
+			return;
+		// Page factories read the actual margins. Let the existing pagination
+		// loop negotiate auto-sized slots before invoking these callbacks.
+		if (
+			(this.placedHeader || this.placedFooter) &&
+			sections.some((section) => section.factory)
+		)
+			return;
+		const { title, author, lang, pdfStandard, backgroundColor } = this.options;
+		const { marginLeft, marginTop, marginRight, marginBottom } = this.margins;
+		const pages = [];
+		const fixed = sections.every((section) => section.explicit);
+		const dynamic =
+			typeof this.placedHeader?.node === 'function' ||
+			typeof this.placedFooter?.node === 'function';
+		// A total page count alone cannot tell a callback the size of each
+		// page when flow and explicit pages of different sizes are mixed.
+		if (
+			dynamic &&
+			!fixed &&
+			sections.some(({ size }) => size.join(',') !== this.pageSize.join(','))
+		)
+			return;
+		const slots = new Map<
+			string,
+			{ items: object[]; height: number | undefined; gap: number }
+		>();
+		const updates: ((count: number) => Promise<void>)[] = [];
+		for (const [index, section] of sections.entries()) {
+			const { size, explicit, nodes } = section;
+			this.activePageSize = size;
+			if (section.factory) {
+				const node = await section.factory();
+				section.factory = undefined;
+				nodes.push(node);
+				section.layout = this.inspect(
+					node,
+					`pageFactory[${index}]`,
+					'page',
+					`explicitPage[${index + 1}]`,
+				);
+			}
+			const slot = async (
+				decoration: Decoration,
+				height: number | undefined,
+				gap: number,
+				name: string,
+			) => {
+				const items: object[] = [];
+				const heights = name === 'header' ? headerHeights : footerHeights;
+				const key = size.join(',');
+				const cacheKey = `${name}:${key}`;
+				const cached = slots.get(cacheKey);
+				if (cached) return cached;
+				const result = { items, height, gap };
+				let laidOutHeight: number | undefined;
+				const append = async (node: Node, page?: number, sample = false) => {
+					const path = page ? `${name}[${page}]` : name;
+					const previousErrors = this.diagnostics.errors.length;
+					const entries = this.inspect(node, path);
+					if (sample) {
+						for (const entry of entries) entry.node.measurementOnly = true;
+						await node.prepareForRender();
+					}
+					const placements = new Map<Node, DirectItem>();
+					const flow = await directFlow(this, [node], false, placements);
+					if (flow?.length !== 1) return false;
+					if (this.checkDirectLayout)
+						await this.checkDirectLayout(entries, placements, Infinity);
+					else
+						checkWidths(
+							entries,
+							this.contentWidth,
+							Row,
+							this.diagnostics.errors,
+							(child) =>
+								child.settings.width === 'fit-content' ? 0 : child.width,
+						);
+					if (
+						this.directHeight &&
+						this.diagnostics.errors.length === previousErrors
+					) {
+						const measured =
+							node instanceof Image
+								? node.height
+								: await this.directHeight(flow[0]);
+						if (height !== undefined && measured > height + 0.01)
+							this.diagnostics.errors.push({
+								code: 'vertical-overflow',
+								path,
+								message: `${path} needs ${measured.toFixed(2)} pt; reserved height is ${height.toFixed(2)} pt.`,
+							});
+						if (sample) heights.sample(key, measured);
+						else if (height === undefined && page)
+							heights.reserve(key, page, measured, laidOutHeight);
+						result.height = height ?? (page ? heights.get(key) : measured);
+					}
+					items.push(flow[0]);
+					return true;
+				};
+				if (firstFooter && name === 'footer') {
+					const first = this.placeDecoration(firstFooter, true);
+					if (typeof first === 'function') return;
+					if (!(await append(first))) return;
+				}
+				if (typeof decoration === 'function') {
+					const at = (
+						pageNumber: number,
+						totalPages: number,
+						sample = false,
+					) => {
+						const node = decoration({ pageNumber, totalPages });
+						return append(node, pageNumber, sample);
+					};
+					if (!fixed && (height !== undefined || !heights.canSample)) {
+						result.height = height ?? heights.get(key);
+					} else if (!(await at(index + 1, sections.length, !fixed))) return;
+					if (!fixed) {
+						laidOutHeight = result.height;
+						items.splice(0, items.length, { body: { column: [] } });
+						updates.push(async (count) => {
+							this.activePageSize = size;
+							items.length = 0;
+							for (let page = 1; page <= count; page++) {
+								if (!(await at(page, count)))
+									throw new Error(`Unsupported ${name} on page ${page}`);
+							}
+						});
+					}
+				} else if (!(await append(decoration))) return;
+				if (!fixed || typeof decoration !== 'function')
+					slots.set(cacheKey, result);
+				return result;
+			};
+			const head = this.placedHeader,
+				foot = this.placedFooter;
+			const header =
+				head &&
+				(await slot(
+					head.node,
+					head.options.height,
+					this.placedHeaderGap,
+					'header',
+				));
+			const footer =
+				foot &&
+				(await slot(
+					foot.node,
+					foot.options.height,
+					this.placedFooterGap,
+					'footer',
+				));
+			if ((head && !header) || (foot && !footer)) return;
+			const last = index === sections.length - 1;
+			const closing =
+				last && this.placedEnd
+					? (await directFlow(this, [this.placedEnd]))?.[0]
+					: undefined;
+			if (last && this.placedEnd && !closing) return;
+			const items = this.checkDirectLayout
+				? new Map<Node, DirectItem>()
+				: undefined;
+			const body = await directFlow(this, nodes, last && !closing, items);
+			if (!body) return;
+			const available =
+				this.pageHeight -
+				marginTop -
+				marginBottom -
+				(header?.height ?? 0) -
+				(footer?.height ?? 0) -
+				this.placedHeaderGap -
+				this.placedFooterGap;
+			checkPageBody(
+				this.contentWidth,
+				available,
+				`section[${index}]`,
+				this.diagnostics.errors,
+			);
+			if (items && available > 0)
+				await this.checkDirectLayout?.(section.layout, items, available);
+			for (const node of nodes) {
+				if (!node.hasFlowBreak) this.omitEmptyBodyNode(node);
+				for (const child of node.bodyDescendants)
+					if (!child.hasFlowBreak) this.omitEmptyBodyNode(child);
+			}
+			if (!explicit && !body.length && !closing && sections.length > 1)
+				continue;
+			pages.push({ size, explicit, body, header, footer, closing });
+		}
+		if (fixed)
+			for (const page of pages) {
+				const key = page.size.join(',');
+				if (page.header && headerHeights.get(key))
+					page.header.height = headerHeights.get(key);
+				if (page.footer && footerHeights.get(key))
+					page.footer.height = footerHeights.get(key);
+			}
+		const document = {
+			sections: pages,
+			margins: [marginLeft, marginTop, marginRight, marginBottom],
+			fill: rgba(backgroundColor ?? '#fff'),
+			background: await directBackground(this.options, this),
+			title,
+			author,
+			lang,
+			ua: pdfStandard === 'ua-1',
+		};
+		const bodyLinks = this.directLinks.length;
+		const update = async (count: number) => {
+			this.preparingDirect = true;
+			try {
+				this.directLinks.length = bodyLinks;
+				for (const refresh of updates) await refresh(count);
+				return JSON.stringify(document);
+			} finally {
+				this.preparingDirect = false;
+				this.activePageSize = this.pageSize;
+			}
+		};
+		return {
+			direct: JSON.stringify(document),
+			serialize: () => JSON.stringify(document),
+			update: updates.length ? update : undefined,
+		};
+	}
+
 	protected async prepare(
 		headerHeights: DecorationHeights,
 		footerHeights: DecorationHeights,
+		firstFooter?: AuthoredNode,
 	) {
 		const { pdfStandard, title, lang, author } = this.options;
 		if (pdfStandard === 'ua-1' && (!title?.trim() || !lang?.trim()))
@@ -543,43 +812,29 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 		}
 		if (flow.nodes.length || !sections.length || this.placedEnd)
 			sections.push(flow);
+		if (this.placedEnd) this.inspect(this.placedEnd, 'endOfDocument');
+		if (this.diagnostics.errors.length) return null;
+		if (this.options.direct) {
+			this.preparingDirect = true;
+			try {
+				const direct = await this.#direct(
+					sections,
+					headerHeights,
+					footerHeights,
+					firstFooter,
+				);
+				if (this.diagnostics.errors.length) return null;
+				if (direct) return direct;
+			} finally {
+				this.preparingDirect = false;
+				this.activePageSize = this.pageSize;
+			}
+		}
 		if (this.placedHeader?.node instanceof Node)
 			this.inspect(this.placedHeader.node, 'header');
 		if (this.placedFooter?.node instanceof Node)
 			this.inspect(this.placedFooter.node, 'footer');
-		if (this.placedEnd) this.inspect(this.placedEnd, 'endOfDocument');
 		if (this.diagnostics.errors.length) return null;
-		if (
-			this.options.direct &&
-			!pdfStandard &&
-			!lang &&
-			!this.options.backgroundImage &&
-			!this.placedHeader &&
-			!this.placedFooter &&
-			!closing &&
-			!this.hasCustomFonts &&
-			this.useBundledFonts &&
-			sections.length === 1 &&
-			sections[0] === flow &&
-			this.contentWidth > 0 &&
-			this.contentHeight > 0
-		) {
-			const body = directFlow(flow.nodes, this.lineHeight, this.contentHeight);
-			if (body) {
-				const { marginLeft, marginTop, marginRight, marginBottom } =
-					this.margins;
-				return {
-					direct: JSON.stringify({
-						size: flow.size,
-						margins: [marginLeft, marginTop, marginRight, marginBottom],
-						fill: rgba(this.options.backgroundColor ?? '#fff'),
-						title,
-						author,
-						body,
-					}),
-				};
-			}
-		}
 		const background = await backgroundLayer(this, this.options);
 
 		const metadata = [

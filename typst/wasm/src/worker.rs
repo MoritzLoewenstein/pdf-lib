@@ -399,13 +399,20 @@ impl Worker {
         Self::export(typst::compile::<PagedDocument>(&job), compute_ms)
     }
 
-    pub fn render_direct(&self, json: &str) -> Result<Rendered, String> {
+    pub fn render_direct(
+        &self,
+        json: &str,
+        assets: HashMap<String, Vec<u8>>,
+    ) -> Result<Rendered, String> {
         let job = Job {
             compiler: &self.0,
-            files: HashMap::new(),
+            files: assets
+                .into_iter()
+                .map(|(path, data)| (format!("/{path}"), VirtualFile::new(Bytes::new(data))))
+                .collect(),
             timestamp: 0.0,
         };
-        Self::export(job.direct(json), 0.0)
+        Self::export(job.direct(json, &self.1), 0.0)
     }
 
     fn export(

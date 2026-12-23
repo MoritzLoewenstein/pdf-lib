@@ -1,0 +1,202 @@
+import { prepareRow } from '../shared/flex.ts';
+import { alignment } from '../shared/node-settings.ts';
+import { isEmptyCell } from '../shared/table.ts';
+import type { BackgroundSettings } from '../shared/types.ts';
+import { rgba } from './direct.ts';
+import type { directBackground } from './direct-image.ts';
+import { directCellText, directText } from './direct-text.ts';
+import type { TypstDocument } from './document.ts';
+import { Node, RichTextFlow, Row } from './nodes.ts';
+import type { GridBase } from './table.ts';
+
+type Lower = (node: Node) => unknown;
+type Background = Awaited<ReturnType<typeof directBackground>>;
+type Track = number | { fr: number } | null;
+type Cell = {
+	item?: unknown;
+	text?: unknown;
+	flex?: boolean;
+	background?: Background;
+	align?: 'start' | 'center' | 'end' | 'stretch';
+	fill?: number[];
+	inset?: number[];
+	span?: number;
+	stroke?: number;
+	minimum?: number;
+	limit?: number;
+};
+
+// A fit-content sibling is still unmeasured here. Typst can resolve a zero-
+// basis grower against the space left over by an auto track in the same grid.
+export async function prepareDirectRow(row: Row) {
+	const grows = ({ settings: s }: Node) =>
+		s.flexGrow || (s.width === undefined && s.flexBasis === undefined);
+	row.nativeFlex =
+		row.settings.flexWrap !== 'wrap' &&
+		row.nodes.some((n) => !grows(n) && n.settings.width === 'fit-content') &&
+		row.nodes.some(grows) &&
+		row.nodes.every(
+			({ settings: s }) =>
+				!s.flexBasis &&
+				s.maxWidth === undefined &&
+				!(
+					s.flexGrow &&
+					typeof s.width === 'number' &&
+					s.flexBasis === undefined
+				),
+		);
+	if (row.nativeFlex) {
+		await Promise.all(row.nodes.map((child) => child.prepareForRender()));
+		return;
+	}
+	await prepareRow(row.nodes, row, row.settings, Node);
+	row.wrap();
+}
+
+// prepareRow has already distributed flex bases, caps and grow weights. Only
+// intrinsic widths and unclaimed justification space need native tracks.
+function rowLine(row: Row, lower: Lower, renderer: TypstDocument) {
+	const { columnGap, alignItems } = row.settings;
+	const justifyContent = row.nativeFlex ? 'start' : row.settings.justifyContent;
+	const columns: Track[] = [];
+	const cells: Cell[] = [];
+	const gutters: number[] = [];
+	// Intrinsic labels in an unbreakable table cell form one horizontal
+	// stack. A grid would add a separate tagged group around each label.
+	const labels = row.stackLabels();
+	if (
+		labels?.length &&
+		labels.every(
+			(label) =>
+				label.intrinsicSize?.width === label.width &&
+				label.intrinsicSize.height <= label.lineAdvance - label.leading + 0.01,
+		)
+	) {
+		return {
+			columns,
+			gutters,
+			rows: [],
+			stack: columnGap,
+			cells: labels.map((label) => ({
+				text: directText(label, renderer, undefined, true),
+			})),
+		};
+	}
+	const spread =
+		justifyContent === 'space-between' &&
+		(row.nodes.some((child) => child.settings.width === 'fit-content') ||
+			row.remainingWidth() > 1e-8);
+	function append(track: Track, cell: Cell, gap = 0) {
+		if (columns.length) gutters.push(gap);
+		columns.push(track);
+		cells.push(cell);
+	}
+	if (justifyContent === 'center' || justifyContent === 'end')
+		append({ fr: 1 }, {});
+	for (const [index, child] of row.nodes.entries()) {
+		const s = child.settings;
+		const align = alignment(alignItems, s.alignSelf);
+		const grow =
+			row.nativeFlex && (s.flexGrow ?? (s.width === undefined ? 1 : 0));
+		const item = lower(child);
+		if (item === undefined) return;
+		const gap = index ? (spread ? columnGap / 2 : columnGap) : 0;
+		if (spread && index) append({ fr: 1 }, {}, gap);
+		append(
+			grow ? { fr: grow } : s.width === 'fit-content' ? null : child.width,
+			{
+				item,
+				flex: grow ? true : undefined,
+				align,
+				inset:
+					child instanceof RichTextFlow
+						? [0, 0, 0, 0]
+						: [0, child.flowMarginTop, 0, child.flowMarginBottom],
+			},
+			gap,
+		);
+	}
+	const minimum = row.minHeight - row.totalInsetY;
+	if (minimum > 0) append(0, { minimum });
+	if (justifyContent === 'center') append({ fr: 1 }, {});
+	const height =
+		row.fixedHeight < 0 ? null : Math.max(0, row.fixedHeight - row.totalInsetY);
+	return { columns, gutters, cells, rows: [height], breakable: row.splittable };
+}
+
+export function directGrid(
+	node: Row | GridBase,
+	renderer: TypstDocument,
+	lower: Lower,
+	lookup?: (settings: BackgroundSettings) => Background,
+) {
+	if (node instanceof Row) {
+		const lines = [];
+		for (const row of node.wraps.length ? node.wraps : [node]) {
+			if (!row.nodes.length) continue;
+			const line = rowLine(row, lower, renderer);
+			if (!line) return;
+			lines.push(line);
+		}
+		return { row: true, lines, lineGap: node.settings.rowGap };
+	}
+	const { tracks, table, rows, contents } = node.directTracks;
+	const cells: Cell[] = [];
+	const lines = [];
+	let header = 0;
+	for (const [index, row] of tracks.cellRows.entries()) {
+		const height = rows[index];
+		for (const { child, content, inset, background, colSpan } of row) {
+			const empty = child === undefined && isEmptyCell(content);
+			const cell: Cell = {
+				inset: [inset.left, inset.top, inset.right, inset.bottom],
+				limit:
+					height === 'auto' ? undefined : height - inset.top - inset.bottom,
+				align: tracks.alignItems,
+				span: colSpan,
+				stroke:
+					empty && tracks.emptyCells === 'hide' ? 0 : tracks.cellBorderWidth,
+				fill:
+					background?.backgroundColor == null
+						? undefined
+						: rgba(background.backgroundColor),
+			};
+			if (background?.backgroundImage) {
+				cell.background = lookup?.(background);
+				if (!cell.background) return;
+			}
+			if (child !== undefined) {
+				cell.item = lower(node.layoutChildren[child]);
+				if (cell.item === undefined) return;
+			} else if (!empty) {
+				cell.text = directCellText(content, renderer);
+				if (cell.text === undefined) return;
+			}
+			cells.push(cell);
+		}
+		// A spanning header row has fewer items than columns.
+		if (index < tracks.headerRows) header = cells.length;
+		if (contents) {
+			lines.push({
+				columns: tracks.columns,
+				gutters: [tracks.columnGap],
+				rows: [height === 'auto' ? null : height],
+				cells: cells.splice(0),
+			});
+		}
+	}
+	if (contents) return { contents, lines, lineGap: tracks.rowGap };
+	return {
+		lines: [
+			{
+				table,
+				header,
+				cells,
+				columns: tracks.columns,
+				rows: rows.map((row) => (row === 'auto' ? null : row)),
+				gutters: [tracks.columnGap],
+				rowGap: tracks.rowGap,
+			},
+		],
+	};
+}

@@ -1,15 +1,23 @@
-//! Literal flow documents shared by the browser and the native worker.
+//! Construct native Typst elements from placed nodes, without a source file.
 use super::*;
 use serde::Deserialize;
-use typst::diag::{SourceResult, Warned};
-use typst::foundations::{OneOrMultiple, Smart::Custom};
-use typst::layout::{BlockBody, Em, Margin, PageElem, PagebreakElem, Sides, VElem};
-use typst::model::DocumentElem;
-use typst::text::LinebreakElem;
-use typst::visualize::Color;
+use typst::comemo::Tracked;
+use typst::diag::{At, SourceResult, Warned};
+use typst::foundations::{Args, Context, ContextElem, NativeFunc};
+use typst::foundations::{Label, OneOrMultiple, Smart::Custom, Value};
+use typst::introspection::{Introspector, Location, Locator, LocatorLink, MetadataElem};
+use typst::layout::{
+    AlignElem, Alignment, BlockBody, Corners, Em, Fr, Margin, PageElem, PagebreakElem, PlaceElem,
+    Sides, Size, Sizing, VElem,
+};
+use typst::model::{Destination, DocumentElem, LinkElem, LinkTarget, Url};
+use typst::visualize::{Color, Stroke};
 
-// The worker also accepts source documents. The standalone WASM needs only
-// paged show rules, never HTML, string evaluation or user closures.
+mod grid;
+mod image;
+mod limit;
+mod text;
+
 #[cfg(target_arch = "wasm32")]
 pub(super) fn library() -> LazyHash<Library> {
     use typst::{LibraryBuilder, foundations::NativeRuleMap, routines::Routines};
@@ -36,149 +44,448 @@ pub(super) fn library() -> LazyHash<Library> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
-    size: [f64; 2],
     margins: [f64; 4],
     fill: [u8; 4],
+    background: Option<image::Background>,
     title: Option<String>,
     author: Option<String>,
+    lang: Option<String>,
+    ua: bool,
+    sections: Vec<Section>,
+}
+
+#[derive(Deserialize)]
+struct Section {
+    size: [f64; 2],
+    explicit: bool,
+    header: Option<Decoration>,
+    footer: Option<Decoration>,
+    closing: Option<Item>,
     body: Vec<Item>,
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-enum Item {
-    Break {
-        weak: bool,
-    },
-    Text {
-        text: String,
-        width: Option<f64>,
-        gap: f64,
-        size: f64,
-        factor: f64,
-        bold: bool,
-        italic: bool,
-        color: [u8; 4],
-    },
+struct Decoration {
+    height: Option<f64>,
+    gap: f64,
+    items: Vec<Item>,
+}
+
+#[typst::foundations::func(contextual)]
+fn decoration(
+    engine: &mut Engine,
+    context: Tracked<Context>,
+    span: Span,
+    choices: typst::foundations::Array,
+) -> SourceResult<Content> {
+    let page = context
+        .location()
+        .at(span)?
+        .page(engine, span)
+        .map_or(1, |n| n.get());
+    choices
+        .iter()
+        .nth((page - 1).min(choices.len() - 1))
+        .unwrap()
+        .clone()
+        .cast()
+        .at(span)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Body {
+    Break(bool),
+    Space(f64),
+    Column(Vec<Item>),
+    Text(text::Text),
+    Grid(grid::Grid),
+    Image(image::Image),
+}
+
+type Border = (f64, [u8; 4]);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Item {
+    body: Body,
+    limit: Option<limit::Limit>,
+    width: Option<f64>,
+    height: Option<f64>,
+    minimum: Option<f64>,
+    grow: Option<f64>,
+    inset: Option<[f64; 4]>,
+    borders: Option<[Option<Border>; 4]>,
+    radii: Option<[f64; 4]>,
+    fill: Option<[u8; 4]>,
+    background: Option<image::Background>,
+    align: Option<String>,
+    id: Option<String>,
+    href: Option<String>,
+    #[serde(default)]
+    sticky: bool,
+    #[serde(default)]
+    unbreakable: bool,
+    #[serde(default)]
+    gap: f64,
 }
 
 fn color([r, g, b, a]: [u8; 4]) -> Color {
     Color::from_u8(r, g, b, a)
 }
 
-impl Document {
-    fn content(self) -> SourceResult<Content> {
-        let [w, h] = self.size;
-        let [left, top, right, bottom] = self.margins;
-        if w > 14400.
-            || h > 14400.
-            || left + right >= w
-            || top + bottom >= h
-            || self.margins.iter().any(|v| *v < 0.)
-        {
-            typst::diag::bail!(Span::detached(), "Page margins leave no body space");
+fn sides<T>([left, top, right, bottom]: [T; 4]) -> Sides<T> {
+    Sides::new(left, top, right, bottom)
+}
+
+fn block(body: Content) -> BlockElem {
+    BlockElem::new().with_body(Some(BlockBody::Content(body)))
+}
+
+fn sequence(items: Vec<Item>, job: &Job<'_>) -> SourceResult<Content> {
+    let mut children = Vec::with_capacity(items.len());
+    for item in items {
+        if item.gap > 0. {
+            children.push(VElem::new(Abs::pt(item.gap).into()).with_weak(true).pack());
         }
-        let mut page = Styles::new();
-        page.set(PageElem::width, Custom(Abs::pt(w).into()));
-        page.set(PageElem::height, Custom(Abs::pt(h).into()));
-        page.set(
-            PageElem::margin,
-            Custom(Margin {
-                sides: Sides::new(left, top, right, bottom)
-                    .map(|v| Some(Custom(Abs::pt(v).into()))),
-                two_sided: Some(false),
-            }),
-        );
-        page.set(PageElem::fill, Custom(Some(color(self.fill).into())));
+        children.push(item.content(job)?);
+    }
+    Ok(Content::sequence(children))
+}
+
+fn target(id: &str) -> Label {
+    Label::new(typst::utils::PicoStr::intern(&format!(
+        "pdf-lib-target:{id}"
+    )))
+    .unwrap()
+}
+
+impl Item {
+    fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+        let mut body = match self.body {
+            Body::Break(weak) => return Ok(PagebreakElem::new().with_weak(weak).pack()),
+            Body::Space(weight) => return Ok(VElem::new(Fr::new(weight).into()).pack()),
+            Body::Text(text) => {
+                let align = match text.align.as_str() {
+                    "right" => Alignment::RIGHT,
+                    "center" => Alignment::CENTER,
+                    _ => Alignment::LEFT,
+                };
+                let body = text.content(job)?;
+                if let Some(height) = self.height
+                    && self.limit.is_none()
+                {
+                    let [_, top, _, bottom] = self.inset.unwrap_or_default();
+                    grid::checked_cell(body, Some(height - top - bottom), false).aligned(align)
+                } else {
+                    body
+                }
+            }
+            Body::Column(items) => sequence(items, job)?,
+            Body::Grid(grid) => grid.content(job)?,
+            Body::Image(image) => image.content(job)?,
+        };
+        if let Some(limit) = self.limit {
+            body = limit.content(body, job)?;
+        }
+        if let Some(id) = self.id {
+            body = MetadataElem::new(Value::None).pack().labelled(target(&id)) + body;
+        }
+        if let Some(min) = self.minimum {
+            // A second, zero-width track sets a lower bound without clipping taller content.
+            use typst::layout::{GridCell, GridChild, GridElem, GridItem, TrackSizings};
+            let spacer = BlockElem::new()
+                .with_width(Custom(Abs::zero().into()))
+                .with_height(Abs::pt(min).into());
+            let cell =
+                |content| GridChild::Item(GridItem::Cell(Packed::new(GridCell::new(content))));
+            body = GridElem::new(vec![cell(body), cell(spacer.pack())])
+                .with_columns(TrackSizings(
+                    [Sizing::Fr(Fr::one()), Sizing::Rel(Abs::zero().into())]
+                        .into_iter()
+                        .collect(),
+                ))
+                .pack();
+        }
+        let mut frame = BlockElem::new()
+            .with_breakable(!self.unbreakable)
+            .with_sticky(self.sticky);
+        if let Some(width) = self.width {
+            frame = frame.with_width(Custom(Abs::pt(width).into()));
+        }
+        if let Some(height) = self.height {
+            frame = frame.with_height(Abs::pt(height).into());
+        } else if let Some(weight) = self.grow {
+            frame = frame.with_height(Sizing::Fr(Fr::new(weight)));
+        }
+        if let Some(fill) = self.fill {
+            frame = frame.with_fill(Some(color(fill).into()));
+        }
+        if let Some(edges) = self.borders {
+            frame = frame
+                .with_outset(
+                    sides(edges).map(|edge| Some(Abs::pt(-edge.map_or(0., |e| e.0) / 2.).into())),
+                )
+                .with_stroke(sides(edges).map(|edge| {
+                    Some(edge.map(|(width, paint)| Stroke {
+                        paint: Custom(color(paint).into()),
+                        thickness: Custom(Abs::pt(width).into()),
+                        ..Default::default()
+                    }))
+                }));
+        }
+        if let Some([a, b, c, d]) = self.radii {
+            frame = frame.with_radius(Corners::new(a, b, c, d).map(|v| Some(Abs::pt(v).into())));
+        }
+        if let Some(inset) = self.inset {
+            let padding = sides(inset).map(|v| Some(Abs::pt(v).into()));
+            if self.background.is_some() {
+                let [l, t, r, b] = inset.map(Abs::pt);
+                body = typst::layout::PadElem::new(body)
+                    .with_left(l.into())
+                    .with_top(t.into())
+                    .with_right(r.into())
+                    .with_bottom(b.into())
+                    .pack();
+            } else {
+                frame = frame.with_inset(padding);
+            }
+        }
+        if let Some(background) = self.background {
+            body = pdf_lib_background(background.content(job)?, body);
+        }
+        let mut content = frame.with_body(Some(BlockBody::Content(body))).pack();
+        if let Some(href) = self.href {
+            let dest = if let Some(id) = href.strip_prefix('#') {
+                LinkTarget::Label(target(id))
+            } else {
+                Destination::Url(Url::new(href).at(Span::detached())?).into()
+            };
+            content = LinkElem::new(dest, content).pack();
+        }
+        if let Some(align) = self.align {
+            let horizontal = match align.as_str() {
+                "center" => Alignment::CENTER,
+                "start" => Alignment::LEFT,
+                _ => Alignment::RIGHT,
+            };
+            content = AlignElem::new(content).with_alignment(horizontal).pack();
+        }
+        Ok(content)
+    }
+}
+
+fn measure(
+    engine: &mut Engine,
+    styles: StyleChain,
+    body: &Content,
+    width: f64,
+) -> SourceResult<f64> {
+    let link = LocatorLink::measure(Location::new(1), Span::detached());
+    let region = Region::new(Size::new(Abs::pt(width), Abs::inf()), Axes::splat(false));
+    Ok(
+        typst_layout::layout_frame(engine, body, Locator::link(&link), styles, region)?
+            .height()
+            .to_pt(),
+    )
+}
+
+fn defaults(lang: Option<&str>) -> SourceResult<Styles> {
+    let mut styles = Styles::new();
+    if let Some(lang) = lang {
+        text::language(&mut styles, lang)?;
+    }
+    styles.set(
+        TextElem::font,
+        FontList(vec![FontFamily::new("Source Sans 3")]),
+    );
+    styles.set(BlockElem::above, Custom(Abs::zero().into()));
+    styles.set(BlockElem::below, Custom(Abs::zero().into()));
+    Ok(styles)
+}
+
+impl Document {
+    fn content(
+        self,
+        job: &Job<'_>,
+        engine: &mut Engine,
+        base: StyleChain,
+    ) -> SourceResult<Content> {
+        let mut styles = defaults(self.lang.as_deref())?;
         if let Some(title) = self.title {
-            page.set(DocumentElem::title, Some(TextElem::packed(title)));
+            styles.set(DocumentElem::title, Some(TextElem::packed(title)));
         }
         if let Some(author) = self.author {
-            page.set(DocumentElem::author, OneOrMultiple(vec![author.into()]));
+            styles.set(DocumentElem::author, OneOrMultiple(vec![author.into()]));
         }
-        page.set(
-            TextElem::font,
-            FontList(vec![FontFamily::new("Source Sans 3")]),
-        );
-        page.set(BlockElem::above, Custom(Abs::zero().into()));
-        page.set(BlockElem::below, Custom(Abs::zero().into()));
-        let mut children = Vec::with_capacity(self.body.len());
-        for item in self.body {
-            match item {
-                Item::Break { weak } => children.push(PagebreakElem::new().with_weak(weak).pack()),
-                Item::Text {
-                    text,
-                    width,
-                    gap,
-                    size,
-                    factor,
-                    bold,
-                    italic,
-                    color: fill,
-                } => {
-                    if size <= 0.
-                        || factor < 1.
-                        || factor * size > h
-                        || gap < 0.
-                        || width.is_some_and(|v| v <= 0. || v > w)
-                    {
-                        typst::diag::bail!(Span::detached(), "Invalid text dimensions");
+        if self.ua {
+            use typst_pdf::{PdfFormat, PdfStandard, PdfStandards};
+            styles.set(
+                PdfFormat::standard,
+                PdfStandards::new([PdfStandard::UA_1]).at(Span::detached())?,
+            );
+        }
+        let background = self.background.map(|b| b.content(job)).transpose()?;
+        let mut pages = Vec::new();
+        for section in self.sections {
+            let [w, h] = section.size;
+            let [left, mut top, right, mut bottom] = self.margins;
+            if w > 14400. || h > 14400. || left + right >= w || self.margins.iter().any(|v| *v < 0.)
+            {
+                typst::diag::bail!(Span::detached(), "Invalid page dimensions");
+            }
+            let width = w - left - right;
+            let mut body = sequence(section.body, job)?;
+            if let Some(closing) = section.closing {
+                let closing = AlignElem::new(closing.content(job)?)
+                    .with_alignment(Alignment::TOP)
+                    .pack();
+                body += PlaceElem::new(closing)
+                    .with_alignment(Custom(Alignment::BOTTOM))
+                    .with_float(true)
+                    .with_clearance(Abs::zero().into())
+                    .pack();
+            }
+            let mut page = Styles::new();
+            page.set(PageElem::width, Custom(Abs::pt(w).into()));
+            page.set(PageElem::height, Custom(Abs::pt(h).into()));
+            page.set(PageElem::fill, Custom(Some(color(self.fill).into())));
+            page.set(PageElem::background, background.clone());
+            for (header, slot, margin) in [
+                (true, section.header, &mut top),
+                (false, section.footer, &mut bottom),
+            ] {
+                let Some(slot) = slot else { continue };
+                let mut choices = Vec::new();
+                let mut measured = 0f64;
+                for item in slot.items {
+                    let content = item.content(job)?;
+                    measured = measured.max(measure(engine, base.chain(&styles), &content, width)?);
+                    choices.push(content);
+                }
+                let content = match choices.len() {
+                    0 => typst::diag::bail!(Span::detached(), "Empty decoration"),
+                    1 => choices.pop().unwrap(),
+                    _ => {
+                        let choices =
+                            Value::Array(choices.into_iter().map(Value::Content).collect());
+                        let mut args = Args::new(Span::detached(), [choices]);
+                        ContextElem::new(decoration::func().with(&mut args)).pack()
                     }
-                    if gap != 0. {
-                        children.push(VElem::new(Abs::pt(gap).into()).with_weak(true).pack());
-                    }
-                    let mut styles = Styles::new();
-                    styles.set(TextElem::size, TextSize(Abs::pt(size).into()));
-                    styles.set(TextElem::fill, color(fill).into());
-                    if bold {
-                        styles.set(TextElem::weight, FontWeight::BOLD);
-                    }
-                    if italic {
-                        styles.set(TextElem::style, FontStyle::Italic);
-                    }
-                    // Match bundledEdges: center the Source Sans box on the line.
-                    styles.set(
-                        TextElem::top_edge,
-                        TopEdge::Length(Em::new(factor / 2. + 0.312).into()),
+                };
+                if slot.height.is_some_and(|v| measured > v + 0.01) {
+                    typst::diag::bail!(
+                        Span::detached(),
+                        "vertical-overflow: decoration exceeds reserved height"
                     );
-                    styles.set(
-                        TextElem::bottom_edge,
-                        BottomEdge::Length(Em::new(0.312 - factor / 2.).into()),
-                    );
-                    let mut lines = vec![];
-                    for line in text.split('\n') {
-                        if !lines.is_empty() {
-                            lines.push(LinebreakElem::new().pack());
-                        }
-                        lines.push(TextElem::packed(line));
-                    }
-                    let par = ParElem::new(Content::sequence(lines).styled_with_map(styles))
-                        .with_spacing(Abs::zero().into())
-                        .with_leading(Abs::zero().into())
-                        .pack();
-                    let mut block = BlockElem::new().with_body(Some(BlockBody::Content(par)));
-                    if let Some(width) = width {
-                        block = block.with_width(Custom(Abs::pt(width).into()));
-                    }
-                    children.push(block.pack());
+                }
+                let inset = Some(Abs::pt(*margin).into());
+                *margin += slot.height.unwrap_or(measured) + slot.gap;
+                let align = if header {
+                    Alignment::TOP
+                } else {
+                    Alignment::BOTTOM
+                };
+                let padded = block(AlignElem::new(content).with_alignment(align).pack())
+                    .with_height(Abs::pt(*margin).into())
+                    .with_inset(if header {
+                        Sides::new(None, inset, None, None)
+                    } else {
+                        Sides::new(None, None, None, inset)
+                    })
+                    .pack();
+                if header {
+                    page.set(PageElem::header, Custom(Some(padded)));
+                    page.set(PageElem::header_ascent, Abs::zero().into());
+                } else {
+                    page.set(PageElem::footer, Custom(Some(padded)));
+                    page.set(PageElem::footer_descent, Abs::zero().into());
+                }
+            }
+            if top + bottom >= h {
+                typst::diag::bail!(Span::detached(), "Page margins leave no body space");
+            }
+            if section.explicit {
+                let sheet = block(body).with_breakable(false).pack();
+                if measure(engine, base.chain(&styles), &sheet, width)? > h - top - bottom + 0.01 {
+                    typst::diag::bail!(Span::detached(), "vertical-overflow: explicit page");
+                }
+                body = sheet;
+            }
+            page.set(
+                PageElem::margin,
+                Custom(Margin {
+                    sides: Sides::new(left, top, right, bottom)
+                        .map(|v| Some(Custom(Abs::pt(v).into()))),
+                    two_sided: Some(false),
+                }),
+            );
+            // PageElem's constructor uses boundary breaks to retain empty pages.
+            pages.push(
+                Content::sequence([
+                    PagebreakElem::shared_weak().clone(),
+                    typst::layout::FlushElem::new().pack(),
+                    body,
+                    PagebreakElem::shared_boundary().clone(),
+                ])
+                .styled_with_map(page),
+            );
+        }
+        Ok(Content::sequence(pages).styled_with_map(styles))
+    }
+}
+
+// Only the remote worker knows embedded family names for delegated fonts.
+fn resolve_fonts(value: &mut serde_json::Value, families: &[String]) {
+    use serde_json::Value as Json;
+    match value {
+        Json::Object(map) => {
+            for (key, child) in map {
+                if matches!(key.as_str(), "family" | "fallback")
+                    && let Json::String(name) = child
+                    && let Some(index) = name
+                        .strip_prefix("\0font:")
+                        .and_then(|s| s.parse::<usize>().ok())
+                    && let Some(family) = families.get(index)
+                {
+                    name.clone_from(family);
+                } else {
+                    resolve_fonts(child, families);
                 }
             }
         }
-        Ok(Content::sequence(children).styled_with_map(page))
+        Json::Array(items) => {
+            for item in items {
+                resolve_fonts(item, families);
+            }
+        }
+        _ => {}
     }
 }
 
 impl Job<'_> {
-    pub(super) fn direct(&self, json: &str) -> Warned<SourceResult<PagedDocument>> {
+    pub(super) fn direct(
+        &self,
+        json: &str,
+        families: &[String],
+    ) -> Warned<SourceResult<PagedDocument>> {
         let mut sink = Sink::new();
         let output = (|| {
-            let Ok(doc) = serde_json::from_str::<Document>(json) else {
+            let parsed = if families.is_empty() {
+                serde_json::from_str::<Document>(json)
+            } else {
+                serde_json::from_str(json).and_then(|mut value| {
+                    resolve_fonts(&mut value, families);
+                    serde_json::from_value(value)
+                })
+            };
+            let Ok(doc) = parsed else {
                 typst::diag::bail!(Span::detached(), "Invalid flow document");
             };
-            let content = doc.content()?;
             let traced = Traced::default();
-            // Literal paragraphs have no references or contextual callbacks,
-            // so a single layout pass is sufficient.
+            let target = TargetElem::target.set(Target::Paged).wrap();
+            let base = StyleChain::new(&LIBRARY.styles);
+            let styles = base.chain(&target);
             let mut engine = Engine {
                 world: (self as &dyn World).track(),
                 library: &LIBRARY,
@@ -187,16 +494,37 @@ impl Job<'_> {
                 sink: sink.track_mut(),
                 route: Route::default(),
             };
-            let target = TargetElem::target.set(Target::Paged).wrap();
-            let base = StyleChain::new(&LIBRARY.styles);
-            let styles = base.chain(&target);
-            let document = typst_layout::layout_document(&mut engine, &content, styles)?;
-            let delayed = sink.delayed();
-            if delayed.is_empty() {
-                Ok(document)
-            } else {
-                Err(delayed)
+            let content = doc.content(self, &mut engine, styles)?;
+            // Only repeat layout when a reference actually depends on another pass.
+            let mut previous: Option<PagedDocument> = None;
+            for _ in 0..5 {
+                let introspector: &dyn Introspector = previous
+                    .as_ref()
+                    .map(|d| d.introspector().as_ref() as &dyn Introspector)
+                    .unwrap_or(&EmptyIntrospector);
+                let constraint = typst::comemo::Constraint::new();
+                let mut pass = Sink::new();
+                let mut engine = Engine {
+                    world: (self as &dyn World).track(),
+                    library: &LIBRARY,
+                    introspector: Protected::new(introspector.track_with(&constraint)),
+                    traced: traced.track(),
+                    sink: pass.track_mut(),
+                    route: Route::default(),
+                };
+                let doc = typst_layout::layout_document(&mut engine, &content, styles)?;
+                if constraint.validate(doc.introspector().as_ref() as &dyn Introspector) {
+                    sink = pass;
+                    let delayed = sink.delayed();
+                    return if delayed.is_empty() {
+                        Ok(doc)
+                    } else {
+                        Err(delayed)
+                    };
+                }
+                previous = Some(doc);
             }
+            typst::diag::bail!(Span::detached(), "Document layout did not stabilize")
         })();
         Warned {
             output,
@@ -206,19 +534,98 @@ impl Job<'_> {
 }
 
 #[cfg(target_arch = "wasm32")]
+fn direct_files(files: Array<ArrayTuple<(JsString, Uint8Array)>>) -> HashMap<String, VirtualFile> {
+    files
+        .iter()
+        .map(|entry| {
+            let (path, data) = entry.into_tuple();
+            (
+                format!("/{}", String::from(path)),
+                VirtualFile::new(Bytes::new(data.to_vec())),
+            )
+        })
+        .collect()
+}
+
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 impl Compiler {
-    pub fn render(&self, json: &str) -> Result<JsValue, JsValue> {
+    pub fn measure(
+        &self,
+        json: &str,
+        width: f64,
+        lang: Option<String>,
+        files: Option<Array<ArrayTuple<(JsString, Uint8Array)>>>,
+    ) -> Result<Vec<f64>, JsValue> {
         let job = Job {
             compiler: self,
-            files: HashMap::new(),
+            files: files.map(direct_files).unwrap_or_default(),
             timestamp: Date::now(),
         };
-        let compiled = job.direct(json);
+        let mut sink = Sink::new();
+        let result = (|| -> SourceResult<Vec<f64>> {
+            let Ok(items) = serde_json::from_str(json) else {
+                typst::diag::bail!(Span::detached(), "Invalid measurement")
+            };
+            let body = sequence(items, &job)?;
+            let traced = Traced::default();
+            let mut engine = Engine {
+                world: (&job as &dyn World).track(),
+                library: &LIBRARY,
+                introspector: Protected::new(EmptyIntrospector.track()),
+                traced: traced.track(),
+                sink: sink.track_mut(),
+                route: Route::default(),
+            };
+            let mut rules = defaults(lang.as_deref())?;
+            rules.set(TargetElem::target, Target::Paged);
+            let base = StyleChain::new(&LIBRARY.styles);
+            let styles = base.chain(&rules);
+            let link = LocatorLink::measure(Location::new(1), Span::detached());
+            let region = Region::new(Size::new(Abs::pt(width), Abs::inf()), Axes::splat(false));
+            let frame = typst_layout::layout_frame(
+                &mut engine,
+                &body,
+                Locator::link(&link),
+                styles,
+                region,
+            )?;
+            Ok(vec![frame.width().to_pt(), frame.height().to_pt()])
+        })();
+        typst::comemo::evict(4);
+        result.map_err(|errors| job.diagnostics(&errors, &sink.warnings()).into())
+    }
+
+    pub fn render(
+        &self,
+        json: &str,
+        files: Array<ArrayTuple<(JsString, Uint8Array)>>,
+        targets: Array<JsString>,
+    ) -> Result<JsValue, JsValue> {
+        let job = Job {
+            compiler: self,
+            files: direct_files(files),
+            timestamp: Date::now(),
+        };
+        let compiled = job.direct(json, &[]);
         let result = compiled
             .output
             .map_err(|errors| job.diagnostics(&errors, &compiled.warnings).into())
-            .and_then(|doc| job.export(doc, compiled.warnings));
+            .and_then(|doc| {
+                let pages = Array::new();
+                for id in targets.iter() {
+                    let selector = typst::foundations::Selector::Label(target(&String::from(id)));
+                    let page = doc
+                        .introspector()
+                        .query_first(&selector)
+                        .and_then(|elem| elem.location())
+                        .and_then(|loc| doc.introspector().page(loc));
+                    pages.push(&JsValue::from(page.map_or(0, |n| n.get())));
+                }
+                let result = job.export(doc, compiled.warnings)?;
+                result.unchecked_ref::<Array>().push(pages.as_ref());
+                Ok(result)
+            });
         typst::comemo::evict(4);
         result
     }

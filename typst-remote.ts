@@ -292,7 +292,12 @@ export class Renderer {
 			'manifest',
 			JSON.stringify({ version: 2, fontPreset, styles, resources, fonts }),
 		);
-		if (result.direct !== undefined) {
+		// Multipart parsers can strip directories from filenames. Keep paths in field names.
+		for (const [path, bytes] of Object.entries(result.files))
+			form.set(path, new Blob([new Uint8Array(bytes)]));
+		for (const bytes of result.uploads)
+			form.append('font', new Blob([new Uint8Array(bytes)]));
+		if ('direct' in result) {
 			form.set(
 				'document.json',
 				new Blob([result.direct], { type: 'application/json' }),
@@ -300,7 +305,7 @@ export class Renderer {
 			);
 			return form;
 		}
-		const { source, computations, files, uploads } = result;
+		const { source, computations } = result;
 		form.set(
 			'main.typ',
 			new Blob([source], { type: 'text/plain' }),
@@ -311,11 +316,6 @@ export class Renderer {
 			new Blob([JSON.stringify(computations)], { type: 'application/json' }),
 			'computations.json',
 		);
-		// Multipart parsers can strip directories from filenames. Keep paths in field names.
-		for (const [path, bytes] of Object.entries(files))
-			form.set(path, new Blob([new Uint8Array(bytes)]));
-		for (const bytes of uploads)
-			form.append('font', new Blob([new Uint8Array(bytes)]));
 		return form;
 	}
 }

@@ -66,13 +66,15 @@ jsPDF 6 renders vector SVG in Node.js and browsers without a DOM. For pdf-lib 3.
 
 ## Try direct Typst layout
 
-Pass `new Renderer({ direct: true })` to `/typst` or `/typst-remote`. This experiment sends literal text and dimensions to Typst's Rust layout engine without generating or evaluating Typst source. Try left-aligned `Text` nodes with the bundled fonts, `PageBreak`, and full-width `Column` layouts separated by page breaks. Text can wrap, span pages, and use different widths, margins, colors, sizes, weights and italics.
+Pass `new Renderer({ direct: true })` to `/typst` or `/typst-remote`. This experiment builds native Typst elements from a document tree instead of generating and evaluating Typst source. The remote client sends `document.json` with its manifest and assets instead of `main.typ` and measurement calls. Use a worker from the same revision as the client.
 
-If any part needs the source compiler, the whole document uses it. Examples include headings, rich paragraphs, rows, tables, artwork, custom fonts, language settings, explicit pages and headers or footers. The default renderer is unchanged.
+Try rich text, lists, headings, links, page references, grids, tables, rows, nested columns, images, backgrounds, custom fonts and page decorations. The local renderer also supports `measure()` and JavaScript page and link callbacks. The default renderer is unchanged.
+
+Direct mode falls back to the source compiler for the whole document when it needs custom layout nodes, wrapped or certain stretched rows, asymmetric borders or corners, some vertical flex layouts, or page factories that depend on decorations. Dynamic decorations on mixed-size flow documents, zero-size text and some rotated or trimmed page references also use source. Compare pagination and diagnostics on your documents before switching, especially for tightly constrained layouts.
 
 In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `directWasmUrl` and keep `wasmUrl` for fallback. Skip `init()` when measuring direct downloads: it warms the source compiler. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same ten-page documents.
 
-For remote rendering, run the server and worker from this branch together. Direct requests contain `manifest` and `document.json` instead of `manifest`, `main.typ` and `computations.json`. The remote client loads neither WASM module.
+The remote client loads neither WASM module. Run the server and worker from this branch together.
 
 ## Generate Typst for a separate compiler
 

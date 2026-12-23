@@ -108,36 +108,50 @@ async function compilerFonts(
 
 const directCompilers = new Map<
 	string,
-	Promise<import('./wasm/pkg/direct.js').Compiler>
+	Promise<{
+		compiler: import('./wasm/pkg/direct.js').Compiler;
+		overrides: Set<string>;
+	}>
 >();
 
-export async function renderDirect(
-	json: string,
+/** @internal */
+export async function withDirectCompiler<T>(
 	preset = defaultFontPreset,
 	styles: BundledStyles,
-	metrics: CompileOptions['metrics'],
-	wasmUrl?: string | URL,
+	wasmUrl: string | URL | undefined,
+	fonts: Uint8Array[],
+	run: (
+		compiler: import('./wasm/pkg/direct.js').Compiler,
+		overrides: Set<string>,
+	) => T,
 ) {
 	const key = `${preset}:${styles}`;
-	let pending = directCompilers.get(key);
+	let pending = fonts.length ? undefined : directCompilers.get(key);
 	if (!pending) {
 		pending = Promise.all([
 			loadDirect(wasmUrl),
-			compilerFonts([], preset, styles),
+			compilerFonts(fonts, preset, styles),
 		])
-			.then(([module, fonts]) => new module.Compiler(fonts.bytes))
+			.then(([module, fonts]) => ({
+				compiler: new module.Compiler(fonts.bytes),
+				overrides: fonts.overrides,
+			}))
 			.catch((error) => {
-				directCompilers.delete(key);
+				if (!fonts.length) directCompilers.delete(key);
 				throw error;
 			});
-		directCompilers.set(key, pending);
+		if (!fonts.length) directCompilers.set(key, pending);
 	}
-	const compiler = await pending;
-	return timed(metrics, () => compiler.render(json));
+	const { compiler, overrides } = await pending;
+	try {
+		return run(compiler, overrides);
+	} finally {
+		if (fonts.length) compiler.free();
+	}
 }
 
 // Both WASM modules are synchronous and shared across renderers.
-function timed<T extends unknown[]>(
+export function timed<T extends unknown[]>(
 	metrics: CompileOptions['metrics'],
 	run: () => T,
 	query = false,

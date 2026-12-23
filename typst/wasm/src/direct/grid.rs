@@ -1,0 +1,399 @@
+use super::*;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use typst::foundations::{Args, Construct, Recipe, Selector, Transformation};
+use typst::layout::{
+    Alignment, BoxElem, Dir, Fr, GridCell, GridChild, GridElem, GridItem, HAlignment, Ratio,
+    Sizing, TrackSizings, VAlignment,
+};
+use typst::model::{OutlineEntry, TableCell, TableChild, TableElem, TableHeader, TableItem};
+use typst::text::TextDir;
+use typst::visualize::Stroke;
+
+// Wrapped flex lines have independent tracks. Tables and ordinary grids
+// instead use a single set of tracks across every row and page fragment.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Grid {
+    lines: Vec<Line>,
+    #[serde(default)]
+    row: bool,
+    #[serde(default)]
+    line_gap: f64,
+    #[serde(default)]
+    contents: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Line {
+    columns: Vec<Option<Track>>,
+    stack: Option<f64>,
+    rows: Vec<Option<Track>>,
+    gutters: Vec<f64>,
+    cells: Vec<Cell>,
+    #[serde(default)]
+    table: bool,
+    #[serde(default)]
+    header: usize,
+    #[serde(default)]
+    row_gap: f64,
+    #[serde(default)]
+    breakable: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Track {
+    Fixed(f64),
+    Fraction { fr: f64 },
+}
+
+fn tracks(values: Vec<Option<Track>>) -> TrackSizings {
+    TrackSizings(
+        values
+            .into_iter()
+            .map(|track| match track {
+                None => Sizing::Auto,
+                Some(Track::Fixed(pt)) => Sizing::Rel(Abs::pt(pt).into()),
+                Some(Track::Fraction { fr }) => Sizing::Fr(Fr::new(fr)),
+            })
+            .collect(),
+    )
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Align {
+    #[default]
+    Start,
+    Stretch,
+    Center,
+    End,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cell {
+    item: Option<Box<Item>>,
+    text: Option<text::Text>,
+    background: Option<image::Background>,
+    fill: Option<[u8; 4]>,
+    span: Option<NonZeroUsize>,
+    #[serde(default)]
+    flex: bool,
+    minimum: Option<f64>,
+    limit: Option<f64>,
+    #[serde(default)]
+    align: Align,
+    #[serde(default)]
+    inset: [f64; 4],
+    #[serde(default)]
+    stroke: f64,
+}
+
+impl Grid {
+    pub(super) fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+        let mut lines = Vec::new();
+        for line in self.lines {
+            if !lines.is_empty() && self.line_gap != 0. {
+                lines.push(
+                    VElem::new(Abs::pt(self.line_gap).into())
+                        .with_weak(true)
+                        .pack(),
+                );
+            }
+            let mut content = line.content(job)?;
+            if self.contents {
+                // Each TOCI must be a direct child of the TOC, not of a grid.
+                let entry = ParElem::new(
+                    BoxElem::new()
+                        .with_width(Sizing::Rel(Ratio::one().into()))
+                        .with_body(Some(content))
+                        .pack(),
+                )
+                .pack();
+                content = OutlineEntry::new(NonZeroUsize::MIN, entry.clone())
+                    .pack()
+                    .styled(Recipe::new(
+                        Some(Selector::Elem(OutlineEntry::ELEM, None)),
+                        Transformation::Content(entry),
+                        Span::detached(),
+                    ));
+            }
+            lines.push(content);
+        }
+        let body = Content::sequence(lines);
+        let body = if self.contents {
+            PdfMarkerTag::Outline(body)
+        } else {
+            body
+        };
+        if self.row {
+            // Allow one line to remain on either side of a split row.
+            let costs = Value::Dict(
+                typst::foundations::dict!["widow" => Ratio::zero(), "orphan" => Ratio::zero()],
+            );
+            return Ok(body.styled(TextElem::costs.set(costs.cast().at(Span::detached())?)));
+        }
+        // Keep columns in physical order; paragraphs inside each cell use
+        // their own language's writing direction.
+        Ok(body
+            .aligned(Alignment::LEFT)
+            .styled(TextElem::dir.set(TextDir(Custom(Dir::LTR)))))
+    }
+}
+
+// Full-width descendants were prepared against the row's provisional width.
+// Let the actual fractional track constrain them after the auto tracks fit.
+fn fit_track(item: &mut Item) {
+    let Some(width) = item.width.take() else {
+        return;
+    };
+    if let Body::Column(children) = &mut item.body {
+        let [left, _, right, _] = item.inset.unwrap_or_default();
+        for child in children {
+            if child.width == Some(width - left - right) {
+                fit_track(child);
+            }
+        }
+    }
+}
+
+fn placed(paint: Content) -> Content {
+    PlaceElem::new(paint)
+        .with_alignment(Custom(Alignment::Both(HAlignment::Left, VAlignment::Top)))
+        .pack()
+}
+
+#[typst::foundations::elem(Construct)]
+struct CheckedCellElem {
+    #[required]
+    #[internal]
+    body: Content,
+    #[required]
+    #[internal]
+    limit: Option<Abs>,
+    #[required]
+    #[internal]
+    text: bool,
+}
+
+impl Construct for CheckedCellElem {
+    fn construct(_: &mut Engine, args: &mut Args) -> SourceResult<Content> {
+        typst::diag::bail!(args.span, "Internal cell element");
+    }
+}
+
+pub(super) fn checked_cell(body: Content, limit: Option<f64>, text: bool) -> Content {
+    let cell = Packed::new(CheckedCellElem::new(body, limit.map(Abs::pt), text));
+    BlockElem::single_layouter(cell, |cell, engine, locator, styles, region| {
+        // Typst clamps overfull lines to the region. Probe a little wider to
+        // detect unbreakable words, then wrap at the exact width.
+        if cell.text {
+            let probe = Region::new(
+                Size::new(region.size.x + Abs::pt(0.05), Abs::inf()),
+                Axes::splat(false),
+            );
+            let measured =
+                typst_layout::layout_frame(engine, &cell.body, locator.relayout(), styles, probe)?;
+            if measured.width() > region.size.x + Abs::pt(0.01) {
+                typst::diag::bail!(
+                    Span::detached(),
+                    "horizontal-overflow: cell text exceeds track width"
+                );
+            }
+        }
+        let natural = Region::new(
+            Size::new(region.size.x, Abs::inf()),
+            Axes::new(region.expand.x, false),
+        );
+        let frame = typst_layout::layout_frame(engine, &cell.body, locator, styles, natural)?;
+        if cell
+            .limit
+            .is_some_and(|limit| frame.height() > limit + Abs::pt(0.01))
+        {
+            typst::diag::bail!(
+                Span::detached(),
+                "vertical-overflow: content exceeds available track height"
+            );
+        }
+        Ok(frame)
+    })
+    .pack()
+}
+
+impl Line {
+    fn content(self, job: &Job<'_>) -> SourceResult<Content> {
+        if let Some(gap) = self.stack {
+            use typst::layout::{StackChild, StackElem};
+            let mut labels = Vec::with_capacity(self.cells.len());
+            for cell in self.cells {
+                let Some(text) = cell.text else {
+                    typst::diag::bail!(Span::detached(), "Expected a stack label");
+                };
+                labels.push(StackChild::Block(text.content(job)?));
+            }
+            return Ok(StackElem::new(labels)
+                .with_dir(Dir::LTR)
+                .with_spacing(Some(Abs::pt(gap).into()))
+                .pack());
+        }
+        if self.columns.is_empty()
+            || self.header > self.cells.len()
+            || (!self.table && self.header != 0)
+        {
+            typst::diag::bail!(Span::detached(), "Invalid grid tracks or header");
+        }
+        let mut table = vec![];
+        let mut grid = vec![];
+        let mut header = vec![];
+        for (index, mut cell) in self.cells.into_iter().enumerate() {
+            let mut breakable = self.breakable;
+            let text = cell.text.is_some();
+            let body = match (cell.item, cell.text, cell.minimum) {
+                (Some(mut item), None, None) => {
+                    if cell.flex {
+                        fit_track(&mut item);
+                    }
+                    let mut overlay = Content::empty();
+                    if matches!(cell.align, Align::Stretch) {
+                        if item.borders.is_some()
+                            || item.radii.is_some()
+                            || item.background.is_some()
+                        {
+                            // A placed frame sees the final track size, while the
+                            // original box still determines the natural height.
+                            breakable = false;
+                            let mut frame = Item {
+                                body: Body::Column(Vec::new()),
+                                limit: None,
+                                borders: item.borders.take(),
+                                fill: item.fill.take(),
+                                radii: item.radii.take(),
+                                background: None,
+                                inset: None,
+                                width: None,
+                                height: None,
+                                grow: None,
+                                minimum: None,
+                                align: None,
+                                id: None,
+                                href: None,
+                                sticky: false,
+                                unbreakable: true,
+                                gap: 0.,
+                            }
+                            .content(job)?;
+                            if let Some(block) = frame.to_packed_mut::<BlockElem>() {
+                                block.width.set(Custom(Ratio::one().into()));
+                                block.height.set(Sizing::Rel(Ratio::one().into()));
+                            }
+                            overlay = placed(frame);
+                            if let Some(image) = item.background.take() {
+                                overlay += placed(image.content(job)?);
+                            }
+                        } else {
+                            cell.fill = item.fill.take();
+                        }
+                    }
+                    let body = overlay + item.content(job)?;
+                    // Position the entire item vertically, not its descendants.
+                    if matches!(cell.align, Align::Start | Align::Stretch) {
+                        body
+                    } else {
+                        block(body.aligned(Alignment::TOP)).pack()
+                    }
+                }
+                (None, Some(text), None) => text.content(job)?,
+                (None, None, Some(pt)) => BlockElem::new()
+                    .with_height(Sizing::Rel(Abs::pt(pt).into()))
+                    .pack(),
+                (None, None, None) => Content::empty(),
+                _ => typst::diag::bail!(Span::detached(), "Conflicting cell contents"),
+            };
+            let body = if text || cell.limit.is_some() {
+                checked_cell(body, cell.limit, text)
+            } else {
+                body
+            };
+            let body = body.styled(TextElem::dir.set(TextDir::default()));
+            let align = match cell.align {
+                Align::Start | Align::Stretch => VAlignment::Top,
+                Align::Center => VAlignment::Horizon,
+                Align::End => VAlignment::Bottom,
+            };
+            let mut inset = sides(cell.inset).map(|v| Some(Abs::pt(v).into()));
+            let body = if let Some(background) = cell.background {
+                let padded = block(body).with_inset(inset).pack();
+                inset = Sides::splat(Some(Abs::zero().into()));
+                let edge = Abs::pt(cell.stroke / 2.);
+                let paint = typst::layout::PadElem::new(background.content(job)?)
+                    .with_left(edge.into())
+                    .with_top(edge.into())
+                    .with_right(edge.into())
+                    .with_bottom(edge.into())
+                    .pack();
+                placed(paint) + padded
+            } else {
+                body
+            };
+            let stroke =
+                (cell.stroke > 0.).then(|| Arc::new(Stroke::from_thickness(Abs::pt(cell.stroke))));
+            // Typst uses distinct element types for semantic tables and grids.
+            macro_rules! packed_cell {
+                ($ty:ident) => {
+                    Packed::new(
+                        $ty::new(body)
+                            .with_align(Custom(Alignment::Both(HAlignment::Left, align)))
+                            .with_inset(Custom(inset))
+                            .with_fill(Custom(cell.fill.map(|v| color(v).into())))
+                            .with_stroke(Sides::splat(Some(stroke)))
+                            .with_colspan(cell.span.unwrap_or(NonZeroUsize::MIN))
+                            .with_breakable(Custom(breakable)),
+                    )
+                };
+            }
+            if self.table {
+                let item = TableItem::Cell(packed_cell!(TableCell));
+                if index < self.header {
+                    header.push(item);
+                } else {
+                    table.push(TableChild::Item(item));
+                }
+            } else {
+                grid.push(GridChild::Item(GridItem::Cell(packed_cell!(GridCell))));
+            }
+        }
+        let columns = tracks(self.columns);
+        let rows = tracks(self.rows);
+        let x = TrackSizings(
+            self.gutters
+                .into_iter()
+                .map(|pt| Sizing::Rel(Abs::pt(pt).into()))
+                .collect(),
+        );
+        let y = TrackSizings(std::iter::once(Sizing::Rel(Abs::pt(self.row_gap).into())).collect());
+        Ok(if self.table {
+            if !header.is_empty() {
+                table.insert(
+                    0,
+                    TableChild::Header(Packed::new(TableHeader::new(header).with_repeat(true))),
+                );
+            }
+            TableElem::new(table)
+                .with_columns(columns)
+                .with_rows(rows)
+                .with_column_gutter(x)
+                .with_row_gutter(y)
+                .pack()
+        } else {
+            GridElem::new(grid)
+                .with_columns(columns)
+                .with_rows(rows)
+                .with_column_gutter(x)
+                .with_row_gutter(y)
+                .pack()
+        })
+    }
+}

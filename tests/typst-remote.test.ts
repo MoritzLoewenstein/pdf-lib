@@ -80,7 +80,7 @@ async function compileUpload(upload: Awaited<ReturnType<typeof readUpload>>) {
 	});
 }
 
-it('sends literal text without source and falls back for the whole mixed document', async () => {
+it('sends literal text and padded boxes without source or computations', async () => {
 	const renderer = new remote.Renderer({ direct: true });
 	const literal = '#panic("literal") [a] \\ β';
 	renderer.add(new remote.Text(literal, { fontStyle: 'italic' }));
@@ -88,14 +88,20 @@ it('sends literal text without source and falls back for the whole mixed documen
 	expect([...form.keys()].sort()).toEqual(['document.json', 'manifest']);
 	expect(JSON.parse(String(form.get('manifest'))).styles).toBe('italic');
 	const file = form.get('document.json') as File;
-	expect(JSON.parse(await file.text()).body).toMatchObject([
-		{ text: literal, italic: true },
+	expect(JSON.parse(await file.text()).sections[0].body).toMatchObject([
+		{
+			body: {
+				text: { paragraphs: [{ runs: [{ text: literal, italic: true }] }] },
+			},
+		},
 	]);
 	renderer.add(new remote.Text('boxed', { padding: 4 }));
 	const mixed = await renderer.toFormData();
-	expect(mixed.has('document.json')).toBe(false);
-	expect(mixed.has('main.typ')).toBe(true);
-	expect(mixed.has('computations.json')).toBe(true);
+	expect([...mixed.keys()].sort()).toEqual(['document.json', 'manifest']);
+	const document = JSON.parse(
+		await (mixed.get('document.json') as File).text(),
+	);
+	expect(document.sections[0].body[1].inset).toEqual([4, 4, 4, 4]);
 });
 
 it('preserves trimmed baselines and normal overrides for bundled labels', async () => {

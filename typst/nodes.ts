@@ -2012,7 +2012,7 @@ export class Text extends Node {
 
 export class Image extends Node {
 	declare settings: Resolved<ImageSettings, 'width' | 'height'>;
-	protected readonly source: string;
+	readonly source: string;
 	protected imageHeight: number;
 	#imageWidth?: number;
 
@@ -2030,7 +2030,7 @@ export class Image extends Node {
 	get height(): number {
 		return Math.max(this.minHeight, this.imageHeight);
 	}
-	protected async dimensions(): Promise<{ width: number; height: number }> {
+	async dimensions(): Promise<{ width: number; height: number }> {
 		return this.settings.info ?? this.renderer.getImageDimensions(this.source);
 	}
 	async prepareForRender() {
@@ -2116,7 +2116,7 @@ export class Svg extends Image {
 		super(svgSource(source), settings);
 		if (settings.objectPosition) this.settings.objectFit ??= 'contain';
 	}
-	protected async dimensions() {
+	async dimensions() {
 		return this.renderer.getSvgDimensions(this.source);
 	}
 }

@@ -62,9 +62,6 @@ fn job(input: &mut impl Read) -> Result<Vec<u8>, String> {
         serde_json::from_slice(&header).map_err(|_| "header")?;
     let manifest = Manifest::parse(&frame(input)?, &origins).map_err(|_| "invalid-manifest")?;
     let urls: Vec<_> = manifest.urls().collect();
-    if direct && (!urls.is_empty() || !fields.is_empty()) {
-        return Err("invalid-manifest".into());
-    }
     if urls.len() > 32 {
         return Err("resource limit".into());
     }
@@ -90,7 +87,7 @@ fn job(input: &mut impl Read) -> Result<Vec<u8>, String> {
         .resolve(assets, uploads, downloads, fallback)
         .map_err(|_| "invalid-resource")?;
     if direct {
-        return Ok(worker.render_direct(&source)?.pdf);
+        return Ok(worker.render_direct(&source, assets)?.pdf);
     }
     Ok(worker.render(source, assets, Some(&calls))?.pdf)
 }

@@ -27,25 +27,22 @@ use typst::{
     layout::Size,
     text::{BottomEdgeMetric, FontVariant, TopEdgeMetric},
 };
+#[cfg(all(target_arch = "wasm32", not(feature = "direct-wasm")))]
+use typst::{
+    foundations::{Context, LocatableSelector, Scope},
+    introspection::Introspector,
+    routines::SpanMode,
+    syntax::SyntaxMode,
+};
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Array, Date, Error, Uint8Array},
+    js_sys::{Array, ArrayTuple, Date, Error, JsString, Uint8Array},
     serde_json::{Value, json},
     std::fmt::Write,
     typst::{WorldExt, diag::Severity, syntax::DiagSpan},
     wasm_bindgen::prelude::*,
-};
-#[cfg(all(target_arch = "wasm32", not(feature = "direct-wasm")))]
-use {
-    js_sys::{ArrayTuple, JsString},
-    typst::{
-        foundations::{Context, LocatableSelector, Scope},
-        introspection::Introspector,
-        routines::SpanMode,
-        syntax::SyntaxMode,
-    },
 };
 
 #[cfg(any(not(target_arch = "wasm32"), feature = "direct-wasm"))]
@@ -351,7 +348,6 @@ struct VirtualFile {
     source: OnceLock<FileResult<Source>>,
 }
 
-#[cfg(not(all(target_arch = "wasm32", feature = "direct-wasm")))]
 impl VirtualFile {
     fn new(bytes: Bytes) -> Self {
         Self {
