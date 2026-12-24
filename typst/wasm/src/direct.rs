@@ -267,6 +267,9 @@ impl Item {
     }
 
     fn content(mut self, job: Resources<'_>) -> SourceResult<Content> {
+        if let Some(column) = self.flex_column(job)? {
+            return Ok(column);
+        }
         let container = matches!(self.body, Body::Column(_) | Body::Grid(_));
         let mut text_align = None;
         let mut body = match self.body {

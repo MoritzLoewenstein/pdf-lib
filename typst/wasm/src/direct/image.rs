@@ -7,7 +7,7 @@ use typst::layout::{
 use typst::loading::{DataSource, LoadSource, Loaded};
 use typst::model::ArtifactKind;
 use typst::syntax::Spanned;
-use typst::visualize::{Geometry, ImageElem, ImageFit, Paint, RelativeTo, Tiling};
+use typst::visualize::{Curve, Geometry, ImageElem, ImageFit, Paint, RelativeTo, Tiling};
 use typst_utils::Numeric;
 
 fn asset(job: Resources<'_>, path: &str) -> SourceResult<ImageElem> {
@@ -321,7 +321,40 @@ fn tile(
     .map(Paint::Tiling)
 }
 
+// Uniform cells share one clipped image per column. The caller adds a fresh
+// artifact tag for each use, outside the clip.
+pub(super) fn cell_cover(image: &typst::visualize::Image, area: Size) -> Frame {
+    let mut frame = Frame::soft(area);
+    let size = BackgroundSize::Cover.resolve(area, image);
+    if size.all(|v| v.is_finite() && *v > Abs::zero()) {
+        let offset = (area - size) / 2.;
+        frame.push(
+            Point::new(offset.x, offset.y),
+            FrameItem::Image(image.clone(), size, Span::detached()),
+        );
+        frame.clip(Curve::rect(area));
+    }
+    frame
+}
+
 impl Background {
+    pub(super) fn is_cell_cover(&self) -> bool {
+        matches!(self.size, BackgroundSize::Cover)
+            && self.repeat == [false, false]
+            && self
+                .position
+                .iter()
+                .all(|v| v.0 == Rel::new(Ratio::new(0.5), Abs::zero()))
+            && self.borders == [0.; 4]
+            && self.radii.is_none()
+    }
+
+    pub(super) fn image(&self, job: Resources<'_>) -> SourceResult<ImageElem> {
+        Ok(asset(job, &self.path)?
+            .with_alt(Some("".into()))
+            .with_fit(ImageFit::Stretch))
+    }
+
     // A fixed tile at the cell origin is independent of the final row height.
     // Typst can paint it as the cell fill instead of laying out a second block.
     pub(super) fn cell_tile(&self, engine: &mut Engine) -> SourceResult<Option<Paint>> {
@@ -337,16 +370,16 @@ impl Background {
         {
             return Ok(None);
         }
-        let image = asset(engine.world, &self.path)?
-            .with_alt(Some("".into()))
-            .with_fit(ImageFit::Stretch);
+        let image = self.image(engine.world)?;
         tile(engine, image, size, Size::zero(), Size::zero()).map(Some)
     }
 
     pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
-        let image = asset(job, &self.path)?
-            .with_alt(Some("".into()))
-            .with_fit(ImageFit::Stretch);
+        let image = self.image(job)?;
+        Ok(self.layer(image))
+    }
+
+    pub(super) fn layer(self, image: ImageElem) -> Content {
         let [left, top, right, bottom] = self.borders.map(Abs::pt);
         let [x, y] = self.position;
         let [rx, ry] = self.repeat;
@@ -392,10 +425,10 @@ impl Background {
                 Ok(frame)
             });
         let [tl, tr, br, bl] = self.radii.unwrap_or_default();
-        Ok(block
+        block
             .with_clip(true)
             .with_radius(Corners::new(tl, tr, br, bl).map(|v| Some(Abs::pt(v).into())))
             .pack()
-            .artifact(ArtifactKind::Background))
+            .artifact(ArtifactKind::Background)
     }
 }

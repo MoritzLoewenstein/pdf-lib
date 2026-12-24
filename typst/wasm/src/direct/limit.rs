@@ -6,6 +6,7 @@ use typst::layout::{
     Angle, BoxElem, Fragment, Frame, FrameItem, HAlignment, HideElem, RotateElem, VAlignment,
 };
 use typst::text::LinebreakElem;
+use typst_utils::Numeric;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Deserialize)]
@@ -29,6 +30,8 @@ enum Cross {
 struct Lines {
     #[serde(skip)]
     safe_width: Option<Abs>,
+    #[serde(skip)]
+    plain_size: Option<Abs>,
     #[serde(default)]
     cap: f64,
     advance: f64,
@@ -46,11 +49,14 @@ enum Overflow {
 }
 
 impl Limit {
-    pub(super) fn short_words(&mut self, width: f64) {
+    pub(super) fn short_words(&mut self, width: f64, size: Option<Abs>) {
         if self.sideways.is_none()
             && let Some(lines) = &mut self.lines
         {
             lines.safe_width = Some(Abs::pt(width));
+            if matches!(self.cross, Cross::Start) {
+                lines.plain_size = size;
+            }
         }
     }
 
@@ -90,6 +96,7 @@ impl Limit {
                 lines.nowrap,
                 lines.overflow,
                 lines.safe_width,
+                lines.plain_size,
                 String::new(),
             );
             // A show rule reaches the actual paragraph inside heading and custom-font
@@ -157,6 +164,9 @@ struct LimitElem {
     safe_width: Option<Abs>,
     #[required]
     #[internal]
+    plain_size: Option<Abs>,
+    #[required]
+    #[internal]
     text: String,
 }
 
@@ -216,7 +226,7 @@ fn limit_paragraph(config: Content, paragraph: Content) -> SourceResult<Content>
             && !frame.is_empty()
             && frame.height() <= regions.size.y
             && frame.width() <= regions.size.x
-            && !regions.expand.y
+            && (!regions.expand.y || data.plain_size.is_some() && regions.size.y.is_finite())
             && !styles.get(ParElem::justify)
             && styles.get(AlignElem::alignment).x() == Some(HAlignment::Left)
             && frame
@@ -225,6 +235,9 @@ fn limit_paragraph(config: Content, paragraph: Content) -> SourceResult<Content>
         {
             if regions.expand.x {
                 frame.size_mut().x = regions.size.x;
+            }
+            if regions.expand.y {
+                frame.size_mut().y = regions.size.y;
             }
             return Ok(Fragment::frame(frame));
         }
@@ -463,6 +476,74 @@ impl Probe<'_, '_, '_> {
         Ok(output)
     }
 
+    // With greedy line breaking, only the last visible line needs reshaping
+    // when adding the marker. Restrict the break opportunities to spaces and
+    // leave hyphenation, tracking, custom fonts and complex scripts to Typst.
+    fn latin_prefix(&self, data: &LimitElem, count: usize, suffix: &str) -> Option<String> {
+        let size = data.plain_size?;
+        let s = data.text.as_str();
+        if self.width < data.safe_width?
+            || self.styles.get(TextElem::hyphenate).unwrap_or(false)
+            || self.styles.get(TextElem::lang) != typst::text::Lang::ENGLISH
+            || s.contains("  ")
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" .,;:!?".contains(&b))
+        {
+            return None;
+        }
+        let font = text::label_font(self.engine.world, size, false)?;
+        let shaped = shape_latin(&font, s)?;
+        let mut line = 1;
+        let mut start = 0;
+        let mut used = Abs::zero();
+        let mut word = (0, Abs::zero());
+        let mut last = 0;
+        let budget = if suffix.is_empty() {
+            self.width
+        } else {
+            self.width - latin_advance(&font, size, suffix)?
+        };
+        for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+            let i = info.cluster as usize;
+            used += font.to_em(pos.x_advance).at(size);
+            if line == count && used > budget && last == 0 {
+                last = i;
+            }
+            if s.as_bytes()[i] == b' ' {
+                word = (i + 1, used);
+            } else if !self.width.fits(used) {
+                if line == count {
+                    // Ligatures and kerning can move the boundary. Only accept
+                    // a proven fit with a non-fitting immediate successor.
+                    let end = s[..last].trim_end().len();
+                    if end <= start || (line > 1 && !s[start..end].contains(' ')) {
+                        return None;
+                    }
+                    let next = end + (s.as_bytes()[end] == b' ') as usize + 1;
+                    let successor = format!("{}{suffix}", s.get(start..next)?);
+                    let next_width = latin_advance(&font, size, &successor)?;
+                    let fits = if count == 1 {
+                        next_width <= self.width + Abs::pt(0.001)
+                    } else {
+                        self.width.fits(next_width)
+                    };
+                    return (!fits).then(|| format!("{}{suffix}", &s[..end]));
+                }
+                if word.0 <= start {
+                    return None;
+                }
+                start = word.0;
+                used -= word.1;
+                line += 1;
+                if line == count && used > budget {
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
     fn render(&mut self, data: &LimitElem) -> SourceResult<Content> {
         let mut remaining = data.clamp.unwrap_or(usize::MAX);
         if let Some(height) = data.available {
@@ -476,6 +557,19 @@ impl Probe<'_, '_, '_> {
             Overflow::Clip => "",
             Overflow::Ellipsis => "…",
         });
+        let count = if data.nowrap { 1 } else { remaining };
+        if let Some(suffix) = marker
+            && count != usize::MAX
+            && let Some(prefix) = self.latin_prefix(data, count, suffix)
+            && self.fits(&prefix, count)?
+        {
+            let text = TextElem::packed(prefix);
+            return Ok(if count == 1 {
+                BoxElem::new().with_body(Some(text)).pack()
+            } else {
+                text
+            });
+        }
         let mut output = vec![];
         let mut lines = data.text.split('\n').peekable();
         if data.nowrap || remaining == 1 {

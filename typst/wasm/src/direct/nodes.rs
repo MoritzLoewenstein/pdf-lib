@@ -1,6 +1,8 @@
 //! The wire tree contains constraints, never measured positions or tracks.
 use super::*;
 
+mod column;
+
 pub(super) struct Layout<'a, 'b, 'c> {
     pub engine: &'a mut Engine<'b>,
     pub errors: &'a mut typst::ecow::EcoVec<SourceDiagnostic>,
@@ -160,7 +162,7 @@ impl Node {
                     if limits.tracking_only() {
                         limit = None;
                     } else {
-                        limits.short_words(inner);
+                        limits.short_words(inner, text.plain_size());
                     }
                 }
                 text.layout_paragraphs(ctx, inner, path)?;

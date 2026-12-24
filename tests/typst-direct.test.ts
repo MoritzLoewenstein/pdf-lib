@@ -147,7 +147,11 @@ it('keeps graphemes and line breaks at the measured ellipsis boundary', async ()
 			const text =
 				'AV office file e\u0301lan. Wide WWW and narrow iii. '.repeat(3);
 			const style = { width, fontSize: 10, textOverflow: 'ellipsis' } as const;
+			const plain = 'AV office file. Wide WWW and narrow iii. '.repeat(4);
 			renderer.add(
+				new Text(plain, { ...style, whiteSpace: 'nowrap' }),
+				new Text(plain, { ...style, lineClamp: 2 }),
+				new Text(plain, { ...style, height: 28 }),
 				new Text(text, { ...style, whiteSpace: 'nowrap' }),
 				new Text(text, { ...style, lineClamp: 2 }),
 				new Text(text, { ...style, lineClamp: 3, textAlign: 'justify' }),

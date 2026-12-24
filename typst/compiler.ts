@@ -37,12 +37,16 @@ function wasmLoader<
 >(load: () => Promise<T>, defaultUrl: () => URL) {
 	let wasm: Promise<T> | undefined;
 	return (wasmUrl?: string | URL) => {
-		wasm ??= load()
-			.then(async (module) => {
-				const url = wasmUrl ?? defaultUrl();
-				await module.default({
-					module_or_path: (await readLocalFile(url)) ?? url,
-				});
+		if (wasm) return wasm;
+		const url = wasmUrl ?? defaultUrl();
+		// Fetch alongside the bindings. Pass the response through for streaming
+		// compilation instead of buffering the entire module in JavaScript.
+		wasm = Promise.all([
+			load(),
+			readLocalFile(url).then(async (file) => file ?? fetch(url)),
+		])
+			.then(async ([module, input]) => {
+				await module.default({ module_or_path: input });
 				return module;
 			})
 			.catch((error) => {

@@ -1,6 +1,7 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { expect } from 'vitest';
+import { expect, it } from 'vitest';
 import { Cell, Column, Grid, Node, Row, Table, Text } from '../../index.ts';
+import { Renderer as Direct } from '../../typst-direct.ts';
 import { renderPdf } from '../render-pdf.ts';
 
 import { pagePixels, testEngines } from './helpers.ts';
@@ -12,6 +13,41 @@ const red = [255, 0, 0],
 	blue = [0, 0, 255],
 	green = [0, 255, 0],
 	white = [255, 255, 255];
+
+it('centers and clips a shared Direct cover inside each table border', async () => {
+	const renderer = new Direct({ size: [260, 140], margin: 10 });
+	renderer.add(
+		new Table(
+			['A', 'B', 'C', 'D'].map((s) => new Cell(s)),
+			{
+				gridTemplateColumns: [80, '1fr'],
+				cell: {
+					padding: 8,
+					borderWidth: 4,
+					backgroundColor: '#00ff00',
+					backgroundImage: twoTone,
+					backgroundSize: 'cover',
+					backgroundPosition: 'center',
+					backgroundRepeat: 'no-repeat',
+				},
+			},
+		),
+	);
+	const task = getDocument({ data: new Uint8Array(await renderPdf(renderer)) });
+	try {
+		const pixel = await pagePixels(await task.promise, 1);
+		for (const y of [16, 53]) {
+			expect(pixel(40, y)).toEqual(red);
+			expect(pixel(60, y)).toEqual(blue);
+			expect(pixel(90, y)).toEqual([0, 0, 0]);
+			expect(pixel(150, y)).toEqual(red);
+			expect(pixel(190, y)).toEqual(blue);
+			expect(pixel(255, y)).toEqual(white);
+		}
+	} finally {
+		await task.destroy();
+	}
+});
 
 testEngines(
 	'$name sizes, positions and clips background images behind content',

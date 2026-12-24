@@ -195,7 +195,11 @@ fn latin_plan(font: &typst::text::FontInstance) -> std::sync::Arc<rustybuzz::Sha
 fn shape_latin(font: &typst::text::FontInstance, label: &str) -> Option<rustybuzz::GlyphBuffer> {
     if label.is_empty()
         || label.trim() != label
-        || !label.bytes().all(|c| c.is_ascii_graphic() || c == b' ')
+        || !label
+            .strip_suffix('…')
+            .unwrap_or(label)
+            .bytes()
+            .all(|c| c.is_ascii_graphic() || c == b' ')
     {
         return None;
     }

@@ -406,7 +406,10 @@ impl Grid {
                 let props = text::label_styles(size, factor)?;
                 line.shaped.clear();
                 let direct = line.header == 0
-                    && line.background.is_none()
+                    && line
+                        .background
+                        .as_ref()
+                        .is_none_or(image::Background::is_cell_cover)
                     && line.cells.len() == line.rows.len() * line.columns.len()
                     && line.cells.iter().all(|cell| {
                         cell.span.is_none()
@@ -808,6 +811,7 @@ impl Line {
         let mut grid = vec![];
         let mut header = vec![];
         let simple_row = row_offset.is_none() && self.simple_row();
+        let mut intrinsic = Vec::new();
         let uniform = self
             .uniform
             .filter(|_| !self.shaped.is_empty() && self.shaped.len() == self.cells.len());
@@ -817,12 +821,28 @@ impl Line {
             .labels
             .map(|[size, factor]| text::label_styles(size, factor))
             .transpose()?;
-        let background = self
-            .background
-            .map(|layer| layer.content(job))
-            .transpose()?;
+        // Keep the placed layer in the semantic grid for split regions.
+        let (background, cover) = if let Some(settings) = self.background {
+            let image = settings.image(job)?;
+            let cover = uniform.is_some().then(|| Packed::new(image.clone()));
+            (Some(settings.layer(image)), cover)
+        } else {
+            (None, None)
+        };
         let (mut row, mut col, mut track) = (1, 1, 0usize);
         for (index, mut cell) in self.cells.into_iter().enumerate() {
+            if simple_row {
+                // Intrinsic tracks have already measured this label. Leave
+                // growing tracks to Typst: their paragraphs can still wrap.
+                intrinsic.push(match (&self.columns[index], cell.item.as_deref()) {
+                    (Some(Track::Fixed(w)), Some(item))
+                        if item.width.is_none() && item.inset.is_none() =>
+                    {
+                        item.label_frame(job, *w, f64::INFINITY)
+                    }
+                    _ => None,
+                });
+            }
             cell.fill = cell.fill.or(self.fill);
             let position = row_offset.map(|offset| Position {
                 row: row + offset,
@@ -1046,13 +1066,14 @@ impl Line {
                 .with_column_gutter(x)
                 .with_row_gutter(y);
             if simple_row {
-                BlockElem::multi_layouter(Packed::new(grid), frames::row).pack()
+                let plan = frames::RowElem::new(Packed::new(grid), intrinsic);
+                BlockElem::multi_layouter(Packed::new(plan), frames::row).pack()
             } else {
                 grid.pack()
             }
         };
         Ok(if let Some(style) = uniform {
-            frames::uniform(body, style, self.shaped)
+            frames::uniform(body, style, self.shaped, cover)
         } else {
             body
         })

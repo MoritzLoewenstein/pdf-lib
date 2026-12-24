@@ -1,6 +1,13 @@
 # Direct builds native elements. Keep the evaluator and import codecs small
 # without slowing down the layout, shaping and PDF export paths.
 [profile.release.package]
+typst-svg = { opt-level = "z" }
+hayagriva = { opt-level = "z" }
+biblatex = { opt-level = "z" }
+wasmparser = { opt-level = "z" }
+skrifa = { opt-level = "z" }
+read-fonts = { opt-level = "z" }
+write-fonts = { opt-level = "z" }
 typst-eval = { opt-level = "z" }
 typst-syntax = { opt-level = "z" }
 wasmi = { opt-level = "z" }

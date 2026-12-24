@@ -2,7 +2,8 @@
 use super::*;
 use typst::foundations::{Resolve, Synthesize};
 use typst::layout::{Fragment, Frame, FrameItem, Regions};
-use typst::visualize::{FixedStroke, Geometry};
+use typst::model::ArtifactKind;
+use typst::visualize::{FixedStroke, Geometry, ImageElem};
 
 #[typst::foundations::elem(Construct)]
 struct UniformElem {
@@ -24,6 +25,9 @@ struct UniformElem {
     #[required]
     #[internal]
     stroke: Abs,
+    #[required]
+    #[internal]
+    cover: Option<Packed<ImageElem>>,
 }
 
 impl Construct for UniformElem {
@@ -34,7 +38,12 @@ impl Construct for UniformElem {
 
 // Only whole, single-line grids have a known height before pagination. Keep
 // the original semantic element for synthesis and for any region that splits.
-pub(super) fn uniform(body: Content, style: Uniform, labels: Vec<Frame>) -> Content {
+pub(super) fn uniform(
+    body: Content,
+    style: Uniform,
+    labels: Vec<Frame>,
+    cover: Option<Packed<ImageElem>>,
+) -> Content {
     let [l, t, r, b] = style.inset.map(Abs::pt);
     let widths = style
         .widths
@@ -49,6 +58,7 @@ pub(super) fn uniform(body: Content, style: Uniform, labels: Vec<Frame>) -> Cont
         Point::new(l, t),
         height,
         Abs::pt(style.stroke),
+        cover,
     );
     BlockElem::multi_layouter(
         Packed::new(plan),
@@ -78,6 +88,21 @@ pub(super) fn uniform(body: Content, style: Uniform, labels: Vec<Frame>) -> Cont
                 && grid.cols.iter().any(|col| matches!(col, Sizing::Fr(_)))
             {
                 return typst_layout::layout_fragment(engine, &plan.body, locator, styles, regions);
+            }
+            // Match the placed layer's half-stroke pad on all four edges.
+            // Text padding does not shrink the background's painting area.
+            let mut covers = Vec::new();
+            if let Some(cover) = &plan.cover {
+                if plan.height <= plan.stroke || plan.widths.iter().any(|&w| w <= plan.stroke) {
+                    return typst_layout::layout_fragment(
+                        engine, &plan.body, locator, styles, regions,
+                    );
+                }
+                let image = cover.decode(engine, styles)?;
+                for &width in &plan.widths {
+                    let area = Size::new(width - plan.stroke, plan.height - plan.stroke);
+                    covers.push(image::cell_cover(&image, area));
+                }
             }
             let mut locators = locator.split();
             let mut output = Frame::soft(size);
@@ -111,6 +136,12 @@ pub(super) fn uniform(body: Content, style: Uniform, labels: Vec<Frame>) -> Cont
                     ));
                 }
                 let mut frame = Frame::soft(cell_size);
+                if let Some(cover) = covers.get(col) {
+                    let mut layer = cover.clone();
+                    let artifact = Content::empty().artifact(ArtifactKind::Background);
+                    tag_frame(&mut layer, artifact, engine, &mut locators, false);
+                    frame.push_frame(Point::splat(plan.stroke / 2.), layer);
+                }
                 frame.push_frame(plan.inset, plan.labels[i].clone());
                 tag_frame(&mut frame, tag, engine, &mut locators, true);
                 output.push_frame(pos, frame);
@@ -219,13 +250,30 @@ impl Line {
     }
 }
 
+#[typst::foundations::elem(Construct)]
+pub(super) struct RowElem {
+    #[required]
+    #[internal]
+    grid: Packed<GridElem>,
+    #[required]
+    #[internal]
+    labels: Vec<Option<row::LabelFrame>>,
+}
+
+impl Construct for RowElem {
+    fn construct(_: &mut Engine, args: &mut Args) -> SourceResult<Content> {
+        typst::diag::bail!(args.span, "Internal row")
+    }
+}
+
 pub(super) fn row(
-    grid: &Packed<GridElem>,
+    plan: &Packed<RowElem>,
     engine: &mut Engine,
     locator: Locator,
     styles: StyleChain,
     regions: Regions,
 ) -> SourceResult<Fragment> {
+    let grid = &plan.grid;
     let fallback = |engine| {
         typst_layout::layout_fragment(engine, grid.pack_ref(), locator.relayout(), styles, regions)
     };
@@ -245,6 +293,9 @@ pub(super) fn row(
     let mut locators = locator.relayout().split();
     let mut output = Frame::soft(Size::zero());
     let mut x = Abs::zero();
+    let mut labels = plan.labels.iter();
+    let english = styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
+        && styles.get(TextElem::region).is_none();
     for (i, track) in tracks.cols.iter().enumerate() {
         let Sizing::Rel(length) = track else {
             return fallback(engine);
@@ -255,8 +306,21 @@ pub(super) fn row(
                 return fallback(engine);
             };
             let region = Region::new(Size::new(width, Abs::inf()), Axes::new(true, false));
-            let mut frame =
-                typst_layout::layout_frame(engine, &cell.body, locators.next(&i), styles, region)?;
+            let mut frame = if let Some(Some(label)) = labels.next()
+                && english
+            {
+                let mut frame = label.frame.clone();
+                tag_frame(
+                    &mut frame,
+                    label.paragraph.clone(),
+                    engine,
+                    &mut locators,
+                    true,
+                );
+                frame
+            } else {
+                typst_layout::layout_frame(engine, &cell.body, locators.next(&i), styles, region)?
+            };
             // A row that does not fit may split inside any of its paragraphs.
             // Retry with the original grid and the complete region sequence.
             if frame.height() > regions.size.y || frame.height() <= Abs::zero() {

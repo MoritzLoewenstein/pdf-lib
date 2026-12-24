@@ -1,5 +1,40 @@
 use super::super::nodes::{Kind, Layout, Length, Node};
 use super::*;
+use typst::layout::Frame;
+
+#[derive(Clone, Debug, Hash, PartialEq)]
+pub(in crate::direct) struct LabelFrame {
+    pub at: Point,
+    pub frame: Frame,
+    pub paragraph: Content,
+}
+
+impl Item {
+    pub(in crate::direct) fn label_frame(
+        &self,
+        job: Resources,
+        width: f64,
+        height: f64,
+    ) -> Option<LabelFrame> {
+        let Body::Label(value, size, factor, bold) = &self.body else {
+            return None;
+        };
+        if *size <= 0. || *factor < 1. {
+            return None;
+        }
+        let frame = text::label_frame(job, value, Abs::pt(*size), factor.to_bits(), *bold)?;
+        if frame.width().to_pt() > self.width.unwrap_or(width).min(width)
+            || frame.height().to_pt() > height
+        {
+            return None;
+        }
+        Some(LabelFrame {
+            at: Point::zero(),
+            frame,
+            paragraph: ParElem::new(TextElem::packed(value.as_str())).pack(),
+        })
+    }
+}
 
 struct Slot {
     node: Node,
@@ -12,6 +47,73 @@ struct Slot {
 }
 
 impl Grid {
+    // Only a resized flex row has both an originally automatic track and a
+    // final fixed height. Retain its actual grid for cell synthesis and tags.
+    pub(in crate::direct) fn flex_row(
+        &self,
+        job: Resources,
+        width: f64,
+        height: f64,
+    ) -> Option<(Content, Vec<LabelFrame>)> {
+        let [line] = self.lines.as_slice() else {
+            return None;
+        };
+        if !self.row
+            || self.contents
+            || line.available.is_some()
+            || !matches!(line.rows.as_slice(), [Some(Track::Fixed(h))] if *h == height)
+            || line.cells.is_empty()
+            || line.columns.len() != line.cells.len()
+            || line.gutters.len() + 1 != line.cells.len()
+            || line.gutters.iter().any(|g| *g < 0.)
+            || line.table
+            || line.fill.is_some()
+            || line.background.is_some()
+            || line.uniform.is_some()
+        {
+            return None;
+        }
+        let mut x = 0.;
+        let mut labels = Vec::with_capacity(line.cells.len());
+        for (i, (track, cell)) in line.columns.iter().zip(&line.cells).enumerate() {
+            let Some(Track::Fixed(w)) = track else {
+                return None;
+            };
+            let item = cell.item.as_deref()?;
+            if *w <= 0.
+                || !frames::plain(item)
+                || item.inset.is_some()
+                || item.fill.is_some()
+                || item.height.is_some()
+                || cell.inset != [0.; 4]
+                || cell.stroke != 0.
+                || cell.fill.is_some()
+                || cell.background.is_some()
+                || cell.span.is_some()
+                || cell.limit.is_some()
+                || cell.flex
+            {
+                return None;
+            }
+            let mut label = item.label_frame(job, *w, height)?;
+            let free = Abs::pt(height) - label.frame.height();
+            let y = match cell.align {
+                Align::Start | Align::Stretch => Abs::zero(),
+                Align::Center => free / 2.,
+                Align::End => free,
+            };
+            label.at = Point::new(Abs::pt(x), y);
+            labels.push(label);
+            x += *w + line.gutters.get(i).copied().unwrap_or_default();
+        }
+        if x > width {
+            return None;
+        }
+        let grid = line.clone().content(job, None, None).ok()?;
+        grid.to_packed::<GridElem>()?;
+        Some((grid, labels))
+    }
+
     // Cross-axis alignment doesn't affect the natural height of an auto row.
     // Require the final fixed tracks, not the width used for intrinsic layout.
     pub(in crate::direct) fn label_row_height(&self, ctx: &Layout) -> Option<f64> {
@@ -76,13 +178,19 @@ fn prepare(
         let item = node.clone().layout(ctx, width, None, &path)?;
         let natural = if let Some(w) = item.width {
             w
-        } else if let Body::Label(value, size, _, bold) = &item.body
+        } else if let Body::Label(value, size, factor, bold) = &item.body
             && item.inset.is_none()
             && item.limit.is_none()
             && ctx.styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
-            && let Some(advance) = text::label_width(ctx.engine.world, value, Abs::pt(*size), *bold)
+            && let Some(frame) = text::label_frame(
+                ctx.engine.world,
+                value,
+                Abs::pt(*size),
+                factor.to_bits(),
+                *bold,
+            )
         {
-            advance.to_pt().min(width)
+            frame.width().to_pt().min(width)
         } else {
             // A forward link has no destination during intrinsic measurement.
             let mut probe = item.clone();

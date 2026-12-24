@@ -488,7 +488,11 @@ pub(super) fn label_styles(size: f64, factor: f64) -> SourceResult<Styles> {
 
 // Compact labels use the bundled family without local language or font overrides.
 #[comemo::memoize]
-fn label_font(world: Resources<'_>, size: Abs, bold: bool) -> Option<typst::text::FontInstance> {
+pub(super) fn label_font(
+    world: Resources<'_>,
+    size: Abs,
+    bold: bool,
+) -> Option<typst::text::FontInstance> {
     let variant = FontVariant {
         weight: if bold {
             FontWeight::BOLD
@@ -599,6 +603,34 @@ impl Paragraph {
 }
 
 impl Text {
+    pub(super) fn plain_size(&self) -> Option<Abs> {
+        let [par] = self.paragraphs.as_slice() else {
+            return None;
+        };
+        let [run] = par.runs.as_slice() else {
+            return None;
+        };
+        (self.bundled
+            && !self.custom
+            && !self.rich
+            && self.family.eq_ignore_ascii_case("source sans 3")
+            && self.align == "left"
+            && self.lang.is_none()
+            && self.tracking.is_none()
+            && self.top.is_none()
+            && self.bottom.is_none()
+            && self.leading == 0.
+            && par.heading.is_none()
+            && !run.bold
+            && !run.italic
+            && run.family.is_none()
+            && !run.underline
+            && !run.strike
+            && run.href.is_none()
+            && run.page.is_none())
+        .then(|| Abs::pt(par.size))
+    }
+
     pub(super) fn words_fit(&self, width: f64) -> bool {
         let [par] = self.paragraphs.as_slice() else {
             return false;
