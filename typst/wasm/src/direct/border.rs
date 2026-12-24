@@ -7,7 +7,10 @@ use typst::model::ArtifactKind;
 use typst::visualize::{Curve, Geometry};
 
 #[typst::foundations::elem(Construct)]
-struct BorderElem {
+pub(super) struct BorderElem {
+    #[required]
+    #[internal]
+    body: Content,
     #[required]
     #[internal]
     edges: [Option<(Abs, [u8; 4])>; 4],
@@ -29,7 +32,7 @@ pub(super) fn paint(
     borders: Option<[Option<Border>; 4]>,
     radii: Option<[f64; 4]>,
     fill: Option<[u8; 4]>,
-) -> Option<Content> {
+) -> Option<BorderElem> {
     let [left, top, right, bottom] = borders.unwrap_or_default();
     // Clockwise from the top, matching shared/borders.ts.
     let edges = [top, right, bottom, left];
@@ -47,18 +50,12 @@ pub(super) fn paint(
         // of a translucent edge without the background behind it.
         return None;
     }
-    let border = BorderElem::new(
+    Some(BorderElem::new(
+        Content::empty(),
         edges.map(|edge| edge.map(|(w, c)| (Abs::pt(w), c))),
         radii.unwrap_or_default().map(Abs::pt),
         fill,
-    );
-    Some(
-        BlockElem::single_layouter(Packed::new(border), |border, _, _, _, region| {
-            Ok(border.draw(region.size))
-        })
-        .pack()
-        .artifact(ArtifactKind::Background),
-    )
+    ))
 }
 
 fn fit(size: f64, span: f64) -> f64 {
@@ -111,6 +108,36 @@ impl Corner {
 }
 
 impl BorderElem {
+    pub(super) fn behind(mut self, body: Content) -> Content {
+        self.body = body;
+        BlockElem::multi_layouter(
+            Packed::new(self),
+            |border, engine, locator, styles, regions| {
+                let mut locators = locator.split();
+                let mut frames = typst_layout::layout_fragment(
+                    engine,
+                    &border.body,
+                    locators.next(&"body"),
+                    styles,
+                    regions,
+                )?;
+                for frame in frames.iter_mut() {
+                    if frame.width() <= Abs::zero() || frame.height() <= Abs::zero() {
+                        continue;
+                    }
+                    // Keep decorative shapes out of the reading order without
+                    // laying out another block for every page fragment.
+                    let mut paint = border.draw(frame.size());
+                    let tag = Content::empty().artifact(ArtifactKind::Background);
+                    tag_frame(&mut paint, tag, engine, &mut locators, false);
+                    frame.prepend_frame(Point::zero(), paint);
+                }
+                Ok(frames)
+            },
+        )
+        .pack()
+    }
+
     fn draw(&self, size: Size) -> Frame {
         let (w, h) = (size.x.to_pt(), size.y.to_pt());
         let horizontal = |[a, b, c, d]: [f64; 4]| (a + b).max(c + d);

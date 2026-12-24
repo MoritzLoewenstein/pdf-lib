@@ -27,6 +27,8 @@ enum Cross {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lines {
+    #[serde(skip)]
+    safe_width: Option<Abs>,
     #[serde(default)]
     cap: f64,
     advance: f64,
@@ -44,6 +46,14 @@ enum Overflow {
 }
 
 impl Limit {
+    pub(super) fn short_words(&mut self, width: f64) {
+        if self.sideways.is_none()
+            && let Some(lines) = &mut self.lines
+        {
+            lines.safe_width = Some(Abs::pt(width));
+        }
+    }
+
     pub(super) fn tracking_only(&self) -> bool {
         self.sideways.is_none()
             && matches!(self.cross, Cross::Start)
@@ -79,6 +89,7 @@ impl Limit {
                 lines.clamp,
                 lines.nowrap,
                 lines.overflow,
+                lines.safe_width,
                 String::new(),
             );
             // A show rule reaches the actual paragraph inside heading and custom-font
@@ -141,6 +152,9 @@ struct LimitElem {
     #[required]
     #[internal]
     overflow: Option<Overflow>,
+    #[required]
+    #[internal]
+    safe_width: Option<Abs>,
     #[required]
     #[internal]
     text: String,
@@ -245,20 +259,35 @@ impl Probe<'_, '_, '_> {
     }
 
     fn fits(&mut self, s: &str, count: usize) -> SourceResult<bool> {
+        let size = self.measure(s, if count == 1 { Abs::inf() } else { self.width })?;
+        self.size_fits(s, count, size)
+    }
+
+    fn size_fits(&mut self, s: &str, count: usize, size: Size) -> SourceResult<bool> {
         if count == 1 {
-            return self.single(s);
+            return Ok(size.x <= self.width + Abs::pt(0.001));
         }
-        let size = self.measure(s, self.width)?;
         Ok(
             size.y <= self.first + self.advance * (count - 1) as f64 + Abs::pt(0.01)
                 && (size.x < self.width || !self.overwide(s)?),
         )
     }
 
-    // Find the last visible run in the already measured paragraph. A run can
-    // omit spaces at a line break or contain a synthesized hyphen.
-    fn visible_end(&mut self, s: &str, count: usize) -> SourceResult<usize> {
-        let frame = self.frame(s, self.width)?;
+    // Reuse the shaped advances on the last visible line. This is only a
+    // search hint: the suffix can change kerning, ligatures or wrapping.
+    fn visible_end(
+        &mut self,
+        s: &str,
+        count: usize,
+        suffix: &str,
+        frame: &Frame,
+    ) -> SourceResult<usize> {
+        let budget = if suffix.is_empty() {
+            self.width
+        } else {
+            self.width - self.measure(suffix, Abs::inf())?.x
+        };
+        let mut used = Abs::zero();
         let mut baseline = None;
         let mut line = 0;
         let mut end = 0;
@@ -274,7 +303,16 @@ impl Probe<'_, '_, '_> {
             let Some(start) = s[end..].find(run.text.as_str()) else {
                 return Ok(0);
             };
-            end += start + run.text.len();
+            end += start;
+            if line == count {
+                for glyph in &run.glyphs {
+                    used += glyph.x_advance.at(run.size);
+                    if used > budget + Abs::pt(0.001) {
+                        return Ok(end + glyph.range().start);
+                    }
+                }
+            }
+            end += run.text.len();
         }
         Ok(end)
     }
@@ -285,8 +323,16 @@ impl Probe<'_, '_, '_> {
         force: bool,
         count: usize,
         marker: Option<&str>,
+        measured: Option<&Frame>,
     ) -> SourceResult<String> {
-        if (!force || marker.is_none()) && self.fits(s, count)? {
+        let measured_here;
+        let frame = if let Some(frame) = measured {
+            frame
+        } else {
+            measured_here = self.frame(s, if count == 1 { Abs::inf() } else { self.width })?;
+            &measured_here
+        };
+        if (!force || marker.is_none()) && self.size_fits(s, count, frame.size())? {
             return Ok(s.into());
         }
         let Some(suffix) = marker else {
@@ -297,11 +343,7 @@ impl Probe<'_, '_, '_> {
         let prefix = |n: usize| format!("{}{suffix}", s[..boundaries[n]].trim_end());
         let mut low = 0;
         let mut high = boundaries.len() - 1;
-        // The last visible line usually ends within a few glyphs of the cut.
-        // Use it only as a search hint: re-shape with the suffix to account
-        // for kerning, ligatures and the next word partially fitting.
-        if count > 1
-            && let Ok(end) = boundaries.binary_search(&self.visible_end(s, count)?)
+        if let Ok(end) = boundaries.binary_search(&self.visible_end(s, count, suffix, frame)?)
             && end > 0
         {
             let mut next = end;
@@ -336,7 +378,7 @@ impl Probe<'_, '_, '_> {
         }
         let last = if self.single(suffix)? { suffix } else { "" };
         if count > 1 && !suffix.is_empty() {
-            let earlier = self.shorten(s, true, count - 1, Some(""))?;
+            let earlier = self.shorten(s, true, count - 1, Some(""), None)?;
             return Ok(format!("{earlier}\n{last}"));
         }
         Ok(last.into())
@@ -411,7 +453,7 @@ impl Probe<'_, '_, '_> {
             for i in 0..remaining {
                 let Some(line) = lines.next() else { break };
                 let force = i + 1 == remaining && lines.peek().is_some();
-                let text = self.shorten(line, force, 1, marker)?;
+                let text = self.shorten(line, force, 1, marker, None)?;
                 if i != 0 {
                     output.push(LinebreakElem::new().pack());
                 }
@@ -425,19 +467,30 @@ impl Probe<'_, '_, '_> {
         }
         let bounded = remaining != usize::MAX;
         while let Some(line) = lines.next() {
-            let wrapped = self.wrap(line, bounded.then_some(remaining), marker)?;
+            let wrapped = if data.safe_width.is_some_and(|w| self.width >= w) {
+                line.to_owned()
+            } else {
+                self.wrap(line, bounded.then_some(remaining), marker)?
+            };
             let mut parts = wrapped.split('\n').peekable();
             while let Some(part) = parts.next() {
                 let more = parts.peek().is_some() || lines.peek().is_some();
-                let used = if bounded {
-                    let extra = (self.measure(part, self.width)?.y - self.first) / self.advance;
+                let measured = bounded.then(|| self.frame(part, self.width)).transpose()?;
+                let used = if let Some(frame) = &measured {
+                    let extra = (frame.height() - self.first) / self.advance;
                     1usize.saturating_add(extra.round() as usize)
                 } else {
                     0
                 };
                 let shortened;
                 let text = if used >= remaining {
-                    shortened = self.shorten(part, more, remaining, marker)?;
+                    shortened = self.shorten(
+                        part,
+                        more,
+                        remaining,
+                        marker,
+                        measured.as_ref().filter(|_| remaining > 1),
+                    )?;
                     &shortened[..]
                 } else {
                     part

@@ -542,14 +542,14 @@ impl Paragraph {
 }
 
 impl Text {
-    pub(super) fn tracked_words_fit(&self, width: f64) -> bool {
+    pub(super) fn words_fit(&self, width: f64) -> bool {
         let [par] = self.paragraphs.as_slice() else {
             return false;
         };
-        let Some(tracking) = self.tracking else {
-            return false;
-        };
-        !self.custom && self.bundled && !self.rich && par.words_fit(width, tracking)
+        !self.custom
+            && self.bundled
+            && !self.rich
+            && par.words_fit(width, self.tracking.unwrap_or_default())
     }
 
     pub(super) fn empty(&self) -> bool {

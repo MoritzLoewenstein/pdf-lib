@@ -165,6 +165,28 @@ fn block(body: Content) -> BlockElem {
 
 type Resources<'a> = Tracked<'a, dyn World + 'a>;
 
+// Frames bypass realization. Preserve the PDF structure and give each use
+// its own location, including repeated cells and decorative backgrounds.
+fn tag_frame(
+    frame: &mut typst::layout::Frame,
+    mut elem: Content,
+    engine: &mut Engine,
+    locators: &mut typst::introspection::SplitLocator,
+    introspectable: bool,
+) {
+    use typst::introspection::{Tag, TagFlags};
+    use typst::layout::FrameItem;
+    let flags = TagFlags {
+        introspectable,
+        tagged: true,
+    };
+    let key = typst_utils::hash128(&elem);
+    let loc = locators.next_location(engine, key, elem.span());
+    elem.set_location(loc);
+    frame.prepend(Point::zero(), FrameItem::Tag(Tag::Start(elem, flags)));
+    frame.push(Point::zero(), FrameItem::Tag(Tag::End(loc, key, flags)));
+}
+
 fn sequence(items: Vec<Item>, job: Resources<'_>) -> SourceResult<Content> {
     let mut children = Vec::with_capacity(items.len());
     for item in items {
@@ -345,7 +367,7 @@ impl Item {
             }
         }
         if let Some(paint) = paint {
-            body = pdf_lib_background(paint, body);
+            body = paint.behind(body);
         }
         if let Some(background) = self.background {
             body = pdf_lib_background(background.content(job)?, body);

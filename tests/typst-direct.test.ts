@@ -6,6 +6,7 @@ import {
 	Grid,
 	H1,
 	Link,
+	Node,
 	PageBreak,
 	Ref,
 	Row,
@@ -19,7 +20,12 @@ import { lowWaterCase } from '../playground/cases/low-water.ts';
 import { typographyCase } from '../playground/cases/typography.ts';
 import { CustomNode, Renderer } from '../typst.ts';
 import { Renderer as Direct, init } from '../typst-direct.ts';
-import { openPdf, pagePixels } from './integration/helpers.ts';
+import {
+	firstPage,
+	openPdf,
+	pagePixels,
+	pdfFills,
+} from './integration/helpers.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
 import { renderPdf } from './render-pdf.ts';
 
@@ -135,6 +141,23 @@ it('resolves intrinsic tracks, automatic footers and page references in one call
 	).toEqual(['LabelDescription1/2', 'End2/2']);
 });
 
+it('keeps graphemes and line breaks at the measured ellipsis boundary', async () => {
+	const render = async (renderer: Renderer) => {
+		for (const width of [54, 87.5, 138]) {
+			const text =
+				'AV office file e\u0301lan. Wide WWW and narrow iii. '.repeat(3);
+			const style = { width, fontSize: 10, textOverflow: 'ellipsis' } as const;
+			renderer.add(
+				new Text(text, { ...style, whiteSpace: 'nowrap' }),
+				new Text(text, { ...style, lineClamp: 2 }),
+				new Text(`First\n${text}`, { ...style, height: 28 }),
+			);
+		}
+		return extractPdfSnapshot(await renderPdf(renderer));
+	};
+	expect(await render(new Direct())).toEqual(await render(new Renderer()));
+});
+
 it('wraps a long word across styled runs and preserves intrinsic label widths', async () => {
 	const render = async (renderer: Renderer) => {
 		renderer.add(
@@ -156,6 +179,39 @@ it('wraps a long word across styled runs and preserves intrinsic label widths', 
 	expect(await render(new Direct(options))).toEqual(
 		await render(new Renderer(options)),
 	);
+});
+
+it('preserves the fill bounds and reading order of padded grid cells', async () => {
+	const render = async (renderer: Renderer) => {
+		renderer.add(
+			new Grid(
+				(['25%', '75%'] as const).map(
+					(width) =>
+						new Cell(
+							new Column(
+								[
+									new Row(
+										[new Text('Plot'), new Text('27', { fontWeight: 'bold' })],
+										{ width: 'fit-content', gap: 5 },
+									),
+									new Node({ width, height: 6, backgroundColor: '#006357' }),
+								],
+								{ padding: 6, gap: 4 },
+							),
+						),
+				),
+				{ gridTemplateColumns: ['1fr', '2fr'], gap: 7 },
+			),
+		);
+		const page = await firstPage(new Uint8Array(await renderPdf(renderer)));
+		const fills = pdfFills(page.operations).filter(
+			(fill) => fill.color === '#006357',
+		);
+		return { fills, structure: page.structure };
+	};
+	const expected = await render(new Renderer());
+	expect(expected.fills).toHaveLength(2);
+	expect(await render(new Direct())).toEqual(expected);
 });
 
 it('lays out mixed grid labels, wrapping cells and unequal flex bases through the direct entry point', async () => {

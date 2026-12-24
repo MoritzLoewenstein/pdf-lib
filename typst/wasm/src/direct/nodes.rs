@@ -154,10 +154,14 @@ impl Node {
                 Body::Column(vec![])
             }
             Kind::Text(mut text) => {
-                if limit.as_ref().is_some_and(limit::Limit::tracking_only)
-                    && text.tracked_words_fit(inner)
+                if let Some(limits) = &mut limit
+                    && text.words_fit(inner)
                 {
-                    limit = None;
+                    if limits.tracking_only() {
+                        limit = None;
+                    } else {
+                        limits.short_words(inner);
+                    }
                 }
                 text.layout_paragraphs(ctx, inner, path)?;
                 Body::Text(text)

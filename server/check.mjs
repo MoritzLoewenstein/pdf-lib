@@ -431,8 +431,13 @@ async function benchmark(cookie, workers, reuse, direct = false) {
 }
 const bench = process.argv.includes('--bench');
 const compare = bench && process.argv.includes('--direct');
+const freshWorkers = process.argv.includes('--no-cache');
 for (const workers of bench && !compare ? [1, 2, 4] : [2])
-	for (const reuse of bench && !compare ? [false, true] : [compare]) {
+	for (const reuse of freshWorkers
+		? [false]
+		: bench && !compare
+			? [false, true]
+			: [compare]) {
 		const child = spawn(
 			process.env.SERVER_BIN ?? 'server/target/release/pdf-server',
 			[],
@@ -447,6 +452,7 @@ for (const workers of bench && !compare ? [1, 2, 4] : [2])
 					INITIAL_PASSWORD: password,
 					SERVER_SECRET: secret(),
 					METRICS_TOKEN: metrics,
+					WORKER_PATH: process.env.WORKER_PATH,
 					WORKERS: String(workers),
 					REUSE_WORKERS: String(reuse),
 				},

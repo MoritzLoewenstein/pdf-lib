@@ -10,6 +10,8 @@ use typst::model::{OutlineEntry, TableCell, TableChild, TableElem, TableHeader, 
 use typst::text::TextDir;
 use typst::visualize::{Paint, Stroke};
 
+#[path = "grid/frames.rs"]
+mod frames;
 #[path = "row.rs"]
 pub(super) mod row;
 
@@ -674,7 +676,11 @@ pub(super) fn checked_cell(
             Size::new(region.size.x, Abs::inf()),
             Axes::new(region.expand.x, false),
         );
-        let frame = typst_layout::layout_frame(engine, &cell.body, locator, styles, natural)?;
+        let frame = if let Some(card) = cell.body.to_packed::<frames::CardElem>() {
+            card.layout(engine, locator, styles)?
+        } else {
+            typst_layout::layout_frame(engine, &cell.body, locator, styles, natural)?
+        };
         if cell
             .limit
             .is_some_and(|limit| frame.height() > limit + Abs::pt(0.01))
@@ -697,6 +703,16 @@ pub(super) fn checked_cell(
     .pack()
 }
 
+// Stack labels are inline. An explicit paragraph here would create a PDF
+// paragraph tag for each label instead of one span for the cell.
+fn stack_label(label: &str, size: f64, factor: f64, bold: bool) -> SourceResult<Content> {
+    let mut styles = text::label_styles(size, factor)?;
+    if bold {
+        styles.set(TextElem::weight, FontWeight::BOLD);
+    }
+    Ok(TextElem::packed(label).styled_with_map(styles))
+}
+
 impl Line {
     fn content(
         self,
@@ -712,11 +728,7 @@ impl Line {
                 let body = match (cell.text, cell.label, self.labels) {
                     (Some(text), None, _) => text.content(job)?,
                     (None, Some(label), Some([size, factor])) => {
-                        let mut styles = text::label_styles(size, factor)?;
-                        if cell.bold {
-                            styles.set(TextElem::weight, FontWeight::BOLD);
-                        }
-                        TextElem::packed(label).styled_with_map(styles)
+                        stack_label(&label, size, factor, cell.bold)?
                     }
                     _ => typst::diag::bail!(Span::detached(), "Expected a stack label"),
                 };
@@ -762,6 +774,7 @@ impl Line {
         let mut table = vec![];
         let mut grid = vec![];
         let mut header = vec![];
+        let simple_row = row_offset.is_none() && self.simple_row();
         // Plain cells share their entire paragraph style. Rich runs, links and
         // custom faces continue to carry their own styles.
         let labels = self
@@ -849,25 +862,24 @@ impl Line {
                             cell.fill = item.fill.take();
                         }
                     }
-                    // The row track already provides the label's box. A second
-                    // block around a plain paragraph only repeats layout work.
-                    let mut body = if let Body::Label(value, size, factor, bold) = &item.body
+                    // Only checked cells consume the internal frame plan directly.
+                    let mut body = if position.is_some()
+                        && matches!(cell.align, Align::Start | Align::Stretch)
+                        && !cell.fits
+                        && !text
+                        && cell.limit.or(self.available).is_some()
+                        && overlay.is_none()
+                        && let Some(card) = frames::card(&item)?
+                    {
+                        card
+                    } else if let Body::Label(value, size, factor, bold) = &item.body
                         && position.is_none()
                         && matches!(cell.align, Align::Start | Align::Stretch)
                         && !item.unbreakable
-                        && !item.sticky
+                        && frames::plain(&item)
                         && item.height.is_none()
-                        && item.minimum.is_none()
                         && item.inset.is_none()
-                        && item.limit.is_none()
                         && item.fill.is_none()
-                        && item.background.is_none()
-                        && item.borders.is_none()
-                        && item.radii.is_none()
-                        && item.href.is_none()
-                        && item.id.is_none()
-                        && item.align.is_none()
-                        && item.grow.is_none()
                         && matches!(self.columns.get(index), Some(Some(Track::Fixed(w))) if item.width.is_none_or(|width| width == *w))
                     {
                         text::label(value, size.to_bits(), factor.to_bits(), *bold)?
@@ -992,12 +1004,16 @@ impl Line {
                 .with_row_gutter(y)
                 .pack()
         } else {
-            GridElem::new(grid)
+            let grid = GridElem::new(grid)
                 .with_columns(columns)
                 .with_rows(rows)
                 .with_column_gutter(x)
-                .with_row_gutter(y)
-                .pack()
+                .with_row_gutter(y);
+            if simple_row {
+                BlockElem::multi_layouter(Packed::new(grid), frames::row).pack()
+            } else {
+                grid.pack()
+            }
         })
     }
 }
