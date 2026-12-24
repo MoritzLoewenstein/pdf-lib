@@ -37,6 +37,127 @@ fn sized(image: ImageElem, size: Size) -> Content {
         .pack()
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Fit {
+    Fill,
+    Contain,
+    Cover,
+    None,
+    ScaleDown,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Input {
+    path: String,
+    alt: Option<String>,
+    contain: bool,
+    info: Option<[f64; 2]>,
+    fit: Fit,
+    position: [f64; 2],
+    max_height: Option<f64>,
+    min_height: Option<f64>,
+    flex: bool,
+}
+
+impl Input {
+    pub(super) fn layout(
+        self,
+        engine: &mut Engine,
+        _available: f64,
+        width: Option<f64>,
+        height: Option<f64>,
+        max_width: f64,
+        [left, top, right, bottom]: [f64; 4],
+    ) -> SourceResult<(Image, f64, f64)> {
+        let (dx, dy) = (left + right, top + bottom);
+        let max_width = max_width - dx;
+        let max_height = self.max_height.unwrap_or(f64::INFINITY) - dy;
+        if max_width <= 0. || max_height <= 0. {
+            typst::diag::bail!(
+                Span::detached(),
+                "Image maxWidth and maxHeight must leave room inside its padding and borders."
+            );
+        }
+        let width = width.map(|w| w - dx);
+        let height = height.map(|h| h - dy);
+        if width.is_some_and(|w| w <= 0.) || height.is_some_and(|h| h <= 0.) {
+            typst::diag::bail!(
+                Span::detached(),
+                "Image width and height must leave room inside its padding and borders."
+            );
+        }
+
+        // Fixed, stretched images need no intrinsic measurement before painting.
+        let [iw, ih] = match (width, height, self.fit, self.info) {
+            (Some(w), Some(h), Fit::Fill, _) => [w, h],
+            (_, _, _, Some(info)) => info,
+            _ => {
+                let image = Packed::new(asset(engine.world, &self.path)?);
+                let decoded = image.decode(engine, StyleChain::new(&LIBRARY.styles))?;
+                [decoded.width(), decoded.height()]
+            }
+        };
+        if iw <= 0. || ih <= 0. {
+            typst::diag::bail!(
+                Span::detached(),
+                "Image dimensions must be greater than zero."
+            );
+        }
+        let ratio = iw / ih;
+        let width = width.unwrap_or_else(|| height.map_or(iw, |h| h * ratio));
+        let height = height.unwrap_or(width / ratio);
+        let scale = 1_f64.min(max_width / width).min(max_height / height);
+        // A height cap must not give back space allocated by the row.
+        let w = if self.flex {
+            width.min(max_width)
+        } else {
+            width * scale
+        };
+        let h = (height * scale).max(self.min_height.unwrap_or_default() - dy);
+
+        let image = Image {
+            path: self.path,
+            alt: self.alt,
+            contain: self.contain,
+            viewport: [w, h],
+            sizing: Some(([iw, ih], self.fit, self.position)),
+            art: Artwork::fit([w, h], [iw, ih], self.fit, self.position),
+        };
+        Ok((image, w + dx, h + dy))
+    }
+}
+
+impl Artwork {
+    fn fit([w, h]: [f64; 2], [iw, ih]: [f64; 2], fit: Fit, position: [f64; 2]) -> Self {
+        let (sx, sy) = (w / iw, h / ih);
+        let scale = match fit {
+            Fit::Fill => None,
+            Fit::Contain => Some(sx.min(sy)),
+            Fit::Cover => Some(sx.max(sy)),
+            Fit::None => Some(1.),
+            Fit::ScaleDown => Some(1_f64.min(sx).min(sy)),
+        };
+        let (width, height) = match scale {
+            None => (w, h),
+            Some(s) => (
+                if s == sx { w } else { iw * s },
+                if s == sy { h } else { ih * s },
+            ),
+        };
+        let x = (w - width) * position[0];
+        let y = (h - height) * position[1];
+        Self {
+            x,
+            y,
+            width,
+            height,
+            clip: x < 0. || y < 0. || x + width > w || y + height > h,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Image {
@@ -44,6 +165,8 @@ pub(super) struct Image {
     alt: Option<String>,
     contain: bool,
     viewport: [f64; 2],
+    #[serde(skip)]
+    sizing: Option<([f64; 2], Fit, [f64; 2])>,
     art: Artwork,
 }
 
@@ -58,6 +181,13 @@ struct Artwork {
 }
 
 impl Image {
+    pub(super) fn resize(&mut self, height: f64) {
+        if let Some((size, fit, position)) = self.sizing {
+            self.viewport[1] = height;
+            self.art = Artwork::fit(self.viewport, size, fit, position);
+        }
+    }
+
     pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let [w, h] = self.viewport;
         let Artwork {

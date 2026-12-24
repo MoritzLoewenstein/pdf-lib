@@ -476,7 +476,11 @@ impl Job<'_> {
                     Severity::Warning => "warning",
                 };
                 let mut entry = self.note(d.span, &d.message, severity, summary);
-                entry["code"] = format!("typst-{severity}").into();
+                entry["code"] = if d.message.starts_with("Skipping zero-height body node at ") {
+                    "empty-body-node".into()
+                } else {
+                    format!("typst-{severity}").into()
+                };
                 entry["hints"] = d
                     .hints
                     .iter()

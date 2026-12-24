@@ -50,6 +50,7 @@ struct Paragraph {
     wrap: bool,
     list: Option<List>,
     image: Option<Box<Item>>,
+    node: Option<Box<nodes::Node>>,
     padding: Option<[f64; 4]>,
     #[serde(default)]
     runs: Vec<Run>,
@@ -499,6 +500,36 @@ pub(super) fn label(value: &str, size: u64, factor: u64, bold: bool) -> SourceRe
 }
 
 impl Text {
+    pub(super) fn empty(&self) -> bool {
+        self.paragraphs.is_empty() && self.anchor.is_none()
+    }
+
+    pub(super) fn layout_images(
+        &mut self,
+        ctx: &mut nodes::Layout,
+        width: f64,
+        path: &str,
+    ) -> SourceResult<()> {
+        for par in &mut self.paragraphs {
+            if let Some(mut node) = par.node.take() {
+                let [left, _, right, _] = par.padding.unwrap_or_default();
+                let available = width - left - right;
+                let cap = node
+                    .max_width
+                    .and_then(|v| v.resolve(available))
+                    .unwrap_or(available);
+                node.max_width = Some(nodes::Length::Fixed(cap.min(available)));
+                par.image = Some(Box::new(node.layout(
+                    ctx,
+                    width - left - right,
+                    None,
+                    path,
+                )?));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let span = Span::detached();
         if self.factor < 1. {

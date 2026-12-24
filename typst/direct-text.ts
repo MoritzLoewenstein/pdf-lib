@@ -117,6 +117,7 @@ export function directText(
 	renderer: TypstDocument,
 	lower?: (node: Node) => unknown,
 	stacked = false,
+	native = false,
 ) {
 	const {
 		fontSize = renderer.fontSize,
@@ -314,7 +315,7 @@ export function directText(
 			paragraphs.push({
 				size: fontSize,
 				gap: paragraphs.length ? trailing + blanks * fontSize * lineHeight : 0,
-				image,
+				...(native ? { node: image } : { image }),
 				padding: [
 					points(s.image?.marginLeft ?? 0),
 					points(s.image?.marginTop ?? 4),
@@ -387,7 +388,8 @@ export function directText(
 			!heading &&
 			!block.pageLabel &&
 			!runs.some((run) => run.page) &&
-			(node.dynamicWidth ||
+			(native ||
+				node.dynamicWidth ||
 				!renderer.isBundledFont(family) ||
 				!!s.fallbackFont ||
 				runs.some((run) => run.family) ||

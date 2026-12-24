@@ -10,6 +10,9 @@ use typst::model::{OutlineEntry, TableCell, TableChild, TableElem, TableHeader, 
 use typst::text::TextDir;
 use typst::visualize::{Paint, Stroke};
 
+#[path = "row.rs"]
+pub(super) mod row;
+
 // Wrapped flex lines have independent tracks. Tables and ordinary grids
 // instead use a single set of tracks across every row and page fragment.
 #[derive(Clone, Deserialize)]
@@ -24,7 +27,7 @@ pub(super) struct Grid {
     contents: bool,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Line {
     labels: Option<[f64; 2]>,
@@ -82,13 +85,14 @@ enum Align {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Uniform {
+    #[serde(default)]
     widths: Vec<f64>,
     inset: [f64; 4],
     align: Align,
     stroke: f64,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cell {
     label: Option<String>,
@@ -113,7 +117,263 @@ struct Cell {
     stroke: f64,
 }
 
+// Unlike a placed Grid, an input retains row boundaries and unplaced node
+// bodies. Widths are [points, fraction of the containing block].
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Input {
+    width: Option<[f64; 2]>,
+    max_width: Option<[f64; 2]>,
+    columns: Vec<Track>,
+    rows: Vec<Option<f64>>,
+    column_gap: f64,
+    row_gap: f64,
+    header_rows: usize,
+    table: bool,
+    contents: bool,
+    labels: Option<[f64; 2]>,
+    uniform: Option<Uniform>,
+    background: Option<image::Background>,
+    fill: Option<[u8; 4]>,
+    cells: Vec<Vec<InputCell>>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputCell {
+    label: Option<String>,
+    text: Option<text::Text>,
+    item: Option<Box<super::nodes::Node>>,
+    background: Option<image::Background>,
+    fill: Option<[u8; 4]>,
+    span: Option<NonZeroUsize>,
+    #[serde(default)]
+    align: Align,
+    #[serde(default)]
+    inset: [f64; 4],
+    #[serde(default)]
+    stroke: f64,
+}
+
+impl Input {
+    pub(super) fn layout(
+        self,
+        ctx: &mut super::nodes::Layout<'_, '_, '_>,
+        available: f64,
+        [left, top, right, bottom]: [f64; 4],
+        path: &str,
+    ) -> SourceResult<(Grid, f64)> {
+        let span = Span::detached();
+        if self.columns.is_empty()
+            || self.rows.is_empty()
+            || self.cells.len() != self.rows.len()
+            || self.header_rows > self.rows.len()
+            || (!self.table && self.header_rows != 0)
+            || (self.contents && self.table)
+            || self.column_gap < 0.
+            || self.row_gap < 0.
+        {
+            typst::diag::bail!(span, "Invalid grid tracks or header");
+        }
+        let inset = left + right;
+        let budget = [self.width, self.max_width]
+            .into_iter()
+            .flatten()
+            .fold(available, |w, [pt, ratio]| w.min(pt + ratio * available))
+            - inset;
+        let mut fixed = self.column_gap * (self.columns.len() - 1) as f64;
+        let mut fractions = 0.0_f64;
+        for track in &self.columns {
+            match track {
+                Track::Fixed(pt) if *pt > 0. => fixed += pt,
+                Track::Fraction { fr } if *fr > 0. => fractions += fr,
+                _ => typst::diag::bail!(span, "Invalid grid column"),
+            }
+        }
+        let horizontal =
+            "Grid columns, cell padding, and borders do not fit in the available width.";
+        if fixed > budget || (fractions > 0. && fixed >= budget) {
+            typst::diag::bail!(span, "horizontal-overflow: {path} {horizontal}");
+        }
+        let inner = if fractions > 0. { budget } else { fixed };
+        let widths: Vec<_> = self
+            .columns
+            .iter()
+            .map(|track| match track {
+                Track::Fixed(pt) => *pt,
+                Track::Fraction { fr } => (budget - fixed) * (fr / fractions),
+            })
+            .collect();
+        let page = ctx.height - top - bottom;
+        let mut line = Line {
+            columns: self.columns.into_iter().map(Some).collect(),
+            gutters: vec![self.column_gap],
+            rows: Vec::new(),
+            cells: Vec::new(),
+            available: Some(page),
+            row_gap: if self.contents { 0. } else { self.row_gap },
+            labels: self.labels,
+            uniform: self.uniform,
+            background: self.background,
+            fill: self.fill,
+            table: self.table,
+            header: 0,
+            breakable: false,
+            tile: None,
+            stack: None,
+        };
+        if let Some(style) = &mut line.uniform {
+            style.widths = widths
+                .iter()
+                .map(|w| w - style.inset[0] - style.inset[2])
+                .collect();
+        }
+        let mut lines = Vec::new();
+        let mut child = 0;
+        let mut remaining = page;
+        let count = self.rows.len();
+        for (i, (row, height)) in self.cells.into_iter().zip(self.rows).enumerate() {
+            let number = i + 1;
+            let mut column = 0;
+            if height.is_some_and(|h| h <= 0.) {
+                typst::diag::bail!(span, "Invalid grid row");
+            }
+            if height.is_some_and(|h| h > remaining + 0.01) {
+                let name = if self.table { "Table" } else { "Grid" };
+                let header = if line.header > 0 {
+                    " and its repeated header"
+                } else {
+                    ""
+                };
+                typst::diag::bail!(
+                    span,
+                    "vertical-overflow: {path} {name} row {number}{header} do not fit in a fresh page body."
+                );
+            }
+            line.rows.push(height.map(Track::Fixed));
+            for cell in row {
+                let n = cell.span.unwrap_or(NonZeroUsize::MIN).get();
+                if n > widths.len() - column
+                    || (line.uniform.is_some() && (n != 1 || cell.label.is_none()))
+                {
+                    typst::diag::bail!(span, "Invalid grid cell span or label");
+                }
+                let inset = line.uniform.as_ref().map_or(cell.inset, |s| s.inset);
+                let width = widths[column..column + n]
+                    .iter()
+                    .fold(self.column_gap * (n - 1) as f64, |sum, w| sum + w)
+                    - inset[0]
+                    - inset[2];
+                column += n;
+                let empty = cell.item.is_none() && cell.text.is_none() && cell.label.is_none();
+                if width < 0. || (width == 0. && !empty) {
+                    typst::diag::bail!(span, "horizontal-overflow: {path} {horizontal}");
+                }
+                let item = if let Some(node) = cell.item {
+                    let child_path = format!("{path}.children[{child}]");
+                    child += 1;
+                    let mut cell_ctx = nodes::Layout {
+                        engine: ctx.engine,
+                        in_cell: true,
+                        ..*ctx
+                    };
+                    Some(Box::new(node.layout(
+                        &mut cell_ctx,
+                        width,
+                        Some(width),
+                        &child_path,
+                    )?))
+                } else {
+                    None
+                };
+                // Header cells keep the full page limit when the body limit is
+                // reduced below. A fixed row always uses its authored height.
+                let limit = height
+                    .or_else(|| (i < self.header_rows).then_some(page))
+                    .map(|h| h - inset[1] - inset[3]);
+                line.cells.push(Cell {
+                    label: cell.label,
+                    text: cell.text,
+                    item,
+                    inset,
+                    limit,
+                    span: cell.span,
+                    align: cell.align,
+                    stroke: cell.stroke,
+                    background: cell.background,
+                    fill: cell.fill,
+                    fits: false,
+                    bold: false,
+                    flex: false,
+                    minimum: None,
+                });
+            }
+            if column != widths.len() {
+                typst::diag::bail!(span, "Incomplete grid row");
+            }
+            if number == self.header_rows {
+                // Probe the leading rows together before adding the body. This
+                // includes internal gaps, spanning cells and nested layout nodes.
+                let mut probe = Grid {
+                    lines: vec![line.clone()],
+                    row: false,
+                    contents: false,
+                    line_gap: 0.,
+                };
+                probe.resolve_flex(ctx.engine, ctx.styles, Some(inner))?;
+                let content = probe.content(ctx.engine.world, Some(path.to_owned()))?;
+                remaining -= measure(ctx.engine, ctx.styles, &content, inner)?;
+                if remaining < -0.01 {
+                    typst::diag::bail!(
+                        span,
+                        "vertical-overflow: {path} Table header does not fit in a fresh page body."
+                    );
+                }
+                remaining -= self.row_gap;
+                line.available = Some(remaining);
+                line.header = line.cells.len();
+            }
+            if self.contents && number < count {
+                let rows = std::mem::take(&mut line.rows);
+                let cells = std::mem::take(&mut line.cells);
+                lines.push(Line {
+                    rows,
+                    cells,
+                    ..line.clone()
+                });
+            }
+        }
+        lines.push(line);
+        Ok((
+            Grid {
+                lines,
+                row: false,
+                contents: self.contents,
+                line_gap: self.row_gap,
+            },
+            inner + inset,
+        ))
+    }
+}
+
 impl Grid {
+    // Only these grids need a natural-height probe before omitting them from
+    // column flow. A gutter contributes height only between two rows.
+    pub(super) fn may_be_empty(&self) -> bool {
+        !self.row
+            && !self.contents
+            && self.lines.iter().all(|line| {
+                (line.rows.len() <= 1 || line.row_gap == 0.)
+                    && line.rows.iter().all(Option::is_none)
+                    && line.cells.iter().all(|cell| {
+                        cell.inset[1] == 0.
+                            && cell.inset[3] == 0.
+                            && cell.label.is_none()
+                            && cell.text.is_none()
+                    })
+            })
+    }
+
     pub(super) fn resolve_flex(
         &mut self,
         engine: &mut Engine,
@@ -157,7 +417,10 @@ impl Grid {
                         Region::new(Size::splat(Abs::inf()), Axes::splat(false)),
                     )?;
                     cell.fits = frame.width().to_pt() < width
-                        && limit.is_none_or(|h| frame.height().to_pt() <= h);
+                        && cell
+                            .limit
+                            .or(limit)
+                            .is_none_or(|h| frame.height().to_pt() <= h);
                 }
                 continue;
             }
@@ -216,7 +479,7 @@ impl Grid {
     pub(super) fn content(self, job: Resources<'_>, path: Option<String>) -> SourceResult<Content> {
         let path = path.map(Arc::<str>::from);
         let mut lines = Vec::new();
-        for line in self.lines {
+        for (index, line) in self.lines.into_iter().enumerate() {
             if !lines.is_empty() && self.line_gap != 0. {
                 lines.push(
                     VElem::new(Abs::pt(self.line_gap).into())
@@ -230,7 +493,9 @@ impl Grid {
                     .cells
                     .iter()
                     .any(|c| matches!(c.align, Align::Center | Align::End));
-            let mut content = line.content(job, path.clone())?;
+            // Contents entries are separate one-row grids. Flex lines instead
+            // report overflows against the child item, not a synthetic grid.
+            let mut content = line.content(job, path.clone(), (!self.row).then_some(index))?;
             if adaptive && let Some(grid) = content.to_packed::<GridElem>() {
                 content = BlockElem::multi_layouter(
                     grid.clone(),
@@ -328,6 +593,15 @@ fn placed(paint: Content) -> Content {
         .pack()
 }
 
+#[derive(Clone, Copy, Debug, Hash)]
+pub(super) struct Position {
+    row: usize,
+    col: usize,
+    name: &'static str,
+    fixed: bool,
+    repeated: bool,
+}
+
 #[typst::foundations::elem(Construct)]
 struct CheckedCellElem {
     #[required]
@@ -341,7 +615,7 @@ struct CheckedCellElem {
     text: bool,
     #[required]
     #[internal]
-    position: Option<(usize, usize)>,
+    position: Option<Position>,
     #[required]
     #[internal]
     path: Option<Arc<str>>,
@@ -357,7 +631,7 @@ pub(super) fn checked_cell(
     body: Content,
     limit: Option<f64>,
     text: bool,
-    position: Option<(usize, usize)>,
+    position: Option<Position>,
     path: Option<Arc<str>>,
 ) -> Content {
     let cell = Packed::new(CheckedCellElem::new(
@@ -378,8 +652,8 @@ pub(super) fn checked_cell(
             let measured =
                 typst_layout::layout_frame(engine, &cell.body, locator.relayout(), styles, probe)?;
             if measured.width() > region.size.x + Abs::pt(0.01) {
-                if let Some((row, col)) = cell.position {
-                    typst::diag::bail!(Span::detached(), "horizontal-overflow: {} row {row}, cell {col} content exceeds its available width.", cell.path.as_deref().unwrap_or("grid"));
+                if let Some(Position { row, col, name, .. }) = cell.position {
+                    typst::diag::bail!(Span::detached(), "horizontal-overflow: {} {name} row {row}, cell {col} content exceeds its available width.", cell.path.as_deref().unwrap_or("grid"));
                 }
                 typst::diag::bail!(
                     Span::detached(),
@@ -396,6 +670,14 @@ pub(super) fn checked_cell(
             .limit
             .is_some_and(|limit| frame.height() > limit + Abs::pt(0.01))
         {
+            if let Some(Position { row, name, fixed, repeated, .. }) = cell.position {
+                let path = cell.path.as_deref().unwrap_or("grid");
+                if fixed {
+                    typst::diag::bail!(Span::detached(), "vertical-overflow: {path} {name} row {row} content exceeds its track height.");
+                }
+                let header = if repeated { " and its repeated header" } else { "" };
+                typst::diag::bail!(Span::detached(), "vertical-overflow: {path} {name} row {row}{header} do not fit in a fresh page body.");
+            }
             typst::diag::bail!(
                 Span::detached(),
                 "vertical-overflow: {} content exceeds available track height", cell.path.as_deref().unwrap_or("cell")
@@ -407,7 +689,12 @@ pub(super) fn checked_cell(
 }
 
 impl Line {
-    fn content(self, job: Resources<'_>, path: Option<Arc<str>>) -> SourceResult<Content> {
+    fn content(
+        self,
+        job: Resources<'_>,
+        path: Option<Arc<str>>,
+        row_offset: Option<usize>,
+    ) -> SourceResult<Content> {
         if let Some(gap) = self.stack {
             use typst::layout::{StackChild, StackElem};
             let mut labels = Vec::with_capacity(self.cells.len());
@@ -474,7 +761,21 @@ impl Line {
         let (mut row, mut col, mut track) = (1, 1, 0usize);
         for (index, mut cell) in self.cells.into_iter().enumerate() {
             cell.fill = cell.fill.or(self.fill);
-            let position = self.available.map(|_| (row, col));
+            let position = row_offset.map(|offset| Position {
+                row: row + offset,
+                col,
+                name: if self.table { "Table" } else { "Grid" },
+                fixed: matches!(self.rows.get(row - 1), Some(Some(Track::Fixed(_)))),
+                repeated: self.header != 0 && index >= self.header,
+            });
+            let child_path = if position.is_none() && self.available.is_some() {
+                cell.item
+                    .as_ref()
+                    .and_then(|item| item.path.as_deref())
+                    .map(Arc::from)
+            } else {
+                None
+            };
             track = track.saturating_add(cell.span.unwrap_or(NonZeroUsize::MIN).get());
             col += 1;
             if track >= self.columns.len() {
@@ -564,7 +865,13 @@ impl Line {
                 .limit
                 .or_else(|| self.available.map(|h| h - cell.inset[1] - cell.inset[3]));
             let body = if !cell.fits && (text || limit.is_some()) {
-                checked_cell(body, limit, text, position, path.clone())
+                checked_cell(
+                    body,
+                    limit,
+                    text,
+                    position,
+                    child_path.or_else(|| path.clone()),
+                )
             } else {
                 body
             };

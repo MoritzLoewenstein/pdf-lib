@@ -27,6 +27,7 @@ enum Cross {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lines {
+    #[serde(default)]
     cap: f64,
     advance: f64,
     available: Option<f64>,
@@ -43,6 +44,19 @@ enum Overflow {
 }
 
 impl Limit {
+    pub(super) fn resolve(&mut self, width: f64, height: Option<f64>, page_height: f64) {
+        if let Some(lines) = &mut self.lines {
+            lines.cap = if self.sideways.is_some() {
+                height.unwrap_or(page_height)
+            } else {
+                width
+            };
+            if self.sideways.is_none() && (lines.clamp.is_some() || lines.overflow.is_some()) {
+                lines.available = height;
+            }
+        }
+    }
+
     pub(super) fn content(self, mut body: Content) -> SourceResult<Content> {
         let span = Span::detached();
         if let Some(lines) = self.lines {

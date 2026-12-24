@@ -20,6 +20,10 @@ import { GridBase, shareable } from './table.ts';
 import { LayoutTemplates } from './templates.ts';
 
 export class SourceDocument extends TypstDocument {
+	protected override get nativeNodes() {
+		return !!this.options.direct;
+	}
+
 	readonly #delegateResources: boolean;
 	#paths = new Map<string, string>();
 	#resources: Record<string, string> = {};

@@ -647,8 +647,8 @@ export class Column extends Node {
 		return this.splittable && this.children.some((node) => node.hasFlowBreak);
 	}
 
-	addNode(node: Node): this {
-		applyColumnBasis(node, this);
+	addNode(node: Node, native = false): this {
+		if (!native) applyColumnBasis(node, this);
 		this.children.push(node.setParent(this));
 		return this;
 	}

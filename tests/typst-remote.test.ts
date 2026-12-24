@@ -104,6 +104,35 @@ it('sends literal text and padded boxes without source or computations', async (
 	expect(document.sections[0].body[1].inset).toEqual([4, 4, 4, 4]);
 });
 
+it('exports unmeasured row constraints and rejects invalid geometry before upload', async () => {
+	const renderer = new remote.Renderer({ direct: true });
+	renderer.add(
+		new remote.Row(
+			[
+				new remote.Text('Name'),
+				new remote.Text('Value', { flex: 2, maxWidth: '70%', lineClamp: 2 }),
+			],
+			{ gap: 6 },
+		),
+	);
+	const form = await renderer.toFormData();
+	expect([...form.keys()].sort()).toEqual(['document.json', 'manifest']);
+	const document = JSON.parse(await (form.get('document.json') as File).text());
+	const row = document.sections[0].body[0];
+	expect(row).toMatchObject({
+		columnGap: 6,
+		body: {
+			row: [
+				{ width: 'fit' },
+				{ grow: 2, maxWidth: { percent: 0.7 }, limit: { lines: { clamp: 2 } } },
+			],
+		},
+	});
+	expect(row.body.row[1].limit.lines).not.toHaveProperty('cap');
+	renderer.add(new remote.Text('Invalid', { width: -8 }));
+	await expect(renderer.toFormData()).rejects.toThrow(/width.*nonnegative/);
+});
+
 it('preserves trimmed baselines and normal overrides for bundled labels', async () => {
 	const options = {
 		textBoxTrim: 'trim-both',

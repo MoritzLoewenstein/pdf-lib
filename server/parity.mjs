@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as local from '../dist/index.js';
 import { Renderer } from '../dist/typst.js';
+import { Renderer as Direct } from '../dist/typst-direct.js';
 import * as remote from '../dist/typst-remote.js';
 
 // Compare observable pages, not PDF timestamps, object numbers or compression.
@@ -89,7 +90,7 @@ export async function checkParity(render) {
 	const expectedPages = await snapshot(expectedFlow.pdf);
 	assert.ok(expectedPages.length > 2);
 	const direct = { ...flow, direct: true };
-	const here = await buildFlow(new Renderer(direct), local).toArrayBuffer();
+	const here = await buildFlow(new Direct(flow), local).toArrayBuffer();
 	assert.ok(here.pdf, JSON.stringify(here.diagnostics));
 	assert.deepEqual(await snapshot(here.pdf), expectedPages, 'direct WASM flow');
 	const form = await buildFlow(
@@ -274,7 +275,7 @@ export async function checkParity(render) {
 		const expected = await snapshot(pdf);
 		const actual = await snapshot(await render(await there.toFormData(), 200));
 		assert.deepEqual(actual, expected, name);
-		const wasm = new Renderer({ ...options, direct: true });
+		const wasm = new Direct(options);
 		const worker = new remote.Renderer({ ...options, direct: true });
 		await build(wasm, local);
 		await build(worker, remote);

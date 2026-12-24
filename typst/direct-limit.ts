@@ -1,7 +1,11 @@
 import type { TypstDocument } from './document.ts';
 import type { Text } from './nodes.ts';
 
-export function directLimit(node: Text, renderer: TypstDocument) {
+export function directLimit(
+	node: Text,
+	renderer: TypstDocument,
+	native = false,
+) {
 	const s = node.settings;
 	if ((s.fontSize ?? renderer.fontSize) === 0) return;
 	const sideways = s.writingMode === 'sideways-lr';
@@ -14,24 +18,29 @@ export function directLimit(node: Text, renderer: TypstDocument) {
 			s.lineClamp ||
 			s.textOverflow ||
 			(s.letterSpacing &&
-				(sideways ||
+				(native ||
+					sideways ||
 					node.dynamicWidth ||
 					!node.wordsFit(node.lines, node.innerWidth))));
 	if (!limited && !sideways && cross === 'start') return;
 	const height =
-		node.fixedHeight < 0 ? undefined : node.fixedHeight - node.totalInsetY;
-	const cap = sideways
-		? (height ?? renderer.contentHeight)
-		: s.width === 'fit-content'
-			? Math.min(
-					node.maxWidth,
-					node.parent?.innerWidth ??
-						node.measurementWidth ??
-						renderer.contentWidth,
-				) -
-				node.insets.left -
-				node.insets.right
-			: node.innerWidth;
+		native || node.fixedHeight < 0
+			? undefined
+			: node.fixedHeight - node.totalInsetY;
+	const cap = native
+		? undefined
+		: sideways
+			? (height ?? renderer.contentHeight)
+			: s.width === 'fit-content'
+				? Math.min(
+						node.maxWidth,
+						node.parent?.innerWidth ??
+							node.measurementWidth ??
+							renderer.contentWidth,
+					) -
+					node.insets.left -
+					node.insets.right
+				: node.innerWidth;
 	return {
 		cross,
 		sideways: sideways ? s.textAlign : undefined,
@@ -39,7 +48,7 @@ export function directLimit(node: Text, renderer: TypstDocument) {
 			? {
 					cap,
 					advance: node.lineAdvance,
-					available: node.limitsHeight ? height : undefined,
+					available: !native && node.limitsHeight ? height : undefined,
 					clamp: s.lineClamp,
 					nowrap,
 					overflow: s.textOverflow,

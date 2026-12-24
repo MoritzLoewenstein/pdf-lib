@@ -17,6 +17,7 @@ mod border;
 mod grid;
 mod image;
 mod limit;
+mod nodes;
 mod text;
 
 #[cfg(target_arch = "wasm32")]
@@ -62,13 +63,20 @@ struct Section {
     header: Option<Decoration>,
     footer: Option<Decoration>,
     closing: Option<Item>,
-    body: Vec<Item>,
+    end: Option<nodes::Node>,
+    #[serde(default)]
+    body: Vec<nodes::Node>,
+    #[serde(default)]
+    placed: Vec<Item>,
 }
 
 #[derive(Deserialize)]
 struct Decoration {
     height: Option<f64>,
     gap: f64,
+    #[serde(default)]
+    nodes: Vec<nodes::Node>,
+    #[serde(default)]
     items: Vec<Item>,
     #[serde(skip)]
     choices: Vec<Content>,
@@ -109,7 +117,13 @@ enum Body {
 
 type Border = (f64, [u8; 4]);
 
-#[derive(Clone, Deserialize)]
+impl Default for Body {
+    fn default() -> Self {
+        Self::Column(Vec::new())
+    }
+}
+
+#[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Item {
     body: Body,
@@ -416,7 +430,8 @@ impl Document {
         // Measure before laying out any of them, keeping the content for reuse.
         let mut maxima = HashMap::new();
         let mut sections = self.sections;
-        for section in &mut sections {
+        let fixed = sections.iter().all(|s| s.explicit);
+        for (index, section) in sections.iter_mut().enumerate() {
             let [w, h] = section.size;
             let width = w - self.margins[0] - self.margins[2];
             if w > 14400. || h > 14400. || width <= 0. || self.margins.iter().any(|v| *v < 0.) {
@@ -425,6 +440,21 @@ impl Document {
             for (header, slot) in [(true, &mut section.header), (false, &mut section.footer)] {
                 let Some(slot) = slot else { continue };
                 let mut measured = 0f64;
+                let mut ctx = nodes::Layout {
+                    engine,
+                    styles: base.chain(&styles),
+                    height: h,
+                    page_width: width,
+                    in_cell: false,
+                };
+                for node in slot.nodes.drain(..) {
+                    slot.items.push(node.layout(
+                        &mut ctx,
+                        width,
+                        None,
+                        if header { "header" } else { "footer" },
+                    )?);
+                }
                 for mut item in slot.items.drain(..) {
                     item.resolve_flex(engine, base.chain(&styles))?;
                     let content = item.content(job)?;
@@ -432,9 +462,15 @@ impl Document {
                     slot.choices.push(content);
                 }
                 if slot.height.is_some_and(|v| measured > v + 0.01) {
+                    let name = if header { "header" } else { "footer" };
+                    let path = if fixed {
+                        format!("{name}[{}]", index + 1)
+                    } else {
+                        name.to_owned()
+                    };
                     typst::diag::bail!(
                         Span::detached(),
-                        "vertical-overflow: decoration exceeds reserved height"
+                        "vertical-overflow: {path} exceeds reserved height"
                     );
                 }
                 if section.explicit && slot.height.is_none() {
@@ -448,14 +484,57 @@ impl Document {
             }
         }
         let mut pages = Vec::new();
+        let count = sections.len();
         for (index, mut section) in sections.into_iter().enumerate() {
             let [w, h] = section.size;
             let [left, mut top, right, mut bottom] = self.margins;
             let width = w - left - right;
-            for item in &mut section.body {
+            let reserved = [(true, &section.header), (false, &section.footer)]
+                .into_iter()
+                .filter_map(|(header, slot)| {
+                    let slot = slot.as_ref()?;
+                    Some(
+                        slot.gap
+                            + slot.height.unwrap_or_else(|| {
+                                maxima[&(section.size.map(f64::to_bits), header)]
+                            }),
+                    )
+                })
+                .sum::<f64>();
+            let mut ctx = nodes::Layout {
+                engine,
+                styles: base.chain(&styles),
+                height: h - top - bottom - reserved,
+                page_width: width,
+                in_cell: false,
+            };
+            if let Some(node) = section.end {
+                section.closing = Some(node.layout(&mut ctx, width, None, "endOfDocument")?);
+            }
+            if !section.body.is_empty() {
+                section.placed = nodes::flow(
+                    section.body,
+                    &mut ctx,
+                    width,
+                    index + 1 == count && section.closing.is_none(),
+                    &if section.explicit {
+                        format!("explicitPage[{}]", index + 1)
+                    } else {
+                        format!("body[{index}]")
+                    },
+                )?;
+            }
+            if !section.explicit
+                && section.placed.is_empty()
+                && section.closing.is_none()
+                && count > 1
+            {
+                continue;
+            }
+            for item in &mut section.placed {
                 item.resolve_flex(engine, base.chain(&styles))?;
             }
-            let mut body = sequence(section.body, job)?;
+            let mut body = sequence(section.placed, job)?;
             if let Some(mut closing) = section.closing {
                 closing.resolve_flex(engine, base.chain(&styles))?;
                 let closing = AlignElem::new(closing.content(job)?)
@@ -650,8 +729,8 @@ impl Job<'_> {
                 };
                 let doc = typst_layout::layout_document(&mut engine, &content, styles)?;
                 if constraint.validate(doc.introspector().as_ref() as &dyn Introspector) {
-                    sink = pass;
-                    let delayed = sink.delayed();
+                    let delayed = pass.delayed();
+                    sink.extend_from_sink(pass);
                     return if delayed.is_empty() {
                         Ok(doc)
                     } else {

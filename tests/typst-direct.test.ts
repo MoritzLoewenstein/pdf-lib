@@ -6,6 +6,7 @@ import {
 	H1,
 	Link,
 	PageBreak,
+	Ref,
 	Row,
 	Svg,
 	Table,
@@ -16,6 +17,47 @@ import { Renderer as Direct, init } from '../typst-direct.ts';
 import { openPdf, pagePixels } from './integration/helpers.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
 import { renderPdf } from './render-pdf.ts';
+
+it('validates nested constraints before loading WASM', async () => {
+	const renderer = new Direct({ wasmUrl: 'file:///must-not-load.wasm' });
+	renderer.add(new Row([new Text('Invalid', { paddingLeft: -2 })]));
+	const { pdf, diagnostics, metrics } = await renderer.toArrayBuffer();
+	expect(pdf).toBeNull();
+	expect(diagnostics.errors).toMatchObject([
+		{ code: 'invalid-geometry', path: 'body[0].children[0]' },
+	]);
+	expect(metrics.typstCompilerCalls).toBe(0);
+});
+
+it('resolves forward titles between page factories before the single handoff', async () => {
+	const renderer = new Direct();
+	renderer.addPage(() => new Text(Ref.title('#intro')));
+	renderer.addPage(() => new H1('Introduction', { id: 'intro' }));
+	const { pdf, metrics } = await renderer.toArrayBuffer();
+	expect(metrics.typstCompilerCalls).toBe(1);
+	if (!pdf) throw new Error('Missing PDF');
+	const { pages } = await extractPdfSnapshot(pdf);
+	expect(pages[0].items.map((item) => item.text)).toContain('Introduction');
+});
+
+it('resolves intrinsic tracks, automatic footers and page references in one call', async () => {
+	const renderer = new Direct({ size: [240, 160], margin: 10 });
+	renderer.setFooter(new Text([Ref.page(), '/', Ref.pages()]));
+	renderer.add(
+		new Row([new Text('Label'), new Text('Description', { flex: 1 })]),
+		new PageBreak(),
+		new Text('End'),
+	);
+	const { pdf, totalPages, metrics } = await renderer.toArrayBuffer();
+	expect(totalPages).toBe(2);
+	expect(metrics.typstCompilerCalls).toBe(1);
+	expect(metrics.renderPasses).toBe(1);
+	if (!pdf) throw new Error('Missing PDF');
+	const { pages } = await extractPdfSnapshot(pdf);
+	expect(
+		pages.map((page) => page.items.map((item) => item.text).join('')),
+	).toEqual(['LabelDescription1/2', 'End2/2']);
+});
 
 it('lays out mixed grid labels, wrapping cells and unequal flex bases through the direct entry point', async () => {
 	await init();

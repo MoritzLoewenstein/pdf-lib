@@ -183,9 +183,13 @@ type Backend<N extends Layout> = {
 	onCustomNode?: () => void;
 	Node: new (settings: NodeSettings) => N;
 	Text: new (text: string, settings: Text['settings']) => N;
-	Column: new (settings: Column['settings']) => N & { addNode(child: N): void };
+	Column: new (
+		settings: Column['settings'],
+	) => N & { addNode(child: N, native?: boolean): void };
 	Row: new (settings: Row['settings']) => N & { addNode(child: N): void };
-	Page: new (settings: Page['settings']) => N & { addNode(child: N): void };
+	Page: new (
+		settings: Page['settings'],
+	) => N & { addNode(child: N, native?: boolean): void };
 	PageBreak: new (settings: PageBreak['settings']) => N;
 	Image: new (source: string, settings: Image['settings']) => N;
 	Svg: new (source: string, settings: Svg['settings']) => N;
@@ -217,6 +221,9 @@ export abstract class CustomNode<N> extends Node {
 }
 
 export abstract class Document<N extends Layout & LayoutNode<N>> {
+	protected get nativeNodes() {
+		return false;
+	}
 	readonly lineHeight: number;
 	readonly textBoxTrim: RendererOptions['textBoxTrim'];
 	readonly textBoxEdge: RendererOptions['textBoxEdge'];
@@ -433,7 +440,11 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			}
 			if (node instanceof Text) {
 				const { linkFactory, href, width } = node.settings;
-				if (engine.sourceOnly && linkFactory && linkFactory !== pageLabel)
+				if (
+					(engine.sourceOnly || defaults.nativeNodes) &&
+					linkFactory &&
+					linkFactory !== pageLabel
+				)
 					throw new TypeError('Use Ref.pageLink instead of a Link factory.');
 				const input: TextContent = node.text;
 				const content =
@@ -475,7 +486,11 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 							linkFactory: (page) => formatPage(only, page),
 						});
 					const parts = content.map((part) =>
-						resolve(part, inline && (!intrinsic || !!engine.sourceOnly)),
+						resolve(
+							part,
+							inline &&
+								(!intrinsic || !!engine.sourceOnly || defaults.nativeNodes),
+						),
 					);
 					if (
 						(!inline &&
@@ -641,7 +656,8 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 							? new engine.Row(node.settings)
 							: new engine.Column(node.settings);
 				ancestors.push(node);
-				for (const child of node.children) container.addNode(build(child));
+				for (const child of node.children)
+					container.addNode(build(child), defaults.nativeNodes);
 				ancestors.pop();
 				return container;
 			}
@@ -694,7 +710,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		const missingTitle = [...this.#titleParts.keys()].some(
 			(href) => !this.#titles.has(href.slice(1)),
 		);
-		if (links.contents.length || missingTitle) {
+		if (this.nativeNodes || links.contents.length || missingTitle) {
 			for (const entry of entries) {
 				if ('size' in entry && typeof entry.content === 'function') {
 					this.activePageSize = entry.size;
@@ -714,6 +730,15 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			if (title) part.text = title;
 		}
 		return { entries, closing };
+	}
+	protected validateNativeTitles() {
+		for (const href of this.#titleParts.keys()) {
+			if (!this.#titles.has(href.slice(1)))
+				throw new LayoutFitError(
+					`No heading title for ${href}.`,
+					'invalid-reference',
+				);
+		}
 	}
 	protected async renderWithDecorations<T>(
 		diagnostics: RenderDiagnostics,
@@ -742,6 +767,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			let result: T;
 			try {
 				result = await render(header, footer);
+				if (this.nativeNodes) return result;
 				// A lazy page or decoration can introduce a reference after placeBody.
 				for (const [href, part] of this.#titleParts) {
 					const id = href.slice(1);

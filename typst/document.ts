@@ -45,6 +45,7 @@ import {
 } from './delta-to-typst.ts';
 import { type DirectItem, directFlow, rgba } from './direct.ts';
 import { directBackground } from './direct-image.ts';
+import { exportNode } from './export-nodes.ts';
 import {
 	Column,
 	flowGap,
@@ -57,7 +58,7 @@ import {
 	Svg,
 	Text,
 } from './nodes.ts';
-import type { GridBase } from './table.ts';
+import { GridBase } from './table.ts';
 
 export interface RendererOptions
 	extends SharedRendererOptions,
@@ -194,6 +195,14 @@ const limitText = `#let pdf-lib-limit(value, clamp, nowrap, marker, advance, cap
 export abstract class TypstDocument extends Document<Node> {
 	protected explicitPageMargins?: number;
 	get totalPageMargins() {
+		if (
+			this.nativeNodes &&
+			((this.header && this.header.options.height === undefined) ||
+				(this.footer && this.footer.options.height === undefined))
+		)
+			throw new Error(
+				'Set explicit header and footer heights before reading contentHeight with native layout.',
+			);
 		return this.explicitPageMargins ?? super.totalPageMargins;
 	}
 	/** @internal Prepare geometry without generating source or measurement queries. */
@@ -464,7 +473,7 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 		mode: 'flow' | 'page' | 'decoration' = 'decoration',
 		layoutPath = path,
 	): ReturnType<typeof inspectLayout<Node>> {
-		return inspectLayout(
+		const entries = inspectLayout(
 			node,
 			path,
 			mode === 'flow',
@@ -474,6 +483,24 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			mode === 'page',
 			layoutPath,
 		);
+		if (this.nativeNodes)
+			for (const { node, path } of entries) {
+				const { width, flexGrow } = node.settings;
+				if (
+					typeof width === 'number' &&
+					width >= 0 &&
+					!flexGrow &&
+					width < node.insets.left + node.insets.right &&
+					!(node instanceof GridBase)
+				)
+					this.diagnostics.errors.push({
+						code: 'invalid-geometry',
+						path,
+						message:
+							'The box width must accommodate its horizontal padding and borders.',
+					});
+			}
+		return entries;
 	}
 
 	/** @internal Used for native content without JavaScript height metrics. */
@@ -501,6 +528,101 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 	protected directHeights?(
 		requests: [number, DirectItem[]][],
 	): Promise<Float64Array>;
+
+	async #exportNodes(sections: Section[], firstFooter?: AuthoredNode) {
+		if (this.#customLayout)
+			throw new Error('Custom nodes require the Typst source renderer.');
+		const { title, author, lang, pdfStandard, backgroundColor } = this.options;
+		const { marginLeft, marginTop, marginRight, marginBottom } = this.margins;
+		const fixed = sections.every((section) => section.explicit);
+		const pages = [];
+		for (const [index, section] of sections.entries()) {
+			const { size, explicit, nodes } = section;
+			this.activePageSize = size;
+			const slot = async (
+				name: 'header' | 'footer',
+				decoration: Decoration,
+				height: number | undefined,
+				gap: number,
+			) => {
+				if (typeof decoration === 'function' && !fixed)
+					throw new Error(
+						`Use Ref.page() and Ref.pages() for a flowing ${name} in single-pass rendering.`,
+					);
+				const node =
+					typeof decoration === 'function'
+						? decoration({ pageNumber: index + 1, totalPages: sections.length })
+						: decoration;
+				const choices = [node];
+				if (name === 'footer' && firstFooter) {
+					const first = this.placeDecoration(firstFooter, true);
+					if (typeof first === 'function')
+						throw new Error('Expected a static first footer.');
+					choices.unshift(first);
+				}
+				for (const choice of choices) this.inspect(choice, name);
+				return {
+					height,
+					gap,
+					nodes: await Promise.all(
+						choices.map((choice) => exportNode(this, choice)),
+					),
+				};
+			};
+			const head = this.placedHeader,
+				foot = this.placedFooter;
+			const header =
+				head &&
+				(await slot(
+					'header',
+					head.node,
+					head.options.height,
+					this.placedHeaderGap,
+				));
+			const footer =
+				foot &&
+				(await slot(
+					'footer',
+					foot.node,
+					foot.options.height,
+					this.placedFooterGap,
+				));
+			const margins =
+				marginTop +
+				marginBottom +
+				(header?.height ?? 0) +
+				(footer?.height ?? 0) +
+				this.placedHeaderGap +
+				this.placedFooterGap;
+			checkPageBody(
+				this.contentWidth,
+				this.pageHeight - margins,
+				`section[${index}]`,
+				this.diagnostics.errors,
+			);
+			if (this.diagnostics.errors.length) return null;
+			const body = await Promise.all(
+				nodes.map((node) => exportNode(this, node)),
+			);
+			const end =
+				index === sections.length - 1 && this.placedEnd
+					? await exportNode(this, this.placedEnd)
+					: undefined;
+			pages.push({ size, explicit, header, footer, body, end });
+		}
+		this.validateNativeTitles();
+		const direct = JSON.stringify({
+			sections: pages,
+			margins: [marginLeft, marginTop, marginRight, marginBottom],
+			fill: rgba(backgroundColor ?? '#fff'),
+			background: await directBackground(this.options, this),
+			title,
+			author,
+			lang,
+			ua: pdfStandard === 'ua-1',
+		});
+		return { direct, serialize: undefined };
+	}
 
 	async #direct(
 		sections: Section[],
@@ -767,7 +889,7 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 			}
 			if (!explicit && !body.length && !closing && sections.length > 1)
 				continue;
-			pages.push({ size, explicit, body, header, footer, closing });
+			pages.push({ size, explicit, placed: body, header, footer, closing });
 		}
 		await flush();
 		const document = {
@@ -828,6 +950,8 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 		checkGeometry(
 			{
 				...this.margins,
+				fontSize: this.fontSize,
+				lineHeight: this.lineHeight,
 				headerHeight: this.placedHeader?.options.height,
 				footerHeight: this.placedFooter?.options.height,
 				headerGap: this.placedHeaderGap,
@@ -882,6 +1006,8 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 		if (this.options.direct) {
 			this.preparingDirect = true;
 			try {
+				if (this.nativeNodes)
+					return await this.#exportNodes(sections, firstFooter);
 				const direct = await this.#direct(
 					sections,
 					headerHeights,

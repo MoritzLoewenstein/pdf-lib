@@ -8,6 +8,10 @@ export type RendererOptions = Omit<Options, 'direct' | 'directWasmUrl'>;
 
 /** Use the native layout module without initializing the source compiler. */
 export class Renderer extends Typst {
+	protected override get nativeNodes() {
+		return true;
+	}
+
 	constructor({ wasmUrl, ...options }: RendererOptions = {}) {
 		super({ ...options, direct: true, directWasmUrl: wasmUrl });
 	}

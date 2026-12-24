@@ -79,13 +79,13 @@ const { pdf, diagnostics } = await new Renderer()
 
 For `/typst-remote`, pass `new Renderer({ direct: true })`. The remote client sends `document.json` with its manifest and assets instead of `main.typ` and measurement calls. Use a worker from the same revision as the client.
 
-Try rich text, lists, headings, links, page references, grids, tables, rows, nested columns, images, backgrounds, custom fonts and page decorations. The local renderer also supports `measure()` and JavaScript page and link callbacks. The default renderer is unchanged.
+Both direct paths use the same node JSON. JavaScript validates options and nesting, resolves authored nodes and collects assets. It preserves percentages, intrinsic sizes, flex weights and grid tracks as constraints. Rust measures text and images, lays out rows, columns and tables, reserves headers and footers, paginates and exports the PDF.
 
-Locally, JavaScript resolves defaults, assets, flex bases, width caps and wrapping. It batches any measurements needed for those decisions. Each render pass sends the whole prepared tree as JSON, with binary assets and link targets alongside it. Rust builds native Typst elements, resolves intrinsic tracks and vertical flex, paginates and exports the PDF. Repeated plain labels can reuse a paragraph while wrapping independently at each width.
+After module and font initialization, `/typst-direct` makes one WASM render call per document. Images travel alongside the JSON as bytes. Remote rendering needs one multipart request and no client WASM. Typst can repeat layout internally to settle page references without calling back into JavaScript. Calling `measure()` yourself is a separate operation.
 
-Typst resolves built-in page references within Rust. JavaScript callbacks that read the final page count or a link's destination page can require another render pass. Remote rendering needs one multipart request and no client WASM.
+Use `new Text([Ref.page(), ' / ', Ref.pages()])` in a flowing footer and `Ref.pageLink('#intro')` for a destination page. JavaScript callbacks cannot run after the handoff. Local decoration factories work when every page is explicit. Set fixed decoration heights if a page factory reads `contentHeight`.
 
-Custom layout nodes still use the source compiler for the whole document. Compare pagination and diagnostics on your documents before switching, especially for tightly constrained layouts.
+Use `/typst` for arbitrary pagination callbacks or custom layout nodes. Its experimental `direct: true` compatibility path can still run JavaScript measurements and multiple render passes. Compare pagination and diagnostics on your documents before switching, especially for tightly constrained layouts.
 
 In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `wasmUrl` to `/typst-direct`. Its optional `init()` loads only the direct module and default upright fonts. If using `/typst` with `direct: true`, use `directWasmUrl` instead and keep `wasmUrl` for source fallback. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same documents. Add `--typography` or `--backgrounds` for the specialized suites.
 

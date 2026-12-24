@@ -1,0 +1,528 @@
+//! The wire tree contains constraints, never measured positions or tracks.
+use super::*;
+
+pub(super) struct Layout<'a, 'b, 'c> {
+    pub engine: &'a mut Engine<'b>,
+    pub styles: StyleChain<'c>,
+    pub height: f64,
+    pub page_width: f64,
+    pub in_cell: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Length {
+    Fixed(f64),
+    Percent(f64),
+    Fit,
+    Auto,
+}
+impl Length {
+    pub(super) fn resolve(self, width: f64) -> Option<f64> {
+        match self {
+            Self::Fixed(v) => Some(v),
+            Self::Percent(v) => Some(width * v),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Kind {
+    Column(Vec<Node>),
+    Row(Vec<Node>),
+    Grid(grid::Input),
+    Image(image::Input),
+    Text(text::Text),
+    Label(String, f64, f64, bool),
+    Break(bool),
+    Space,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Node {
+    pub body: Kind,
+    pub width: Option<Length>,
+    pub max_width: Option<Length>,
+    pub basis: Option<Length>,
+    pub grow: Option<f64>,
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub minimum: f64,
+    #[serde(default)]
+    pub margin_top: f64,
+    #[serde(default)]
+    pub margin_bottom: f64,
+    #[serde(default)]
+    auto_margin: bool,
+    pub align_self: Option<String>,
+    pub align_content: Option<String>,
+    align_items: Option<String>,
+    justify: Option<String>,
+    #[serde(default)]
+    row_gap: f64,
+    #[serde(default)]
+    column_gap: f64,
+    #[serde(default)]
+    wrap: bool,
+    #[serde(default)]
+    fill_last: bool,
+    #[serde(default)]
+    sticky: bool,
+    #[serde(default)]
+    unbreakable: bool,
+    pub inset: Option<[f64; 4]>,
+    borders: Option<[Option<Border>; 4]>,
+    radii: Option<[f64; 4]>,
+    fill: Option<[u8; 4]>,
+    background: Option<image::Background>,
+    id: Option<String>,
+    href: Option<String>,
+    limit: Option<limit::Limit>,
+}
+
+impl Node {
+    pub(super) fn layout(
+        self,
+        ctx: &mut Layout,
+        available: f64,
+        forced: Option<f64>,
+        path: &str,
+    ) -> SourceResult<Item> {
+        let inset = self.inset.unwrap_or_default();
+        let [l, t, r, b] = inset;
+        let cap = self
+            .max_width
+            .and_then(|v| v.resolve(available))
+            .unwrap_or(ctx.page_width);
+        let requested = forced.or_else(|| self.width.and_then(|v| v.resolve(available)));
+        let fit = forced.is_none() && matches!(self.width, Some(Length::Fit | Length::Auto));
+        let outer = requested.unwrap_or(available).min(cap);
+        let inner = outer - l - r;
+        if inner < -0.01
+            || (outer > available + 0.01 && !matches!(self.body, Kind::Image(_)))
+            || !outer.is_finite()
+        {
+            typst::diag::bail!(
+                Span::detached(),
+                "horizontal-overflow: {path} exceeds available width"
+            );
+        }
+        let mut width = (!fit || cap < available).then_some(outer);
+        let mut height = self.height;
+        let mut minimum = (self.minimum - t - b).max(0.);
+        let mut limit = self.limit;
+        if let Some(limit) = &mut limit {
+            limit.resolve(inner, height.map(|v| v - t - b), ctx.height);
+        }
+        let align = self.align_items.as_deref().unwrap_or("start");
+        let justify = self.justify.as_deref().unwrap_or("start");
+        let body = match self.body {
+            Kind::Break(weak) => Body::Break(weak),
+            Kind::Space => {
+                if !self.fill_last {
+                    height = Some(height.unwrap_or_default().max(self.minimum).max(t + b));
+                }
+                Body::Column(vec![])
+            }
+            Kind::Text(mut text) => {
+                text.layout_images(ctx, inner, path)?;
+                Body::Text(text)
+            }
+            Kind::Label(v, s, f, bold) => {
+                if s * f + t + b > ctx.height + 0.01 {
+                    typst::diag::bail!(
+                        Span::detached(),
+                        "vertical-overflow: {path} line exceeds the page body"
+                    );
+                }
+                Body::Label(v, s, f, bold)
+            }
+            Kind::Image(image) => {
+                let (image, w, h) =
+                    image.layout(ctx.engine, available, requested, height, cap, inset)?;
+                if w > available + 0.01 {
+                    typst::diag::bail!(
+                        Span::detached(),
+                        "horizontal-overflow: {path} image exceeds available width"
+                    );
+                }
+                width = Some(w);
+                height = Some(h);
+                Body::Image(image)
+            }
+            Kind::Grid(grid) => {
+                let (grid, w) = grid.layout(ctx, forced.unwrap_or(available), inset, path)?;
+                width = Some(w);
+                Body::Grid(grid)
+            }
+            Kind::Row(children) => {
+                let grid = grid::row::layout(
+                    children,
+                    ctx,
+                    inner,
+                    height.map(|v| v - t - b),
+                    minimum,
+                    self.column_gap,
+                    self.row_gap,
+                    self.wrap,
+                    align,
+                    if fit { "start" } else { justify },
+                    !self.unbreakable,
+                    path,
+                )?;
+                if !self.wrap {
+                    minimum = 0.;
+                }
+                Body::Grid(grid)
+            }
+            Kind::Column(mut children) => {
+                for child in &mut children {
+                    if let Some(basis) = child
+                        .basis
+                        .and_then(|v| v.resolve((height.unwrap_or_default() - t - b).max(0.)))
+                        && basis > 0.
+                    {
+                        child.height = None;
+                        child.minimum = child.minimum.max(basis);
+                    }
+                }
+                let distribute = matches!(justify, "end" | "center" | "space-between")
+                    || children
+                        .iter()
+                        .any(|n| n.auto_margin || n.grow.unwrap_or_default() > 0.);
+                let bounded = height.is_some()
+                    || self.fill_last
+                    || ((minimum > 0. || self.grow.is_some()) && distribute);
+                let grow = bounded && children.iter().any(|n| n.grow.unwrap_or_default() > 0.);
+                let auto = bounded && !grow && children.iter().any(|n| n.auto_margin);
+                let justify = if bounded && !grow && !auto {
+                    justify
+                } else {
+                    "start"
+                };
+                let column = Column {
+                    gap: self.row_gap,
+                    align,
+                    justify,
+                    grow,
+                    auto,
+                    ..Default::default()
+                };
+                let mut items = column.place(children, ctx, inner, path)?;
+                if height.is_some() || (bounded && distribute && !self.fill_last) {
+                    let mut used = t + b;
+                    let mut weight = 0.;
+                    let mut bases = Vec::with_capacity(items.len());
+                    for item in &items {
+                        let basis = match (&item.body, item.height) {
+                            (Body::Space(_), _) => 0.,
+                            (_, Some(h)) => h,
+                            _ => item.natural_height(ctx, inner)?,
+                        };
+                        used += basis + item.gap;
+                        weight += item.grow.unwrap_or_default();
+                        bases.push(basis);
+                    }
+                    if let Some(h) = height
+                        && used > h + 0.01
+                    {
+                        let mut errors = typst::ecow::eco_vec![typst::diag::error!(
+                            Span::detached(),
+                            "vertical-overflow: {path} needs {used:.2} pt; fixed height is {h:.2} pt."
+                        )];
+                        for (item, basis) in items.iter().zip(&bases) {
+                            if *basis > h - t - b + 0.01
+                                && let Some(child) = &item.path
+                            {
+                                errors.push(typst::diag::error!(
+                                    Span::detached(),
+                                    "vertical-overflow: {child} exceeds available height"
+                                ));
+                            }
+                        }
+                        return Err(errors);
+                    }
+                    if height.is_none() && used < self.minimum {
+                        height = Some(self.minimum);
+                    }
+                    let free = (height.unwrap_or(used) - used).max(0.);
+                    for (item, basis) in items.iter_mut().zip(bases) {
+                        if height.is_none() && self.grow.is_none() {
+                            // A satisfied minimum leaves the column free to fragment.
+                            item.grow = None;
+                        } else if let Some(g) = item.grow {
+                            item.resize(basis, free * g / weight);
+                        }
+                    }
+                }
+                Body::Column(items)
+            }
+        };
+        if height.unwrap_or_default().max(self.minimum) > ctx.height + 0.01 {
+            typst::diag::bail!(
+                Span::detached(),
+                "vertical-overflow: {path} exceeds the page body"
+            );
+        }
+        let item = Item {
+            body,
+            path: Some(path.into()),
+            flex: false,
+            limit,
+            width,
+            height,
+            minimum: (height.is_none() && minimum > 0.).then_some(minimum),
+            grow: None,
+            inset: self.inset,
+            borders: self.borders,
+            radii: self.radii,
+            fill: self.fill,
+            background: self.background,
+            align: None,
+            id: self.id,
+            href: self.href,
+            sticky: self.sticky,
+            unbreakable: self.unbreakable || height.is_some(),
+            gap: 0.,
+        };
+        if self.unbreakable
+            && height.is_none()
+            && item.natural_height(ctx, available)? > ctx.height + 0.01
+        {
+            typst::diag::bail!(
+                Span::detached(),
+                "vertical-overflow: {path} cannot fit on a fresh page"
+            );
+        }
+        if fit
+            && cap > available
+            && self.max_width.is_some()
+            && matches!(item.body, Body::Text(_) | Body::Label(..))
+        {
+            let content = item.clone().content(ctx.engine.world)?;
+            let link = LocatorLink::measure(Location::new(1), Span::detached());
+            let region = Region::new(Size::new(Abs::pt(cap), Abs::inf()), Axes::splat(false));
+            if typst_layout::layout_frame(
+                ctx.engine,
+                &content,
+                Locator::link(&link),
+                ctx.styles,
+                region,
+            )?
+            .width()
+            .to_pt()
+                > available + 0.01
+            {
+                typst::diag::bail!(
+                    Span::detached(),
+                    "horizontal-overflow: {path} exceeds available width"
+                );
+            }
+        }
+        Ok(item)
+    }
+}
+
+impl Item {
+    fn natural_height(&self, ctx: &mut Layout, width: f64) -> SourceResult<f64> {
+        let mut probe = self.clone();
+        probe.grow = None;
+        probe.href = None;
+        let content = probe.content(ctx.engine.world)?;
+        measure(ctx.engine, ctx.styles, &content, width)
+    }
+
+    fn resize(&mut self, basis: f64, extra: f64) {
+        let height = basis + extra;
+        let [_, t, _, b] = self.inset.unwrap_or_default();
+        self.height = Some(height);
+        self.minimum = None;
+        if let Body::Grid(grid) = &mut self.body {
+            grid.set_row_height(height - t - b);
+        }
+        if let Body::Image(image) = &mut self.body {
+            image.resize(height - t - b);
+        }
+        if let Body::Column(children) = &mut self.body {
+            let weight: f64 = children.iter().filter_map(|n| n.grow).sum();
+            for child in children {
+                if let Some(g) = child.grow
+                    && weight > 0.
+                {
+                    child.resize(child.height.unwrap_or_default(), extra * g / weight);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Column<'a> {
+    root: bool,
+    last: bool,
+    gap: f64,
+    align: &'a str,
+    justify: &'a str,
+    grow: bool,
+    auto: bool,
+}
+
+pub(super) fn flow(
+    nodes: Vec<Node>,
+    ctx: &mut Layout,
+    width: f64,
+    last: bool,
+    path: &str,
+) -> SourceResult<Vec<Item>> {
+    Column {
+        root: true,
+        last,
+        ..Default::default()
+    }
+    .place(nodes, ctx, width, path)
+}
+
+impl Column<'_> {
+    fn place(
+        self,
+        nodes: Vec<Node>,
+        ctx: &mut Layout,
+        width: f64,
+        path: &str,
+    ) -> SourceResult<Vec<Item>> {
+        let count = nodes.len();
+        let mut out = Vec::with_capacity(count);
+        let mut errors = typst::ecow::EcoVec::new();
+        let mut previous: Option<f64> = None;
+        let space = || Item {
+            body: Body::Space(1.),
+            ..Default::default()
+        };
+        if matches!(self.justify, "center" | "end") {
+            out.push(space());
+        }
+        for (i, node) in nodes.into_iter().enumerate() {
+            if node.grow.is_none()
+                && node.minimum == 0.
+                && !node.fill_last
+                && node.inset.is_none()
+                && (node.height == Some(0.)
+                    || node.height.is_none()
+                        && (matches!(node.body, Kind::Space)
+                            || matches!(&node.body,Kind::Text(text) if text.empty())
+                            || matches!(&node.body,Kind::Column(children) if children.is_empty())))
+            {
+                // Empty cell content still participates in the grid's row gaps.
+                if !ctx.in_cell {
+                    ctx.engine.sink.warn(typst::diag::warning!(
+                        Span::detached(),
+                        "Skipping zero-height body node at {path}[{i}]."
+                    ));
+                }
+                continue;
+            }
+            let gap = previous.map_or(0., |v| v.max(node.margin_top) + self.gap);
+            let spacer = (self.auto && node.auto_margin)
+                || (previous.is_some() && self.justify == "space-between");
+            let bottom = node.margin_bottom;
+            let grow = if self.last && i + 1 == count && node.fill_last {
+                Some(1.)
+            } else {
+                node.grow.filter(|g| self.grow && *g > 0.)
+            };
+            let align = node
+                .align_self
+                .as_deref()
+                .filter(|v| *v != "auto")
+                .unwrap_or(self.align);
+            let forced = (align == "stretch").then_some(width);
+            let align = if matches!(align, "center" | "end") {
+                Some(align.to_owned())
+            } else if (!self.root || matches!(node.body, Kind::Grid(_)))
+                && ctx.styles.get(TextElem::lang).dir() == typst::layout::Dir::RTL
+            {
+                Some("start".into())
+            } else {
+                None
+            };
+            let child_path = if !self.root {
+                format!("{path}.children[{i}]")
+            } else if path.starts_with("explicitPage") {
+                path.into()
+            } else {
+                format!("{path}[{i}]")
+            };
+            let mut item = match node.layout(ctx, width, forced, &child_path) {
+                Ok(item) => item,
+                Err(issues) => {
+                    errors.extend(issues);
+                    continue;
+                }
+            };
+            if matches!(&item.body, Body::Grid(grid) if grid.may_be_empty())
+                && item.natural_height(ctx, width)? <= 0.
+            {
+                ctx.engine.sink.warn(typst::diag::warning!(
+                    Span::detached(),
+                    "Skipping zero-height body node at {child_path}."
+                ));
+                continue;
+            }
+            if spacer {
+                out.push(space());
+            }
+            previous = Some(bottom);
+            if let Body::Break(weak) = item.body {
+                if !weak || !self.root || !out.is_empty() {
+                    out.push(item);
+                }
+                previous = None;
+                continue;
+            }
+            item.gap = gap;
+            item.grow = grow;
+            item.align = align;
+            // Breaks must escape enclosing blocks. Paint each fragment but
+            // register the anchor only on the first nonempty fragment.
+            if let Body::Column(parts) = &mut item.body
+                && parts.iter().any(|p| matches!(p.body, Body::Break(_)))
+            {
+                let mut fragment = Vec::new();
+                for part in std::mem::take(parts) {
+                    if !matches!(part.body, Body::Break(_)) {
+                        fragment.push(part);
+                        continue;
+                    }
+                    if !fragment.is_empty() {
+                        out.push(Item {
+                            body: Body::Column(std::mem::take(&mut fragment)),
+                            ..item.clone()
+                        });
+                        item.id = None;
+                        item.gap = 0.;
+                    }
+                    if !self.root || !out.is_empty() || matches!(part.body, Body::Break(false)) {
+                        out.push(part);
+                    }
+                }
+                if fragment.is_empty() {
+                    previous = None;
+                    continue;
+                }
+                item.body = Body::Column(fragment);
+            }
+            out.push(item);
+        }
+        if self.justify == "center" {
+            out.push(space());
+        }
+        if errors.is_empty() {
+            Ok(out)
+        } else {
+            Err(errors)
+        }
+    }
+}

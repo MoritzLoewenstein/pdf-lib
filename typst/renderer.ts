@@ -1375,6 +1375,30 @@ export class Renderer extends TypstDocument {
 		if (!prepared) return null;
 		if ('direct' in prepared) {
 			let { direct } = prepared;
+			const render = async (targets: string[], attempt = 0) => {
+				const files = Object.entries(await this.#files());
+				return withDirectCompiler(
+					this.options.fontPreset,
+					this.styles,
+					this.options.directWasmUrl,
+					this.fonts,
+					(compiler, overrides) => {
+						if (!attempt && this.useBundledFonts)
+							this.families.warnFallbackOverride(
+								this.diagnostics.warnings,
+								overrides,
+							);
+						return timed(this.#metrics, () =>
+							compiler.render(direct, files, targets),
+						);
+					},
+				);
+			};
+			if (!prepared.serialize) {
+				const [pdf, totalPages, warnings] = await render([]);
+				this.diagnostics.warnings.push(...warnings);
+				return { pdf: pdf.slice().buffer, totalPages };
+			}
 			let sizes: number[] = [];
 			if (
 				prepared.update &&
@@ -1393,25 +1417,11 @@ export class Renderer extends TypstDocument {
 			let resolved: number[] = [];
 			let resolvedCount = 0;
 			for (let attempt = 0; attempt < 5; attempt++) {
-				const files = Object.entries(await this.#files());
 				const targets = this.directLinks.map((link) => link.id);
-				const [pdf, totalPages, warnings, , pages, actual] =
-					await withDirectCompiler(
-						this.options.fontPreset,
-						this.styles,
-						this.options.directWasmUrl,
-						this.fonts,
-						(compiler, overrides) => {
-							if (!attempt && this.useBundledFonts)
-								this.families.warnFallbackOverride(
-									this.diagnostics.warnings,
-									overrides,
-								);
-							return timed(this.#metrics, () =>
-								compiler.render(direct, files, targets),
-							);
-						},
-					);
+				const [pdf, totalPages, warnings, , pages, actual] = await render(
+					targets,
+					attempt,
+				);
 				if (
 					prepared.update &&
 					(sizes.length !== actual.length ||
@@ -1951,7 +1961,10 @@ export class Renderer extends TypstDocument {
 				Array.isArray(error.typstDiagnostics)
 			) {
 				for (const diagnostic of error.typstDiagnostics as Diagnostic[]) {
-					if (diagnostic.code === 'typst-warning') {
+					if (
+						diagnostic.code === 'typst-warning' ||
+						diagnostic.code === 'empty-body-node'
+					) {
 						diagnostics.warnings.push(diagnostic);
 						continue;
 					}
@@ -1971,7 +1984,7 @@ export class Renderer extends TypstDocument {
 							diagnostic.message.includes(`panicked with: ${reason}`),
 					);
 					const nativeOverflow = diagnostic.message.match(
-						/^(vertical-overflow|horizontal-overflow): (?:([^ ]+\[\d+\]) )?/,
+						/^(vertical-overflow|horizontal-overflow): (?:([^ ]+\[\d+\]|header|footer|endOfDocument) )?/,
 					);
 					if (missing) {
 						diagnostic.code = 'invalid-reference';
@@ -1982,6 +1995,9 @@ export class Renderer extends TypstDocument {
 								? 'vertical-overflow'
 								: 'horizontal-overflow';
 						if (nativeOverflow[2]) diagnostic.path = nativeOverflow[2];
+						diagnostic.message = diagnostic.message.slice(
+							nativeOverflow[0].length,
+						);
 					} else if (overflow) {
 						diagnostic.code =
 							overflow === referenceVerticalOverflow

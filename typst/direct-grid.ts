@@ -3,7 +3,7 @@ import { alignment } from '../shared/node-settings.ts';
 import { isEmptyCell, isPlainCell } from '../shared/table.ts';
 import type { BackgroundSettings } from '../shared/types.ts';
 import { rgba } from './direct.ts';
-import type { directBackground } from './direct-image.ts';
+import { directBackground } from './direct-image.ts';
 import { compactLabel, directCellText, directText } from './direct-text.ts';
 import type { TypstDocument } from './document.ts';
 import { Column, Node, RichTextFlow, Row, Text } from './nodes.ts';
@@ -217,6 +217,100 @@ export function directGrid(
 		return { row: true, lines, lineGap: node.settings.rowGap };
 	}
 	const { tracks, table, rows, contents, cellWidths } = node.directTracks;
+	const data = gridCells(node, renderer, lower, lookup, rows);
+	if (!data) return;
+	const { cells, uniform, ...style } = data;
+	const lines = [];
+	let header = 0;
+	for (const [index, row] of cells.entries()) {
+		const height = rows[index];
+		if (height !== 'auto') {
+			for (const cell of row) {
+				if (cell.inset) cell.limit = height - cell.inset[1] - cell.inset[3];
+			}
+		}
+		// A spanning header row has fewer items than columns.
+		if (index < tracks.headerRows) header += row.length;
+		if (contents) {
+			lines.push({
+				columns: tracks.columns,
+				gutters: [tracks.columnGap],
+				rows: [height === 'auto' ? null : height],
+				cells: row,
+			});
+		}
+	}
+	if (contents) return { contents, lines, lineGap: tracks.rowGap };
+	return {
+		lines: [
+			{
+				table,
+				...style,
+				uniform: uniform && { ...uniform, widths: cellWidths[0] },
+				header,
+				cells: cells.flat(),
+				columns: tracks.columns,
+				rows: rows.map((row) => (row === 'auto' ? null : row)),
+				gutters: [tracks.columnGap],
+				rowGap: tracks.rowGap,
+			},
+		],
+	};
+}
+
+export async function exportGrid(
+	node: GridBase,
+	renderer: TypstDocument,
+	lower: (node: Node) => Promise<unknown>,
+) {
+	const { tracks, table, contents } = node.directTracks;
+	const layers = new Map<BackgroundSettings, Background>();
+	const children = new Map<Node, unknown>();
+	await Promise.all([
+		...Array.from(node.cellBackgrounds, async (settings) => {
+			if (settings.backgroundImage)
+				layers.set(settings, await directBackground(settings, renderer));
+		}),
+		...node.layoutChildren.map(async (child) => {
+			children.set(child, await lower(child));
+		}),
+	]);
+	const data = gridCells(
+		node,
+		renderer,
+		(child) => children.get(child),
+		(settings) => layers.get(settings),
+		tracks.rows,
+	);
+	if (!data) return;
+	const width = (value: typeof tracks.width) =>
+		typeof value === 'string'
+			? [0, parseFloat(value) / 100]
+			: value === undefined
+				? undefined
+				: [value, 0];
+	return {
+		...data,
+		table,
+		contents,
+		width: width(tracks.width),
+		maxWidth: width(tracks.maxWidth),
+		columns: tracks.columns,
+		rows: tracks.rows.map((row) => (row === 'auto' ? null : row)),
+		headerRows: tracks.headerRows,
+		columnGap: tracks.columnGap,
+		rowGap: tracks.rowGap,
+	};
+}
+
+function gridCells(
+	node: GridBase,
+	renderer: TypstDocument,
+	lower: Lower,
+	lookup: ((settings: BackgroundSettings) => Background) | undefined,
+	rows: GridBase['directTracks']['rows'],
+) {
+	const { tracks, contents } = node.directTracks;
 	const { background: first, inset: padding } = tracks.cellRows[0][0];
 	const shared =
 		!contents &&
@@ -252,11 +346,10 @@ export function directGrid(
 					isPlainCell(content),
 			),
 		);
-	const cells: Cell[] = [];
-	const lines = [];
-	let header = 0;
-	for (const [index, row] of tracks.cellRows.entries()) {
-		const height = rows[index];
+	const cellRows: Cell[][] = [];
+	for (const row of tracks.cellRows) {
+		const cells: Cell[] = [];
+		cellRows.push(cells);
 		for (const { child, content, inset, background, colSpan } of row) {
 			if (uniform && typeof content === 'string') {
 				cells.push({ label: content });
@@ -265,8 +358,6 @@ export function directGrid(
 			const empty = child === undefined && isEmptyCell(content);
 			const cell: Cell = {
 				inset: [inset.left, inset.top, inset.right, inset.bottom],
-				limit:
-					height === 'auto' ? undefined : height - inset.top - inset.bottom,
 				align: tracks.alignItems,
 				span: colSpan,
 				stroke:
@@ -291,43 +382,21 @@ export function directGrid(
 			}
 			cells.push(cell);
 		}
-		// A spanning header row has fewer items than columns.
-		if (index < tracks.headerRows) header = cells.length;
-		if (contents) {
-			lines.push({
-				columns: tracks.columns,
-				gutters: [tracks.columnGap],
-				rows: [height === 'auto' ? null : height],
-				cells: cells.splice(0),
-			});
-		}
 	}
-	if (contents) return { contents, lines, lineGap: tracks.rowGap };
 	return {
-		lines: [
-			{
-				table,
-				labels,
-				uniform: uniform
-					? {
-							widths: cellWidths[0],
-							inset: [padding.left, padding.top, padding.right, padding.bottom],
-							align: tracks.alignItems,
-							stroke: tracks.cellBorderWidth,
-						}
-					: undefined,
-				background: layer,
-				fill:
-					shared?.backgroundColor == null
-						? undefined
-						: rgba(shared.backgroundColor),
-				header,
-				cells,
-				columns: tracks.columns,
-				rows: rows.map((row) => (row === 'auto' ? null : row)),
-				gutters: [tracks.columnGap],
-				rowGap: tracks.rowGap,
-			},
-		],
+		cells: cellRows,
+		labels,
+		uniform: uniform
+			? {
+					inset: [padding.left, padding.top, padding.right, padding.bottom],
+					align: tracks.alignItems,
+					stroke: tracks.cellBorderWidth,
+				}
+			: undefined,
+		background: layer,
+		fill:
+			shared?.backgroundColor == null
+				? undefined
+				: rgba(shared.backgroundColor),
 	};
 }

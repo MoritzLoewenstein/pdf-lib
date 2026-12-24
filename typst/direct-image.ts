@@ -1,10 +1,37 @@
 import { normalizeBackground } from '../shared/background.ts';
 import { borderRadii } from '../shared/borders.ts';
-import { imagePlacement } from '../shared/image-size.ts';
+import { imagePlacement, positionFractions } from '../shared/image-size.ts';
 import type { Percentage } from '../shared/length.ts';
 import type { BackgroundSettings } from '../shared/types.ts';
 import type { TypstDocument } from './document.ts';
 import { type Image, type Node, Svg } from './nodes.ts';
+
+export async function exportImage(node: Image, renderer: TypstDocument) {
+	const {
+		alt,
+		objectFit,
+		objectPosition,
+		info,
+		maxHeight,
+		minHeight,
+		flexGrow,
+		flexBasis,
+	} = node.settings;
+	renderer.validateAlt(alt);
+	const { px, py } = positionFractions(objectPosition);
+	return {
+		path: await renderer.imagePath(node.source),
+		alt,
+		contain: node instanceof Svg && !objectFit,
+		info:
+			info && !(node instanceof Svg) ? [info.width, info.height] : undefined,
+		fit: objectFit ?? 'fill',
+		position: [px, py],
+		maxHeight,
+		minHeight,
+		flex: !!flexGrow || flexBasis !== undefined,
+	};
+}
 
 export async function directImage(
 	node: Image,
