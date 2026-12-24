@@ -142,6 +142,31 @@ it('resolves intrinsic tracks, automatic footers and page references in one call
 	).toEqual(['LabelDescription1/2', 'End2/2']);
 });
 
+it('pads explicit page counters while resolving a forward destination independently', async () => {
+	const renderer = new Direct();
+	renderer.setFooter(
+		new Column([
+			new Text([Ref.page({ minDigits: 3 }), ':', Ref.page(), '/', Ref.pages()]),
+		]),
+	);
+	for (let page = 1; page <= 10; page++) {
+		renderer.addPage(
+			new Column([
+				new Text(Ref.pageLink('#last')),
+				new Text('Body', page === 10 ? { id: 'last' } : {}),
+			]),
+			{ size: [page % 2 ? 300 : 400, 240] },
+		);
+	}
+	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+	expect(pages).toHaveLength(10);
+	const content = pages.map((page) =>
+		page.items.map((item) => item.text).join(''),
+	);
+	expect(content[0]).toBe('10Body001:01/10');
+	expect(content[9]).toBe('10Body010:10/10');
+});
+
 it('keeps plain label widths, paragraph breaks and pagination across narrow regions', async () => {
 	const render = async (renderer: Renderer) => {
 		for (const width of [110, 169.5, 225]) {

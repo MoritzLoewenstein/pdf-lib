@@ -253,6 +253,9 @@ fn chunk(font: &FontInstance, value: &str) -> Option<Arc<Vec<Glyph>>> {
 }
 
 pub(in crate::direct) fn advances(font: &FontInstance, value: &str) -> Option<Vec<Glyph>> {
+    if let Some(glyphs) = latin::glyphs(font, value) {
+        return Some(glyphs);
+    }
     if value.len() < 64 {
         return super::glyphs(font, value, &shape_latin_run(font, value)?);
     }

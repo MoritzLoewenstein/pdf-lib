@@ -3,6 +3,7 @@ name = "pdf-lib-typst"
 version = "0.1.0"
 edition = "2024"
 publish = false
+build = "src/build.rs"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -16,6 +17,10 @@ path = "../../server/worker.rs"
 
 [dev-dependencies]
 base64 = "0.22"
+
+[build-dependencies]
+base64 = "0.22"
+rustybuzz = "0.20"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 time = "0.3"

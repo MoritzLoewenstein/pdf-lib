@@ -89,6 +89,8 @@ Use `/typst` for arbitrary pagination callbacks or custom layout nodes. Its expe
 
 In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `wasmUrl` to `/typst-direct`. Its optional `init()` loads only the direct module and default upright fonts. If using `/typst` with `direct: true`, use `directWasmUrl` instead and keep `wasmUrl` for source fallback. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same documents. Add `--typography` or `--backgrounds` for the specialized suites.
 
+Run `pnpm benchmark --unique --no-cache` to measure typography with different word groups in every label. This keeps the word lengths and punctuation of the typography suite while changing the ends of words. `--no-cache` clears Typst layout data between documents; fonts and modules stay loaded.
+
 For smaller browser downloads, precompress the emitted WASM with Brotli and configure your host to serve it as `application/wasm` with `Content-Encoding: br` when supported. Keep the original URL and serve a fallback to clients that don't accept Brotli.
 
 ## Generate Typst for a separate compiler

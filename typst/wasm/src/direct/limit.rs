@@ -530,6 +530,13 @@ impl Probe<'_, '_, '_> {
             return None;
         }
         let font = text::label_font(self.engine.world, size, false)?;
+        if count == 1
+            && let Some(prefix) =
+                text::latin::single_line(&font, s, size, self.width + Abs::pt(0.001), suffix)
+        {
+            self.fitted = self.latin_frame(size, &prefix, &[0]);
+            return Some(prefix);
+        }
         let glyphs = text::plain::advances(&font, s)?;
         let mut starts = vec![0];
         let mut start = 0;

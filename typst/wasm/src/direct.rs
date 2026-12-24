@@ -495,7 +495,29 @@ impl Document {
         let mut maxima = HashMap::new();
         let mut sections = self.sections;
         let fixed = sections.iter().all(|s| s.explicit);
+        let count = sections.len();
+        let mut targets = HashMap::new();
+        if fixed {
+            for (index, section) in sections.iter().enumerate() {
+                for node in section.body.iter().chain(&section.end) {
+                    node.collect_targets(index + 1, &mut targets);
+                }
+            }
+        }
         for (index, section) in sections.iter_mut().enumerate() {
+            // Explicit sheets are measured and rejected on overflow. Their
+            // counters are final before even the first decoration probe.
+            if fixed {
+                let slots = section.header.iter_mut().chain(&mut section.footer);
+                for node in section
+                    .body
+                    .iter_mut()
+                    .chain(&mut section.end)
+                    .chain(slots.flat_map(|slot| &mut slot.nodes))
+                {
+                    node.resolve_counters(index + 1, count, &targets);
+                }
+            }
             let [w, h] = section.size;
             let width = w - self.margins[0] - self.margins[2];
             if w > 14400. || h > 14400. || width <= 0. || self.margins.iter().any(|v| *v < 0.) {
@@ -549,7 +571,6 @@ impl Document {
             }
         }
         let mut pages = Vec::new();
-        let count = sections.len();
         for (index, mut section) in sections.into_iter().enumerate() {
             let [w, h] = section.size;
             let [left, mut top, right, mut bottom] = self.margins;

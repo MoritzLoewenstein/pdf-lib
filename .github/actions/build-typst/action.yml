@@ -15,7 +15,7 @@ runs:
           typst/wasm/pkg/direct.js
           typst/wasm/pkg/direct_bg.wasm
           typst/wasm/RUST_LIBRARY_COPYRIGHT.html
-        key: typst-wasm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/build-typst/action.yml', 'typst/wasm/Cargo.*', 'typst/wasm/direct.toml', 'typst/wasm/direct-library.mjs', 'typst/wasm/rust-toolchain.toml', 'typst/wasm/build.sh', 'typst/wasm/src/**') }}
+        key: typst-wasm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/build-typst/action.yml', 'fonts/variable.ts', 'typst/wasm/Cargo.*', 'typst/wasm/direct.toml', 'typst/wasm/direct-library.mjs', 'typst/wasm/rust-toolchain.toml', 'typst/wasm/build.sh', 'typst/wasm/src/**') }}
     - name: Restore Cargo build cache
       if: steps.wasm.outputs.cache-hit != 'true'
       uses: actions/cache@v6.1.0

@@ -87,6 +87,25 @@ pub(super) struct Node {
 }
 
 impl Node {
+    pub(super) fn collect_targets(&self, page: usize, targets: &mut HashMap<String, usize>) {
+        if let Some(id) = &self.id {
+            targets.insert(id.clone(), page);
+        }
+        match &self.body {
+            Kind::Row(children) | Kind::Column(children) => {
+                for child in children {
+                    child.collect_targets(page, targets);
+                }
+            }
+            Kind::Text(text) => {
+                if let Some(id) = &text.anchor {
+                    targets.insert(id.clone(), page);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn stack_style(&self) -> Option<[f64; 2]> {
         let Kind::Label(_, size, factor, _) = &self.body else {
             return None;

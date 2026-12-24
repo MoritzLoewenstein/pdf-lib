@@ -12,6 +12,7 @@ use typst::text::{
     BottomEdgeMetric, Lang, LinebreakElem, StrikeElem, TopEdgeMetric, UnderlineElem, WritingScript,
 };
 
+pub(super) mod latin;
 pub(super) mod plain;
 
 // Punctuation can introduce or inhibit a line break even in ASCII.
@@ -35,7 +36,7 @@ pub(super) struct Text {
     pub(super) align: String,
     color: [u8; 4],
     lang: Option<String>,
-    anchor: Option<String>,
+    pub(super) anchor: Option<String>,
     top: Option<String>,
     bottom: Option<String>,
     #[serde(default)]
@@ -173,6 +174,51 @@ fn page_value(
         .and_then(|loc| loc.page(engine, span))
         .map_or(1, NonZeroUsize::get);
     Ok(TextElem::packed(format!("{page:0width$}")))
+}
+
+impl nodes::Node {
+    pub(super) fn resolve_counters(
+        &mut self,
+        current: usize,
+        total: usize,
+        targets: &HashMap<String, usize>,
+    ) {
+        use nodes::Kind;
+        match &mut self.body {
+            Kind::Row(children) | Kind::Column(children) => {
+                for child in children {
+                    child.resolve_counters(current, total, targets);
+                }
+            }
+            Kind::Text(text) => {
+                for par in &mut text.paragraphs {
+                    for run in par.runs.iter_mut().chain(par.wrapped.iter_mut().flatten()) {
+                        let Some(field) = &run.page else { continue };
+                        // Keep the contextual path for unknown targets (including
+                        // grid cells) and for PageField's width diagnostics.
+                        if field.digits.is_some_and(|n| !(1..=21).contains(&n)) {
+                            continue;
+                        }
+                        run.text = if field.total {
+                            total.to_string()
+                        } else {
+                            let width = field.digits.unwrap_or_else(|| total.ilog10() as usize + 1);
+                            let page = match &field.target {
+                                Some(id) => match targets.get(id) {
+                                    Some(&page) => page,
+                                    None => continue,
+                                },
+                                None => current,
+                            };
+                            format!("{page:0width$}")
+                        };
+                        run.page = None;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl PageField {
@@ -531,7 +577,11 @@ fn bundled_font(
 
 #[comemo::memoize]
 pub(super) fn label_width(world: Resources<'_>, value: &str, size: Abs, bold: bool) -> Option<Abs> {
-    latin_advance(&label_font(world, size, bold)?, size, value)
+    let font = label_font(world, size, bold)?;
+    if value.trim() != value {
+        return None;
+    }
+    latin::width(&font, value, size).or_else(|| latin_advance(&font, size, value))
 }
 
 pub(super) fn label_frame(
@@ -556,8 +606,24 @@ pub(super) fn line_frame(
 ) -> Option<typst::layout::Frame> {
     use typst::layout::{Frame, FrameItem};
     let font = label_font(world, size, bold)?;
-    let shaped = shape_latin(&font, value)?;
-    let item = text_item(font, size, fill, value, &shaped)?;
+    if value.trim() != value {
+        return None;
+    }
+    let item = if let Some(glyphs) = latin::glyphs(&font, value) {
+        typst::text::TextItem {
+            font,
+            size,
+            fill,
+            glyphs,
+            text: value.into(),
+            lang: Lang::ENGLISH,
+            region: None,
+            stroke: None,
+        }
+    } else {
+        let shaped = shape_latin(&font, value)?;
+        text_item(font, size, fill, value, &shaped)?
+    };
     let half = f64::from_bits(factor) / 2.;
     let baseline = size * (half + 0.312);
     let mut frame = Frame::soft(Size::new(item.width(), baseline - size * (0.312 - half)));

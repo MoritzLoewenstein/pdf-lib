@@ -23,7 +23,8 @@ import type { PdfTestEngine } from './cases/types.ts';
 
 const pages = 10;
 const noCache = process.argv.includes('--no-cache');
-const typography = process.argv.includes('--typography');
+const unique = process.argv.includes('--unique');
+const typography = unique || process.argv.includes('--typography');
 const backgrounds = process.argv.includes('--backgrounds');
 const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
 const cellStyles = {
@@ -142,14 +143,24 @@ async function measure(
 					clamp: { lineClamp: 2, textOverflow: 'ellipsis' },
 					'fixed height': { height: 28, textOverflow: 'ellipsis' },
 				} as const;
-				for (let i = 0; i < 10; i++)
+				for (let i = 0; i < 10; i++) {
+					// Keep word lengths and punctuation, but vary every word group
+					// so reuse within one document cannot hide shaping costs.
+					const description = unique
+						? prose.replace(
+								/[a-zA-Z]{2,}/g,
+								(word) =>
+									word.slice(0, -2) + String.fromCharCode(97 + page, 97 + i),
+							)
+						: prose;
 					sheet.add(
-						new Text(`Station ${page}.${i}: ${prose}`, {
+						new Text(`Station ${page}.${i}: ${description}`, {
 							width: 320,
 							fontSize: 10,
 							...styles[workload],
 						}),
 					);
+				}
 				break;
 			}
 			case 'text':
@@ -457,7 +468,13 @@ function benchmark() {
 	}
 	const output = new URL('./output/', import.meta.url);
 	mkdirSync(output, { recursive: true });
-	const suite = backgrounds ? '-backgrounds' : typography ? '-typography' : '';
+	const suite = backgrounds
+		? '-backgrounds'
+		: unique
+			? '-unique'
+			: typography
+				? '-typography'
+				: '';
 	writeFileSync(
 		new URL(`benchmark${suite}${noCache ? '-no-cache' : ''}.json`, output),
 		JSON.stringify(
