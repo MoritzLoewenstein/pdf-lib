@@ -159,7 +159,7 @@ impl Node {
                 {
                     limit = None;
                 }
-                text.layout_images(ctx, inner, path)?;
+                text.layout_paragraphs(ctx, inner, path)?;
                 Body::Text(text)
             }
             Kind::Label(v, s, f, bold) => {
@@ -319,7 +319,10 @@ impl Node {
             unbreakable: self.unbreakable || height.is_some(),
             gap: 0.,
         };
+        // Grid cells already check the complete frame against their track
+        // and fresh-page limit. A separate probe would lay it out twice.
         if self.unbreakable
+            && !ctx.in_cell
             && height.is_none()
             && item.natural_height(ctx, available)? > ctx.height + 0.01
         {

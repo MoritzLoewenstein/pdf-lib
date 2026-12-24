@@ -1,6 +1,7 @@
 import type { Diagnostic } from '../../../shared/layout-diagnostics.ts';
 
 export { default } from './compiler.js';
+export function clear_layout_cache(): void;
 export class Compiler {
 	constructor(fonts: Uint8Array[]);
 	free(): void;

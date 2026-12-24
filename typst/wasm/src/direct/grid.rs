@@ -409,6 +409,14 @@ impl Grid {
                     cell.inset = uniform.inset;
                     cell.align = uniform.align.clone();
                     cell.stroke = uniform.stroke;
+                    if styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
+                        && cell.limit.or(limit).is_none_or(|h| size * factor <= h)
+                        && text::label_width(engine.world, label, Abs::pt(size), false)
+                            .is_some_and(|w| w.to_pt() < width)
+                    {
+                        cell.fits = true;
+                        continue;
+                    }
                     let link = LocatorLink::measure(Location::new(1), Span::detached());
                     let frame = typst_layout::layout_frame(
                         engine,
@@ -698,6 +706,7 @@ impl Line {
     ) -> SourceResult<Content> {
         if let Some(gap) = self.stack {
             use typst::layout::{StackChild, StackElem};
+            let fits = self.cells.iter().all(|cell| cell.fits);
             let mut labels = Vec::with_capacity(self.cells.len());
             for cell in self.cells {
                 let body = match (cell.text, cell.label, self.labels) {
@@ -716,6 +725,9 @@ impl Line {
             let stack = StackElem::new(labels)
                 .with_dir(Dir::LTR)
                 .with_spacing(Some(Abs::pt(gap).into()));
+            if fits {
+                return Ok(stack.pack());
+            }
             // Size intrinsic labels together in their actual cell. A stack
             // must not silently wrap its last label to hide an overfull row.
             return Ok(BlockElem::single_layouter(
@@ -837,7 +849,31 @@ impl Line {
                             cell.fill = item.fill.take();
                         }
                     }
-                    let mut body = item.content(job)?;
+                    // The row track already provides the label's box. A second
+                    // block around a plain paragraph only repeats layout work.
+                    let mut body = if let Body::Label(value, size, factor, bold) = &item.body
+                        && position.is_none()
+                        && matches!(cell.align, Align::Start | Align::Stretch)
+                        && !item.unbreakable
+                        && !item.sticky
+                        && item.height.is_none()
+                        && item.minimum.is_none()
+                        && item.inset.is_none()
+                        && item.limit.is_none()
+                        && item.fill.is_none()
+                        && item.background.is_none()
+                        && item.borders.is_none()
+                        && item.radii.is_none()
+                        && item.href.is_none()
+                        && item.id.is_none()
+                        && item.align.is_none()
+                        && item.grow.is_none()
+                        && matches!(self.columns.get(index), Some(Some(Track::Fixed(w))) if item.width.is_none_or(|width| width == *w))
+                    {
+                        text::label(value, size.to_bits(), factor.to_bits(), *bold)?
+                    } else {
+                        item.content(job)?
+                    };
                     if let Some(paint) = overlay {
                         body = pdf_lib_background(paint, body);
                     }

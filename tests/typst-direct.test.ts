@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import {
 	Cell,
 	Column,
+	Delta,
 	Grid,
 	H1,
 	Link,
@@ -132,6 +133,29 @@ it('resolves intrinsic tracks, automatic footers and page references in one call
 	expect(
 		pages.map((page) => page.items.map((item) => item.text).join('')),
 	).toEqual(['LabelDescription1/2', 'End2/2']);
+});
+
+it('wraps a long word across styled runs and preserves intrinsic label widths', async () => {
+	const render = async (renderer: Renderer) => {
+		renderer.add(
+			new Row([
+				new Text('AV office', { fontWeight: 'bold' }),
+				new Text('Remaining width', { flex: 1 }),
+			]),
+			new Delta(
+				Array.from({ length: 6 }, (_, i) => ({
+					insert: 'WWW',
+					attributes: { bold: i % 2 === 0 },
+				})),
+				{ fontSize: 12, width: 90 },
+			),
+		);
+		return extractPdfSnapshot(await renderPdf(renderer));
+	};
+	const options = { size: [180, 220] as const, margin: 15 };
+	expect(await render(new Direct(options))).toEqual(
+		await render(new Renderer(options)),
+	);
 });
 
 it('lays out mixed grid labels, wrapping cells and unequal flex bases through the direct entry point', async () => {

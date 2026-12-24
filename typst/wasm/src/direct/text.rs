@@ -486,6 +486,24 @@ pub(super) fn label_styles(size: f64, factor: f64) -> SourceResult<Styles> {
     Ok(styles)
 }
 
+// Compact labels use the bundled family without local language or font overrides.
+#[comemo::memoize]
+pub(super) fn label_width(world: Resources<'_>, value: &str, size: Abs, bold: bool) -> Option<Abs> {
+    let variant = FontVariant {
+        weight: if bold {
+            FontWeight::BOLD
+        } else {
+            FontWeight::REGULAR
+        },
+        ..Default::default()
+    };
+    let id = world.book().select("source sans 3", variant)?;
+    let font = world
+        .font(id)?
+        .instantiate(variant, size, &Default::default());
+    latin_advance(&font, size, value)
+}
+
 // Reuse the paragraph, not its layout: each flex track supplies its own width.
 #[comemo::memoize]
 pub(super) fn label(value: &str, size: u64, factor: u64, bold: bool) -> SourceResult<Content> {
@@ -499,41 +517,61 @@ pub(super) fn label(value: &str, size: u64, factor: u64, bold: bool) -> SourceRe
         .styled_with_map(styles))
 }
 
+impl Paragraph {
+    // A word can cross style boundaries. Count it until a real break, not
+    // the end of the run. Leave other fonts and complex scripts to Typst.
+    fn words_fit(&self, width: f64, tracking: f64) -> bool {
+        let advance = 2. * self.size + tracking.max(0.);
+        let mut length = 0;
+        self.runs.iter().all(|run| {
+            run.family.is_none()
+                && run.page.is_none()
+                && run.text.bytes().all(|b| match b {
+                    b' ' | b'\n' => {
+                        length = 0;
+                        true
+                    }
+                    b'!'..=b'~' => {
+                        length += 1;
+                        length as f64 * advance <= width
+                    }
+                    _ => false,
+                })
+        })
+    }
+}
+
 impl Text {
-    // Same conservative ASCII advance bound as Text.wordsFit in the source renderer.
     pub(super) fn tracked_words_fit(&self, width: f64) -> bool {
         let [par] = self.paragraphs.as_slice() else {
-            return false;
-        };
-        let [run] = par.runs.as_slice() else {
             return false;
         };
         let Some(tracking) = self.tracking else {
             return false;
         };
-        let bound = 2. * par.size + tracking.max(0.);
-        !self.custom
-            && self.bundled
-            && !self.rich
-            && run.family.is_none()
-            && run.text.bytes().all(|b| matches!(b, b' '..=b'~' | b'\n'))
-            && run
-                .text
-                .split([' ', '\n'])
-                .all(|word| word.len() as f64 * bound <= width)
+        !self.custom && self.bundled && !self.rich && par.words_fit(width, tracking)
     }
 
     pub(super) fn empty(&self) -> bool {
         self.paragraphs.is_empty() && self.anchor.is_none()
     }
 
-    pub(super) fn layout_images(
+    pub(super) fn layout_paragraphs(
         &mut self,
         ctx: &mut nodes::Layout,
         width: f64,
         path: &str,
     ) -> SourceResult<()> {
         for par in &mut self.paragraphs {
+            if par.wrap
+                && self.rich
+                && !self.custom
+                && self.bundled
+                && self.fallback.is_none()
+                && par.words_fit(width, self.tracking.unwrap_or_default())
+            {
+                par.wrap = false;
+            }
             if let Some(mut node) = par.node.take() {
                 let [left, _, right, _] = par.padding.unwrap_or_default();
                 let available = width - left - right;

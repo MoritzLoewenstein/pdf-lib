@@ -48,6 +48,13 @@ use {
 #[cfg(any(not(target_arch = "wasm32"), feature = "direct-wasm"))]
 mod direct;
 
+/// Drop cross-document memoization without reloading WASM or the font book.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn clear_layout_cache() {
+    typst::comemo::evict(0);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub mod worker;
 
@@ -174,6 +181,43 @@ impl Compiler {
     }
 }
 
+#[comemo::memoize]
+fn latin_plan(font: &typst::text::FontInstance) -> std::sync::Arc<rustybuzz::ShapePlan> {
+    std::sync::Arc::new(rustybuzz::ShapePlan::new(
+        font.rusty(),
+        rustybuzz::Direction::LeftToRight,
+        Some(rustybuzz::script::LATIN),
+        Some(&"en".parse().unwrap()),
+        &[],
+    ))
+}
+
+fn latin_advance(font: &typst::text::FontInstance, size: Abs, label: &str) -> Option<Abs> {
+    if label.is_empty()
+        || label.trim() != label
+        || !label.bytes().all(|c| c.is_ascii_graphic() || c == b' ')
+    {
+        return None;
+    }
+    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    buffer.push_str(label);
+    buffer.set_direction(rustybuzz::Direction::LeftToRight);
+    buffer.set_language("en".parse().unwrap());
+    buffer.set_script(rustybuzz::script::LATIN);
+    let shaped = rustybuzz::shape_with_plan(font.rusty(), &latin_plan(font), buffer);
+    shaped
+        .glyph_infos()
+        .iter()
+        .all(|g| g.glyph_id != 0)
+        .then(|| {
+            shaped
+                .glyph_positions()
+                .iter()
+                .map(|g| font.to_em(g.x_advance).at(size))
+                .sum()
+        })
+}
+
 impl Job<'_> {
     fn measure(
         &self,
@@ -238,7 +282,6 @@ impl Job<'_> {
         } else {
             None
         };
-        let mut plan = None;
         let width = match width {
             Some(width) => {
                 props.set(ParElem::leading, Abs::pt(leading).into());
@@ -253,36 +296,12 @@ impl Job<'_> {
         let mut sizes = Vec::with_capacity(labels.len() * 2);
         for label in labels {
             if let Some(font) = &font
-                && !label.is_empty()
-                && label.trim() == label
-                && label.bytes().all(|c| c.is_ascii_graphic() || c == b' ')
+                && let Some(advance) = latin_advance(font, size, &label)
             {
-                let mut buffer = rustybuzz::UnicodeBuffer::new();
-                buffer.push_str(&label);
-                buffer.set_direction(rustybuzz::Direction::LeftToRight);
-                buffer.set_language("en".parse().unwrap());
-                buffer.set_script(rustybuzz::script::LATIN);
-                let plan = plan.get_or_insert_with(|| {
-                    rustybuzz::ShapePlan::new(
-                        font.rusty(),
-                        buffer.direction(),
-                        Some(buffer.script()),
-                        buffer.language().as_ref(),
-                        &[],
-                    )
-                });
-                let shaped = rustybuzz::shape_with_plan(font.rusty(), plan, buffer);
-                if shaped.glyph_infos().iter().all(|g| g.glyph_id != 0) {
-                    let advance: Abs = shaped
-                        .glyph_positions()
-                        .iter()
-                        .map(|g| font.to_em(g.x_advance).at(size))
-                        .sum();
-                    let metrics = font.metrics();
-                    let height = metrics.ascender.at(size) - metrics.descender.at(size);
-                    sizes.extend([advance.to_pt(), height.to_pt()]);
-                    continue;
-                }
+                let metrics = font.metrics();
+                let height = metrics.ascender.at(size) - metrics.descender.at(size);
+                sizes.extend([advance.to_pt(), height.to_pt()]);
+                continue;
             }
             let text = TextElem::packed(label);
             let frame = typst_layout::layout_frame(

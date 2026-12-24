@@ -5,6 +5,8 @@ export default function init(options: {
 	module_or_path: string | URL | Uint8Array;
 }): Promise<unknown>;
 
+export function clear_layout_cache(): void;
+
 export class Compiler {
 	constructor(fonts: Uint8Array[]);
 	measure_labels(

@@ -44,6 +44,13 @@ fn prepare(
         let item = node.clone().layout(ctx, width, None, &path)?;
         let natural = if let Some(w) = item.width {
             w
+        } else if let Body::Label(value, size, _, bold) = &item.body
+            && item.inset.is_none()
+            && item.limit.is_none()
+            && ctx.styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
+            && let Some(advance) = text::label_width(ctx.engine.world, value, Abs::pt(*size), *bold)
+        {
+            advance.to_pt().min(width)
         } else {
             // A forward link has no destination during intrinsic measurement.
             let mut probe = item.clone();
@@ -241,6 +248,23 @@ pub(in crate::direct) fn layout(
                 && matches!(alignment(node, align), Align::Start | Align::Stretch)
         })
     {
+        // A stack with known advances needs no additional layout callback.
+        // Keep the runtime check for unknown widths and for nested intrinsic
+        // rows, where the eventual track can be narrower than this region.
+        let fits = ctx.in_cell
+            && ctx.styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
+            && nodes
+                .iter()
+                .try_fold(gap * (nodes.len() - 1) as f64, |sum, node| {
+                    let Kind::Label(value, size, _, bold) = &node.body else {
+                        return None;
+                    };
+                    Some(
+                        sum + text::label_width(ctx.engine.world, value, Abs::pt(*size), *bold)?
+                            .to_pt(),
+                    )
+                })
+                .is_some_and(|w| w <= width);
         let cells = nodes
             .into_iter()
             .map(|node| {
@@ -250,6 +274,7 @@ pub(in crate::direct) fn layout(
                 Cell {
                     label: Some(label),
                     bold,
+                    fits,
                     ..Cell::default()
                 }
             })

@@ -66,16 +66,31 @@ function inlineRuns(
 			text: text.replaceAll('\r', ''),
 			page: pageField(field),
 			family: family === baseFamily ? undefined : family,
-			autoOffset: family.toLowerCase() !== bundledFontFamily.toLowerCase(),
+			autoOffset:
+				(face.underline &&
+					family.toLowerCase() !== bundledFontFamily.toLowerCase()) ||
+				undefined,
 			bold: face.fontWeight === 'bold',
 			italic: face.fontStyle === 'italic',
-			underline: face.underline,
-			strike: face.strike,
+			underline: face.underline || undefined,
+			strike: face.strike || undefined,
 			color: color == null ? undefined : rgba(color),
-			href,
+			href: href ?? undefined,
 		});
 	}
 	return runs;
+}
+
+function wordsFit(
+	runs: ReturnType<typeof inlineRuns>,
+	fontSize: number,
+	width: number,
+) {
+	const text = runs.map((run) => run.text).join('');
+	return (
+		/^[ -~À-ÿ]+$/.test(text) &&
+		text.split(' ').every((word) => word.length * 2 * fontSize <= width)
+	);
 }
 
 export function directCellText(content: RichText, renderer: TypstDocument) {
@@ -383,7 +398,6 @@ export function directText(
 				...s.headings?.[heading],
 			});
 		const runs = inlineRuns(block, s, renderer, family, style, node.warnings);
-		const text = runs.map((run) => run.text).join('');
 		const wrap =
 			!heading &&
 			!block.pageLabel &&
@@ -393,10 +407,7 @@ export function directText(
 				!renderer.isBundledFont(family) ||
 				!!s.fallbackFont ||
 				runs.some((run) => run.family) ||
-				!/^[ -~À-ÿ]+$/.test(text) ||
-				text
-					.split(' ')
-					.some((word) => word.length * 2 * fontSize > node.innerWidth));
+				!wordsFit(runs, fontSize, node.innerWidth));
 		// RichTextFlow already carries the first and last margins outside the block.
 		const margins = style ?? s.paragraph;
 		const gap: number = paragraphs.length

@@ -88,14 +88,20 @@ export async function exportNode(
 		const children = await Promise.all(node.layoutChildren.map(lower));
 		result.body =
 			node instanceof Row ? { row: children } : { column: children };
-		result.alignItems = node.settings.alignItems;
-		result.justify = node.settings.justifyContent;
-		result.rowGap =
+		if (node.settings.alignItems && node.settings.alignItems !== 'start')
+			result.alignItems = node.settings.alignItems;
+		if (
+			node.settings.justifyContent &&
+			node.settings.justifyContent !== 'start'
+		)
+			result.justify = node.settings.justifyContent;
+		const rowGap =
 			node.settings.rowGap ??
 			(node instanceof Column ? node.settings.gap : undefined);
+		if (rowGap) result.rowGap = rowGap;
 		if (node instanceof Row) {
-			result.columnGap = node.settings.columnGap;
-			result.wrap = node.settings.flexWrap === 'wrap';
+			if (node.settings.columnGap) result.columnGap = node.settings.columnGap;
+			if (node.settings.flexWrap === 'wrap') result.wrap = true;
 		}
 	} else if (node instanceof Image)
 		result.body = { image: await exportImage(node, renderer) };

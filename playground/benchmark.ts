@@ -22,6 +22,7 @@ import * as typstDirect from '../typst-direct.ts';
 import type { PdfTestEngine } from './cases/types.ts';
 
 const pages = 10;
+const noCache = process.argv.includes('--no-cache');
 const typography = process.argv.includes('--typography');
 const backgrounds = process.argv.includes('--backgrounds');
 const logo = fileURLToPath(new URL('../images/logo.png', import.meta.url));
@@ -310,10 +311,19 @@ async function measure(
 		renderer.add(sheet);
 	}
 	const built = performance.now();
-	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	const { pdf, diagnostics, metrics } = await renderer.toArrayBuffer();
 	const end = performance.now();
 	const after = process.memoryUsage();
 	assert(pdf, JSON.stringify(diagnostics.errors));
+	// The first sample starts in a fresh process. Clear after each export,
+	// outside the timer, including warmups and immediate repeats.
+	if (noCache && Renderer !== jspdf.Renderer) {
+		const wasm =
+			Renderer === typstDirect.Renderer
+				? await import('../typst/wasm/pkg/direct.js')
+				: await import('../typst/wasm/pkg/compiler.js');
+		wasm.clear_layout_cache();
+	}
 	const bytes = pdf.byteLength;
 	const task = getDocument({ data: new Uint8Array(pdf) });
 	const expectedPages = workload === 'flex pagination' ? pages * 2 : pages;
@@ -331,6 +341,8 @@ async function measure(
 		bytes,
 		build: built - start,
 		render: end - built,
+		compiler: metrics.typstCompilerMs ?? 0,
+		export: metrics.typstExportMs ?? 0,
 		rss: (after.rss - before.rss) / 2 ** 20,
 		heap: (after.heapUsed - before.heapUsed) / 2 ** 20,
 	};
@@ -424,7 +436,8 @@ function benchmark() {
 	}
 	for (const [name, runs] of Object.entries(results)) {
 		const rounds = runs.flatMap((r) => r.rounds);
-		const label = name === 'jsPDF' ? name : `${name} warm`;
+		const label =
+			name === 'jsPDF' ? name : `${name} ${noCache ? 'uncached' : 'warm'}`;
 		if (name !== 'jsPDF' && !typography && !backgrounds) {
 			report(
 				`${name} cold / text`,
@@ -444,16 +457,14 @@ function benchmark() {
 	}
 	const output = new URL('./output/', import.meta.url);
 	mkdirSync(output, { recursive: true });
+	const suite = backgrounds ? '-backgrounds' : typography ? '-typography' : '';
 	writeFileSync(
-		new URL(
-			backgrounds
-				? 'benchmark-backgrounds.json'
-				: typography
-					? 'benchmark-typography.json'
-					: 'benchmark.json',
-			output,
+		new URL(`benchmark${suite}${noCache ? '-no-cache' : ''}.json`, output),
+		JSON.stringify(
+			{ node: process.versions.node, warmups, noCache, results },
+			null,
+			2,
 		),
-		JSON.stringify({ node: process.versions.node, warmups, results }, null, 2),
 	);
 }
 

@@ -31,6 +31,14 @@ Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version
 - `pnpm run test:pdf:update`
   Updates the small layout fixtures, not the playground examples.
 
+- `pnpm run benchmark --no-cache`
+  Clears Typst's memoized results between documents for both Typst engines.
+  WASM and fonts stay loaded. A document can still reuse results within its
+  own layout passes. Cache clearing happens outside the timer. Combine with
+  `--typography` or `--backgrounds`; results use the `-no-cache.json` suffix.
+  The raw samples include compiler and PDF export times in milliseconds.
+  jsPDF runs unchanged.
+
 - `pnpm run benchmark --backgrounds`
   Compares 100 cards on ten pages with solid fills, page images, cover, contain,
   horizontal, full and dense tiling. Also compares ten 20-row tables (600 cells)
