@@ -1,6 +1,6 @@
 use super::*;
 use typst::foundations::{
-    Args, Construct, NativeFunc, Recipe, Selector, StyledElem, Transformation,
+    Args, Construct, NativeFunc, Recipe, Resolve, Selector, StyledElem, Transformation,
 };
 use typst::layout::{
     Angle, BoxElem, Fragment, Frame, FrameItem, HAlignment, HideElem, RotateElem, VAlignment,
@@ -215,7 +215,11 @@ fn limit_paragraph(config: Content, paragraph: Content) -> SourceResult<Content>
             fitted: None,
         };
         if data.available.is_some() || data.clamp.is_some_and(|n| n > 1 && !data.nowrap) {
-            probe.first = probe.measure("H", Abs::inf())?.y;
+            probe.first = if data.plain_size.is_some() {
+                data.advance
+            } else {
+                probe.measure("H", Abs::inf())?.y
+            };
         }
         let body = probe.render(data)?;
         // A plain, left-aligned paragraph has the same glyph positions in its
@@ -476,10 +480,44 @@ impl Probe<'_, '_, '_> {
         Ok(output)
     }
 
-    // With greedy line breaking, only the last visible line needs reshaping
-    // when adding the marker. Restrict the break opportunities to spaces and
-    // leave hyphenation, tracking, custom fonts and complex scripts to Typst.
-    fn latin_prefix(&self, data: &LimitElem, count: usize, suffix: &str) -> Option<String> {
+    // Each break is at a single space. Shape the visible lines independently
+    // so the final glyphs include kerning and ligatures next to the marker.
+    fn latin_frame(&self, size: Abs, prefix: &str, starts: &[usize]) -> Option<Frame> {
+        if self.styles.get(TextElem::region).is_some()
+            || self.styles.get(TextElem::dir).resolve(self.styles) != typst::layout::Dir::LTR
+            || size <= Abs::zero()
+        {
+            return None;
+        }
+        let factor = (self.advance / size).to_bits();
+        let mut output = Frame::soft(Size::zero());
+        for (i, &start) in starts.iter().enumerate() {
+            let end = starts.get(i + 1).map_or(prefix.len(), |n| n - 1);
+            let line = text::line_frame(
+                self.engine.world,
+                &prefix[start..end],
+                size,
+                factor,
+                false,
+                self.styles.get_ref(TextElem::fill).clone(),
+            )?;
+            if !self.width.fits(line.width()) {
+                return None;
+            }
+            if i == 0 {
+                output.set_baseline(line.baseline());
+            }
+            let y = output.height();
+            output.size_mut().x = output.width().max(line.width());
+            output.size_mut().y += line.height();
+            output.push_frame(Point::with_y(y), line);
+        }
+        Some(output)
+    }
+
+    // Predict greedy breaks from the original advances. Leave hyphenation,
+    // tracking, custom fonts and complex scripts to Typst.
+    fn latin_prefix(&mut self, data: &LimitElem, count: usize, suffix: &str) -> Option<String> {
         let size = data.plain_size?;
         let s = data.text.as_str();
         if self.width < data.safe_width?
@@ -494,7 +532,7 @@ impl Probe<'_, '_, '_> {
         }
         let font = text::label_font(self.engine.world, size, false)?;
         let shaped = shape_latin(&font, s)?;
-        let mut line = 1;
+        let mut starts = vec![0];
         let mut start = 0;
         let mut used = Abs::zero();
         let mut word = (0, Abs::zero());
@@ -502,41 +540,57 @@ impl Probe<'_, '_, '_> {
         let budget = if suffix.is_empty() {
             self.width
         } else {
-            self.width - latin_advance(&font, size, suffix)?
+            self.width - text::label_width(self.engine.world, suffix, size, false)?
         };
         for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
             let i = info.cluster as usize;
             used += font.to_em(pos.x_advance).at(size);
-            if line == count && used > budget && last == 0 {
+            if starts.len() == count && used > budget && last == 0 {
                 last = i;
             }
             if s.as_bytes()[i] == b' ' {
                 word = (i + 1, used);
             } else if !self.width.fits(used) {
-                if line == count {
+                if starts.len() == count {
                     // Ligatures and kerning can move the boundary. Only accept
                     // a proven fit with a non-fitting immediate successor.
                     let end = s[..last].trim_end().len();
-                    if end <= start || (line > 1 && !s[start..end].contains(' ')) {
+                    if end <= start || (count > 1 && !s[start..end].contains(' ')) {
                         return None;
                     }
                     let next = end + (s.as_bytes()[end] == b' ') as usize + 1;
                     let successor = format!("{}{suffix}", s.get(start..next)?);
-                    let next_width = latin_advance(&font, size, &successor)?;
+                    let next_width = text::label_width(self.engine.world, &successor, size, false)?;
                     let fits = if count == 1 {
                         next_width <= self.width + Abs::pt(0.001)
                     } else {
                         self.width.fits(next_width)
                     };
-                    return (!fits).then(|| format!("{}{suffix}", &s[..end]));
+                    if fits {
+                        return None;
+                    }
+                    let prefix = format!("{}{suffix}", &s[..end]);
+                    // Punctuation can introduce or inhibit a line break even
+                    // in ASCII. Only compose unambiguous space-delimited lines.
+                    if count == 1
+                        || s.as_bytes()[..end].windows(2).all(|pair| match pair {
+                            [b' ', next] => next.is_ascii_alphanumeric(),
+                            [b'.' | b',', next] => *next == b' ' || next.is_ascii_digit(),
+                            [b'!' | b'?' | b';' | b':', next] => *next == b' ',
+                            _ => true,
+                        })
+                    {
+                        self.fitted = self.latin_frame(size, &prefix, &starts);
+                    }
+                    return Some(prefix);
                 }
                 if word.0 <= start {
                     return None;
                 }
                 start = word.0;
                 used -= word.1;
-                line += 1;
-                if line == count && used > budget {
+                starts.push(start);
+                if starts.len() == count && used > budget {
                     return None;
                 }
             }
@@ -561,7 +615,7 @@ impl Probe<'_, '_, '_> {
         if let Some(suffix) = marker
             && count != usize::MAX
             && let Some(prefix) = self.latin_prefix(data, count, suffix)
-            && self.fits(&prefix, count)?
+            && (self.fitted.is_some() || self.fits(&prefix, count)?)
         {
             let text = TextElem::packed(prefix);
             return Ok(if count == 1 {

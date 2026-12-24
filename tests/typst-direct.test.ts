@@ -1,3 +1,4 @@
+import { OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { expect, it, vi } from 'vitest';
 import {
 	Cell,
@@ -161,6 +162,30 @@ it('keeps graphemes and line breaks at the measured ellipsis boundary', async ()
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
 	expect(await render(new Direct())).toEqual(await render(new Renderer()));
+});
+
+it('keeps the fill of each copy of a clamped line', async () => {
+	const renderer = new Direct();
+	const colors = ['#ba1245', '#1267ab'] as const;
+	for (const color of colors) {
+		renderer.add(
+			new Text('AV office file. Wide WWW and narrow iii. '.repeat(5).trim(), {
+				color,
+				width: 160,
+				fontSize: 10,
+				lineClamp: 2,
+				textOverflow: 'ellipsis',
+			}),
+		);
+	}
+	const { operations, text } = await firstPage(
+		new Uint8Array(await renderPdf(renderer)),
+	);
+	expect(text.filter((line) => line.endsWith('…'))).toHaveLength(2);
+	const fills = operations.fnArray.flatMap((op, i) =>
+		op === OPS.setFillRGBColor ? [operations.argsArray[i][0]] : [],
+	);
+	for (const color of colors) expect(fills).toContain(color);
 });
 
 it('wraps a long word across styled runs and preserves intrinsic label widths', async () => {

@@ -514,15 +514,25 @@ pub(super) fn label_width(world: Resources<'_>, value: &str, size: Abs, bold: bo
     latin_advance(&label_font(world, size, bold)?, size, value)
 }
 
-// Uniform cells have no local styling or inline objects. Keep the advances,
-// offsets and cluster ranges from the fit check for PDF output and extraction.
-#[comemo::memoize]
 pub(super) fn label_frame(
     world: Resources<'_>,
     value: &str,
     size: Abs,
     factor: u64,
     bold: bool,
+) -> Option<typst::layout::Frame> {
+    line_frame(world, value, size, factor, bold, Color::BLACK.into())
+}
+
+// Preserve the advances, offsets and cluster ranges for PDF output and extraction.
+#[comemo::memoize]
+pub(super) fn line_frame(
+    world: Resources<'_>,
+    value: &str,
+    size: Abs,
+    factor: u64,
+    bold: bool,
+    fill: typst::visualize::Paint,
 ) -> Option<typst::layout::Frame> {
     use typst::layout::{Frame, FrameItem};
     use typst::text::{Glyph, TextItem};
@@ -554,7 +564,7 @@ pub(super) fn label_frame(
         text: value.into(),
         lang: Lang::ENGLISH,
         region: None,
-        fill: Color::BLACK.into(),
+        fill,
         stroke: None,
     };
     let half = f64::from_bits(factor) / 2.;
