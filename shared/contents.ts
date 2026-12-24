@@ -123,7 +123,11 @@ export class TableOfContents extends Node {
 		if (typeof layout === 'function') this.#factory = layout;
 	}
 	/** @internal */
-	content(source: readonly ContentsEntry[]) {
+	content(source: readonly ContentsEntry[], native = false) {
+		if (native && this.#factory)
+			throw new TypeError(
+				'Use TableOfContents settings instead of a factory in Direct.',
+			);
 		const { depth, id, ...options } = this.settings;
 		const selected =
 			!this.entries && depth !== undefined

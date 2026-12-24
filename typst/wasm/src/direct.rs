@@ -409,7 +409,12 @@ fn defaults(lang: Option<&str>) -> SourceResult<Styles> {
 }
 
 impl Document {
-    fn content(self, engine: &mut Engine, base: StyleChain) -> SourceResult<Content> {
+    fn content(
+        self,
+        engine: &mut Engine,
+        base: StyleChain,
+        errors: &mut typst::ecow::EcoVec<SourceDiagnostic>,
+    ) -> SourceResult<Content> {
         let job = engine.world;
         let mut styles = defaults(self.lang.as_deref())?;
         if let Some(title) = self.title {
@@ -442,6 +447,7 @@ impl Document {
                 let mut measured = 0f64;
                 let mut ctx = nodes::Layout {
                     engine,
+                    errors,
                     styles: base.chain(&styles),
                     height: h,
                     page_width: width,
@@ -503,6 +509,7 @@ impl Document {
                 .sum::<f64>();
             let mut ctx = nodes::Layout {
                 engine,
+                errors,
                 styles: base.chain(&styles),
                 height: h - top - bottom - reserved,
                 page_width: width,
@@ -688,7 +695,17 @@ fn prepare(
         sink,
         route: Route::default(),
     };
-    doc.content(&mut engine, styles)
+    // Measuring a forward reference can produce provisional Typst errors.
+    // Only our own geometry errors are final before pagination.
+    let mut errors = typst::ecow::EcoVec::new();
+    let content = doc.content(&mut engine, styles, &mut errors);
+    if errors.is_empty() {
+        return content;
+    }
+    if let Err(issues) = content {
+        errors.extend(issues);
+    }
+    Err(errors)
 }
 
 impl Job<'_> {

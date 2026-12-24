@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
 	Cell,
 	Column,
@@ -10,9 +10,10 @@ import {
 	Row,
 	Svg,
 	Table,
+	TableOfContents,
 	Text,
 } from '../index.ts';
-import { Renderer } from '../typst.ts';
+import { CustomNode, Renderer } from '../typst.ts';
 import { Renderer as Direct, init } from '../typst-direct.ts';
 import { openPdf, pagePixels } from './integration/helpers.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
@@ -29,15 +30,66 @@ it('validates nested constraints before loading WASM', async () => {
 	expect(metrics.typstCompilerCalls).toBe(0);
 });
 
-it('resolves forward titles between page factories before the single handoff', async () => {
+it('rejects layout callbacks before executing them, even in explicit pages and nested nodes', async () => {
+	const renderer: Renderer = new Direct();
+	const factory = vi.fn(() => new Text('Unexpected'));
+	expect(() => renderer.addPage(factory)).toThrow(/page node/);
+	renderer.addPage(new Text('Page'));
+	expect(() => renderer.setHeader(factory)).toThrow(/Ref.page/);
+	expect(() => renderer.setFooter(factory)).toThrow(/Ref.page/);
+	expect(factory).not.toHaveBeenCalled();
+	const custom = vi.fn((): never => {
+		throw new Error('Unexpected');
+	});
+	for (const node of [
+		new CustomNode(custom),
+		new Link(custom, { href: '#intro' }),
+		new TableOfContents(custom),
+	]) {
+		const result = await new Direct()
+			.add(new Column([node]), new H1('Intro', { id: 'intro' }))
+			.toArrayBuffer();
+		expect(result.pdf).toBeNull();
+		expect(result.metrics.typstCompilerCalls).toBe(0);
+		expect(result.diagnostics.errors[0].message).toMatch(
+			/Custom nodes|Ref.pageLink|TableOfContents settings/,
+		);
+	}
+	expect(custom).not.toHaveBeenCalled();
+});
+
+it('reports both the overflowing child and its fixed-height parent in one call', async () => {
+	const renderer = new Direct().add(
+		new Column(
+			[
+				new Text('A', { width: 101, height: 40 }),
+				new Text('B', { height: 40 }),
+			],
+			{ width: 110, padding: 5, height: 85 },
+		),
+	);
+	const { pdf, diagnostics, metrics } = await renderer.toArrayBuffer();
+	expect(pdf).toBeNull();
+	expect(metrics.typstCompilerCalls).toBe(1);
+	expect(diagnostics.errors).toMatchObject([
+		{ code: 'horizontal-overflow', path: 'body[0][0].children[0]' },
+		{ code: 'vertical-overflow', path: 'body[0][0]' },
+	]);
+});
+
+it('resolves forward titles between explicit pages before the single handoff', async () => {
 	const renderer = new Direct();
-	renderer.addPage(() => new Text(Ref.title('#intro')));
-	renderer.addPage(() => new H1('Introduction', { id: 'intro' }));
+	renderer.addPage(
+		new Column([new Text(Ref.title('#intro')), new TableOfContents()]),
+	);
+	renderer.addPage(new H1('Introduction', { id: 'intro' }));
 	const { pdf, metrics } = await renderer.toArrayBuffer();
 	expect(metrics.typstCompilerCalls).toBe(1);
 	if (!pdf) throw new Error('Missing PDF');
 	const { pages } = await extractPdfSnapshot(pdf);
-	expect(pages[0].items.map((item) => item.text)).toContain('Introduction');
+	expect(
+		pages[0].items.map((item) => item.text.trim()).filter(Boolean),
+	).toEqual(['Introduction', 'Introduction', '2']);
 });
 
 it('resolves intrinsic tracks, automatic footers and page references in one call', async () => {
@@ -134,12 +186,12 @@ it('rejects a row when the intrinsic label leaves no room for its flexible sibli
 	expect(diagnostics.errors).toMatchObject([{ code: 'horizontal-overflow' }]);
 });
 
-it('shares the tallest automatic header only across explicit pages of the same size', async () => {
+it('measures the same automatic header at each explicit page width', async () => {
 	const renderer = new Direct({ margin: 12 });
 	renderer.setHeader(
-		({ pageNumber }) => new Text(pageNumber === 3 ? 'Two\nlines' : 'One'),
+		new Text('An automatic header that wraps on narrow pages'),
 	);
-	for (const width of [230, 260, 230])
+	for (const width of [190, 400, 190])
 		renderer.addPage(new Text('Body'), { size: [width, 300] });
 	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
 	const y = pages.map(

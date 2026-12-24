@@ -13,6 +13,7 @@ import {
 	Image,
 	Node,
 	PageBreak,
+	Ref,
 	Row,
 	Table,
 	Text,
@@ -88,10 +89,7 @@ async function measure(
 		: {};
 	const renderer = direct ? new Direct(options) : new Renderer(options);
 	if (workload === 'dynamic footers') {
-		renderer.setFooter(
-			({ pageNumber, totalPages }) =>
-				new Text(`Survey ${pageNumber} of ${totalPages}`),
-		);
+		renderer.setFooter(new Text(['Survey ', Ref.page(), ' of ', Ref.pages()]));
 	}
 	for (let page = 1; page <= pages; page++) {
 		if (workload === 'dynamic footers') {

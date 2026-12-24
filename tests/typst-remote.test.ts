@@ -80,6 +80,19 @@ async function compileUpload(upload: Awaited<ReturnType<typeof readUpload>>) {
 	});
 }
 
+it('rejects remote Direct page and contents factories without calling them', async () => {
+	const renderer: remote.Renderer = new remote.Renderer({ direct: true });
+	const page = vi.fn(() => new remote.Text('Unexpected'));
+	expect(() => renderer.addPage(page)).toThrow(/page node/);
+	expect(page).not.toHaveBeenCalled();
+	const contents = vi.fn(() => null);
+	renderer.add(new remote.TableOfContents(contents), new remote.H1('Intro'));
+	await expect(renderer.toFormData()).rejects.toThrow(
+		/TableOfContents settings/,
+	);
+	expect(contents).not.toHaveBeenCalled();
+});
+
 it('sends literal text and padded boxes without source or computations', async () => {
 	const renderer = new remote.Renderer({ direct: true });
 	const literal = '#panic("literal") [a] \\ β';

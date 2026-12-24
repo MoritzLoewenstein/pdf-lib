@@ -274,6 +274,7 @@ impl Input {
                     child += 1;
                     let mut cell_ctx = nodes::Layout {
                         engine: ctx.engine,
+                        errors: ctx.errors,
                         in_cell: true,
                         ..*ctx
                     };

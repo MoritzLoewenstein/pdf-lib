@@ -530,70 +530,50 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 	): Promise<Float64Array>;
 
 	async #exportNodes(sections: Section[], firstFooter?: AuthoredNode) {
-		if (this.#customLayout)
-			throw new Error('Custom nodes require the Typst source renderer.');
 		const { title, author, lang, pdfStandard, backgroundColor } = this.options;
 		const { marginLeft, marginTop, marginRight, marginBottom } = this.margins;
-		const fixed = sections.every((section) => section.explicit);
+		const slot = async (
+			name: 'header' | 'footer',
+			decoration: typeof this.placedHeader | typeof this.placedFooter,
+			gap: number,
+		) => {
+			if (!decoration) return;
+			const choices = [decoration.node];
+			if (name === 'footer' && firstFooter)
+				choices.unshift(this.placeDecoration(firstFooter, true));
+			const nodes = [];
+			for (const choice of choices) {
+				if (typeof choice === 'function')
+					throw new Error(`Use inline page references in the Direct ${name}.`);
+				this.inspect(choice, name);
+				if (this.diagnostics.errors.length) return;
+				nodes.push(await exportNode(this, choice));
+			}
+			return { height: decoration.options.height, gap, nodes };
+		};
+		const header = await slot(
+			'header',
+			this.placedHeader,
+			this.placedHeaderGap,
+		);
+		const footer = await slot(
+			'footer',
+			this.placedFooter,
+			this.placedFooterGap,
+		);
+		if (this.diagnostics.errors.length) return null;
+		this.validateNativeTitles();
+		const margins =
+			marginTop +
+			marginBottom +
+			(header?.height ?? 0) +
+			(footer?.height ?? 0) +
+			this.placedHeaderGap +
+			this.placedFooterGap;
 		const pages = [];
 		for (const [index, section] of sections.entries()) {
 			const { size, explicit, nodes } = section;
 			this.activePageSize = size;
-			const slot = async (
-				name: 'header' | 'footer',
-				decoration: Decoration,
-				height: number | undefined,
-				gap: number,
-			) => {
-				if (typeof decoration === 'function' && !fixed)
-					throw new Error(
-						`Use Ref.page() and Ref.pages() for a flowing ${name} in single-pass rendering.`,
-					);
-				const node =
-					typeof decoration === 'function'
-						? decoration({ pageNumber: index + 1, totalPages: sections.length })
-						: decoration;
-				const choices = [node];
-				if (name === 'footer' && firstFooter) {
-					const first = this.placeDecoration(firstFooter, true);
-					if (typeof first === 'function')
-						throw new Error('Expected a static first footer.');
-					choices.unshift(first);
-				}
-				for (const choice of choices) this.inspect(choice, name);
-				return {
-					height,
-					gap,
-					nodes: await Promise.all(
-						choices.map((choice) => exportNode(this, choice)),
-					),
-				};
-			};
-			const head = this.placedHeader,
-				foot = this.placedFooter;
-			const header =
-				head &&
-				(await slot(
-					'header',
-					head.node,
-					head.options.height,
-					this.placedHeaderGap,
-				));
-			const footer =
-				foot &&
-				(await slot(
-					'footer',
-					foot.node,
-					foot.options.height,
-					this.placedFooterGap,
-				));
-			const margins =
-				marginTop +
-				marginBottom +
-				(header?.height ?? 0) +
-				(footer?.height ?? 0) +
-				this.placedHeaderGap +
-				this.placedFooterGap;
 			checkPageBody(
 				this.contentWidth,
 				this.pageHeight - margins,
@@ -610,7 +590,6 @@ ${this.usesTextLimit ? limitText : ''}${this.useBundledFonts ? text('pdf-lib-tex
 					: undefined;
 			pages.push({ size, explicit, header, footer, body, end });
 		}
-		this.validateNativeTitles();
 		const direct = JSON.stringify({
 			sections: pages,
 			margins: [marginLeft, marginTop, marginRight, marginBottom],

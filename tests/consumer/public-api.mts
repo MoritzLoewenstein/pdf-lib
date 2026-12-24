@@ -48,7 +48,20 @@ const defaults: DocumentMetadata & PageMargins & CellDefaults = {
 	gridCell: { padding: 2 },
 };
 new Typst(defaults);
-new Direct(defaults).add(new Text('Direct'));
+const direct = new Direct(defaults).add(new Text('Direct'));
+direct.setFooter(new Text([Ref.page(), '/', Ref.pages()]));
+// @ts-expect-error Direct pages must be serializable nodes.
+direct.addPage(() => new Text('Page'));
+// @ts-expect-error Direct headers cannot use callbacks.
+direct.setHeader(() => new Text('Header'));
+// @ts-expect-error Direct footers cannot use callbacks.
+direct.setFooter(() => new Text('Footer'));
+const sourceNode = new CustomNode((layout) => layout(new Text('Source')));
+// @ts-expect-error Custom nodes require the source renderer.
+direct.add(sourceNode);
+// @ts-expect-error Direct uploads use the same static page contract.
+new remote.Renderer({ direct: true }).addPage(() => new remote.Text('Page'));
+new remote.Renderer().addPage(() => new remote.Text('Page'));
 new Typst({ pdfStandard: 'ua-1', title: 'Report', lang: 'en' });
 // @ts-expect-error Typst supports PDF/UA-1 only.
 new Typst({ pdfStandard: 'ua-2' });

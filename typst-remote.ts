@@ -219,11 +219,11 @@ export class TableOfContents extends Wrapped<shared.TableOfContents> {
 	}
 }
 
-export class Renderer {
+export class Renderer<Direct extends boolean = boolean> {
 	readonly #document: SourceDocument;
 	#firstFooter?: Node;
 	#pending?: ReturnType<SourceDocument['source']>;
-	constructor(options: RendererOptions = {}) {
+	constructor(options: RendererOptions & { direct?: Direct } = {}) {
 		this.#document = new SourceDocument(options);
 	}
 	get contentWidth() {
@@ -240,7 +240,7 @@ export class Renderer {
 		return this;
 	}
 	addPage(
-		content: Node | (() => Node | Promise<Node>),
+		content: Node | (Direct extends true ? never : () => Node | Promise<Node>),
 		options?: shared.PageOptions,
 	) {
 		this.#document.addPage(

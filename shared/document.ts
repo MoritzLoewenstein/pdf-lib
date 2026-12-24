@@ -286,17 +286,28 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	}
 	addPage(content: PageContent, { size }: PageOptions = {}): this {
 		if (content instanceof Page) size ??= content.settings.size;
-		this.#body.push({
-			content,
-			size: size === undefined ? this.pageSize : pageDimensions(size),
-		});
+		const dimensions =
+			size === undefined ? this.pageSize : pageDimensions(size);
+		if (this.nativeNodes && typeof content === 'function')
+			throw new TypeError(
+				'Direct requires a page node instead of a page factory.',
+			);
+		this.#body.push({ content, size: dimensions });
 		return this;
 	}
 	setHeader(node: Decoration, options: HeaderOptions = {}): this {
+		if (this.nativeNodes && typeof node === 'function')
+			throw new TypeError(
+				'Use Ref.page() and Ref.pages() instead of a header factory in Direct.',
+			);
 		this.header = { node, options };
 		return this;
 	}
 	setFooter(node: Decoration, options: FooterOptions = {}): this {
+		if (this.nativeNodes && typeof node === 'function')
+			throw new TypeError(
+				'Use Ref.page() and Ref.pages() instead of a footer factory in Direct.',
+			);
 		this.footer = { node, options };
 		return this;
 	}
@@ -421,7 +432,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 					);
 				const column = new engine.Column({ id: node.settings.id });
 				const fill = (entries: readonly ContentsEntry[]) => {
-					const grid = node.content(entries);
+					const grid = node.content(entries, defaults.nativeNodes);
 					if (!grid) return;
 					// Headings in a contents layout are not document sections.
 					contentsGrid = grid;
@@ -662,6 +673,10 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 				return container;
 			}
 			if (node instanceof CustomNode) {
+				if (defaults.nativeNodes)
+					throw new TypeError(
+						'Custom nodes require the Typst source renderer.',
+					);
 				if (node.engine !== engine.Node)
 					throw new Error('Custom layout belongs to another engine.');
 				engine.onCustomNode?.();
@@ -710,7 +725,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 		const missingTitle = [...this.#titleParts.keys()].some(
 			(href) => !this.#titles.has(href.slice(1)),
 		);
-		if (this.nativeNodes || links.contents.length || missingTitle) {
+		if (links.contents.length || missingTitle) {
 			for (const entry of entries) {
 				if ('size' in entry && typeof entry.content === 'function') {
 					this.activePageSize = entry.size;
@@ -750,6 +765,20 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	): Promise<T> {
 		const header = new DecorationHeights('header');
 		const footer = new DecorationHeights('footer');
+		if (this.nativeNodes) {
+			const start = performance.now();
+			metrics.renderPasses++;
+			try {
+				return await render(header, footer);
+			} finally {
+				this.#titleParts.clear();
+				this.#titles.clear();
+				metrics.passes.push({
+					durationMs: performance.now() - start,
+					reasons: [],
+				});
+			}
+		}
 		const destinations = new Map<string, LinkContext>();
 		const warnings = diagnostics.warnings.length;
 		// Rebuild placements: splitting can consume nodes, and page counts can change.
@@ -767,7 +796,6 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			let result: T;
 			try {
 				result = await render(header, footer);
-				if (this.nativeNodes) return result;
 				// A lazy page or decoration can introduce a reference after placeBody.
 				for (const [href, part] of this.#titleParts) {
 					const id = href.slice(1);

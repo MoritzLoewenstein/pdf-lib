@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) struct Layout<'a, 'b, 'c> {
     pub engine: &'a mut Engine<'b>,
+    pub errors: &'a mut typst::ecow::EcoVec<SourceDiagnostic>,
     pub styles: StyleChain<'c>,
     pub height: f64,
     pub page_width: f64,
@@ -101,14 +102,17 @@ impl Node {
         let fit = forced.is_none() && matches!(self.width, Some(Length::Fit | Length::Auto));
         let outer = requested.unwrap_or(available).min(cap);
         let inner = outer - l - r;
-        if inner < -0.01
-            || (outer > available + 0.01 && !matches!(self.body, Kind::Image(_)))
-            || !outer.is_finite()
-        {
-            typst::diag::bail!(
+        let invalid = inner < -0.01 || !outer.is_finite();
+        if invalid || (outer > available + 0.01 && !matches!(self.body, Kind::Image(_))) {
+            let issue = typst::diag::error!(
                 Span::detached(),
                 "horizontal-overflow: {path} exceeds available width"
             );
+            if invalid {
+                return Err(typst::ecow::eco_vec![issue]);
+            }
+            // A valid but oversized box still contributes to its parent's height.
+            ctx.errors.push(issue);
         }
         let mut width = (!fit || cap < available).then_some(outer);
         let mut height = self.height;
@@ -395,7 +399,6 @@ impl Column<'_> {
     ) -> SourceResult<Vec<Item>> {
         let count = nodes.len();
         let mut out = Vec::with_capacity(count);
-        let mut errors = typst::ecow::EcoVec::new();
         let mut previous: Option<f64> = None;
         let space = || Item {
             body: Body::Space(1.),
@@ -458,7 +461,7 @@ impl Column<'_> {
             let mut item = match node.layout(ctx, width, forced, &child_path) {
                 Ok(item) => item,
                 Err(issues) => {
-                    errors.extend(issues);
+                    ctx.errors.extend(issues);
                     continue;
                 }
             };
@@ -519,10 +522,6 @@ impl Column<'_> {
         if self.justify == "center" {
             out.push(space());
         }
-        if errors.is_empty() {
-            Ok(out)
-        } else {
-            Err(errors)
-        }
+        Ok(out)
     }
 }
