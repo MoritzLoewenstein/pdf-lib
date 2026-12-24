@@ -10,28 +10,49 @@ pub(in crate::direct) struct LabelFrame {
 }
 
 impl Item {
+    pub(in crate::direct) fn fitted_label(
+        &self,
+        job: Resources,
+        width: f64,
+    ) -> Option<(&str, Frame)> {
+        let Body::Label(value, size, factor, bold) = &self.body else {
+            return None;
+        };
+        if *size <= 0. || *factor < 1. || value.ends_with(' ') {
+            return None;
+        }
+        let width = self.width.unwrap_or(width).min(width);
+        // Intrinsic widths already have a memoized single-line frame. A
+        // growing track can instead wrap at its final, distributed width.
+        let frame = if self.width.is_some() && width > 0. && text::plain::eligible(value) {
+            text::plain::paragraph(
+                job,
+                value,
+                Abs::pt(*size),
+                factor.to_bits(),
+                *bold,
+                Abs::pt(width),
+            )?
+        } else {
+            text::label_frame(job, value, Abs::pt(*size), factor.to_bits(), *bold)?
+        };
+        (frame.width().to_pt() <= width).then_some((value, frame))
+    }
+
     pub(in crate::direct) fn label_frame(
         &self,
         job: Resources,
         width: f64,
         height: f64,
     ) -> Option<LabelFrame> {
-        let Body::Label(value, size, factor, bold) = &self.body else {
-            return None;
-        };
-        if *size <= 0. || *factor < 1. {
-            return None;
-        }
-        let frame = text::label_frame(job, value, Abs::pt(*size), factor.to_bits(), *bold)?;
-        if frame.width().to_pt() > self.width.unwrap_or(width).min(width)
-            || frame.height().to_pt() > height
-        {
+        let (value, frame) = self.fitted_label(job, width)?;
+        if frame.height().to_pt() > height {
             return None;
         }
         Some(LabelFrame {
             at: Point::zero(),
             frame,
-            paragraph: ParElem::new(TextElem::packed(value.as_str())).pack(),
+            paragraph: ParElem::new(TextElem::packed(value)).pack(),
         })
     }
 }
@@ -139,7 +160,7 @@ impl Grid {
             {
                 return None;
             }
-            height = height.max(item.single_line_height(ctx, *width)?);
+            height = height.max(item.plain_height(ctx, *width)?);
         }
         Some(height)
     }
@@ -318,7 +339,7 @@ fn auto_height(
                     &slot.path,
                 )?)),
             };
-            if let Some(h) = item.height {
+            if let Some(h) = item.height.or_else(|| item.plain_height(ctx, slot.width)) {
                 h
             } else {
                 let mut probe = item.as_ref().clone();

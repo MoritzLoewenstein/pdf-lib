@@ -163,6 +163,36 @@ it('keeps plain label widths, paragraph breaks and pagination across narrow regi
 	);
 });
 
+it('wraps styled paragraphs across runs and keeps one flowing flex cell across pages', async () => {
+	const render = async (renderer: Renderer) => {
+		for (const width of [90, 128.5, 230]) {
+			renderer.add(
+				new Delta(
+					[
+						{ insert: 'Sector 1: ', attributes: { bold: true } },
+						{ insert: 'AV office file. Wide WWW and narrow iii.' },
+						{ insert: ' Reviewed.\n', attributes: { italic: true } },
+					],
+					{ width, fontSize: 11 },
+				),
+			);
+		}
+		const lines = Array.from({ length: 36 }, (_, i) => `Reading ${i}`);
+		renderer.add(
+			new Row([
+				new Column([new Text(lines.join('\n'), { width: 150, flex: 1 })], {
+					flex: 1,
+				}),
+			]),
+		);
+		return extractPdfSnapshot(await renderPdf(renderer));
+	};
+	const options = { size: [260, 210] as const, margin: 15 };
+	expect(await render(new Direct(options))).toEqual(
+		await render(new Renderer(options)),
+	);
+});
+
 it('keeps graphemes and line breaks at the measured ellipsis boundary', async () => {
 	const render = async (renderer: Renderer) => {
 		for (const width of [54, 87.5, 138]) {

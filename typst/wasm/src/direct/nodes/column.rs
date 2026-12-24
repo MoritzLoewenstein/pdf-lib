@@ -107,6 +107,7 @@ impl Item {
                 if region.size != plan.size
                     || styles.get(TextElem::lang) != typst::text::Lang::ENGLISH
                     || styles.get(TextElem::region).is_some()
+                    || styles.get(TextElem::hyphenate).unwrap_or(false)
                     || styles.get(TextElem::dir).resolve(styles) != Dir::LTR
                 {
                     return typst_layout::layout_frame(engine, &plan.body, locator, styles, region);

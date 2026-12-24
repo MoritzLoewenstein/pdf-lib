@@ -217,7 +217,7 @@ See the [implementation guide](docs/implementation.md) for layout responsibiliti
 
 ## Rebuild the bundled engines
 
-- Typst: With `rustup`, install the toolchain in [rust-toolchain.toml](typst/wasm/rust-toolchain.toml), including `wasm32-unknown-unknown` and `rust-docs`. Run `cargo +1.93.0 install --locked wasm-bindgen-cli --version 0.2.130`, then `pnpm run build:typst`. The generated JavaScript and WASM are not checked in.
+- Typst: With `rustup`, install the toolchain in [rust-toolchain.toml](typst/wasm/rust-toolchain.toml), including `wasm32-unknown-unknown` and `rust-docs`. Run `cargo +1.93.0 install --locked wasm-bindgen-cli --version 0.2.130`, then `pnpm run build:typst`. The generated JavaScript and WASM are not checked in. For Direct WASM only, [direct-library.mjs](typst/wasm/direct-library.mjs) copies two pinned Typst crates into `target` to omit scripting globals, source highlighting and citation rules. Review these patches when updating Typst. The source compiler and remote worker use the unmodified crates.
 - Yoga: Run `bash yoga/build.sh` on Linux x64 only when regenerating the checked-in module and notices. The script pins and verifies Yoga and Emscripten.
 
 ## Publish to npm

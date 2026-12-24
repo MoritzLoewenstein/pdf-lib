@@ -810,8 +810,14 @@ impl Line {
         let mut table = vec![];
         let mut grid = vec![];
         let mut header = vec![];
-        let simple_row = row_offset.is_none() && self.simple_row();
-        let mut intrinsic = Vec::new();
+        let flow = self.breakable
+            && self.cells.len() == 1
+            && self.cells[0]
+                .item
+                .as_deref()
+                .is_some_and(|item| !item.unbreakable && item.inset.is_none());
+        let simple_row = row_offset.is_none() && self.simple_row(flow);
+        let mut labels_at_width = Vec::new();
         let uniform = self
             .uniform
             .filter(|_| !self.shaped.is_empty() && self.shaped.len() == self.cells.len());
@@ -832,11 +838,10 @@ impl Line {
         let (mut row, mut col, mut track) = (1, 1, 0usize);
         for (index, mut cell) in self.cells.into_iter().enumerate() {
             if simple_row {
-                // Intrinsic tracks have already measured this label. Leave
-                // growing tracks to Typst: their paragraphs can still wrap.
-                intrinsic.push(match (&self.columns[index], cell.item.as_deref()) {
+                // Both intrinsic and growing tracks now have their final width.
+                labels_at_width.push(match (&self.columns[index], cell.item.as_deref()) {
                     (Some(Track::Fixed(w)), Some(item))
-                        if item.width.is_none() && item.inset.is_none() =>
+                        if item.width.is_none_or(|width| width == *w) && item.inset.is_none() =>
                     {
                         item.label_frame(job, *w, f64::INFINITY)
                     }
@@ -1066,7 +1071,7 @@ impl Line {
                 .with_column_gutter(x)
                 .with_row_gutter(y);
             if simple_row {
-                let plan = frames::RowElem::new(Packed::new(grid), intrinsic);
+                let plan = frames::RowElem::new(Packed::new(grid), labels_at_width, flow);
                 BlockElem::multi_layouter(Packed::new(plan), frames::row).pack()
             } else {
                 grid.pack()

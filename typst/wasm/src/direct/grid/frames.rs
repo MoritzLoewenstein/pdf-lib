@@ -206,7 +206,11 @@ pub(super) fn plain(item: &Item) -> bool {
 }
 
 impl Line {
-    pub(super) fn simple_row(&self) -> bool {
+    pub(super) fn simple_row(&self, flow: bool) -> bool {
+        let paragraph = |body: &Body| {
+            matches!(body, Body::Label(..))
+                || (flow && matches!(body, Body::Text(text) if text.plain_size().is_some()))
+        };
         !self.table
             && self.available.is_none()
             && self.fill.is_none()
@@ -233,17 +237,16 @@ impl Line {
                             && item.fill.is_none()
                             && item.height.is_none()
                             && match &item.body {
-                                Body::Label(..) => true,
                                 Body::Column(items) => {
                                     !items.is_empty()
                                         && items.iter().all(|child| {
-                                            matches!(child.body, Body::Label(..))
+                                            paragraph(&child.body)
                                                 && plain(child)
                                                 && child.height.is_none()
                                                 && child.fill.is_none()
                                         })
                                 }
-                                _ => false,
+                                body => paragraph(body),
                             }
                     })
             })
@@ -258,6 +261,9 @@ pub(super) struct RowElem {
     #[required]
     #[internal]
     labels: Vec<Option<row::LabelFrame>>,
+    #[required]
+    #[internal]
+    flow: bool,
 }
 
 impl Construct for RowElem {
@@ -295,7 +301,8 @@ pub(super) fn row(
     let mut x = Abs::zero();
     let mut labels = plan.labels.iter();
     let english = styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
-        && styles.get(TextElem::region).is_none();
+        && styles.get(TextElem::region).is_none()
+        && !styles.get(TextElem::hyphenate).unwrap_or(false);
     for (i, track) in tracks.cols.iter().enumerate() {
         let Sizing::Rel(length) = track else {
             return fallback(engine);
@@ -305,10 +312,74 @@ pub(super) fn row(
             let Some(cell) = cell.body.to_packed::<GridCell>() else {
                 return fallback(engine);
             };
+            let label = labels.next().and_then(Option::as_ref).filter(|_| english);
+            // A lone automatic cell has no sibling heights to reconcile.
+            // Give Typst the real page sequence once instead of measuring
+            // unbounded, measuring each page, and finally laying it out again.
+            if plan.flow && label.is_none_or(|label| label.frame.height() > regions.size.y) {
+                if regions.expand.y || width > regions.size.x || tracks.cols.len() != 1 {
+                    return fallback(engine);
+                }
+                let mut pod = regions;
+                pod.size.x = width;
+                pod.expand.x = true;
+                let mut frames = typst_layout::layout_fragment(
+                    engine,
+                    &cell.body,
+                    locators.next(&i),
+                    styles,
+                    pod,
+                )?
+                .into_frames();
+                if frames.is_empty()
+                    || frames.iter().zip(pod.iter()).any(|(frame, size)| {
+                        frame.height() <= Abs::zero() || !size.y.fits(frame.height())
+                    })
+                {
+                    return fallback(engine);
+                }
+                let mut cell = cell.clone();
+                cell.is_repeated.set(false);
+                if frames.len() == 1 {
+                    tag_frame(&mut frames[0], cell.pack(), engine, &mut locators, true);
+                } else {
+                    // As in Typst's layout_cell, continuations are logical
+                    // children of one cell, not a new cell on each page.
+                    use typst::introspection::{Tag, TagFlags};
+                    use typst::layout::{FrameParent, Inherit};
+                    let key = typst_utils::hash128(&cell);
+                    let loc = locators.next_location(engine, key, cell.span());
+                    cell.set_location(loc);
+                    let flags = TagFlags {
+                        introspectable: true,
+                        tagged: true,
+                    };
+                    let len = frames.len();
+                    for (index, (frame, size)) in frames.iter_mut().zip(pod.iter()).enumerate() {
+                        frame.set_parent(FrameParent::new(loc, Inherit::Yes));
+                        if index + 1 < len {
+                            frame.size_mut().y.set_max(size.y);
+                        }
+                    }
+                    frames[0].prepend_multiple([
+                        (
+                            Point::zero(),
+                            FrameItem::Tag(Tag::Start(cell.pack(), flags)),
+                        ),
+                        (Point::zero(), FrameItem::Tag(Tag::End(loc, key, flags))),
+                    ]);
+                }
+                tag_frame(
+                    &mut frames[0],
+                    resolved.pack(),
+                    engine,
+                    &mut locators,
+                    false,
+                );
+                return Ok(Fragment::frames(frames));
+            }
             let region = Region::new(Size::new(width, Abs::inf()), Axes::new(true, false));
-            let mut frame = if let Some(Some(label)) = labels.next()
-                && english
-            {
+            let mut frame = if let Some(label) = label {
                 let mut frame = label.frame.clone();
                 tag_frame(
                     &mut frame,

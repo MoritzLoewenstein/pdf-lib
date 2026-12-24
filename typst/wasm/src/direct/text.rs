@@ -499,7 +499,6 @@ pub(super) fn label_styles(size: f64, factor: f64) -> SourceResult<Styles> {
 }
 
 // Compact labels use the bundled family without local language or font overrides.
-#[comemo::memoize]
 pub(super) fn label_font(
     world: Resources<'_>,
     size: Abs,
@@ -513,6 +512,15 @@ pub(super) fn label_font(
         },
         ..Default::default()
     };
+    bundled_font(world, size, variant)
+}
+
+#[comemo::memoize]
+fn bundled_font(
+    world: Resources<'_>,
+    size: Abs,
+    variant: FontVariant,
+) -> Option<typst::text::FontInstance> {
     let id = world.book().select("source sans 3", variant)?;
     Some(
         world
@@ -717,6 +725,17 @@ impl Text {
         if self.factor < 1. {
             typst::diag::bail!(span, "Invalid line height");
         }
+        let styled_lines = self.rich
+            && self.bundled
+            && !self.custom
+            && self.family.eq_ignore_ascii_case("source sans 3")
+            && self.align == "left"
+            && self.lang.is_none()
+            && self.tracking.is_none()
+            && self.leading == 0.
+            && self.top.is_none()
+            && self.bottom.is_none()
+            && self.anchor.is_none();
         let mut styles = Styles::new();
         if let Some(tag) = self.lang {
             language(&mut styles, &tag)?;
@@ -834,6 +853,17 @@ impl Text {
                     }
                     Ok(body)
                 };
+                let simple = styled_lines
+                    && par.heading.is_none()
+                    && par.runs.len() > 1
+                    && par.runs.iter().all(|run| {
+                        run.text.is_ascii()
+                            && run.family.is_none()
+                            && run.page.is_none()
+                            && run.href.is_none()
+                            && !run.underline
+                            && !run.strike
+                    });
                 let runs = paragraph_runs(par.runs)?;
                 if let Some(wrapped) = par.wrapped {
                     reference(runs, paragraph_runs(wrapped)?)
@@ -846,6 +876,7 @@ impl Text {
                         Some("link") => checked_label::<true, false>(paragraph),
                         Some("page") => checked_label::<false, false>(paragraph),
                         _ if par.wrap => wrap(paragraph),
+                        _ if simple => plain::styled_block(paragraph),
                         _ => paragraph.pack(),
                     }
                 }

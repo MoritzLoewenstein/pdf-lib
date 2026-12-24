@@ -36,15 +36,87 @@ pub(in crate::direct) fn eligible(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b" .,;:!?".contains(&c))
 }
 
+fn horizontal(styles: StyleChain) -> bool {
+    styles.get(TextElem::lang) == Lang::ENGLISH
+        && styles.get(TextElem::region).is_none()
+        && styles.get(TextElem::dir).resolve(styles) == Dir::LTR
+        && !styles.get(TextElem::hyphenate).unwrap_or(false)
+}
+
+pub(super) fn styled_block(par: ParElem) -> Content {
+    BlockElem::multi_layouter(Packed::new(par), |par, engine, locator, styles, regions| {
+        if !regions.expand.y
+            && horizontal(styles)
+            && let Some(mut frame) = styled_frame(engine.world, par, styles, regions.size.x)
+            && frame.height() <= regions.size.y
+        {
+            if regions.expand.x {
+                frame.size_mut().x = regions.size.x;
+            }
+            tag_frame(
+                &mut frame,
+                par.pack_ref().clone(),
+                engine,
+                &mut locator.split(),
+                true,
+            );
+            return Ok(Fragment::frame(frame));
+        }
+        typst_layout::layout_fragment(engine, par.pack_ref(), locator, styles, regions)
+    })
+    .pack()
+}
+
+fn styled_frame(
+    world: Resources<'_>,
+    par: &ParElem,
+    styles: StyleChain,
+    width: Abs,
+) -> Option<Frame> {
+    let TopEdge::Length(top) = styles.get(TextElem::top_edge) else {
+        return None;
+    };
+    let BottomEdge::Length(bottom) = styles.get(TextElem::bottom_edge) else {
+        return None;
+    };
+    let size = styles.resolve(TextElem::size);
+    let baseline = top.resolve(styles);
+    let height = baseline - bottom.resolve(styles);
+    let runs = &par.body.to_packed::<SequenceElem>()?.children;
+    let mut items = Vec::with_capacity(runs.len());
+    let mut value = String::new();
+    for part in runs {
+        let run = part.to_packed::<typst::foundations::StyledElem>()?;
+        let text = run.child.to_packed::<TextElem>()?.text.as_str();
+        // A style change inside a word can affect kerning across the boundary.
+        if text.is_empty() || (!value.is_empty() && !value.ends_with(' ') && !text.starts_with(' '))
+        {
+            return None;
+        }
+        value.push_str(text);
+        let style = styles.chain(&run.styles);
+        let font = bundled_font(world, size, typst::text::variant(style))?;
+        let shaped = shape_latin_run(&font, text)?;
+        items.push(text_item(
+            font,
+            size,
+            style.get_cloned(TextElem::fill),
+            text,
+            &shaped,
+        )?);
+    }
+    if !eligible(&value) || !space_breaks(&value) {
+        return None;
+    }
+    compose(&items, width, baseline, height)
+}
+
 pub(in crate::direct) fn block(value: String, size: f64, factor: f64, bold: bool) -> BlockElem {
     let plan = Packed::new(PlainElem::new(value, Abs::pt(size), factor.to_bits(), bold));
     BlockElem::multi_layouter(plan, |plan, engine, locator, styles, regions| {
         if !regions.expand.y
             && regions.size.x > Abs::zero()
-            && styles.get(TextElem::lang) == Lang::ENGLISH
-            && styles.get(TextElem::region).is_none()
-            && styles.get(TextElem::dir).resolve(styles) == Dir::LTR
-            && !styles.get(TextElem::hyphenate).unwrap_or(false)
+            && horizontal(styles)
             && let Some(mut frame) = paragraph(
                 engine.world,
                 &plan.value,
@@ -73,7 +145,7 @@ pub(in crate::direct) fn block(value: String, size: f64, factor: f64, bold: bool
 }
 
 #[comemo::memoize]
-fn paragraph(
+pub(in crate::direct) fn paragraph(
     world: Resources<'_>,
     value: &str,
     size: Abs,
@@ -98,30 +170,69 @@ fn paragraph(
     if !space_breaks(value) {
         return None;
     }
+    compose(&[item], width, baseline, height)
+}
 
-    let mut start = 0;
+// Break at the last fitting space across all runs, then emit one text item
+// per style on that line. A run boundary by itself is not a line break.
+fn compose(items: &[TextItem], width: Abs, baseline: Abs, height: Abs) -> Option<Frame> {
+    let mut frame = Frame::soft(Size::zero());
+    frame.set_baseline(baseline);
+    let mut start = (0, 0);
     let mut used = Em::zero();
     let mut last = None;
-    for (i, glyph) in item.glyphs.iter().enumerate() {
-        if value.as_bytes()[glyph.range.start as usize] == b' ' && i + 1 < item.glyphs.len() {
-            last = Some((i + 1, used + glyph.x_advance));
-        }
-        used += glyph.x_advance;
-        if !width.fits(used.at(size)) {
-            let (end, previous) = last.take()?;
-            push_line(&mut frame, &item, start, end, height);
-            start = end;
-            used -= previous;
-            if !width.fits(used.at(size)) {
-                return None;
+    let end = (items.len() - 1, items.last()?.glyphs.len());
+    for (run, item) in items.iter().enumerate() {
+        for (i, glyph) in item.glyphs.iter().enumerate() {
+            used += glyph.x_advance;
+            if item.text.as_bytes()[glyph.range.start as usize] == b' ' && (run, i + 1) != end {
+                last = Some(((run, i + 1), used));
+            }
+            if !width.fits(used.at(item.size)) {
+                let (boundary, previous) = last.take()?;
+                push_line(&mut frame, items, start, boundary, height, true);
+                start = boundary;
+                used -= previous;
+                if !width.fits(used.at(item.size)) {
+                    return None;
+                }
             }
         }
     }
-    push_line(&mut frame, &item, start, item.glyphs.len(), height);
+    push_line(&mut frame, items, start, end, height, false);
     Some(frame)
 }
 
-fn push_line(frame: &mut Frame, item: &TextItem, start: usize, end: usize, height: Abs) {
+fn push_line(
+    frame: &mut Frame,
+    items: &[TextItem],
+    first: (usize, usize),
+    last: (usize, usize),
+    height: Abs,
+    trim: bool,
+) {
+    let mut x = Abs::zero();
+    let y = frame.height() + frame.baseline();
+    for (i, item) in items.iter().enumerate().take(last.0 + 1).skip(first.0) {
+        let start = if i == first.0 { first.1 } else { 0 };
+        let end = if i == last.0 {
+            last.1
+        } else {
+            item.glyphs.len()
+        };
+        if start == end {
+            continue;
+        }
+        let line = slice(item, start, end, trim && i == last.0);
+        let pos = Point::new(x, y);
+        x += line.width();
+        frame.push(pos, FrameItem::Text(line));
+    }
+    frame.size_mut().y += height;
+    frame.size_mut().x.set_max(x);
+}
+
+fn slice(item: &TextItem, start: usize, end: usize, trim: bool) -> TextItem {
     let mut glyphs = item.glyphs[start..end].to_vec();
     let offset = glyphs[0].range.start;
     let limit = glyphs.last().unwrap().range.end;
@@ -130,10 +241,10 @@ fn push_line(frame: &mut Frame, item: &TextItem, start: usize, end: usize, heigh
         glyph.range.end -= offset;
     }
     // Keep the breaking space for copy/paste, without advancing the line.
-    if end < item.glyphs.len() {
+    if trim {
         glyphs.last_mut().unwrap().x_advance = Em::zero();
     }
-    let line = TextItem {
+    TextItem {
         text: item.text[offset as usize..limit as usize].into(),
         glyphs,
         font: item.font.clone(),
@@ -142,13 +253,5 @@ fn push_line(frame: &mut Frame, item: &TextItem, start: usize, end: usize, heigh
         region: item.region,
         fill: item.fill.clone(),
         stroke: None,
-    };
-    if start > 0 {
-        frame.size_mut().y += height;
     }
-    frame.size_mut().x.set_max(line.width());
-    frame.push(
-        Point::with_y(frame.height() - height + frame.baseline()),
-        FrameItem::Text(line),
-    );
 }

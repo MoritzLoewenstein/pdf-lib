@@ -257,7 +257,7 @@ impl Node {
                         let basis = if matches!(item.body, Body::Space(_)) {
                             0.
                         } else if let Some(h) =
-                            item.height.or_else(|| item.single_line_height(ctx, inner))
+                            item.height.or_else(|| item.plain_height(ctx, inner))
                         {
                             h
                         } else {
@@ -371,7 +371,7 @@ impl Node {
 }
 
 impl Item {
-    pub(super) fn single_line_height(&self, ctx: &Layout, width: f64) -> Option<f64> {
+    pub(super) fn plain_height(&self, ctx: &Layout, width: f64) -> Option<f64> {
         if self.height.is_some()
             || self.minimum.is_some()
             || self.limit.is_some()
@@ -380,22 +380,18 @@ impl Item {
             || self.id.is_some()
             || self.href.is_some()
             || ctx.styles.get(TextElem::lang) != typst::text::Lang::ENGLISH
+            || ctx.styles.get(TextElem::region).is_some()
+            || ctx.styles.get(TextElem::hyphenate).unwrap_or(false)
+            || self.width.is_some_and(|w| w > width)
         {
             return None;
         }
         if let Body::Grid(grid) = &self.body {
             return grid.label_row_height(ctx);
         }
-        let Body::Label(value, size, factor, bold) = &self.body else {
-            return None;
-        };
-        if *size <= 0. || *factor < 1. {
-            return None;
-        }
-        // Only a proven single line has the fixed edge metrics from label_styles.
-        let advance = text::label_width(ctx.engine.world, value, Abs::pt(*size), *bold)?;
-        (advance.to_pt() <= self.width.unwrap_or(width).min(width))
-            .then(|| (factor / 2. + 0.312) * size - (0.312 - factor / 2.) * size)
+        // Use the same memoized frame as final layout, including wrapped lines.
+        let (_, frame) = self.fitted_label(ctx.engine.world, width)?;
+        Some(frame.height().to_pt())
     }
 
     fn natural_height(&self, ctx: &mut Layout, width: f64) -> SourceResult<f64> {

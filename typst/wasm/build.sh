@@ -21,5 +21,6 @@ build() {
         --remove-name-section
 }
 build compiler
-build direct --features direct-wasm --config direct.toml
+direct_paths=$(node direct-library.mjs)
+build direct --features direct-wasm --config direct.toml --config "$direct_paths"
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" RUST_LIBRARY_COPYRIGHT.html
