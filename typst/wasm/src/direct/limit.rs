@@ -3,7 +3,7 @@ use typst::foundations::{
     Args, Construct, NativeFunc, Recipe, Selector, StyledElem, Transformation,
 };
 use typst::layout::{
-    Angle, BoxElem, Frame, FrameItem, HAlignment, HideElem, RotateElem, VAlignment,
+    Angle, BoxElem, Fragment, Frame, FrameItem, HAlignment, HideElem, RotateElem, VAlignment,
 };
 use typst::text::LinebreakElem;
 use unicode_segmentation::UnicodeSegmentation;
@@ -202,11 +202,32 @@ fn limit_paragraph(config: Content, paragraph: Content) -> SourceResult<Content>
             width,
             first: Abs::zero(),
             advance: data.advance,
+            fitted: None,
         };
         if data.available.is_some() || data.clamp.is_some_and(|n| n > 1 && !data.nowrap) {
             probe.first = probe.measure("H", Abs::inf())?.y;
         }
         let body = probe.render(data)?;
+        // A plain, left-aligned paragraph has the same glyph positions in its
+        // natural and expanded regions. Never copy measurement locations or
+        // bypass Typst's pagination when the paragraph needs another region.
+        if let Some(mut frame) = probe.fitted
+            && !data.text.contains('\n')
+            && !frame.is_empty()
+            && frame.height() <= regions.size.y
+            && frame.width() <= regions.size.x
+            && !regions.expand.y
+            && !styles.get(ParElem::justify)
+            && styles.get(AlignElem::alignment).x() == Some(HAlignment::Left)
+            && frame
+                .items()
+                .all(|(_, item)| matches!(item, FrameItem::Text(_)))
+        {
+            if regions.expand.x {
+                frame.size_mut().x = regions.size.x;
+            }
+            return Ok(Fragment::frame(frame));
+        }
         typst_layout::layout_fragment(engine, &body, locator, styles, regions)
     });
     let body = block.pack().styled_with_map(run.styles.clone());
@@ -223,6 +244,7 @@ struct Probe<'a, 'b, 'c> {
     width: Abs,
     first: Abs,
     advance: Abs,
+    fitted: Option<Frame>,
 }
 
 impl Probe<'_, '_, '_> {
@@ -253,14 +275,19 @@ impl Probe<'_, '_, '_> {
         let mut probe = Probe {
             engine: self.engine,
             styles: self.styles.chain(&styles),
+            fitted: None,
             ..*self
         };
         Ok(probe.measure(s, self.width + Abs::pt(0.01))?.x > self.width + Abs::pt(0.005))
     }
 
     fn fits(&mut self, s: &str, count: usize) -> SourceResult<bool> {
-        let size = self.measure(s, if count == 1 { Abs::inf() } else { self.width })?;
-        self.size_fits(s, count, size)
+        let frame = self.frame(s, if count == 1 { Abs::inf() } else { self.width })?;
+        let fits = self.size_fits(s, count, frame.size())?;
+        if fits {
+            self.fitted = Some(frame);
+        }
+        Ok(fits)
     }
 
     fn size_fits(&mut self, s: &str, count: usize, size: Size) -> SourceResult<bool> {
@@ -333,6 +360,7 @@ impl Probe<'_, '_, '_> {
             &measured_here
         };
         if (!force || marker.is_none()) && self.size_fits(s, count, frame.size())? {
+            self.fitted = Some(frame.clone());
             return Ok(s.into());
         }
         let Some(suffix) = marker else {
@@ -379,6 +407,7 @@ impl Probe<'_, '_, '_> {
         let last = if self.single(suffix)? { suffix } else { "" };
         if count > 1 && !suffix.is_empty() {
             let earlier = self.shorten(s, true, count - 1, Some(""), None)?;
+            self.fitted = None;
             return Ok(format!("{earlier}\n{last}"));
         }
         Ok(last.into())
@@ -493,6 +522,9 @@ impl Probe<'_, '_, '_> {
                     )?;
                     &shortened[..]
                 } else {
+                    if output.is_empty() && !more {
+                        self.fitted = measured;
+                    }
                     part
                 };
                 for line in text.split('\n') {
@@ -510,6 +542,9 @@ impl Probe<'_, '_, '_> {
                     });
                 }
                 if used >= remaining {
+                    if output.len() != 1 {
+                        self.fitted = None;
+                    }
                     return Ok(Content::sequence(output));
                 }
                 remaining -= used;

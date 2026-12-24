@@ -192,7 +192,7 @@ fn latin_plan(font: &typst::text::FontInstance) -> std::sync::Arc<rustybuzz::Sha
     ))
 }
 
-fn latin_advance(font: &typst::text::FontInstance, size: Abs, label: &str) -> Option<Abs> {
+fn shape_latin(font: &typst::text::FontInstance, label: &str) -> Option<rustybuzz::GlyphBuffer> {
     if label.is_empty()
         || label.trim() != label
         || !label.bytes().all(|c| c.is_ascii_graphic() || c == b' ')
@@ -209,13 +209,17 @@ fn latin_advance(font: &typst::text::FontInstance, size: Abs, label: &str) -> Op
         .glyph_infos()
         .iter()
         .all(|g| g.glyph_id != 0)
-        .then(|| {
-            shaped
-                .glyph_positions()
-                .iter()
-                .map(|g| font.to_em(g.x_advance).at(size))
-                .sum()
-        })
+        .then_some(shaped)
+}
+
+fn latin_advance(font: &typst::text::FontInstance, size: Abs, label: &str) -> Option<Abs> {
+    Some(
+        shape_latin(font, label)?
+            .glyph_positions()
+            .iter()
+            .map(|g| font.to_em(g.x_advance).at(size))
+            .sum(),
+    )
 }
 
 impl Job<'_> {

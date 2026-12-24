@@ -11,6 +11,38 @@ struct Slot {
     natural_height: Option<f64>,
 }
 
+impl Grid {
+    // Cross-axis alignment doesn't affect the natural height of an auto row.
+    // Require the final fixed tracks, not the width used for intrinsic layout.
+    pub(in crate::direct) fn label_row_height(&self, ctx: &Layout) -> Option<f64> {
+        let [line] = self.lines.as_slice() else {
+            return None;
+        };
+        if !self.row
+            || !matches!(line.rows.as_slice(), [None])
+            || line.cells.is_empty()
+            || line.columns.len() != line.cells.len()
+        {
+            return None;
+        }
+        let mut height = 0_f64;
+        for (track, cell) in line.columns.iter().zip(&line.cells) {
+            let Some(Track::Fixed(width)) = track else {
+                return None;
+            };
+            let item = cell.item.as_deref()?;
+            if cell.inset != [0.; 4]
+                || !matches!(item.body, Body::Label(..))
+                || !frames::plain(item)
+            {
+                return None;
+            }
+            height = height.max(item.single_line_height(ctx, *width)?);
+        }
+        Some(height)
+    }
+}
+
 // Only intrinsic children need layout before line breaking. Keep the result so
 // nested fit-content rows are laid out once, not twice at each nesting level.
 fn prepare(

@@ -252,10 +252,14 @@ impl Node {
                     let mut weight = 0.;
                     let mut bases = Vec::with_capacity(items.len());
                     for item in &items {
-                        let basis = match (&item.body, item.height) {
-                            (Body::Space(_), _) => 0.,
-                            (_, Some(h)) => h,
-                            _ => item.natural_height(ctx, inner)?,
+                        let basis = if matches!(item.body, Body::Space(_)) {
+                            0.
+                        } else if let Some(h) =
+                            item.height.or_else(|| item.single_line_height(ctx, inner))
+                        {
+                            h
+                        } else {
+                            item.natural_height(ctx, inner)?
                         };
                         used += basis + item.gap;
                         weight += item.grow.unwrap_or_default();
@@ -365,6 +369,33 @@ impl Node {
 }
 
 impl Item {
+    pub(super) fn single_line_height(&self, ctx: &Layout, width: f64) -> Option<f64> {
+        if self.height.is_some()
+            || self.minimum.is_some()
+            || self.limit.is_some()
+            || self.inset.is_some()
+            || self.background.is_some()
+            || self.id.is_some()
+            || self.href.is_some()
+            || ctx.styles.get(TextElem::lang) != typst::text::Lang::ENGLISH
+        {
+            return None;
+        }
+        if let Body::Grid(grid) = &self.body {
+            return grid.label_row_height(ctx);
+        }
+        let Body::Label(value, size, factor, bold) = &self.body else {
+            return None;
+        };
+        if *size <= 0. || *factor < 1. {
+            return None;
+        }
+        // Only a proven single line has the fixed edge metrics from label_styles.
+        let advance = text::label_width(ctx.engine.world, value, Abs::pt(*size), *bold)?;
+        (advance.to_pt() <= self.width.unwrap_or(width).min(width))
+            .then(|| (factor / 2. + 0.312) * size - (0.312 - factor / 2.) * size)
+    }
+
     fn natural_height(&self, ctx: &mut Layout, width: f64) -> SourceResult<f64> {
         let mut probe = self.clone();
         probe.grow = None;

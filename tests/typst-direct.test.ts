@@ -150,6 +150,7 @@ it('keeps graphemes and line breaks at the measured ellipsis boundary', async ()
 			renderer.add(
 				new Text(text, { ...style, whiteSpace: 'nowrap' }),
 				new Text(text, { ...style, lineClamp: 2 }),
+				new Text(text, { ...style, lineClamp: 3, textAlign: 'justify' }),
 				new Text(`First\n${text}`, { ...style, height: 28 }),
 			);
 		}
@@ -179,6 +180,44 @@ it('wraps a long word across styled runs and preserves intrinsic label widths', 
 	expect(await render(new Direct(options))).toEqual(
 		await render(new Renderer(options)),
 	);
+});
+
+it('preserves glyph clusters, cell tags and flex positions after a uniform table', async () => {
+	const render = async (renderer: Renderer) => {
+		renderer.add(
+			new Table(
+				['AV office', 'North 123', 'file', 'To West'].map(
+					(label) => new Cell(label),
+				),
+				{
+					gridTemplateColumns: [92, '1fr'],
+					cell: { padding: 4, backgroundColor: '#eefedd' },
+				},
+			),
+			new Column(
+				[
+					new Row([new Text('Station')], { flex: 1, alignItems: 'center' }),
+					new Text('Reviewed', { flex: 2, fontSize: 15 }),
+				],
+				{ height: 109 },
+			),
+		);
+		const pdf = await renderPdf(renderer);
+		const page = await firstPage(new Uint8Array(pdf.slice(0)));
+		const cell = {
+			role: 'TD',
+			children: [{ type: 'content', id: expect.any(String) }],
+		};
+		const row = { role: 'TR', children: [cell, cell] };
+		expect(page.structure.children[0]).toMatchObject({
+			role: 'Document',
+			children: expect.arrayContaining([
+				{ role: 'Table', children: [row, row] },
+			]),
+		});
+		return extractPdfSnapshot(pdf);
+	};
+	expect(await render(new Direct())).toEqual(await render(new Renderer()));
 });
 
 it('preserves the fill bounds and reading order of padded grid cells', async () => {

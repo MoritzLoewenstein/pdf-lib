@@ -1,8 +1,164 @@
-//! Compose already-sized tracks. Typst still shapes every paragraph and owns
-//! all pagination; no measured frame (or its locations) is reused at another site.
+//! Compose already-sized tracks. Typst owns pagination and cell semantics.
 use super::*;
 use typst::foundations::{Resolve, Synthesize};
-use typst::layout::{Fragment, Frame, Regions};
+use typst::layout::{Fragment, Frame, FrameItem, Regions};
+use typst::visualize::{FixedStroke, Geometry};
+
+#[typst::foundations::elem(Construct)]
+struct UniformElem {
+    #[required]
+    #[internal]
+    body: Content,
+    #[required]
+    #[internal]
+    labels: Vec<Frame>,
+    #[required]
+    #[internal]
+    widths: Vec<Abs>,
+    #[required]
+    #[internal]
+    inset: Point,
+    #[required]
+    #[internal]
+    height: Abs,
+    #[required]
+    #[internal]
+    stroke: Abs,
+}
+
+impl Construct for UniformElem {
+    fn construct(_: &mut Engine, args: &mut Args) -> SourceResult<Content> {
+        typst::diag::bail!(args.span, "Internal uniform grid");
+    }
+}
+
+// Only whole, single-line grids have a known height before pagination. Keep
+// the original semantic element for synthesis and for any region that splits.
+pub(super) fn uniform(body: Content, style: Uniform, labels: Vec<Frame>) -> Content {
+    let [l, t, r, b] = style.inset.map(Abs::pt);
+    let widths = style
+        .widths
+        .into_iter()
+        .map(|w| Abs::pt(w) + l + r)
+        .collect();
+    let height = labels[0].height() + t + b;
+    let plan = UniformElem::new(
+        body,
+        labels,
+        widths,
+        Point::new(l, t),
+        height,
+        Abs::pt(style.stroke),
+    );
+    BlockElem::multi_layouter(
+        Packed::new(plan),
+        |plan, engine, locator, styles, regions| {
+            let columns = plan.widths.len();
+            let rows = plan.labels.len() / columns;
+            let size = Size::new(plan.widths.iter().copied().sum(), plan.height * rows as f64);
+            if size.y > regions.size.y
+                || size.x > regions.size.x + Abs::pt(0.001)
+                || regions.expand.y
+                || styles.get(TextElem::dir).resolve(styles) != Dir::LTR
+            {
+                return typst_layout::layout_fragment(engine, &plan.body, locator, styles, regions);
+            }
+            let mut body = plan.body.clone();
+            let grid = if let Some(table) = body.to_packed_mut::<TableElem>() {
+                table.synthesize(engine, styles)?;
+                table.grid.as_ref().unwrap()
+            } else {
+                let grid = body.to_packed_mut::<GridElem>().unwrap();
+                grid.synthesize(engine, styles)?;
+                grid.grid.as_ref().unwrap()
+            };
+            // Fractional tracks fill their final region. A nested layout can
+            // supply a wider region than the one used for the fit check.
+            if (size.x - regions.size.x).abs() > Abs::pt(0.001)
+                && grid.cols.iter().any(|col| matches!(col, Sizing::Fr(_)))
+            {
+                return typst_layout::layout_fragment(engine, &plan.body, locator, styles, regions);
+            }
+            let mut locators = locator.split();
+            let mut output = Frame::soft(size);
+            let mut paint = Vec::new();
+            let mut x = Abs::zero();
+            for (i, entry) in grid.entries.iter().enumerate() {
+                let cell = entry.as_cell().unwrap();
+                let mut tag = cell.body.clone();
+                if let Some(cell) = tag.to_packed_mut::<TableCell>() {
+                    cell.is_repeated.set(false);
+                } else {
+                    tag.to_packed_mut::<GridCell>()
+                        .unwrap()
+                        .is_repeated
+                        .set(false);
+                }
+                let col = i % columns;
+                if col == 0 {
+                    x = Abs::zero();
+                }
+                let pos = Point::new(x, plan.height * (i / columns) as f64);
+                x += plan.widths[col];
+                let cell_size = Size::new(plan.widths[col], plan.height);
+                if let Some(fill) = &cell.fill {
+                    paint.push((
+                        pos,
+                        FrameItem::Shape(
+                            Geometry::Rect(cell_size).filled(fill.clone()),
+                            Span::detached(),
+                        ),
+                    ));
+                }
+                let mut frame = Frame::soft(cell_size);
+                frame.push_frame(plan.inset, plan.labels[i].clone());
+                tag_frame(&mut frame, tag, engine, &mut locators, true);
+                output.push_frame(pos, frame);
+            }
+            if plan.stroke > Abs::zero() {
+                let stroke = FixedStroke {
+                    thickness: plan.stroke,
+                    ..Default::default()
+                };
+                let half = plan.stroke / 2.;
+                // Typst paints both sides of each zero-width gutter. Merging
+                // adjacent strokes changes antialiasing at fractional positions.
+                let vertical = Geometry::Line(Point::with_y(plan.height + plan.stroke))
+                    .stroked(stroke.clone());
+                let mut x = Abs::zero();
+                for &width in &plan.widths {
+                    for edge in [x, x + width] {
+                        for row in 0..rows {
+                            paint.push((
+                                Point::new(edge, plan.height * row as f64 - half),
+                                FrameItem::Shape(vertical.clone(), Span::detached()),
+                            ));
+                        }
+                    }
+                    x += width;
+                }
+                for row in 0..rows {
+                    for edge in [row, row + 1] {
+                        let mut x = Abs::zero();
+                        for &width in &plan.widths {
+                            let line = Geometry::Line(Point::with_x(width + plan.stroke))
+                                .stroked(stroke.clone());
+                            paint.push((
+                                Point::new(x - half, plan.height * edge as f64),
+                                FrameItem::Shape(line, Span::detached()),
+                            ));
+                            x += width;
+                        }
+                    }
+                }
+            }
+            output.prepend_multiple(paint);
+            tag_frame(&mut output, body, engine, &mut locators, false);
+            Ok(Fragment::frame(output))
+        },
+    )
+    .pack()
+}
 
 pub(super) fn plain(item: &Item) -> bool {
     item.limit.is_none()

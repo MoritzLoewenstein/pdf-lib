@@ -488,7 +488,7 @@ pub(super) fn label_styles(size: f64, factor: f64) -> SourceResult<Styles> {
 
 // Compact labels use the bundled family without local language or font overrides.
 #[comemo::memoize]
-pub(super) fn label_width(world: Resources<'_>, value: &str, size: Abs, bold: bool) -> Option<Abs> {
+fn label_font(world: Resources<'_>, size: Abs, bold: bool) -> Option<typst::text::FontInstance> {
     let variant = FontVariant {
         weight: if bold {
             FontWeight::BOLD
@@ -498,10 +498,67 @@ pub(super) fn label_width(world: Resources<'_>, value: &str, size: Abs, bold: bo
         ..Default::default()
     };
     let id = world.book().select("source sans 3", variant)?;
-    let font = world
-        .font(id)?
-        .instantiate(variant, size, &Default::default());
-    latin_advance(&font, size, value)
+    Some(
+        world
+            .font(id)?
+            .instantiate(variant, size, &Default::default()),
+    )
+}
+
+#[comemo::memoize]
+pub(super) fn label_width(world: Resources<'_>, value: &str, size: Abs, bold: bool) -> Option<Abs> {
+    latin_advance(&label_font(world, size, bold)?, size, value)
+}
+
+// Uniform cells have no local styling or inline objects. Keep the advances,
+// offsets and cluster ranges from the fit check for PDF output and extraction.
+#[comemo::memoize]
+pub(super) fn label_frame(
+    world: Resources<'_>,
+    value: &str,
+    size: Abs,
+    factor: u64,
+    bold: bool,
+) -> Option<typst::layout::Frame> {
+    use typst::layout::{Frame, FrameItem};
+    use typst::text::{Glyph, TextItem};
+    let end = u16::try_from(value.len()).ok()?;
+    let font = label_font(world, size, bold)?;
+    let shaped = shape_latin(&font, value)?;
+    let infos = shaped.glyph_infos();
+    let mut glyphs = Vec::with_capacity(infos.len());
+    for (i, (info, pos)) in infos.iter().zip(shaped.glyph_positions()).enumerate() {
+        let start = info.cluster as u16;
+        let next = infos.get(i + 1).map_or(end, |g| g.cluster as u16);
+        if next <= start || pos.y_offset != 0 || pos.y_advance != 0 {
+            return None;
+        }
+        glyphs.push(Glyph {
+            id: info.glyph_id as u16,
+            x_advance: font.to_em(pos.x_advance),
+            x_offset: font.to_em(pos.x_offset),
+            y_advance: Em::zero(),
+            y_offset: Em::zero(),
+            range: start..next,
+            span: (Span::detached(), start),
+        });
+    }
+    let item = TextItem {
+        font,
+        size,
+        glyphs,
+        text: value.into(),
+        lang: Lang::ENGLISH,
+        region: None,
+        fill: Color::BLACK.into(),
+        stroke: None,
+    };
+    let half = f64::from_bits(factor) / 2.;
+    let baseline = size * (half + 0.312);
+    let mut frame = Frame::soft(Size::new(item.width(), baseline - size * (0.312 - half)));
+    frame.set_baseline(baseline);
+    frame.push(Point::with_y(baseline), FrameItem::Text(item));
+    Some(frame)
 }
 
 // Reuse the paragraph, not its layout: each flex track supplies its own width.

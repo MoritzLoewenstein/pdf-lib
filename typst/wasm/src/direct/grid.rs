@@ -33,6 +33,8 @@ pub(super) struct Grid {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Line {
     labels: Option<[f64; 2]>,
+    #[serde(skip)]
+    shaped: Vec<typst::layout::Frame>,
     uniform: Option<Uniform>,
     background: Option<image::Background>,
     #[serde(skip)]
@@ -215,6 +217,7 @@ impl Input {
             available: Some(page),
             row_gap: if self.contents { 0. } else { self.row_gap },
             labels: self.labels,
+            shaped: Vec::new(),
             uniform: self.uniform,
             background: self.background,
             fill: self.fill,
@@ -401,6 +404,21 @@ impl Grid {
                     typst::diag::bail!(Span::detached(), "Invalid cell widths");
                 }
                 let props = text::label_styles(size, factor)?;
+                line.shaped.clear();
+                let direct = line.header == 0
+                    && line.background.is_none()
+                    && line.cells.len() == line.rows.len() * line.columns.len()
+                    && line.cells.iter().all(|cell| {
+                        cell.span.is_none()
+                            && cell.background.is_none()
+                            && cell.item.is_none()
+                            && cell.text.is_none()
+                    })
+                    && line.row_gap == 0.
+                    && line.gutters.iter().all(|gap| *gap == 0.)
+                    && line.rows.iter().all(Option::is_none)
+                    && styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
+                    && styles.get(TextElem::region).is_none();
                 let limit = line
                     .available
                     .map(|h| h - uniform.inset[1] - uniform.inset[3]);
@@ -411,6 +429,21 @@ impl Grid {
                     cell.inset = uniform.inset;
                     cell.align = uniform.align.clone();
                     cell.stroke = uniform.stroke;
+                    if direct
+                        && cell.limit.or(limit).is_none_or(|h| size * factor <= h)
+                        && let Some(frame) = text::label_frame(
+                            engine.world,
+                            label,
+                            Abs::pt(size),
+                            factor.to_bits(),
+                            false,
+                        )
+                        && frame.width().to_pt() < width
+                    {
+                        cell.fits = true;
+                        line.shaped.push(frame);
+                        continue;
+                    }
                     if styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
                         && cell.limit.or(limit).is_none_or(|h| size * factor <= h)
                         && text::label_width(engine.world, label, Abs::pt(size), false)
@@ -775,6 +808,9 @@ impl Line {
         let mut grid = vec![];
         let mut header = vec![];
         let simple_row = row_offset.is_none() && self.simple_row();
+        let uniform = self
+            .uniform
+            .filter(|_| !self.shaped.is_empty() && self.shaped.len() == self.cells.len());
         // Plain cells share their entire paragraph style. Rich runs, links and
         // custom faces continue to carry their own styles.
         let labels = self
@@ -990,7 +1026,7 @@ impl Line {
                 .collect(),
         );
         let y = TrackSizings(std::iter::once(Sizing::Rel(Abs::pt(self.row_gap).into())).collect());
-        Ok(if self.table {
+        let body = if self.table {
             if !header.is_empty() {
                 table.insert(
                     0,
@@ -1014,6 +1050,11 @@ impl Line {
             } else {
                 grid.pack()
             }
+        };
+        Ok(if let Some(style) = uniform {
+            frames::uniform(body, style, self.shaped)
+        } else {
+            body
         })
     }
 }
