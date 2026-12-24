@@ -177,14 +177,18 @@ it('wraps styled paragraphs across runs and keeps one flowing flex cell across p
 				),
 			);
 		}
-		const lines = Array.from({ length: 36 }, (_, i) => `Reading ${i}`);
-		renderer.add(
-			new Row([
-				new Column([new Text(lines.join('\n'), { width: 150, flex: 1 })], {
-					flex: 1,
-				}),
-			]),
-		);
+		// The page fits ten lines. A lone final line must bring its predecessor.
+		for (const [index, count] of [36, 11, 12].entries()) {
+			if (index > 0) renderer.add(new PageBreak());
+			const lines = Array.from({ length: count }, (_, i) => `Reading ${i}`);
+			const text = new Text(lines.join('\n'), {
+				width: 150,
+				flex: 1,
+				fontSize: 12,
+				lineHeight: 1.5,
+			});
+			renderer.add(new Row([new Column([text], { flex: 1 })]));
+		}
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
 	const options = { size: [260, 210] as const, margin: 15 };

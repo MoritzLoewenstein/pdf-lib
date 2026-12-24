@@ -169,6 +169,22 @@ type Resources<'a> = Tracked<'a, dyn World + 'a>;
 // its own location, including repeated cells and decorative backgrounds.
 fn tag_frame(
     frame: &mut typst::layout::Frame,
+    elem: Content,
+    engine: &mut Engine,
+    locators: &mut typst::introspection::SplitLocator,
+    introspectable: bool,
+) {
+    tag_frames(
+        std::slice::from_mut(frame),
+        elem,
+        engine,
+        locators,
+        introspectable,
+    );
+}
+
+fn tag_frames(
+    frames: &mut [typst::layout::Frame],
     mut elem: Content,
     engine: &mut Engine,
     locators: &mut typst::introspection::SplitLocator,
@@ -183,8 +199,11 @@ fn tag_frame(
     let key = typst_utils::hash128(&elem);
     let loc = locators.next_location(engine, key, elem.span());
     elem.set_location(loc);
-    frame.prepend(Point::zero(), FrameItem::Tag(Tag::Start(elem, flags)));
-    frame.push(Point::zero(), FrameItem::Tag(Tag::End(loc, key, flags)));
+    frames[0].prepend(Point::zero(), FrameItem::Tag(Tag::Start(elem, flags)));
+    frames
+        .last_mut()
+        .unwrap()
+        .push(Point::zero(), FrameItem::Tag(Tag::End(loc, key, flags)));
 }
 
 fn sequence(items: Vec<Item>, job: Resources<'_>) -> SourceResult<Content> {
@@ -271,29 +290,30 @@ impl Item {
             return Ok(column);
         }
         let container = matches!(self.body, Body::Column(_) | Body::Grid(_));
+        let plain = self.plain_box() && self.height.is_none() && self.grow.is_none();
+        let paragraph = |mut block: BlockElem| {
+            if let Some(width) = self.width {
+                block = block.with_width(Custom(Abs::pt(width).into()));
+            }
+            block.with_breakable(!self.unbreakable).pack()
+        };
         let mut text_align = None;
         let mut body = match self.body {
             Body::Break(weak) => return Ok(PagebreakElem::new().with_weak(weak).pack()),
             Body::Space(weight) => return Ok(VElem::new(Fr::new(weight).into()).pack()),
             Body::Label(value, size, factor, bold)
-                if self.plain_box()
-                    && self.height.is_none()
-                    && self.grow.is_none()
-                    && size > 0.
-                    && factor >= 1.
-                    && text::plain::eligible(&value) =>
+                if plain && size > 0. && factor >= 1. && text::plain::eligible(&value) =>
             {
-                let mut block = text::plain::block(value, size, factor, bold);
-                if let Some(width) = self.width {
-                    block = block.with_width(Custom(Abs::pt(width).into()));
-                }
-                return Ok(block.with_breakable(!self.unbreakable).pack());
+                return Ok(paragraph(text::plain::block(value, size, factor, bold)));
             }
             Body::Label(value, size, factor, bold) => {
                 text_align = Some(Alignment::LEFT);
                 text::label(&value, size.to_bits(), factor.to_bits(), bold)?
             }
             Body::Text(text) => {
+                if plain && let Some(block) = text.hard_lines() {
+                    return Ok(paragraph(block));
+                }
                 text_align = Some(match text.align.as_str() {
                     "right" => Alignment::RIGHT,
                     "center" => Alignment::CENTER,

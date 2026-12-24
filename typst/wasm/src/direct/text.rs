@@ -573,7 +573,24 @@ fn text_item(
     value: &str,
     shaped: &rustybuzz::GlyphBuffer,
 ) -> Option<typst::text::TextItem> {
-    use typst::text::{Glyph, TextItem};
+    Some(typst::text::TextItem {
+        glyphs: glyphs(&font, value, shaped)?,
+        font,
+        size,
+        text: value.into(),
+        lang: Lang::ENGLISH,
+        region: None,
+        fill,
+        stroke: None,
+    })
+}
+
+fn glyphs(
+    font: &typst::text::FontInstance,
+    value: &str,
+    shaped: &rustybuzz::GlyphBuffer,
+) -> Option<Vec<typst::text::Glyph>> {
+    use typst::text::Glyph;
     let end = u16::try_from(value.len()).ok()?;
     let infos = shaped.glyph_infos();
     let mut glyphs = Vec::with_capacity(infos.len());
@@ -593,16 +610,7 @@ fn text_item(
             span: (Span::detached(), start),
         });
     }
-    Some(TextItem {
-        font,
-        size,
-        glyphs,
-        text: value.into(),
-        lang: Lang::ENGLISH,
-        region: None,
-        fill,
-        stroke: None,
-    })
+    Some(glyphs)
 }
 
 // Reuse the paragraph, not its layout: each flex track supplies its own width.

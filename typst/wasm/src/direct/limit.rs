@@ -524,14 +524,13 @@ impl Probe<'_, '_, '_> {
             || self.styles.get(TextElem::hyphenate).unwrap_or(false)
             || self.styles.get(TextElem::lang) != typst::text::Lang::ENGLISH
             || s.contains("  ")
-            || !s
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b" .,;:!?".contains(&b))
+            || s.ends_with(' ')
+            || !text::plain::eligible(s)
         {
             return None;
         }
         let font = text::label_font(self.engine.world, size, false)?;
-        let shaped = shape_latin(&font, s)?;
+        let glyphs = text::plain::advances(&font, s)?;
         let mut starts = vec![0];
         let mut start = 0;
         let mut used = Abs::zero();
@@ -542,9 +541,9 @@ impl Probe<'_, '_, '_> {
         } else {
             self.width - text::label_width(self.engine.world, suffix, size, false)?
         };
-        for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
-            let i = info.cluster as usize;
-            used += font.to_em(pos.x_advance).at(size);
+        for glyph in &glyphs {
+            let i = glyph.range.start as usize;
+            used += glyph.x_advance.at(size);
             if starts.len() == count && used > budget && last == 0 {
                 last = i;
             }

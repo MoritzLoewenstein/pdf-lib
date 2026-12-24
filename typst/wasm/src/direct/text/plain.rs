@@ -1,9 +1,9 @@
-//! Shape compact labels once, then break only at unambiguous spaces. Typst
-//! still owns pagination when the whole paragraph cannot stay in this region.
+//! Shape compact labels once. Leave ambiguous wraps and page breaks to Typst.
 use super::*;
+use std::sync::Arc;
 use typst::foundations::Construct;
 use typst::layout::{Dir, Fragment, Frame, FrameItem};
-use typst::text::TextItem;
+use typst::text::{FontInstance, Glyph, TextItem};
 
 #[typst::foundations::elem(Construct)]
 struct PlainElem {
@@ -41,6 +41,104 @@ fn horizontal(styles: StyleChain) -> bool {
         && styles.get(TextElem::region).is_none()
         && styles.get(TextElem::dir).resolve(styles) == Dir::LTR
         && !styles.get(TextElem::hyphenate).unwrap_or(false)
+}
+
+impl Text {
+    pub(in crate::direct) fn hard_lines(&self) -> Option<BlockElem> {
+        let size = self.plain_size()?;
+        let par = &self.paragraphs[0];
+        let run = &par.runs[0];
+        if self.anchor.is_some()
+            || self.color != [0, 0, 0, 255]
+            || run.color.is_some()
+            || par.check.is_some()
+            || par.inline
+            || par.wrap
+            || par.gap != 0.
+            || self.factor < 1.
+            || size <= Abs::zero()
+            || !run.text.contains('\n')
+            || !run
+                .text
+                .split('\n')
+                .all(|s| eligible(s) && !s.ends_with(' '))
+        {
+            return None;
+        }
+        let plan = PlainElem::new(run.text.clone(), size, self.factor.to_bits(), false);
+        Some(BlockElem::multi_layouter(
+            Packed::new(plan),
+            |plan, engine, locator, styles, regions| {
+                if !regions.expand.y
+                    && horizontal(styles)
+                    && let Some(mut frames) = paginate(engine.world, plan, regions)
+                {
+                    // One logical paragraph, even when its lines cross a page.
+                    let par = ParElem::new(TextElem::packed(plan.value.as_str())).pack();
+                    tag_frames(&mut frames, par, engine, &mut locator.split(), true);
+                    return Ok(Fragment::frames(frames));
+                }
+                let mut parts = Vec::new();
+                for line in plan.value.split('\n') {
+                    if !parts.is_empty() {
+                        parts.push(LinebreakElem::new().pack());
+                    }
+                    parts.push(TextElem::packed(line));
+                }
+                let body = ParElem::new(Content::sequence(parts))
+                    .pack()
+                    .styled_with_map(label_styles(
+                        plan.size.to_pt(),
+                        f64::from_bits(plan.factor),
+                    )?);
+                typst_layout::layout_fragment(engine, &body, locator, styles, regions)
+            },
+        ))
+    }
+}
+
+// A fixed sequence of unwrapped lines needs only the remaining region heights.
+// Fall back if a widow or orphan would require moving a line between pages.
+fn paginate(
+    world: Resources<'_>,
+    plan: &PlainElem,
+    regions: typst::layout::Regions,
+) -> Option<Vec<Frame>> {
+    let mut lines = plan.value.split('\n').peekable();
+    let mut frames = Vec::new();
+    for size in regions.iter() {
+        let mut frame = Frame::soft(Size::zero());
+        let mut count = 0;
+        while let Some(&value) = lines.peek() {
+            let line = label_frame(world, value, plan.size, plan.factor, false)?;
+            if !size.x.fits(line.width()) {
+                return None;
+            }
+            let y = frame.height();
+            if !size.y.fits(y + line.height()) {
+                break;
+            }
+            if count == 0 {
+                frame.set_baseline(line.baseline());
+            }
+            frame.size_mut().x.set_max(line.width());
+            frame.size_mut().y += line.height();
+            frame.push_frame(Point::with_y(y), line);
+            lines.next();
+            count += 1;
+        }
+        if count < 2 {
+            return None;
+        }
+        if regions.expand.x {
+            frame.size_mut().x = size.x;
+        }
+        frames.push(frame);
+        if lines.peek().is_none() {
+            return Some(frames);
+        }
+    }
+    None
 }
 
 pub(super) fn styled_block(par: ParElem) -> Content {
@@ -144,6 +242,49 @@ pub(in crate::direct) fn block(value: String, size: f64, factor: f64, bold: bool
     })
 }
 
+// Source Sans 3 has no Latin kerning or ligatures across spaces. Shape
+// groups of words so different labels can share the unchanged parts of a
+// description. Keep the space with the preceding word and restore offsets
+// into the original string for PDF selection and line breaking.
+#[comemo::memoize]
+fn chunk(font: &FontInstance, value: &str) -> Option<Arc<Vec<Glyph>>> {
+    let shaped = shape_latin_run(font, value)?;
+    Some(Arc::new(super::glyphs(font, value, &shaped)?))
+}
+
+pub(in crate::direct) fn advances(font: &FontInstance, value: &str) -> Option<Vec<Glyph>> {
+    if value.len() < 64 {
+        return super::glyphs(font, value, &shape_latin_run(font, value)?);
+    }
+    let mut glyphs = Vec::with_capacity(value.len());
+    let mut start = 0;
+    for end in value
+        .match_indices(' ')
+        .map(|(i, _)| i + 1)
+        .step_by(6)
+        .skip(1)
+        .chain([value.len()])
+    {
+        if end == start {
+            break;
+        }
+        let offset = start as u16;
+        glyphs.extend(
+            chunk(font, &value[start..end])?
+                .iter()
+                .cloned()
+                .map(|mut glyph| {
+                    glyph.range.start += offset;
+                    glyph.range.end += offset;
+                    glyph.span.1 += offset;
+                    glyph
+                }),
+        );
+        start = end;
+    }
+    Some(glyphs)
+}
+
 #[comemo::memoize]
 pub(in crate::direct) fn paragraph(
     world: Resources<'_>,
@@ -154,8 +295,17 @@ pub(in crate::direct) fn paragraph(
     width: Abs,
 ) -> Option<Frame> {
     let font = label_font(world, size, bold)?;
-    let shaped = shape_latin_run(&font, value)?;
-    let item = text_item(font, size, Color::BLACK.into(), value, &shaped)?;
+    let glyphs = advances(&font, value)?;
+    let item = TextItem {
+        font,
+        size,
+        glyphs,
+        text: value.into(),
+        lang: Lang::ENGLISH,
+        region: None,
+        fill: Color::BLACK.into(),
+        stroke: None,
+    };
     let half = f64::from_bits(factor) / 2.;
     let baseline = size * (half + 0.312);
     let height = baseline - size * (0.312 - half);

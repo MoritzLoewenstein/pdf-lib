@@ -228,6 +228,7 @@ impl Input {
             stack: None,
         };
         if let Some(style) = &mut line.uniform {
+            line.cells.reserve(self.cells.iter().map(Vec::len).sum());
             style.widths = widths
                 .iter()
                 .map(|w| w - style.inset[0] - style.inset[2])
@@ -422,6 +423,9 @@ impl Grid {
                     && line.rows.iter().all(Option::is_none)
                     && styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
                     && styles.get(TextElem::region).is_none();
+                if direct {
+                    line.shaped.reserve(line.cells.len());
+                }
                 let limit = line
                     .available
                     .map(|h| h - uniform.inset[1] - uniform.inset[3]);
@@ -821,12 +825,25 @@ impl Line {
         let uniform = self
             .uniform
             .filter(|_| !self.shaped.is_empty() && self.shaped.len() == self.cells.len());
+        if self.table {
+            table.reserve(self.cells.len() - self.header + usize::from(self.header != 0));
+        }
+        let shared_stroke = uniform.as_ref().and_then(|style| {
+            (style.stroke > 0.).then(|| Arc::new(Stroke::from_thickness(Abs::pt(style.stroke))))
+        });
         // Plain cells share their entire paragraph style. Rich runs, links and
         // custom faces continue to carry their own styles.
-        let labels = self
+        let mut labels = self
             .labels
             .map(|[size, factor]| text::label_styles(size, factor))
             .transpose()?;
+        // All shaped labels bypass checked_cell, so the direction belongs on
+        // the same style map. Applying it afterwards would copy it per label.
+        if uniform.is_some()
+            && let Some(styles) = &mut labels
+        {
+            styles.apply_one(TextElem::dir.set(TextDir::default()).into());
+        }
         // Keep the placed layer in the semantic grid for split regions.
         let (background, cover) = if let Some(settings) = self.background {
             let image = settings.image(job)?;
@@ -986,7 +1003,11 @@ impl Line {
             } else {
                 body
             };
-            let body = body.styled(TextElem::dir.set(TextDir::default()));
+            let body = if uniform.is_some() {
+                body
+            } else {
+                body.styled(TextElem::dir.set(TextDir::default()))
+            };
             let align = match cell.align {
                 Align::Start | Align::Stretch => VAlignment::Top,
                 Align::Center => VAlignment::Horizon,
@@ -1011,8 +1032,9 @@ impl Line {
             } else {
                 body
             };
-            let stroke =
-                (cell.stroke > 0.).then(|| Arc::new(Stroke::from_thickness(Abs::pt(cell.stroke))));
+            let stroke = shared_stroke.clone().or_else(|| {
+                (cell.stroke > 0.).then(|| Arc::new(Stroke::from_thickness(Abs::pt(cell.stroke))))
+            });
             // Typst uses distinct element types for semantic tables and grids.
             macro_rules! packed_cell {
                 ($ty:ident) => {

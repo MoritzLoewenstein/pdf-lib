@@ -36,6 +36,72 @@ impl Construct for UniformElem {
     }
 }
 
+// Uniform tables have no spans, headers or explicit positions. Resolve the
+// shared cell properties once (including Typst's stroke folding), but keep
+// each cell's own body, fill and coordinates in the synthesized table tag.
+fn uniform_table(
+    table: &Packed<TableElem>,
+    styles: StyleChain,
+) -> Option<typst::layout::resolve::CellGrid> {
+    use typst::layout::Celled;
+    use typst::layout::resolve::{Cell, CellGrid, ResolvableCell};
+    use typst::model::TableCellKind;
+
+    let TableChild::Item(TableItem::Cell(first)) = table.children.first()? else {
+        return None;
+    };
+    if styles.has(TableCell::x) || styles.has(TableCell::y) || styles.has(TableCell::rowspan) {
+        return None;
+    }
+    let (Celled::Value(fill), Celled::Value(align), Celled::Value(inset), Celled::Value(stroke)) = (
+        &table.fill.get_ref(styles).v,
+        &table.align.get_ref(styles).v,
+        table.inset.get_cloned(styles).v,
+        table.stroke.get_cloned(styles).v,
+    ) else {
+        return None;
+    };
+    let template = first.clone().resolve_cell(
+        0,
+        0,
+        fill,
+        *align,
+        inset,
+        stroke.resolve(styles),
+        true,
+        styles,
+        Custom(TableCellKind::Data),
+    );
+    let columns = &table.columns.get_ref(styles).0;
+    let rows = &table.rows.get_ref(styles).0;
+    let cells = table.children.iter().enumerate().map(|(i, child)| {
+        let TableChild::Item(TableItem::Cell(cell)) = child else {
+            unreachable!()
+        };
+        let mut body = template.body.clone();
+        let resolved = body.to_packed_mut::<TableCell>().unwrap();
+        resolved.body = cell.body.clone();
+        resolved.x.set(Custom(i % columns.len()));
+        resolved.y.set(Custom(i / columns.len()));
+        let fill = cell.fill.get_cloned(styles).unwrap_or_else(|| fill.clone());
+        resolved.fill.set(Custom(fill.clone()));
+        Cell {
+            body,
+            fill,
+            stroke: template.stroke.clone(),
+            ..template
+        }
+    });
+    Some(CellGrid::new(
+        Axes::new(columns, rows),
+        Axes::new(
+            &table.column_gutter.get_ref(styles).0,
+            &table.row_gutter.get_ref(styles).0,
+        ),
+        cells,
+    ))
+}
+
 // Only whole, single-line grids have a known height before pagination. Keep
 // the original semantic element for synthesis and for any region that splits.
 pub(super) fn uniform(
@@ -75,7 +141,11 @@ pub(super) fn uniform(
             }
             let mut body = plan.body.clone();
             let grid = if let Some(table) = body.to_packed_mut::<TableElem>() {
-                table.synthesize(engine, styles)?;
+                if let Some(grid) = uniform_table(table, styles) {
+                    table.grid = Some(Arc::new(grid));
+                } else {
+                    table.synthesize(engine, styles)?;
+                }
                 table.grid.as_ref().unwrap()
             } else {
                 let grid = body.to_packed_mut::<GridElem>().unwrap();
@@ -106,7 +176,11 @@ pub(super) fn uniform(
             }
             let mut locators = locator.split();
             let mut output = Frame::soft(size);
-            let mut paint = Vec::new();
+            let mut paint = Vec::with_capacity(if plan.stroke > Abs::zero() {
+                4 * grid.entries.len()
+            } else {
+                0
+            });
             let mut x = Abs::zero();
             for (i, entry) in grid.entries.iter().enumerate() {
                 let cell = entry.as_cell().unwrap();
