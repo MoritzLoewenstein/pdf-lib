@@ -37,10 +37,13 @@ pub(in crate::direct) fn eligible(value: &str) -> bool {
 }
 
 fn horizontal(styles: StyleChain) -> bool {
+    english_ltr(styles) && !styles.get(TextElem::hyphenate).unwrap_or(false)
+}
+
+fn english_ltr(styles: StyleChain) -> bool {
     styles.get(TextElem::lang) == Lang::ENGLISH
         && styles.get(TextElem::region).is_none()
         && styles.get(TextElem::dir).resolve(styles) == Dir::LTR
-        && !styles.get(TextElem::hyphenate).unwrap_or(false)
 }
 
 impl Text {
@@ -144,8 +147,9 @@ fn paginate(
 pub(super) fn styled_block(par: ParElem) -> Content {
     BlockElem::multi_layouter(Packed::new(par), |par, engine, locator, styles, regions| {
         if !regions.expand.y
-            && horizontal(styles)
-            && let Some(mut frame) = styled_frame(engine.world, par, styles, regions.size.x)
+            && english_ltr(styles)
+            && let Some(mut frame) =
+                styled_frame(engine.world, par, styles, regions.size.x, regions.expand.x)
             && frame.height() <= regions.size.y
         {
             if regions.expand.x {
@@ -170,7 +174,14 @@ fn styled_frame(
     par: &ParElem,
     styles: StyleChain,
     width: Abs,
+    expand: bool,
 ) -> Option<Frame> {
+    if let Some(run) = par.body.to_packed::<typst::foundations::StyledElem>() {
+        return single_style(world, &run.child, styles.chain(&run.styles), width, expand);
+    }
+    if styles.get(TextElem::hyphenate).unwrap_or(false) {
+        return None;
+    }
     let TopEdge::Length(top) = styles.get(TextElem::top_edge) else {
         return None;
     };
@@ -194,19 +205,105 @@ fn styled_frame(
         value.push_str(text);
         let style = styles.chain(&run.styles);
         let font = bundled_font(world, size, typst::text::variant(style))?;
-        let shaped = shape_latin_run(&font, text)?;
-        items.push(text_item(
-            font,
-            size,
-            style.get_cloned(TextElem::fill),
-            text,
-            &shaped,
-        )?);
+        items.push(styled_item(&font, size, style, text)?);
     }
     if !eligible(&value) || !space_breaks(&value) {
         return None;
     }
-    compose(&items, width, baseline, height)
+    compose(&items, width, baseline, height, Em::zero())
+}
+
+fn styled_item(font: &FontInstance, size: Abs, styles: StyleChain, text: &str) -> Option<TextItem> {
+    let mut glyphs = latin::glyphs(font, text)?;
+    let tracking = Em::from_length(styles.get(TextElem::tracking), size);
+    if tracking != Em::zero() {
+        for glyph in glyphs.split_last_mut()?.1 {
+            glyph.x_advance += tracking;
+        }
+    }
+    Some(TextItem {
+        font: font.clone(),
+        size,
+        glyphs,
+        text: text.into(),
+        lang: Lang::ENGLISH,
+        region: None,
+        fill: styles.get_cloned(TextElem::fill),
+        stroke: None,
+    })
+}
+
+// Hard breaks keep one paragraph tag. Resolve both edges from the selected
+// face, then align each line within the actual (possibly intrinsic) width.
+fn single_style(
+    world: Resources<'_>,
+    body: &Content,
+    styles: StyleChain,
+    width: Abs,
+    expand: bool,
+) -> Option<Frame> {
+    let size = styles.resolve(TextElem::size);
+    let font = bundled_font(world, size, typst::text::variant(styles))?;
+    let (baseline, descent) = font.edges(
+        styles.get(TextElem::top_edge),
+        styles.get(TextElem::bottom_edge),
+        size,
+        typst::text::TextEdgeBounds::Zero,
+    );
+    let height = baseline + descent;
+    let leading = styles.resolve(ParElem::leading);
+    let align = styles.resolve(AlignElem::alignment).x;
+    let parts = body
+        .to_packed::<SequenceElem>()
+        .map_or(std::slice::from_ref(body), |seq| seq.children.as_slice());
+    let mut lines = Vec::new();
+    let mut natural = Abs::zero();
+    for (i, part) in parts.iter().enumerate() {
+        if i % 2 == 1 {
+            part.to_packed::<LinebreakElem>()?;
+            continue;
+        }
+        let text = part.to_packed::<TextElem>()?.text.as_str();
+        // Typst hangs punctuation into the right margin before aligning.
+        if !eligible(text)
+            || text.ends_with(' ')
+            || (align != typst::layout::FixedAlignment::Start
+                && text.ends_with(['.', ',', ';', ':']))
+        {
+            return None;
+        }
+        let item = styled_item(&font, size, styles, text)?;
+        let length = item.width();
+        if !width.fits(length) {
+            // English hyphenation only matters if the line actually wraps.
+            if parts.len() != 1
+                || styles.get(TextElem::hyphenate).unwrap_or(false)
+                || !space_breaks(text)
+                || leading != Abs::zero()
+                || align != typst::layout::FixedAlignment::Start
+            {
+                return None;
+            }
+            let tracking = Em::from_length(styles.get(TextElem::tracking), size);
+            return compose(&[item], width, baseline, height, tracking);
+        }
+        natural.set_max(length);
+        lines.push((item, length));
+    }
+    let extent = if expand { width } else { natural };
+    let mut frame = Frame::soft(Size::new(extent, Abs::zero()));
+    frame.set_baseline(baseline);
+    for (i, (item, length)) in lines.into_iter().enumerate() {
+        if i > 0 {
+            frame.size_mut().y += leading;
+        }
+        frame.push(
+            Point::new(align.position(extent - length), frame.height() + baseline),
+            FrameItem::Text(item),
+        );
+        frame.size_mut().y += height;
+    }
+    Some(frame)
 }
 
 pub(in crate::direct) fn block(value: String, size: f64, factor: f64, bold: bool) -> BlockElem {
@@ -323,12 +420,18 @@ pub(in crate::direct) fn paragraph(
     if !space_breaks(value) {
         return None;
     }
-    compose(&[item], width, baseline, height)
+    compose(&[item], width, baseline, height, Em::zero())
 }
 
 // Break at the last fitting space across all runs, then emit one text item
 // per style on that line. A run boundary by itself is not a line break.
-fn compose(items: &[TextItem], width: Abs, baseline: Abs, height: Abs) -> Option<Frame> {
+fn compose(
+    items: &[TextItem],
+    width: Abs,
+    baseline: Abs,
+    height: Abs,
+    tracking: Em,
+) -> Option<Frame> {
     let mut frame = Frame::soft(Size::zero());
     frame.set_baseline(baseline);
     let mut start = (0, 0);
@@ -341,12 +444,19 @@ fn compose(items: &[TextItem], width: Abs, baseline: Abs, height: Abs) -> Option
             if item.text.as_bytes()[glyph.range.start as usize] == b' ' && (run, i + 1) != end {
                 last = Some(((run, i + 1), used));
             }
-            if !width.fits(used.at(item.size)) {
+            // A candidate line ends before the next inter-cluster gap. The
+            // final glyph of the paragraph already excludes that gap.
+            let gap = if (run, i + 1) == end {
+                Em::zero()
+            } else {
+                tracking
+            };
+            if !width.fits((used - gap).at(item.size)) {
                 let (boundary, previous) = last.take()?;
                 push_line(&mut frame, items, start, boundary, height, true);
                 start = boundary;
                 used -= previous;
-                if !width.fits(used.at(item.size)) {
+                if !width.fits((used - gap).at(item.size)) {
                     return None;
                 }
             }

@@ -280,10 +280,10 @@ pub(super) fn plain(item: &Item) -> bool {
 }
 
 impl Line {
-    pub(super) fn simple_row(&self, flow: bool) -> bool {
+    pub(super) fn simple_row(&self, flow: bool, centered: bool) -> bool {
         let paragraph = |body: &Body| {
             matches!(body, Body::Label(..))
-                || (flow && matches!(body, Body::Text(text) if text.plain_size().is_some()))
+                || matches!(body, Body::Text(text) if centered || (flow && text.plain_size().is_some()))
         };
         !self.table
             && self.available.is_none()
@@ -298,7 +298,7 @@ impl Line {
                 .iter()
                 .all(|c| matches!(c, Some(Track::Fixed(w)) if *w > 0.))
             && self.cells.iter().all(|cell| {
-                matches!(cell.align, Align::Start | Align::Stretch)
+                (centered || matches!(cell.align, Align::Start | Align::Stretch))
                     && cell.inset == [0.; 4]
                     && cell.stroke == 0.
                     && cell.fill.is_none()
@@ -308,7 +308,7 @@ impl Line {
                     && !cell.flex
                     && cell.item.as_deref().is_some_and(|item| {
                         plain(item)
-                            && item.fill.is_none()
+                            && (centered || item.fill.is_none())
                             && item.height.is_none()
                             && match &item.body {
                                 Body::Column(items) => {
@@ -338,6 +338,9 @@ pub(super) struct RowElem {
     #[required]
     #[internal]
     flow: bool,
+    #[required]
+    #[internal]
+    centered: bool,
 }
 
 impl Construct for RowElem {
@@ -357,7 +360,10 @@ pub(super) fn row(
     let fallback = |engine| {
         typst_layout::layout_fragment(engine, grid.pack_ref(), locator.relayout(), styles, regions)
     };
-    if styles.get(TextElem::dir).resolve(styles) != Dir::LTR || regions.size.y <= Abs::zero() {
+    if styles.get(TextElem::dir).resolve(styles) != Dir::LTR
+        || regions.size.y <= Abs::zero()
+        || (plan.centered && regions.expand.y)
+    {
         return fallback(engine);
     }
     let mut resolved = grid.clone();
@@ -372,6 +378,7 @@ pub(super) fn row(
     let styles = styles.chain(&local);
     let mut locators = locator.relayout().split();
     let mut output = Frame::soft(Size::zero());
+    let mut centered = Vec::new();
     let mut x = Abs::zero();
     let mut labels = plan.labels.iter();
     let english = styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
@@ -475,9 +482,18 @@ pub(super) fn row(
             cell.is_repeated.set(false);
             tag_frame(&mut frame, cell.pack(), engine, &mut locators, true);
             output.size_mut().y.set_max(frame.height());
-            output.push_frame(Point::new(x, Abs::zero()), frame);
+            if plan.centered {
+                centered.push((x, frame));
+            } else {
+                output.push_frame(Point::new(x, Abs::zero()), frame);
+            }
         }
         x += width;
+    }
+    // A centered row only needs the tallest sibling, not a second layout.
+    for (x, frame) in centered {
+        let y = (output.height() - frame.height()) / 2.;
+        output.push_frame(Point::new(x, y), frame);
     }
     output.size_mut().x = x;
     tag_frame(&mut output, resolved.pack(), engine, &mut locators, false);

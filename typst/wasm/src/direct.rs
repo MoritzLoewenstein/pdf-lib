@@ -319,7 +319,7 @@ impl Item {
                     "center" => Alignment::CENTER,
                     _ => Alignment::LEFT,
                 });
-                text.content(job)?
+                text.content(job, self.limit.is_none())?
             }
             Body::Column(items) => sequence(items, job)?,
             Body::Grid(grid) => grid.content(job, self.path.take())?,

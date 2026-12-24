@@ -188,6 +188,65 @@ it('keeps plain label widths, paragraph breaks and pagination across narrow regi
 	);
 });
 
+it('matches tracked ligatures and aligned, trimmed lines in the bundled faces', async () => {
+	const render = async (renderer: Renderer) => {
+		// At 130.6 pt the last word fits only without a trailing tracking gap.
+		for (const width of [105, 130.6, 225]) {
+			renderer.add(
+				new Text('office ff ft fft. Wide WWW and more text to break.', {
+					width,
+					fontSize: 10,
+					letterSpacing: 0.5,
+				}),
+				new Text('Type\nAgxy office', {
+					width,
+					color: '#334455',
+					fontWeight: 'bold',
+					fontStyle: 'italic',
+					textAlign: 'center',
+					textBox: 'trim-both cap alphabetic',
+					lineHeight: 1.8,
+				}),
+			);
+		}
+		return extractPdfSnapshot(await renderPdf(renderer));
+	};
+	expect(await render(new Direct())).toEqual(await render(new Renderer()));
+});
+
+it('centers filled line boxes and keeps English hyphenation when text wraps', async () => {
+	const render = async (renderer: Renderer) => {
+		renderer.add(
+			new Row(
+				[
+					new Text('Type\nAgxy', {
+						width: 100,
+						fontSize: 16,
+						textAlign: 'center',
+						textBox: 'trim-both ex alphabetic',
+						backgroundColor: '#b8f2df',
+					}),
+					new Text('An extraordinary illustration of typography', {
+						width: 105,
+						fontSize: 14,
+						color: '#103c43',
+					}),
+				],
+				{ alignItems: 'center', gap: 7 },
+			),
+			new Text('Hanging punctuation.', {
+				width: 220,
+				textAlign: 'right',
+				fontWeight: 'bold',
+			}),
+		);
+		return extractPdfSnapshot(await renderPdf(renderer));
+	};
+	expect(await render(new Direct(exampleOptions))).toEqual(
+		await render(new Renderer(exampleOptions)),
+	);
+});
+
 it('wraps styled paragraphs across runs and keeps one flowing flex cell across pages', async () => {
 	const render = async (renderer: Renderer) => {
 		for (const width of [90, 128.5, 230]) {

@@ -71,8 +71,38 @@ patch(
 	`        let math = Module::new("math", Scope::new());
         let global = Module::new("global", Scope::new());`,
 );
-// No source highlighting, citations or bibliography in the Direct node tree.
-for (const rule of ['RAW', 'RAW_LINE', 'CITE_GROUP', 'BIBLIOGRAPHY', 'REF']) {
+// Direct links and counters are native. The node format has no scripting,
+// equations, form fields, figure captions or scholarly references.
+for (const rule of [
+	'RAW',
+	'RAW_LINE',
+	'CITE_GROUP',
+	'BIBLIOGRAPHY',
+	'REF',
+	'CSL_LIGHT',
+	'CSL_INDENT',
+	'EQUATION',
+	'FIGURE',
+	'FIGURE_CAPTION',
+	'QUOTE',
+	'FOOTNOTE',
+	'FOOTNOTE_ENTRY',
+	'OUTLINE',
+	'OUTLINE_ENTRY',
+	'TERMS',
+	'TITLE',
+	'DIVIDER',
+	'FORM',
+	'FORM_BUTTON',
+	'FORM_CHECKBOX',
+	'FORM_RADIO_GROUP',
+	'FORM_RADIO',
+	'FORM_TEXTBOX',
+	'FORM_CHOICE',
+	'FORM_SIGNATURE',
+	'FORM_LABEL',
+	'FORM_WIDGET',
+]) {
 	patch(
 		'typst-layout/src/rules.rs',
 		`    rules.register(Paged, ${rule}_RULE);`,

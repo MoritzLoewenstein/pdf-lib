@@ -766,7 +766,7 @@ impl Line {
             let mut labels = Vec::with_capacity(self.cells.len());
             for cell in self.cells {
                 let body = match (cell.text, cell.label, self.labels) {
-                    (Some(text), None, _) => text.content(job)?,
+                    (Some(text), None, _) => text.content(job, true)?,
                     (None, Some(label), Some([size, factor])) => {
                         stack_label(&label, size, factor, cell.bold)?
                     }
@@ -820,7 +820,12 @@ impl Line {
                 .item
                 .as_deref()
                 .is_some_and(|item| !item.unbreakable && item.inset.is_none());
-        let simple_row = row_offset.is_none() && self.simple_row(flow);
+        let centered = self.cells.len() > 1
+            && self
+                .cells
+                .iter()
+                .all(|cell| matches!(cell.align, Align::Center));
+        let simple_row = row_offset.is_none() && self.simple_row(flow, centered);
         let mut labels_at_width = Vec::new();
         let uniform = self
             .uniform
@@ -858,7 +863,9 @@ impl Line {
                 // Both intrinsic and growing tracks now have their final width.
                 labels_at_width.push(match (&self.columns[index], cell.item.as_deref()) {
                     (Some(Track::Fixed(w)), Some(item))
-                        if item.width.is_none_or(|width| width == *w) && item.inset.is_none() =>
+                        if item.width.is_none_or(|width| width == *w)
+                            && item.inset.is_none()
+                            && item.fill.is_none() =>
                     {
                         item.label_frame(job, *w, f64::INFINITY)
                     }
@@ -974,7 +981,7 @@ impl Line {
                         block(body.aligned(Alignment::TOP)).pack()
                     }
                 }
-                (None, Some(text), None) => text.content(job)?,
+                (None, Some(text), None) => text.content(job, true)?,
                 (None, None, Some(pt)) => BlockElem::new()
                     .with_height(Sizing::Rel(Abs::pt(pt).into()))
                     .pack(),
@@ -1093,7 +1100,7 @@ impl Line {
                 .with_column_gutter(x)
                 .with_row_gutter(y);
             if simple_row {
-                let plan = frames::RowElem::new(Packed::new(grid), labels_at_width, flow);
+                let plan = frames::RowElem::new(Packed::new(grid), labels_at_width, flow, centered);
                 BlockElem::multi_layouter(Packed::new(plan), frames::row).pack()
             } else {
                 grid.pack()

@@ -1,4 +1,4 @@
-//! The generated pairs are specific to one font file, axis setting and
+//! Each generated table is specific to one font file, axis setting and
 //! alphabet. All other faces and runs still go through Rustybuzz.
 use super::*;
 use std::hash::{DefaultHasher, Hasher};
@@ -6,18 +6,29 @@ use typst::text::{FontInstance, Glyph};
 
 include!(concat!(env!("OUT_DIR"), "/latin.rs"));
 
+struct Table {
+    len: usize,
+    hash: u64,
+    coord: i16,
+    ids: [u16; N],
+    widths: [i16; N],
+    advances: [i16; N * N],
+}
+
 #[comemo::memoize]
-fn matches(font: &FontInstance) -> bool {
+fn table(font: &FontInstance) -> Option<&'static Table> {
     let bytes = font.font().data();
-    if bytes.len() != FONT_LEN
-        || font.font().index() != 0
-        || !matches!(font.ttf().variation_coordinates(), [v] if v.get() == COORD)
-    {
-        return false;
+    let [coord] = font.ttf().variation_coordinates() else {
+        return None;
+    };
+    if font.font().index() != 0 || !TABLES.iter().any(|t| t.len == bytes.len()) {
+        return None;
     }
     let mut hash = DefaultHasher::new();
     hash.write(bytes);
-    hash.finish() == FONT_HASH
+    TABLES
+        .iter()
+        .find(|t| t.len == bytes.len() && t.coord == coord.get() && t.hash == hash.finish())
 }
 
 // Longest match first, as in the bundled face's liga lookup. The final
@@ -39,21 +50,22 @@ fn token(bytes: &[u8]) -> Option<(usize, usize)> {
 fn walk(
     font: &FontInstance,
     text: &str,
-    mut emit: impl FnMut(usize, usize, usize, i16),
+    mut emit: impl FnMut(usize, usize, u16, i16),
 ) -> Option<()> {
-    if text.len() > u16::MAX as usize || !matches(font) {
+    if text.len() > u16::MAX as usize {
         return None;
     }
+    let t = table(font)?;
     let bytes = text.as_bytes();
     let (mut idx, mut len) = token(bytes)?;
     let mut start = 0;
     while start + len < bytes.len() {
         let next = token(&bytes[start + len..])?;
-        emit(start, start + len, idx, ADVANCES[idx * N + next.0]);
+        emit(start, start + len, t.ids[idx], t.advances[idx * N + next.0]);
         start += len;
         (idx, len) = next;
     }
-    emit(start, bytes.len(), idx, WIDTHS[idx]);
+    emit(start, bytes.len(), t.ids[idx], t.widths[idx]);
     Some(())
 }
 
@@ -74,9 +86,7 @@ pub(in crate::direct) fn single_line(
     cap: Abs,
     suffix: &str,
 ) -> Option<String> {
-    if !matches(font) {
-        return None;
-    }
+    let t = table(font)?;
     let bytes = text.as_bytes();
     let mut used = Abs::zero();
     let mut end = 0;
@@ -86,17 +96,17 @@ pub(in crate::direct) fn single_line(
         let (idx, len) = token(&bytes[start..])?;
         let next = start + len;
         let last = if suffix.is_empty() {
-            WIDTHS[idx]
+            t.widths[idx]
         } else {
-            ADVANCES[idx * N + ellipsis] + WIDTHS[ellipsis]
+            t.advances[idx * N + ellipsis] + t.widths[ellipsis]
         };
         if bytes[start] != b' ' && used + font.to_em(last as i32).at(size) <= cap {
             end = next;
         }
         let advance = if next == bytes.len() {
-            WIDTHS[idx]
+            t.widths[idx]
         } else {
-            ADVANCES[idx * N + token(&bytes[next..])?.0]
+            t.advances[idx * N + token(&bytes[next..])?.0]
         };
         used += font.to_em(advance as i32).at(size);
         if used > cap {
@@ -116,9 +126,9 @@ pub(in crate::direct) fn single_line(
 
 pub(super) fn glyphs(font: &FontInstance, value: &str) -> Option<Vec<Glyph>> {
     let mut glyphs = Vec::with_capacity(value.len());
-    walk(font, value, |start, end, idx, advance| {
+    walk(font, value, |start, end, id, advance| {
         glyphs.push(Glyph {
-            id: IDS[idx],
+            id,
             x_advance: font.to_em(advance as i32),
             x_offset: Em::zero(),
             y_offset: Em::zero(),
@@ -133,34 +143,39 @@ pub(super) fn glyphs(font: &FontInstance, value: &str) -> Option<Vec<Glyph>> {
 #[test]
 fn bundled_advances_match_full_shaping() {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    let source = include_str!("../../../../../fonts/variable.ts");
-    let bytes = STANDARD.decode(source.split('\'').nth(1).unwrap()).unwrap();
-    let font = Font::new(Bytes::new(bytes), 0).unwrap();
-    let size = Abs::pt(11.5);
-    let regular = font
-        .clone()
-        .instantiate(FontVariant::default(), size, &Default::default());
-    let bold = font.instantiate(
-        FontVariant {
-            weight: FontWeight::BOLD,
-            ..Default::default()
-        },
-        size,
-        &Default::default(),
-    );
-    assert!(glyphs(&bold, "AV").is_none());
-    assert!(glyphs(&regular, "café").is_none());
-    let value = "AV To WA office ff ft fft fffft. Left: 0123456789!?…";
-    let expected = shape_latin_run(&regular, value).unwrap();
-    let actual = glyphs(&regular, value).unwrap();
-    assert_eq!(actual.len(), expected.len());
-    for (i, glyph) in actual.iter().enumerate() {
-        let info = &expected.glyph_infos()[i];
-        assert_eq!(glyph.id as u32, info.glyph_id);
-        assert_eq!(glyph.range.start as u32, info.cluster);
-        assert_eq!(
-            glyph.x_advance,
-            regular.to_em(expected.glyph_positions()[i].x_advance)
+    for source in [
+        include_str!("../../../../../fonts/variable.ts"),
+        include_str!("../../../../../fonts/variable-italic.ts"),
+    ] {
+        let bytes = STANDARD.decode(source.split('\'').nth(1).unwrap()).unwrap();
+        let font = Font::new(Bytes::new(bytes), 0).unwrap();
+        let size = Abs::pt(11.5);
+        let regular = font
+            .clone()
+            .instantiate(FontVariant::default(), size, &Default::default());
+        let bold = font.instantiate(
+            FontVariant {
+                weight: FontWeight::BOLD,
+                ..Default::default()
+            },
+            size,
+            &Default::default(),
         );
+        for face in [regular, bold] {
+            assert!(glyphs(&face, "café").is_none());
+            let value = "AV To WA office ff ft fft fffft. Left: 0123456789!?…";
+            let expected = shape_latin_run(&face, value).unwrap();
+            let actual = glyphs(&face, value).unwrap();
+            assert_eq!(actual.len(), expected.len());
+            for (i, glyph) in actual.iter().enumerate() {
+                let info = &expected.glyph_infos()[i];
+                assert_eq!(glyph.id as u32, info.glyph_id);
+                assert_eq!(glyph.range.start as u32, info.cluster);
+                assert_eq!(
+                    glyph.x_advance,
+                    face.to_em(expected.glyph_positions()[i].x_advance)
+                );
+            }
+        }
     }
 }

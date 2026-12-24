@@ -328,7 +328,7 @@ impl List {
         for item in self.items {
             let mut body = wrap(ParElem::new(inline(item.runs)?));
             for child in item.children {
-                body += child.content(job)?;
+                body += child.content(job, true)?;
             }
             items.push(body);
         }
@@ -491,7 +491,23 @@ fn custom_paragraph(body: Content, advance: f64) -> BlockElem {
     let par = ParElem::new(body).with_leading(Abs::pt(advance).into());
     BlockElem::multi_layouter(Packed::new(par), |par, engine, locator, styles, regions| {
         let advance = par.leading.get(styles).resolve(styles).to_pt();
+        // When the primary face contains H, its font edges are exactly the
+        // metrics of the probe. Leave fallback selection to Typst otherwise.
+        let size = styles.resolve(TextElem::size);
+        let variant = typst::text::variant(styles);
+        let primary = typst::text::families(styles)
+            .next()
+            .filter(|family| family.covers().is_none())
+            .and_then(|family| engine.world.book().select(family.as_str(), variant))
+            .and_then(|id| engine.world.font(id))
+            .map(|font| font.instantiate(variant, size, &styles.get_cloned(TextElem::variations)))
+            .filter(|font| font.ttf().glyph_index('H').is_some());
         let mut height = |top, bottom| {
+            if let Some(font) = &primary {
+                let (above, below) =
+                    font.edges(top, bottom, size, typst::text::TextEdgeBounds::Zero);
+                return Ok((above + below).to_pt());
+            }
             let probe = TextElem::packed("H")
                 .styled(TextElem::top_edge.set(top))
                 .styled(TextElem::bottom_edge.set(bottom));
@@ -794,21 +810,19 @@ impl Text {
         Ok(())
     }
 
-    pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
+    pub(super) fn content(self, job: Resources<'_>, unconstrained: bool) -> SourceResult<Content> {
         let span = Span::detached();
         if self.factor < 1. {
             typst::diag::bail!(span, "Invalid line height");
         }
-        let styled_lines = self.rich
+        // A line-limit show rule must see the original paragraph.
+        let styled_lines = unconstrained
             && self.bundled
             && !self.custom
             && self.family.eq_ignore_ascii_case("source sans 3")
-            && self.align == "left"
+            && self.align != "justify"
             && self.lang.is_none()
-            && self.tracking.is_none()
-            && self.leading == 0.
-            && self.top.is_none()
-            && self.bottom.is_none()
+            && self.tracking.unwrap_or_default() >= 0.
             && self.anchor.is_none();
         let mut styles = Styles::new();
         if let Some(tag) = self.lang {
@@ -929,7 +943,12 @@ impl Text {
                 };
                 let simple = styled_lines
                     && par.heading.is_none()
-                    && par.runs.len() > 1
+                    && (par.runs.len() == 1
+                        || (self.rich
+                            && self.align == "left"
+                            && self.tracking.is_none()
+                            && !trimmed
+                            && self.leading == 0.))
                     && par.runs.iter().all(|run| {
                         run.text.is_ascii()
                             && run.family.is_none()
