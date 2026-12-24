@@ -4,7 +4,7 @@ import { isEmptyCell, isPlainCell } from '../shared/table.ts';
 import type { BackgroundSettings } from '../shared/types.ts';
 import { rgba } from './direct.ts';
 import type { directBackground } from './direct-image.ts';
-import { directCellText, directText } from './direct-text.ts';
+import { compactLabel, directCellText, directText } from './direct-text.ts';
 import type { TypstDocument } from './document.ts';
 import { Column, Node, RichTextFlow, Row, Text } from './nodes.ts';
 import { GridBase } from './table.ts';
@@ -126,16 +126,9 @@ function rowLine(
 			labels.every((label) => {
 				const s = label.settings;
 				return (
-					!s.id &&
-					!s.pageParts &&
-					!s.linkFactory &&
-					s.color === '#000000' &&
-					s.textAlign === 'left' &&
-					s.textBoxTrim === 'none' &&
-					s.fontStyle !== 'italic' &&
 					(s.fontSize ?? renderer.fontSize) === renderer.fontSize &&
 					(s.lineHeight ?? renderer.lineHeight) === renderer.lineHeight &&
-					label.simpleParagraph !== undefined
+					compactLabel(label)
 				);
 			});
 		return {
@@ -172,6 +165,8 @@ function rowLine(
 			row.nativeFlex && (s.flexGrow ?? (s.width === undefined ? 1 : 0));
 		const item = lower(child);
 		if (item === undefined) return;
+		const top = child.flowMarginTop;
+		const bottom = child.flowMarginBottom;
 		const gap = index ? (spread ? columnGap / 2 : columnGap) : 0;
 		if (spread && index) append({ fr: 1 }, {}, gap);
 		append(
@@ -189,9 +184,9 @@ function rowLine(
 						? (child.settings.alignContent ?? align)
 						: align,
 				inset:
-					child instanceof RichTextFlow
-						? [0, 0, 0, 0]
-						: [0, child.flowMarginTop, 0, child.flowMarginBottom],
+					(top || bottom) && !(child instanceof RichTextFlow)
+						? [0, top, 0, bottom]
+						: undefined,
 			},
 			gap,
 		);

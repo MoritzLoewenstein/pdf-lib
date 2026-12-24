@@ -57,6 +57,26 @@ it('lays out mixed grid labels, wrapping cells and unequal flex bases through th
 	);
 });
 
+it('wraps repeated labels at each flex width and preserves their individual style', async () => {
+	const render = async (renderer: Renderer) => {
+		const label = 'Upper valley footpath';
+		renderer.add(
+			new Row(
+				[
+					new Text(label, { flex: 1 }),
+					new Text(label, { flex: 2 }),
+					new Text(label, { flex: 1, fontWeight: 'bold' }),
+					new Text(label, { flex: 1, fontSize: 10, lineHeight: 1.8 }),
+				],
+				{ width: 430, gap: 5 },
+			),
+			new Text('After the row'),
+		);
+		return extractPdfSnapshot(await renderPdf(renderer));
+	};
+	expect(await render(new Direct())).toEqual(await render(new Renderer()));
+});
+
 it('rejects a row when the intrinsic label leaves no room for its flexible sibling', async () => {
 	const renderer = new Direct().add(
 		new Row(

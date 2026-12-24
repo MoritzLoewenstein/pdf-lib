@@ -485,6 +485,19 @@ pub(super) fn label_styles(size: f64, factor: f64) -> SourceResult<Styles> {
     Ok(styles)
 }
 
+// Reuse the paragraph, not its layout: each flex track supplies its own width.
+#[comemo::memoize]
+pub(super) fn label(value: &str, size: u64, factor: u64, bold: bool) -> SourceResult<Content> {
+    let mut styles = label_styles(f64::from_bits(size), f64::from_bits(factor))?;
+    if bold {
+        styles.set(TextElem::weight, FontWeight::BOLD);
+    }
+    styles.set(ParElem::justify, false);
+    Ok(ParElem::new(TextElem::packed(value))
+        .pack()
+        .styled_with_map(styles))
+}
+
 impl Text {
     pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let span = Span::detached();

@@ -101,6 +101,7 @@ enum Body {
     Break(bool),
     Space(f64),
     Column(Vec<Item>),
+    Label(String, f64, f64, bool),
     Text(text::Text),
     Grid(grid::Grid),
     Image(image::Image),
@@ -229,40 +230,40 @@ impl Item {
         Ok(())
     }
 
-    fn content(self, job: Resources<'_>) -> SourceResult<Content> {
+    fn content(mut self, job: Resources<'_>) -> SourceResult<Content> {
         let container = matches!(self.body, Body::Column(_) | Body::Grid(_));
+        let mut text_align = None;
         let mut body = match self.body {
             Body::Break(weak) => return Ok(PagebreakElem::new().with_weak(weak).pack()),
             Body::Space(weight) => return Ok(VElem::new(Fr::new(weight).into()).pack()),
+            Body::Label(value, size, factor, bold) => {
+                text_align = Some(Alignment::LEFT);
+                text::label(&value, size.to_bits(), factor.to_bits(), bold)?
+            }
             Body::Text(text) => {
-                let align = match text.align.as_str() {
+                text_align = Some(match text.align.as_str() {
                     "right" => Alignment::RIGHT,
                     "center" => Alignment::CENTER,
                     _ => Alignment::LEFT,
-                };
-                let body = text.content(job)?;
-                if let Some(height) = self.height
-                    && self.limit.is_none()
-                {
-                    let [_, top, _, bottom] = self.inset.unwrap_or_default();
-                    grid::checked_cell(
-                        body,
-                        Some(height - top - bottom),
-                        false,
-                        None,
-                        self.path.map(Into::into),
-                    )
-                    .aligned(align)
-                } else {
-                    body
-                }
+                });
+                text.content(job)?
             }
             Body::Column(items) => sequence(items, job)?,
-            Body::Grid(grid) => grid.content(job, self.path)?,
+            Body::Grid(grid) => grid.content(job, self.path.take())?,
             Body::Image(image) => image.content(job)?,
         };
         if let Some(limit) = self.limit {
             body = limit.content(body)?;
+        } else if let (Some(height), Some(align)) = (self.height, text_align) {
+            let [_, top, _, bottom] = self.inset.unwrap_or_default();
+            body = grid::checked_cell(
+                body,
+                Some(height - top - bottom),
+                false,
+                None,
+                self.path.map(Into::into),
+            )
+            .aligned(align);
         }
         if let Some(id) = self.id {
             body = MetadataElem::new(Value::None).pack().labelled(target(&id)) + body;

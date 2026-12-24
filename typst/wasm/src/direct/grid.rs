@@ -176,7 +176,7 @@ impl Grid {
                 for (track, cell) in line.columns.iter_mut().zip(&line.cells) {
                     if track.is_none()
                         && let Some(item) = &cell.item
-                        && matches!(item.body, Body::Text(_))
+                        && matches!(item.body, Body::Text(_) | Body::Label(..))
                     {
                         let content = item.as_ref().clone().content(engine.world)?;
                         let link = LocatorLink::measure(Location::new(1), Span::detached());

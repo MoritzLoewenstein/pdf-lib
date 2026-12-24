@@ -81,13 +81,15 @@ For `/typst-remote`, pass `new Renderer({ direct: true })`. The remote client se
 
 Try rich text, lists, headings, links, page references, grids, tables, rows, nested columns, images, backgrounds, custom fonts and page decorations. The local renderer also supports `measure()` and JavaScript page and link callbacks. The default renderer is unchanged.
 
-Locally, JavaScript prepares the tree and batches any measurements it needs before layout. Each render pass sends the whole tree, assets and link targets to WASM. Typst returns the PDF, diagnostics, page sizes and destination pages. JavaScript callbacks that depend on pagination can trigger another pass. Remote rendering needs one multipart request and no client WASM.
+Locally, JavaScript resolves defaults, assets, flex bases, width caps and wrapping. It batches any measurements needed for those decisions. Each render pass sends the whole prepared tree as JSON, with binary assets and link targets alongside it. Rust builds native Typst elements, resolves intrinsic tracks and vertical flex, paginates and exports the PDF. Repeated plain labels can reuse a paragraph while wrapping independently at each width.
+
+Typst resolves built-in page references within Rust. JavaScript callbacks that read the final page count or a link's destination page can require another render pass. Remote rendering needs one multipart request and no client WASM.
 
 Custom layout nodes still use the source compiler for the whole document. Compare pagination and diagnostics on your documents before switching, especially for tightly constrained layouts.
 
 In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `wasmUrl` to `/typst-direct`. Its optional `init()` loads only the direct module and default upright fonts. If using `/typst` with `direct: true`, use `directWasmUrl` instead and keep `wasmUrl` for source fallback. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same documents. Add `--typography` or `--backgrounds` for the specialized suites.
 
-The remote client loads neither WASM module. Run the server and worker from this branch together.
+For smaller browser downloads, precompress the emitted WASM with Brotli and configure your host to serve it as `application/wasm` with `Content-Encoding: br` when supported. Keep the original URL and serve a fallback to clients that don't accept Brotli.
 
 ## Generate Typst for a separate compiler
 

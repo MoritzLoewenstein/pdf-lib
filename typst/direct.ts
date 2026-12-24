@@ -5,7 +5,7 @@ import { convertColor, parseLink } from '../shared/util.ts';
 import { directGrid } from './direct-grid.ts';
 import { directBackground, directImage } from './direct-image.ts';
 import { directLimit } from './direct-limit.ts';
-import { directText } from './direct-text.ts';
+import { compactLabel, directText } from './direct-text.ts';
 import type { TypstDocument } from './document.ts';
 import {
 	Column,
@@ -31,6 +31,16 @@ export type DirectItem = {
 	gap?: number;
 	grow?: number;
 	href?: string;
+	id?: string;
+	minimum?: number;
+	unbreakable?: boolean;
+	sticky?: boolean;
+	align?: 'start' | 'center' | 'end';
+	inset?: number[];
+	borders?: ([number, number[]] | undefined | null)[];
+	radii?: number[];
+	fill?: number[];
+	background?: Awaited<ReturnType<typeof directBackground>>;
 };
 
 // Resolve definite tracks before positioning artwork. Leave unknown text
@@ -167,9 +177,22 @@ export async function directFlow(
 		if (node instanceof Text || node instanceof RichTextFlow) {
 			if (node.constructor !== Text && node.constructor !== RichTextFlow)
 				return;
-			const text = directText(node, renderer, lower);
-			if (!text) return;
-			body = { text };
+			const size = node.settings.fontSize ?? renderer.fontSize;
+			const label = node instanceof Text && size > 0 && compactLabel(node);
+			if (label) {
+				body = {
+					label: [
+						label,
+						size,
+						node.settings.lineHeight ?? renderer.lineHeight,
+						node.settings.fontWeight === 'bold',
+					],
+				};
+			} else {
+				const text = directText(node, renderer, lower);
+				if (!text) return;
+				body = { text };
+			}
 		} else if (node instanceof Row || node instanceof GridBase) {
 			const grid = directGrid(
 				node,
@@ -234,47 +257,42 @@ export async function directFlow(
 			height === undefined && (!(node instanceof Row) || node.wraps.length)
 				? Math.max(0, node.minHeight - node.totalInsetY)
 				: 0;
-		return {
-			body,
-			limit: node instanceof Text ? directLimit(node, renderer) : undefined,
-			gap: gap || undefined,
-			width:
-				s.width === 'fit-content'
-					? s.maxWidth === undefined
-						? undefined
-						: node.width
-					: node.width,
-			height,
-			minimum: minimum || undefined,
-			grow,
-			unbreakable:
-				!node.splittable || height !== undefined || !!grow || undefined,
-			sticky: node.breakAfter === 'avoid' || undefined,
-			align:
-				align === 'center' || align === 'end'
-					? align
-					: !renderer.usesLatinDirection &&
-							(node instanceof GridBase || node.parent instanceof Column)
-						? 'start'
-						: undefined,
-			inset:
-				left || top || right || bottom ? [left, top, right, bottom] : undefined,
-			borders:
-				b.left || b.top || b.right || b.bottom
-					? [b.left, b.top, b.right, b.bottom].map(
-							(edge) =>
-								edge && [edge.width, rgba([...edge.color, edge.opacity])],
-						)
-					: undefined,
-			radii: radii.some(Boolean) ? radii : undefined,
-			fill: s.backgroundColor ? rgba(s.backgroundColor) : undefined,
-			background: paint.get(s),
-			id:
-				node instanceof Text && !node.settings.headingLevel
-					? undefined
-					: (s.id ?? undefined),
-			href: node.measurementOnly ? undefined : (parseLink(s.href) ?? undefined),
-		};
+		const width =
+			s.width === 'fit-content' && s.maxWidth === undefined
+				? undefined
+				: node.width;
+		// Keep ordinary flow boxes small: JSON.stringify visits undefined keys too.
+		const item: DirectItem = { body, width };
+		if (node instanceof Text) {
+			const limit = directLimit(node, renderer);
+			if (limit) item.limit = limit;
+		}
+		if (gap) item.gap = gap;
+		if (height !== undefined) item.height = height;
+		if (minimum) item.minimum = minimum;
+		if (grow) item.grow = grow;
+		if (!node.splittable || height !== undefined || grow)
+			item.unbreakable = true;
+		if (node.breakAfter === 'avoid') item.sticky = true;
+		if (align === 'center' || align === 'end') item.align = align;
+		else if (
+			!renderer.usesLatinDirection &&
+			(node instanceof GridBase || node.parent instanceof Column)
+		)
+			item.align = 'start';
+		if (left || top || right || bottom) item.inset = [left, top, right, bottom];
+		if (b.left || b.top || b.right || b.bottom)
+			item.borders = [b.left, b.top, b.right, b.bottom].map(
+				(edge) => edge && [edge.width, rgba([...edge.color, edge.opacity])],
+			);
+		if (radii.some(Boolean)) item.radii = radii;
+		if (s.backgroundColor) item.fill = rgba(s.backgroundColor);
+		if (s.backgroundImage) item.background = paint.get(s);
+		if (s.id != null && (!(node instanceof Text) || node.settings.headingLevel))
+			item.id = s.id;
+		if (!node.measurementOnly && s.href)
+			item.href = parseLink(s.href) ?? undefined;
+		return item;
 	}
 
 	function sequence(

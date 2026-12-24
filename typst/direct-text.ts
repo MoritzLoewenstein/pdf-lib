@@ -95,6 +95,23 @@ export function directCellText(content: RichText, renderer: TypstDocument) {
 	};
 }
 
+// The bundled paragraph needs only text, size, line height and weight on the wire.
+export function compactLabel(node: Text) {
+	const s = node.settings;
+	if (
+		!s.id &&
+		!s.pageParts &&
+		!s.linkFactory &&
+		s.color === '#000000' &&
+		s.textAlign === 'left' &&
+		s.textBoxTrim === 'none' &&
+		s.fontStyle !== 'italic'
+	) {
+		const text = node.simpleParagraph;
+		if (text && !/[\r\n]/.test(text)) return text;
+	}
+}
+
 export function directText(
 	node: Text | RichTextFlow,
 	renderer: TypstDocument,
