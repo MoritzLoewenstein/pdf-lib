@@ -105,6 +105,31 @@ export async function checkParity(render) {
 	form.set('document.json', new Blob(['#panic("private detail")']));
 	assert.equal(JSON.parse(await render(form, 422)).code, 'invalid-document');
 	const cases = {
+		'shared tiles across unequal cells and wrapping labels'(
+			r,
+			{ Cell, Table },
+		) {
+			r.add(
+				new Table(
+					[
+						new Cell('North'),
+						new Cell('Access via the upper trail after rain'),
+						new Cell('South'),
+						new Cell('Entrance'),
+					],
+					{
+						gridTemplateColumns: ['1fr', '2fr'],
+						alignItems: 'end',
+						gap: 7,
+						cell: {
+							backgroundImage: 'images/logo.png',
+							backgroundSize: '17pt 12pt',
+							borderWidth: 2,
+						},
+					},
+				),
+			);
+		},
 		'wrapped flex cells across a page break'(r, { Column, Row, Text, Node }) {
 			r.add(
 				new Node({ height: 218 }),
@@ -152,6 +177,12 @@ export async function checkParity(render) {
 					width: 130,
 					lineClamp: 2,
 					textOverflow: 'ellipsis',
+				}),
+				new Text('The breathtaking afternoon ended with an orange sunset.', {
+					width: 50.75,
+					fontSize: 10,
+					textAlign: 'justify',
+					lineClamp: 3,
 				}),
 			);
 		},

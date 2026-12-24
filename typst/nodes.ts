@@ -1544,9 +1544,9 @@ export class Text extends Node {
 			this.settings.textOverflow !== undefined
 		);
 	}
-	// In bundled Source Sans, even the widest printable ASCII glyph plus
-	// kerning fits within two em. Short words need no emergency break probe.
-	#wordsFit(lines: string[], width: number) {
+	/** @internal In bundled Source Sans, even the widest printable ASCII glyph
+	 * plus kerning fits within two em. Short words need no emergency break probe. */
+	wordsFit(lines: string[], width: number) {
 		const s = this.settings;
 		if (
 			typeof s.width !== 'number' ||
@@ -1918,7 +1918,7 @@ export class Text extends Node {
 			const available = this.limitsHeight
 				? `${this.fixedHeight - this.totalInsetY}pt`
 				: 'none';
-			const wordsFit = s.whiteSpace !== 'nowrap' && this.#wordsFit(lines, cap);
+			const wordsFit = s.whiteSpace !== 'nowrap' && this.wordsFit(lines, cap);
 			if (!wordsFit || s.lineClamp || this.limitsHeight)
 				literal = `#pdf-lib-limit(${quoted(lines.join('\n'))}, ${s.lineClamp ?? 'none'}, ${s.whiteSpace === 'nowrap'}, ${marker}, ${this.lineAdvance}pt, ${cap}pt, ${available}, ${this.#limitHint(cap)}, ${wordsFit})`;
 		}

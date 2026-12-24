@@ -120,14 +120,38 @@ function rowLine(
 						label.lineAdvance - label.leading + 0.01,
 			))
 	) {
+		const compact =
+			renderer.useBundledFonts &&
+			renderer.fontSize > 0 &&
+			labels.every((label) => {
+				const s = label.settings;
+				return (
+					!s.id &&
+					!s.pageParts &&
+					!s.linkFactory &&
+					s.color === '#000000' &&
+					s.textAlign === 'left' &&
+					s.textBoxTrim === 'none' &&
+					s.fontStyle !== 'italic' &&
+					(s.fontSize ?? renderer.fontSize) === renderer.fontSize &&
+					(s.lineHeight ?? renderer.lineHeight) === renderer.lineHeight &&
+					label.simpleParagraph !== undefined
+				);
+			});
 		return {
 			columns,
 			gutters,
 			rows: [],
 			stack: columnGap,
-			cells: labels.map((label) => ({
-				text: directText(label, renderer, undefined, true),
-			})),
+			labels: compact ? [renderer.fontSize, renderer.lineHeight] : undefined,
+			cells: compact
+				? labels.map((label) => ({
+						label: label.lines[0],
+						bold: label.settings.fontWeight === 'bold',
+					}))
+				: labels.map((label) => ({
+						text: directText(label, renderer, undefined, true),
+					})),
 		};
 	}
 	const spread =
@@ -197,19 +221,52 @@ export function directGrid(
 		}
 		return { row: true, lines, lineGap: node.settings.rowGap };
 	}
-	const { tracks, table, rows, contents } = node.directTracks;
+	const { tracks, table, rows, contents, cellWidths } = node.directTracks;
+	const { background: first, inset: padding } = tracks.cellRows[0][0];
+	const shared =
+		!contents &&
+		first &&
+		tracks.cellRows.every((row) =>
+			row.every((cell) => cell.background === first),
+		)
+			? first
+			: undefined;
+	const layer = shared?.backgroundImage ? lookup?.(shared) : undefined;
+	if (shared?.backgroundImage && !layer) return;
 	const labels =
 		!contents &&
 		renderer.useBundledFonts &&
 		renderer.paragraphFont().bundledBase
 			? [renderer.fontSize, renderer.lineHeight]
 			: undefined;
+	// Regular text tables only need one copy of their column geometry.
+	const uniform =
+		labels &&
+		!node.dynamicWidth &&
+		rows.every((row) => row === 'auto') &&
+		tracks.cellRows.every((row) =>
+			row.every(
+				({ content, child, inset, colSpan, background }) =>
+					child === undefined &&
+					background === shared &&
+					colSpan === 1 &&
+					inset.left === padding.left &&
+					inset.top === padding.top &&
+					inset.right === padding.right &&
+					inset.bottom === padding.bottom &&
+					isPlainCell(content),
+			),
+		);
 	const cells: Cell[] = [];
 	const lines = [];
 	let header = 0;
 	for (const [index, row] of tracks.cellRows.entries()) {
 		const height = rows[index];
 		for (const { child, content, inset, background, colSpan } of row) {
+			if (uniform && typeof content === 'string') {
+				cells.push({ label: content });
+				continue;
+			}
 			const empty = child === undefined && isEmptyCell(content);
 			const cell: Cell = {
 				inset: [inset.left, inset.top, inset.right, inset.bottom],
@@ -220,11 +277,11 @@ export function directGrid(
 				stroke:
 					empty && tracks.emptyCells === 'hide' ? 0 : tracks.cellBorderWidth,
 				fill:
-					background?.backgroundColor == null
+					shared || background?.backgroundColor == null
 						? undefined
 						: rgba(background.backgroundColor),
 			};
-			if (background?.backgroundImage) {
+			if (!shared && background?.backgroundImage) {
 				cell.background = lookup?.(background);
 				if (!cell.background) return;
 			}
@@ -256,6 +313,19 @@ export function directGrid(
 			{
 				table,
 				labels,
+				uniform: uniform
+					? {
+							widths: cellWidths[0],
+							inset: [padding.left, padding.top, padding.right, padding.bottom],
+							align: tracks.alignItems,
+							stroke: tracks.cellBorderWidth,
+						}
+					: undefined,
+				background: layer,
+				fill:
+					shared?.backgroundColor == null
+						? undefined
+						: rgba(shared.backgroundColor),
 				header,
 				cells,
 				columns: tracks.columns,

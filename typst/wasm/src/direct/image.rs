@@ -171,7 +171,48 @@ impl Construct for BackgroundElem {
     }
 }
 
+fn tile(
+    engine: &mut Engine,
+    image: ImageElem,
+    size: Size,
+    spacing: Size,
+    offset: Size,
+) -> SourceResult<Paint> {
+    Tiling::construct(
+        engine,
+        Span::detached(),
+        Spanned::detached(Custom(size.map(Into::into))),
+        Spanned::detached(spacing.map(Into::into)),
+        Spanned::detached(offset.map(Into::into)),
+        Spanned::detached(Default::default()),
+        Custom(RelativeTo::Self_),
+        sized(image, size),
+    )
+    .map(Paint::Tiling)
+}
+
 impl Background {
+    // A fixed tile at the cell origin is independent of the final row height.
+    // Typst can paint it as the cell fill instead of laying out a second block.
+    pub(super) fn cell_tile(&self, engine: &mut Engine) -> SourceResult<Option<Paint>> {
+        let BackgroundSize::Explicit([Some(w), Some(h)]) = self.size else {
+            return Ok(None);
+        };
+        let size = Size::new(w.0.abs, h.0.abs);
+        if self.repeat != [true, true]
+            || self.position.iter().any(|v| !v.0.is_zero())
+            || !w.0.rel.is_zero()
+            || !h.0.rel.is_zero()
+            || size.any(|v| *v <= Abs::zero())
+        {
+            return Ok(None);
+        }
+        let image = asset(engine.world, &self.path)?
+            .with_alt(Some("".into()))
+            .with_fit(ImageFit::Stretch);
+        tile(engine, image, size, Size::zero(), Size::zero()).map(Some)
+    }
+
     pub(super) fn content(self, job: Resources<'_>) -> SourceResult<Content> {
         let image = asset(job, &self.path)?
             .with_alt(Some("".into()))
@@ -209,17 +250,8 @@ impl Background {
                     let spacing = paint
                         .repeat
                         .select(Size::zero(), region.size + offset.map(Abs::abs));
-                    let tile = Tiling::construct(
-                        engine,
-                        span,
-                        Spanned::detached(Custom(size.map(Into::into))),
-                        Spanned::detached(spacing.map(Into::into)),
-                        Spanned::detached(offset.map(Into::into)),
-                        Spanned::detached(Default::default()),
-                        Custom(RelativeTo::Self_),
-                        sized((*paint.image).clone(), size),
-                    )?;
-                    let shape = Geometry::Rect(region.size).filled(Paint::Tiling(tile));
+                    let paint = tile(engine, (*paint.image).clone(), size, spacing, offset)?;
+                    let shape = Geometry::Rect(region.size).filled(paint);
                     frame.push(Point::zero(), FrameItem::Shape(shape, span));
                 } else {
                     frame.push(

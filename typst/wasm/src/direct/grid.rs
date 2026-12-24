@@ -8,7 +8,7 @@ use typst::layout::{
 };
 use typst::model::{OutlineEntry, TableCell, TableChild, TableElem, TableHeader, TableItem};
 use typst::text::TextDir;
-use typst::visualize::Stroke;
+use typst::visualize::{Paint, Stroke};
 
 // Wrapped flex lines have independent tracks. Tables and ordinary grids
 // instead use a single set of tracks across every row and page fragment.
@@ -28,6 +28,11 @@ pub(super) struct Grid {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Line {
     labels: Option<[f64; 2]>,
+    uniform: Option<Uniform>,
+    background: Option<image::Background>,
+    #[serde(skip)]
+    tile: Option<Paint>,
+    fill: Option<[u8; 4]>,
     available: Option<f64>,
     columns: Vec<Option<Track>>,
     stack: Option<f64>,
@@ -76,8 +81,21 @@ enum Align {
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Uniform {
+    widths: Vec<f64>,
+    inset: [f64; 4],
+    align: Align,
+    stroke: f64,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Cell {
     label: Option<String>,
+    #[serde(skip)]
+    fits: bool,
+    #[serde(default)]
+    bold: bool,
     item: Option<Box<Item>>,
     text: Option<text::Text>,
     background: Option<image::Background>,
@@ -103,6 +121,46 @@ impl Grid {
         width: Option<f64>,
     ) -> SourceResult<()> {
         for line in &mut self.lines {
+            if line.fill.is_none()
+                && let Some(layer) = &line.background
+                && let Some(tile) = layer.cell_tile(engine)?
+            {
+                line.tile = Some(tile);
+                line.background = None;
+            }
+            // Check short labels once, independently of their row and page.
+            // Fitting labels need no per-cell diagnostic block during layout.
+            if let Some(uniform) = &line.uniform {
+                let Some([size, factor]) = line.labels else {
+                    typst::diag::bail!(Span::detached(), "Missing cell style");
+                };
+                if uniform.widths.is_empty() || uniform.widths.len() != line.columns.len() {
+                    typst::diag::bail!(Span::detached(), "Invalid cell widths");
+                }
+                let props = text::label_styles(size, factor)?;
+                let limit = line
+                    .available
+                    .map(|h| h - uniform.inset[1] - uniform.inset[3]);
+                for (cell, &width) in line.cells.iter_mut().zip(uniform.widths.iter().cycle()) {
+                    let Some(label) = &cell.label else {
+                        typst::diag::bail!(Span::detached(), "Missing cell label");
+                    };
+                    cell.inset = uniform.inset;
+                    cell.align = uniform.align.clone();
+                    cell.stroke = uniform.stroke;
+                    let link = LocatorLink::measure(Location::new(1), Span::detached());
+                    let frame = typst_layout::layout_frame(
+                        engine,
+                        &TextElem::packed(label.as_str()),
+                        Locator::link(&link),
+                        styles.chain(&props),
+                        Region::new(Size::splat(Abs::inf()), Axes::splat(false)),
+                    )?;
+                    cell.fits = frame.width().to_pt() < width
+                        && limit.is_none_or(|h| frame.height().to_pt() <= h);
+                }
+                continue;
+            }
             for cell in &mut line.cells {
                 if let Some(item) = &mut cell.item {
                     item.resolve_flex(engine, styles)?;
@@ -354,10 +412,18 @@ impl Line {
             use typst::layout::{StackChild, StackElem};
             let mut labels = Vec::with_capacity(self.cells.len());
             for cell in self.cells {
-                let Some(text) = cell.text else {
-                    typst::diag::bail!(Span::detached(), "Expected a stack label");
+                let body = match (cell.text, cell.label, self.labels) {
+                    (Some(text), None, _) => text.content(job)?,
+                    (None, Some(label), Some([size, factor])) => {
+                        let mut styles = text::label_styles(size, factor)?;
+                        if cell.bold {
+                            styles.set(TextElem::weight, FontWeight::BOLD);
+                        }
+                        TextElem::packed(label).styled_with_map(styles)
+                    }
+                    _ => typst::diag::bail!(Span::detached(), "Expected a stack label"),
                 };
-                labels.push(StackChild::Block(text.content(job)?));
+                labels.push(StackChild::Block(body));
             }
             let stack = StackElem::new(labels)
                 .with_dir(Dir::LTR)
@@ -401,8 +467,13 @@ impl Line {
             .labels
             .map(|[size, factor]| text::label_styles(size, factor))
             .transpose()?;
+        let background = self
+            .background
+            .map(|layer| layer.content(job))
+            .transpose()?;
         let (mut row, mut col, mut track) = (1, 1, 0usize);
         for (index, mut cell) in self.cells.into_iter().enumerate() {
+            cell.fill = cell.fill.or(self.fill);
             let position = self.available.map(|_| (row, col));
             track = track.saturating_add(cell.span.unwrap_or(NonZeroUsize::MIN).get());
             col += 1;
@@ -492,7 +563,7 @@ impl Line {
             let limit = cell
                 .limit
                 .or_else(|| self.available.map(|h| h - cell.inset[1] - cell.inset[3]));
-            let body = if text || limit.is_some() {
+            let body = if !cell.fits && (text || limit.is_some()) {
                 checked_cell(body, limit, text, position, path.clone())
             } else {
                 body
@@ -504,11 +575,15 @@ impl Line {
                 Align::End => VAlignment::Bottom,
             };
             let mut inset = sides(cell.inset).map(|v| Some(Abs::pt(v).into()));
-            let body = if let Some(background) = cell.background {
+            let layer = cell
+                .background
+                .map(|layer| layer.content(job))
+                .transpose()?;
+            let body = if let Some(layer) = layer.or_else(|| background.clone()) {
                 let padded = block(body).with_inset(inset).pack();
                 inset = Sides::splat(Some(Abs::zero().into()));
                 let edge = Abs::pt(cell.stroke / 2.);
-                let paint = typst::layout::PadElem::new(background.content(job)?)
+                let paint = typst::layout::PadElem::new(layer)
                     .with_left(edge.into())
                     .with_top(edge.into())
                     .with_right(edge.into())
@@ -527,7 +602,11 @@ impl Line {
                         $ty::new(body)
                             .with_align(Custom(Alignment::Both(HAlignment::Left, align)))
                             .with_inset(Custom(inset))
-                            .with_fill(Custom(cell.fill.map(|v| color(v).into())))
+                            .with_fill(Custom(
+                                cell.fill
+                                    .map(|v| color(v).into())
+                                    .or_else(|| self.tile.clone()),
+                            ))
                             .with_stroke(Sides::splat(Some(stroke)))
                             .with_colspan(cell.span.unwrap_or(NonZeroUsize::MIN))
                             .with_breakable(Custom(self.breakable)),

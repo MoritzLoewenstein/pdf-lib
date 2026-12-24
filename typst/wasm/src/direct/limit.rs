@@ -2,7 +2,9 @@ use super::*;
 use typst::foundations::{
     Args, Construct, NativeFunc, Recipe, Selector, StyledElem, Transformation,
 };
-use typst::layout::{Angle, BoxElem, HAlignment, HideElem, RotateElem, VAlignment};
+use typst::layout::{
+    Angle, BoxElem, Frame, FrameItem, HAlignment, HideElem, RotateElem, VAlignment,
+};
 use typst::text::LinebreakElem;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -187,18 +189,21 @@ struct Probe<'a, 'b, 'c> {
 }
 
 impl Probe<'_, '_, '_> {
-    fn measure(&mut self, s: &str, width: Abs) -> SourceResult<Size> {
+    fn frame(&mut self, s: &str, width: Abs) -> SourceResult<Frame> {
         let link = LocatorLink::measure(Location::new(1), Span::detached());
         let region = Region::new(Size::new(width, Abs::inf()), Axes::splat(false));
         let text = TextElem::packed(s);
-        Ok(typst_layout::layout_frame(
+        typst_layout::layout_frame(
             self.engine,
             &text,
             Locator::link(&link),
             self.styles,
             region,
-        )?
-        .size())
+        )
+    }
+
+    fn measure(&mut self, s: &str, width: Abs) -> SourceResult<Size> {
+        Ok(self.frame(s, width)?.size())
     }
 
     fn single(&mut self, s: &str) -> SourceResult<bool> {
@@ -227,6 +232,30 @@ impl Probe<'_, '_, '_> {
         )
     }
 
+    // Find the last visible run in the already measured paragraph. A run can
+    // omit spaces at a line break or contain a synthesized hyphen.
+    fn visible_end(&mut self, s: &str, count: usize) -> SourceResult<usize> {
+        let frame = self.frame(s, self.width)?;
+        let mut baseline = None;
+        let mut line = 0;
+        let mut end = 0;
+        for (pos, item) in frame.items() {
+            let FrameItem::Text(run) = item else { continue };
+            if baseline != Some(pos.y) {
+                baseline = Some(pos.y);
+                line += 1;
+            }
+            if line > count {
+                break;
+            }
+            let Some(start) = s[end..].find(run.text.as_str()) else {
+                return Ok(0);
+            };
+            end += start + run.text.len();
+        }
+        Ok(end)
+    }
+
     fn shorten(
         &mut self,
         s: &str,
@@ -245,6 +274,32 @@ impl Probe<'_, '_, '_> {
         let prefix = |n: usize| format!("{}{suffix}", s[..boundaries[n]].trim_end());
         let mut low = 0;
         let mut high = boundaries.len() - 1;
+        // The last visible line usually ends within a few glyphs of the cut.
+        // Use it only as a search hint: re-shape with the suffix to account
+        // for kerning, ligatures and the next word partially fitting.
+        if count > 1
+            && let Ok(end) = boundaries.binary_search(&self.visible_end(s, count)?)
+            && end > 0
+        {
+            let mut next = end;
+            let mut step = 1;
+            while low < high {
+                if self.fits(&prefix(next), count)? {
+                    low = next;
+                    if high < boundaries.len() - 1 {
+                        break;
+                    }
+                    next = (end + step).min(high);
+                } else {
+                    high = next - 1;
+                    if low > 0 || step >= end {
+                        break;
+                    }
+                    next = end - step;
+                }
+                step *= 2;
+            }
+        }
         while low < high {
             let mid = low + (high - low).div_ceil(2);
             if self.fits(&prefix(mid), count)? {

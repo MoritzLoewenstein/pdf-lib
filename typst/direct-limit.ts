@@ -10,7 +10,13 @@ export function directLimit(node: Text, renderer: TypstDocument) {
 	const limited =
 		!s.pageParts &&
 		!s.linkFactory &&
-		(nowrap || s.lineClamp || s.textOverflow || s.letterSpacing);
+		(nowrap ||
+			s.lineClamp ||
+			s.textOverflow ||
+			(s.letterSpacing &&
+				(sideways ||
+					node.dynamicWidth ||
+					!node.wordsFit(node.lines, node.innerWidth))));
 	if (!limited && !sideways && cross === 'start') return;
 	const height =
 		node.fixedHeight < 0 ? undefined : node.fixedHeight - node.totalInsetY;
