@@ -4,6 +4,7 @@ export interface PdfTestContext {
 	now: Date;
 	nowIso: string;
 	deterministic: boolean;
+	direct?: boolean;
 }
 
 export interface PdfTestCase {
@@ -13,4 +14,7 @@ export interface PdfTestCase {
 }
 
 export type Renderer = jspdf.Renderer | import('#typst').Renderer;
-export type PdfTestEngine = typeof jspdf | typeof import('#typst');
+export type PdfTestEngine =
+	| typeof jspdf
+	| typeof import('#typst')
+	| typeof import('../../typst-direct.ts');

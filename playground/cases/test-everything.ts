@@ -7,9 +7,11 @@ import {
 	Image,
 	type Node,
 	PageBreak,
+	Ref,
 	Row,
 	Table,
 	Text,
+	type TextContent,
 } from '../../index.ts';
 import { exampleImage } from './example-image.ts';
 import type { PdfTestCase } from './types.ts';
@@ -33,7 +35,7 @@ export const testEverythingCase: PdfTestCase = {
 		const width = Math.floor(renderer.contentWidth);
 		const gap = 14;
 		const text = (
-			content: string,
+			content: TextContent,
 			settings?: ConstructorParameters<typeof Text>[1],
 		) =>
 			new Text(content, {
@@ -42,7 +44,7 @@ export const testEverythingCase: PdfTestCase = {
 				...settings,
 			});
 		const label = (
-			content: string,
+			content: TextContent,
 			settings?: ConstructorParameters<typeof Text>[1],
 		) =>
 			text(content, {
@@ -70,23 +72,22 @@ export const testEverythingCase: PdfTestCase = {
 			{ marginBottom: 15 },
 		);
 		renderer.setFooter(
-			({ pageNumber, totalPages }) =>
-				new Row({
-					width,
-					alignItems: 'start',
-					paddingTop: 9,
-					borderTop: '1pt solid #d8d0e7',
-				})
-					.add(
-						label('ORBIT FIELD GUIDE  /  MÜNCHEN, 2030', {
-							color: slate,
-						}),
-					)
-					.add(
-						label(`Page ${pageNumber} of ${totalPages}`, {
-							textAlign: 'right',
-						}),
-					),
+			new Row({
+				width,
+				alignItems: 'start',
+				paddingTop: 9,
+				borderTop: '1pt solid #d8d0e7',
+			})
+				.add(
+					label('ORBIT FIELD GUIDE  /  MÜNCHEN, 2030', {
+						color: slate,
+					}),
+				)
+				.add(
+					label(['Page ', Ref.page(), ' of ', Ref.pages()], {
+						textAlign: 'right',
+					}),
+				),
 			{ marginTop: 12 },
 		);
 

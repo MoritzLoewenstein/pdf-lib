@@ -21,5 +21,5 @@ build() {
         --remove-name-section
 }
 build compiler
-build direct --features direct-wasm
+build direct --features direct-wasm --config direct.toml
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" RUST_LIBRARY_COPYRIGHT.html

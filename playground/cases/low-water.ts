@@ -362,7 +362,8 @@ function key() {
 	);
 }
 
-function foldout(width: number) {
+function foldout() {
+	const width = '100%';
 	const heights = [
 		4.8, 4.5, 3.8, 2.8, 1.8, 1.1, 0.8, 1.1, 1.8, 2.8, 3.8, 4.5, 4.8,
 	];
@@ -530,7 +531,7 @@ export const lowWaterCase: PdfTestCase = {
 			logbook(width),
 			key(),
 		);
-		renderer.addPage(() => foldout(Math.floor(renderer.contentWidth)), {
+		renderer.addPage(foldout(), {
 			size: 'a4 landscape',
 		});
 	},

@@ -44,6 +44,15 @@ enum Overflow {
 }
 
 impl Limit {
+    pub(super) fn tracking_only(&self) -> bool {
+        self.sideways.is_none()
+            && matches!(self.cross, Cross::Start)
+            && self
+                .lines
+                .as_ref()
+                .is_some_and(|l| !l.nowrap && l.clamp.is_none() && l.overflow.is_none())
+    }
+
     pub(super) fn resolve(&mut self, width: f64, height: Option<f64>, page_height: f64) {
         if let Some(lines) = &mut self.lines {
             lines.cap = if self.sideways.is_some() {

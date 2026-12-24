@@ -85,6 +85,28 @@ pub(super) struct Node {
 }
 
 impl Node {
+    pub(super) fn stack_style(&self) -> Option<[f64; 2]> {
+        let Kind::Label(_, size, factor, _) = &self.body else {
+            return None;
+        };
+        (matches!(self.width, Some(Length::Fit))
+            && self.max_width.is_none()
+            && self.basis.is_none()
+            && self.grow.unwrap_or_default() == 0.
+            && self.margin_top == 0.
+            && self.margin_bottom == 0.
+            && self.inset.is_none()
+            && self.height.is_none()
+            && self.minimum == 0.
+            && self.limit.is_none()
+            && self.href.is_none()
+            && self.id.is_none()
+            && self.fill.is_none()
+            && self.background.is_none()
+            && self.borders.is_none())
+        .then_some([*size, *factor])
+    }
+
     pub(super) fn layout(
         self,
         ctx: &mut Layout,
@@ -132,6 +154,11 @@ impl Node {
                 Body::Column(vec![])
             }
             Kind::Text(mut text) => {
+                if limit.as_ref().is_some_and(limit::Limit::tracking_only)
+                    && text.tracked_words_fit(inner)
+                {
+                    limit = None;
+                }
                 text.layout_images(ctx, inner, path)?;
                 Body::Text(text)
             }
@@ -407,7 +434,7 @@ impl Column<'_> {
         if matches!(self.justify, "center" | "end") {
             out.push(space());
         }
-        for (i, node) in nodes.into_iter().enumerate() {
+        for (i, mut node) in nodes.into_iter().enumerate() {
             if node.grow.is_none()
                 && node.minimum == 0.
                 && !node.fill_last
@@ -436,6 +463,9 @@ impl Column<'_> {
             } else {
                 node.grow.filter(|g| self.grow && *g > 0.)
             };
+            // An unbounded column has no free height to pass to its children.
+            // Do not let a nested auto margin consume the rest of the page.
+            node.grow = grow;
             let align = node
                 .align_self
                 .as_deref()

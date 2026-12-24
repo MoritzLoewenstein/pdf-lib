@@ -18,7 +18,7 @@ import {
 	Table,
 	Text,
 } from '../index.ts';
-import { Renderer as Direct } from '../typst-direct.ts';
+import * as typstDirect from '../typst-direct.ts';
 import type { PdfTestEngine } from './cases/types.ts';
 
 const pages = 10;
@@ -75,7 +75,6 @@ async function measure(
 	{ Renderer }: PdfTestEngine,
 	workload: (typeof workloads)[number],
 	prose = observation,
-	direct = false,
 	revision = '',
 ) {
 	const before = process.memoryUsage();
@@ -87,7 +86,7 @@ async function measure(
 				backgroundImage: workload === 'page' ? logo : null,
 			}
 		: {};
-	const renderer = direct ? new Direct(options) : new Renderer(options);
+	const renderer = new Renderer(options);
 	if (workload === 'dynamic footers') {
 		renderer.setFooter(new Text(['Survey ', Ref.page(), ' of ', Ref.pages()]));
 	}
@@ -342,10 +341,11 @@ const roundsPerProcess = typography || backgrounds ? workloads.length : 4;
 const warmups = 2;
 
 async function run(name: string, offset: number) {
-	assert(name === 'jsPDF' || name === 'Typst');
-	const engine = name === 'jsPDF' ? jspdf : typst;
+	assert(name === 'jsPDF' || name === 'Typst' || name === 'Typst Direct');
+	const engine =
+		name === 'jsPDF' ? jspdf : name === 'Typst Direct' ? typstDirect : typst;
 	const cold =
-		engine === typst
+		engine !== jspdf
 			? await measure(
 					name,
 					engine,
@@ -376,7 +376,7 @@ async function run(name: string, offset: number) {
 			);
 			samples[workload] = sample;
 			total += sample.render;
-			if (engine === typst && workload === 'text')
+			if (engine !== jspdf && workload === 'text')
 				repeat = await measure(name, engine, workload);
 		}
 		if (round >= 0) rounds.push({ samples, repeat, total });
@@ -405,7 +405,11 @@ function report(label: string, samples: Sample[]) {
 
 function benchmark() {
 	type Run = Awaited<ReturnType<typeof run>>;
-	const results: Record<string, Run[]> = { jsPDF: [], Typst: [] };
+	const results: Record<string, Run[]> = {
+		jsPDF: [],
+		Typst: [],
+		'Typst Direct': [],
+	};
 	const engines = Object.keys(results);
 	for (let offset = 0; offset < workloads.length; offset += roundsPerProcess) {
 		for (const name of engines) {
@@ -420,14 +424,14 @@ function benchmark() {
 	}
 	for (const [name, runs] of Object.entries(results)) {
 		const rounds = runs.flatMap((r) => r.rounds);
-		const label = name === 'Typst' ? 'Typst warm' : name;
-		if (name === 'Typst' && !typography && !backgrounds) {
+		const label = name === 'jsPDF' ? name : `${name} warm`;
+		if (name !== 'jsPDF' && !typography && !backgrounds) {
 			report(
-				'Typst cold / text',
+				`${name} cold / text`,
 				runs.flatMap((r) => r.cold ?? []),
 			);
 			report(
-				'Typst repeat / text',
+				`${name} repeat / text`,
 				rounds.flatMap((r) => r.repeat ?? []),
 			);
 		}
@@ -462,12 +466,11 @@ async function compareDirect() {
 				const name = direct ? 'direct' : 'source';
 				const sample = await measure(
 					name,
-					typst,
+					direct ? typstDirect : typst,
 					workload,
 					backgrounds
 						? `round ${i + warmups}`
 						: `${i + warmups}: ${observation}`,
-					direct,
 					` / ${i + warmups}`,
 				);
 				if (i >= 0) samples[name].push(sample);

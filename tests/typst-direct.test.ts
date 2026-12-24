@@ -13,11 +13,34 @@ import {
 	TableOfContents,
 	Text,
 } from '../index.ts';
+import { exampleOptions } from '../playground/cases/index.ts';
+import { lowWaterCase } from '../playground/cases/low-water.ts';
+import { typographyCase } from '../playground/cases/typography.ts';
 import { CustomNode, Renderer } from '../typst.ts';
 import { Renderer as Direct, init } from '../typst-direct.ts';
 import { openPdf, pagePixels } from './integration/helpers.ts';
 import { extractPdfSnapshot } from './regression/extract-pdf-snapshot.ts';
 import { renderPdf } from './render-pdf.ts';
+
+it.each([
+	{ example: lowWaterCase, count: 5, label: 'SHADED CREVICES' },
+	{ example: typographyCase, count: 3, label: 'BACK TO CONTENTS' },
+])(
+	'keeps $example.name on its intended pages with automatic margins and links',
+	async ({ example, count, label }) => {
+		const renderer = new Direct(exampleOptions);
+		const now = new Date('2026-01-01T00:00:00Z');
+		await example.build(renderer, {
+			direct: true,
+			now,
+			nowIso: now.toISOString(),
+			deterministic: true,
+		});
+		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+		expect(pages).toHaveLength(count);
+		expect(pages[1].items.map((item) => item.text)).toContain(label);
+	},
+);
 
 it('validates nested constraints before loading WASM', async () => {
 	const renderer = new Direct({ wasmUrl: 'file:///must-not-load.wasm' });
@@ -184,6 +207,22 @@ it('rejects a row when the intrinsic label leaves no room for its flexible sibli
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
 	expect(pdf).toBeNull();
 	expect(diagnostics.errors).toMatchObject([{ code: 'horizontal-overflow' }]);
+});
+
+it('reports the row path when intrinsic labels fit separately but not together', async () => {
+	const { pdf, diagnostics } = await new Direct()
+		.add(
+			new Row([new Text('Station'), new Text('North')], {
+				width: 50,
+				gap: 8,
+				justifyContent: 'start',
+			}),
+		)
+		.toArrayBuffer();
+	expect(pdf).toBeNull();
+	expect(diagnostics.errors).toMatchObject([
+		{ code: 'horizontal-overflow', path: 'body[0][0]' },
+	]);
 });
 
 it('measures the same automatic header at each explicit page width', async () => {

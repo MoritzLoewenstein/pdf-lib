@@ -13,6 +13,7 @@ import {
 	Row,
 	TableOfContents,
 	Text,
+	type TextContent,
 } from '../../index.ts';
 import { exampleFont } from './example-font.ts';
 import type { PdfTestCase } from './types.ts';
@@ -26,7 +27,7 @@ const serif = {
 	color: ink,
 } as const;
 const sans = { fontFamily: 'Source Sans 3', color: ink } as const;
-const label = (text: string) =>
+const label = (text: TextContent) =>
 	new Text(text, {
 		...sans,
 		fontSize: 11,
@@ -58,25 +59,28 @@ export const typographyCase: PdfTestCase = {
 	name: 'typography',
 	description:
 		'Reading Type: serif headings, rich text and a linked table of contents.',
-	async build(renderer) {
+	async build(renderer, context) {
 		await renderer.addFont(exampleFont('DejaVuSerif-Bold.ttf'));
+		const footer = (first: boolean) =>
+			new Row(
+				[
+					first
+						? label('READING TYPE')
+						: new Link('BACK TO CONTENTS', {
+								...sans,
+								href: '#contents',
+								color: berry,
+								fontSize: 11,
+								fontWeight: 'bold',
+							}),
+					label([Ref.page(), '   /   ', Ref.pages()]),
+				],
+				{ borderTop: `1pt solid ${ink}`, paddingTop: 8 },
+			);
 		renderer.setFooter(
-			({ pageNumber, totalPages }) =>
-				new Row(
-					[
-						pageNumber === 1
-							? label('READING TYPE')
-							: new Link('BACK TO CONTENTS', {
-									...sans,
-									href: '#contents',
-									color: berry,
-									fontSize: 11,
-									fontWeight: 'bold',
-								}),
-						label(`${pageNumber}   /   ${totalPages}`),
-					],
-					{ borderTop: `1pt solid ${ink}`, paddingTop: 8 },
-				),
+			context?.direct
+				? footer(false)
+				: ({ pageNumber }) => footer(pageNumber === 1),
 		);
 
 		renderer.add(
@@ -115,40 +119,42 @@ export const typographyCase: PdfTestCase = {
 						marginTop: 28,
 						marginBottom: 10,
 					}),
-					new TableOfContents(
-						({ entries }) =>
-							new Grid(
-								entries.flatMap(({ href, title, level }) => {
-									const major = level === 2;
-									const style = major
-										? { ...serif, fontSize: 17, paddingTop: 10 }
-										: { ...sans, fontSize: 14 };
-									return [
-										new Cell(
-											new Link(title, {
-												...style,
-												href,
-												paddingLeft: major ? 0 : 20,
-											}),
-										),
-										new Cell(
-											new Text(Ref.pageLink(href, { minDigits: 1 }), {
-												...style,
-												color: berry,
-												width: '100%',
-												textAlign: 'right',
-											}),
-										),
-									];
-								}),
-								{
-									id: 'contents',
-									gridTemplateColumns: ['1fr', 42],
-									cell: { padding: 0, borderWidth: 0 },
-									rowGap: 8,
-								},
+					context?.direct
+						? new TableOfContents({ id: 'contents' })
+						: new TableOfContents(
+								({ entries }) =>
+									new Grid(
+										entries.flatMap(({ href, title, level }) => {
+											const major = level === 2;
+											const style = major
+												? { ...serif, fontSize: 17, paddingTop: 10 }
+												: { ...sans, fontSize: 14 };
+											return [
+												new Cell(
+													new Link(title, {
+														...style,
+														href,
+														paddingLeft: major ? 0 : 20,
+													}),
+												),
+												new Cell(
+													new Text(Ref.pageLink(href, { minDigits: 1 }), {
+														...style,
+														color: berry,
+														width: '100%',
+														textAlign: 'right',
+													}),
+												),
+											];
+										}),
+										{
+											id: 'contents',
+											gridTemplateColumns: ['1fr', 42],
+											cell: { padding: 0, borderWidth: 0 },
+											rowGap: 8,
+										},
+									),
 							),
-					),
 				],
 				{ padding: 28 },
 			),

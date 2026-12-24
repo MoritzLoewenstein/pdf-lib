@@ -902,7 +902,9 @@ impl Compiler {
                     .push(&js_sys::Float64Array::from(sizes.as_slice()));
                 Ok(result)
             });
-        typst::comemo::evict(4);
+        // Keep the last render warm without scanning several unrelated
+        // documents' layout trees at the end of every WASM call.
+        typst::comemo::evict(1);
         result
     }
 }

@@ -500,6 +500,29 @@ pub(super) fn label(value: &str, size: u64, factor: u64, bold: bool) -> SourceRe
 }
 
 impl Text {
+    // Same conservative ASCII advance bound as Text.wordsFit in the source renderer.
+    pub(super) fn tracked_words_fit(&self, width: f64) -> bool {
+        let [par] = self.paragraphs.as_slice() else {
+            return false;
+        };
+        let [run] = par.runs.as_slice() else {
+            return false;
+        };
+        let Some(tracking) = self.tracking else {
+            return false;
+        };
+        let bound = 2. * par.size + tracking.max(0.);
+        !self.custom
+            && self.bundled
+            && !self.rich
+            && run.family.is_none()
+            && run.text.bytes().all(|b| matches!(b, b' '..=b'~' | b'\n'))
+            && run
+                .text
+                .split([' ', '\n'])
+                .all(|word| word.len() as f64 * bound <= width)
+    }
+
     pub(super) fn empty(&self) -> bool {
         self.paragraphs.is_empty() && self.anchor.is_none()
     }

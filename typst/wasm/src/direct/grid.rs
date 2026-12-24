@@ -719,12 +719,12 @@ impl Line {
             // Size intrinsic labels together in their actual cell. A stack
             // must not silently wrap its last label to hide an overfull row.
             return Ok(BlockElem::single_layouter(
-                Packed::new(stack),
-                |stack, engine, locator, styles, region| {
+                Packed::new(CheckedCellElem::new(stack.pack(), None, false, None, path)),
+                |cell, engine, locator, styles, region| {
                     let natural = Region::new(Size::splat(Abs::inf()), Axes::splat(false));
                     let frame = typst_layout::layout_frame(
                         engine,
-                        stack.pack_ref(),
+                        &cell.body,
                         locator,
                         styles,
                         natural,
@@ -732,7 +732,8 @@ impl Line {
                     if frame.width() > region.size.x + Abs::pt(0.01) {
                         typst::diag::bail!(
                             Span::detached(),
-                            "horizontal-overflow: row tracks exceed cell width"
+                            "horizontal-overflow: {} Row tracks need {:.2} units; inner width is {:.2}.",
+                            cell.path.as_deref().unwrap_or("row"), frame.width().to_pt(), region.size.x.to_pt()
                         );
                     }
                     Ok(frame)

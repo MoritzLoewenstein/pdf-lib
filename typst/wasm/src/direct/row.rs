@@ -45,7 +45,10 @@ fn prepare(
         let natural = if let Some(w) = item.width {
             w
         } else {
-            let content = item.clone().content(ctx.engine.world)?;
+            // A forward link has no destination during intrinsic measurement.
+            let mut probe = item.clone();
+            probe.href = None;
+            let content = probe.content(ctx.engine.world)?;
             let link = LocatorLink::measure(Location::new(1), Span::detached());
             let region = Region::new(Size::splat(Abs::inf()), Axes::splat(false));
             typst_layout::layout_frame(
@@ -194,48 +197,6 @@ fn append(line: &mut Line, track: Track, gap: f64, cell: Cell) {
     line.cells.push(cell);
 }
 
-// Compact labels with a shared style can form one stack without introducing a
-// tagged grid for every pair. Never discard a child's own paint or link.
-fn stack(line: &mut Line, gap: f64) {
-    let mut style = None;
-    for cell in &line.cells {
-        let Some(item) = &cell.item else { return };
-        let Body::Label(_, size, factor, _) = &item.body else {
-            return;
-        };
-        let current = [*size, *factor];
-        if style.is_some_and(|s| s != current)
-            || !matches!(cell.align, Align::Start | Align::Stretch)
-            || cell.inset != [0.; 4]
-            || item.inset.is_some()
-            || item.height.is_some()
-            || item.minimum.is_some()
-            || item.limit.is_some()
-            || item.href.is_some()
-            || item.id.is_some()
-            || item.fill.is_some()
-            || item.background.is_some()
-            || item.borders.is_some()
-        {
-            return;
-        }
-        style = Some(current);
-    }
-    for cell in &mut line.cells {
-        if let Some(item) = cell.item.take()
-            && let Body::Label(label, _, _, bold) = item.body
-        {
-            cell.label = Some(label);
-            cell.bold = bold;
-        }
-    }
-    line.labels = style;
-    line.stack = Some(gap);
-    line.rows.clear();
-    line.columns.clear();
-    line.gutters.clear();
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(in crate::direct) fn layout(
     nodes: Vec<Node>,
@@ -264,6 +225,46 @@ pub(in crate::direct) fn layout(
             Span::detached(),
             "vertical-overflow: {path} exceeds fixed row height"
         );
+    }
+    // The stack checks its natural width during layout. Avoid measuring each
+    // label and constructing tracks that would immediately be discarded.
+    if !wrap
+        && height.is_none()
+        && minimum == 0.
+        && justify == "start"
+        && nodes.len() >= 2
+        && ctx.styles.get(TextElem::lang).dir() == Dir::LTR
+        && let Some(style) = nodes[0].stack_style()
+        && style[0] * style[1] <= ctx.height + 0.01
+        && nodes.iter().all(|node| {
+            node.stack_style() == Some(style)
+                && matches!(alignment(node, align), Align::Start | Align::Stretch)
+        })
+    {
+        let cells = nodes
+            .into_iter()
+            .map(|node| {
+                let Kind::Label(label, _, _, bold) = node.body else {
+                    unreachable!()
+                };
+                Cell {
+                    label: Some(label),
+                    bold,
+                    ..Cell::default()
+                }
+            })
+            .collect();
+        return Ok(Grid {
+            row: true,
+            contents: false,
+            line_gap,
+            lines: vec![Line {
+                labels: Some(style),
+                stack: Some(gap),
+                cells,
+                ..Line::default()
+            }],
+        });
     }
     let mut lines = Vec::new();
     let mut slots = Vec::new();
@@ -330,16 +331,6 @@ pub(in crate::direct) fn layout(
             }
         }
         let spread = justify == "space-between" && remaining > 1e-8;
-        let can_stack = !wrap
-            && height.is_none()
-            && minimum <= 0.
-            && slots.len() >= 2
-            && ctx.styles.get(TextElem::lang).dir() == Dir::LTR
-            && slots.iter().all(|s| {
-                matches!(s.node.width, Some(Length::Fit))
-                    && s.intrinsic.is_some()
-                    && s.node.max_width.is_none()
-            });
         let track = match height {
             Some(h) => h,
             None if wrap => 0.,
@@ -436,9 +427,6 @@ pub(in crate::direct) fn layout(
         }
         if justify == "center" {
             append(&mut line, spacer(), 0., Cell::default());
-        }
-        if can_stack {
-            stack(&mut line, gap);
         }
         grid.lines.push(line);
     }

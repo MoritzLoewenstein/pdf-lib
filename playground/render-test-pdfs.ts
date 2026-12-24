@@ -3,6 +3,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import * as jspdf from '#jspdf';
 import * as typst from '#typst';
+import * as direct from '../typst-direct.ts';
 import { exampleOptions, pdfTestCases } from './cases/index.ts';
 import type {
 	PdfTestCase,
@@ -27,8 +28,14 @@ function resolveArgs(args: string[]) {
 		},
 	});
 	const engineName = values.engine;
-	if (engineName !== 'jspdf' && engineName !== 'typst') {
-		return { errMsg: `Unknown PDF engine: ${engineName}. Use jspdf or typst.` };
+	if (
+		engineName !== 'jspdf' &&
+		engineName !== 'typst' &&
+		engineName !== 'typst-direct'
+	) {
+		return {
+			errMsg: `Unknown PDF engine: ${engineName}. Use jspdf, typst or typst-direct.`,
+		};
 	}
 	if (values.list) {
 		return { list: true };
@@ -70,6 +77,7 @@ async function main(): Promise<void> {
 		return;
 	}
 
+	if (engineName === 'typst-direct') return render(direct, cases, engineName);
 	return engineName === 'typst'
 		? render(typst, cases, 'typst')
 		: render(jspdf, cases, '');
@@ -88,6 +96,7 @@ async function render(
 		now,
 		nowIso: now.toISOString(),
 		deterministic: false,
+		direct: engine === direct,
 	};
 
 	for (const testCase of cases) {
