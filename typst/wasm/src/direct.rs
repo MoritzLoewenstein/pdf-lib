@@ -275,6 +275,20 @@ impl Item {
         let mut body = match self.body {
             Body::Break(weak) => return Ok(PagebreakElem::new().with_weak(weak).pack()),
             Body::Space(weight) => return Ok(VElem::new(Fr::new(weight).into()).pack()),
+            Body::Label(value, size, factor, bold)
+                if self.plain_box()
+                    && self.height.is_none()
+                    && self.grow.is_none()
+                    && size > 0.
+                    && factor >= 1.
+                    && text::plain::eligible(&value) =>
+            {
+                let mut block = text::plain::block(value, size, factor, bold);
+                if let Some(width) = self.width {
+                    block = block.with_width(Custom(Abs::pt(width).into()));
+                }
+                return Ok(block.with_breakable(!self.unbreakable).pack());
+            }
             Body::Label(value, size, factor, bold) => {
                 text_align = Some(Alignment::LEFT);
                 text::label(&value, size.to_bits(), factor.to_bits(), bold)?

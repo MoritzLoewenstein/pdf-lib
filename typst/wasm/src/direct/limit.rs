@@ -570,16 +570,7 @@ impl Probe<'_, '_, '_> {
                         return None;
                     }
                     let prefix = format!("{}{suffix}", &s[..end]);
-                    // Punctuation can introduce or inhibit a line break even
-                    // in ASCII. Only compose unambiguous space-delimited lines.
-                    if count == 1
-                        || s.as_bytes()[..end].windows(2).all(|pair| match pair {
-                            [b' ', next] => next.is_ascii_alphanumeric(),
-                            [b'.' | b',', next] => *next == b' ' || next.is_ascii_digit(),
-                            [b'!' | b'?' | b';' | b':', next] => *next == b' ',
-                            _ => true,
-                        })
-                    {
+                    if count == 1 || text::space_breaks(&s[..end]) {
                         self.fitted = self.latin_frame(size, &prefix, &starts);
                     }
                     return Some(prefix);

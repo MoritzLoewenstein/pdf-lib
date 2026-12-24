@@ -12,6 +12,18 @@ use typst::text::{
     BottomEdgeMetric, Lang, LinebreakElem, StrikeElem, TopEdgeMetric, UnderlineElem, WritingScript,
 };
 
+pub(super) mod plain;
+
+// Punctuation can introduce or inhibit a line break even in ASCII.
+pub(super) fn space_breaks(value: &str) -> bool {
+    value.as_bytes().windows(2).all(|pair| match pair {
+        [b' ', next] => next.is_ascii_alphanumeric(),
+        [b'.' | b',', next] => *next == b' ' || next.is_ascii_digit(),
+        [b'!' | b'?' | b';' | b':', next] => *next == b' ',
+        _ => true,
+    })
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Text {
@@ -535,10 +547,26 @@ pub(super) fn line_frame(
     fill: typst::visualize::Paint,
 ) -> Option<typst::layout::Frame> {
     use typst::layout::{Frame, FrameItem};
-    use typst::text::{Glyph, TextItem};
-    let end = u16::try_from(value.len()).ok()?;
     let font = label_font(world, size, bold)?;
     let shaped = shape_latin(&font, value)?;
+    let item = text_item(font, size, fill, value, &shaped)?;
+    let half = f64::from_bits(factor) / 2.;
+    let baseline = size * (half + 0.312);
+    let mut frame = Frame::soft(Size::new(item.width(), baseline - size * (0.312 - half)));
+    frame.set_baseline(baseline);
+    frame.push(Point::with_y(baseline), FrameItem::Text(item));
+    Some(frame)
+}
+
+fn text_item(
+    font: typst::text::FontInstance,
+    size: Abs,
+    fill: typst::visualize::Paint,
+    value: &str,
+    shaped: &rustybuzz::GlyphBuffer,
+) -> Option<typst::text::TextItem> {
+    use typst::text::{Glyph, TextItem};
+    let end = u16::try_from(value.len()).ok()?;
     let infos = shaped.glyph_infos();
     let mut glyphs = Vec::with_capacity(infos.len());
     for (i, (info, pos)) in infos.iter().zip(shaped.glyph_positions()).enumerate() {
@@ -557,7 +585,7 @@ pub(super) fn line_frame(
             span: (Span::detached(), start),
         });
     }
-    let item = TextItem {
+    Some(TextItem {
         font,
         size,
         glyphs,
@@ -566,13 +594,7 @@ pub(super) fn line_frame(
         region: None,
         fill,
         stroke: None,
-    };
-    let half = f64::from_bits(factor) / 2.;
-    let baseline = size * (half + 0.312);
-    let mut frame = Frame::soft(Size::new(item.width(), baseline - size * (0.312 - half)));
-    frame.set_baseline(baseline);
-    frame.push(Point::with_y(baseline), FrameItem::Text(item));
-    Some(frame)
+    })
 }
 
 // Reuse the paragraph, not its layout: each flex track supplies its own width.

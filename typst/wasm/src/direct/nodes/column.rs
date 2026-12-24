@@ -32,7 +32,7 @@ impl Construct for FlexColumnElem {
 }
 
 impl Item {
-    fn plain_box(&self) -> bool {
+    pub(in crate::direct) fn plain_box(&self) -> bool {
         self.inset.is_none()
             && self.limit.is_none()
             && self.minimum.is_none()

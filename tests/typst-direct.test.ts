@@ -142,6 +142,27 @@ it('resolves intrinsic tracks, automatic footers and page references in one call
 	).toEqual(['LabelDescription1/2', 'End2/2']);
 });
 
+it('keeps plain label widths, paragraph breaks and pagination across narrow regions', async () => {
+	const render = async (renderer: Renderer) => {
+		for (const width of [110, 169.5, 225]) {
+			renderer.add(
+				new Text('AV office 12.3', { width, fontWeight: 'bold' }),
+				new Text('Hello there! '.repeat(12), { width, fontSize: 11 }),
+				new Text('AV office file. Wide WWW and narrow iii. '.repeat(4), {
+					width,
+					fontSize: 10,
+					lineHeight: 1.25,
+				}),
+			);
+		}
+		return extractPdfSnapshot(await renderPdf(renderer));
+	};
+	const options = { size: [260, 210] as const, margin: 15 };
+	expect(await render(new Direct(options))).toEqual(
+		await render(new Renderer(options)),
+	);
+});
+
 it('keeps graphemes and line breaks at the measured ellipsis boundary', async () => {
 	const render = async (renderer: Renderer) => {
 		for (const width of [54, 87.5, 138]) {

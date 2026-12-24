@@ -203,6 +203,13 @@ fn shape_latin(font: &typst::text::FontInstance, label: &str) -> Option<rustybuz
     {
         return None;
     }
+    shape_latin_run(font, label)
+}
+
+fn shape_latin_run(
+    font: &typst::text::FontInstance,
+    label: &str,
+) -> Option<rustybuzz::GlyphBuffer> {
     let mut buffer = rustybuzz::UnicodeBuffer::new();
     buffer.push_str(label);
     buffer.set_direction(rustybuzz::Direction::LeftToRight);
