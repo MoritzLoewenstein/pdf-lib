@@ -67,13 +67,13 @@ impl Text {
     pub(in crate::direct) fn row_frame(
         &self,
         world: Resources,
-        width: Abs,
+        width: Option<Abs>,
     ) -> Option<(Content, Frame)> {
         if !self.simple_label() {
             return None;
         }
         let content = self.clone().content(world, false).ok()?;
-        unwrapped(world, &content, Some(width))
+        unwrapped(world, &content, width)
     }
 
     pub(in crate::direct) fn hard_lines(&self) -> Option<BlockElem> {
@@ -317,7 +317,9 @@ fn single_style(
         }
         let text = part.to_packed::<TextElem>()?.text.as_str();
         // Typst hangs punctuation into the right margin before aligning.
-        if !eligible(text)
+        // The glyph table also covers separators with their own line-break
+        // rules. Only use those when the complete line fits.
+        if text.starts_with(' ')
             || text.ends_with(' ')
             || (align != typst::layout::FixedAlignment::Start
                 && text.ends_with(['.', ',', ';', ':']))
@@ -330,6 +332,7 @@ fn single_style(
             // English hyphenation only matters if the line actually wraps.
             if parts.len() != 1
                 || styles.get(TextElem::hyphenate).unwrap_or(false)
+                || !eligible(text)
                 || !space_breaks(text)
                 || leading != Abs::zero()
                 || align != typst::layout::FixedAlignment::Start

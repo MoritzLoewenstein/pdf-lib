@@ -50,7 +50,7 @@ fn generate(output: &mut String, path: &str, weight: u16) {
         rustybuzz::shape_with_plan(&face, &plan, buffer)
     };
     let mut tokens: Vec<_> =
-        " abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:!?…"
+        " abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:!?-/+…"
             .chars()
             .map(|c| c.to_string())
             .collect();

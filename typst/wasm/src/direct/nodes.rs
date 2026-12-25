@@ -407,13 +407,24 @@ impl Item {
             || self.href.is_some()
             || ctx.styles.get(TextElem::lang) != typst::text::Lang::ENGLISH
             || ctx.styles.get(TextElem::region).is_some()
-            || ctx.styles.get(TextElem::hyphenate).unwrap_or(false)
             || self.width.is_some_and(|w| w > width)
         {
             return None;
         }
         if let Body::Grid(grid) = &self.body {
             return grid.label_row_height(ctx);
+        }
+        // Hyphenation cannot change a label that fits on one line.
+        if let Body::Text(text) = &self.body
+            && self.plain_box()
+            && text::plain::english_ltr(ctx.styles)
+        {
+            let (_, frame) =
+                text.row_frame(ctx.engine.world, Some(Abs::pt(self.width.unwrap_or(width))))?;
+            return Some(frame.height().to_pt());
+        }
+        if ctx.styles.get(TextElem::hyphenate).unwrap_or(false) {
+            return None;
         }
         // Use the same memoized frame as final layout, including wrapped lines.
         if self.width.is_none()

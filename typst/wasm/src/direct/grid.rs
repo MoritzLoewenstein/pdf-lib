@@ -840,6 +840,10 @@ impl Line {
         let simple_row = (row_offset.is_none() && self.simple_row(flow, centered))
             || (contents
                 && matches!(self.rows.as_slice(), [None])
+                && self
+                    .columns
+                    .iter()
+                    .all(|track| matches!(track, Some(Track::Fixed(_))))
                 && self.columns.len() == self.cells.len()
                 && self.fill.is_none()
                 && self.background.is_none()
@@ -895,21 +899,30 @@ impl Line {
                                 ..
                             },
                         ),
-                    ) if centered && item.width == Some(*w) && item.inset.is_none() => text
-                        .row_frame(job, Abs::pt(*w))
-                        .map(|(paragraph, mut frame)| {
-                            if let Some(fill) = item.fill {
-                                frame.fill(color(fill));
-                            }
-                            row::LabelFrame {
-                                at: Point::zero(),
-                                frame,
-                                paragraph,
-                                unwrapped: true,
-                            }
-                        }),
+                    ) if !contents
+                        && item.width == Some(*w)
+                        && item.inset.is_none()
+                        && frames::plain(item)
+                        && item.height.is_none()
+                        && (centered || item.fill.is_none()) =>
+                    {
+                        text.row_frame(job, Some(Abs::pt(*w)))
+                            .map(|(paragraph, mut frame)| {
+                                if let Some(fill) = item.fill {
+                                    frame.fill(color(fill));
+                                }
+                                row::LabelFrame {
+                                    at: Point::zero(),
+                                    frame,
+                                    paragraph,
+                                    unwrapped: true,
+                                }
+                            })
+                    }
                     (Some(Track::Fixed(w)), Some(item))
                         if !contents
+                            && frames::plain(item)
+                            && item.height.is_none()
                             && item.width.is_none_or(|width| width == *w)
                             && item.inset.is_none()
                             && item.fill.is_none() =>

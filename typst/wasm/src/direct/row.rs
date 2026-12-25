@@ -152,12 +152,15 @@ impl Grid {
         }
         let mut height = 0_f64;
         for (track, cell) in line.columns.iter().zip(&line.cells) {
+            if matches!(track, Some(Track::Fraction { .. })) && cell.item.is_none() {
+                continue;
+            }
             let Some(Track::Fixed(width)) = track else {
                 return None;
             };
             let item = cell.item.as_deref()?;
             if cell.inset != [0.; 4]
-                || !matches!(item.body, Body::Label(..))
+                || !matches!(item.body, Body::Label(..) | Body::Text(_))
                 || !frames::plain(item)
             {
                 return None;
@@ -201,6 +204,13 @@ fn prepare(
         let item = node.clone().layout(ctx, width, None, &path)?;
         let natural = if let Some(w) = item.width {
             w
+        } else if let Body::Text(text) = &item.body
+            && frames::plain(&item)
+            && item.inset.is_none()
+            && text::plain::english_ltr(ctx.styles)
+            && let Some((_, frame)) = text.row_frame(ctx.engine.world, None)
+        {
+            frame.width().to_pt().min(width)
         } else if let Body::Label(value, size, factor, bold) = &item.body
             && item.inset.is_none()
             && item.limit.is_none()

@@ -4,6 +4,7 @@ use typst::foundations::{Resolve, Synthesize};
 use typst::layout::{Fragment, Frame, FrameItem, Regions};
 use typst::model::ArtifactKind;
 use typst::visualize::{FixedStroke, Geometry, ImageElem};
+use typst_utils::Numeric;
 
 #[typst::foundations::elem(Construct)]
 struct UniformElem {
@@ -308,11 +309,17 @@ impl Line {
             && matches!(self.rows.as_slice(), [None])
             && self.gutters.iter().all(|gap| *gap >= 0.)
             && self.columns.len() == self.cells.len()
-            && self
-                .columns
-                .iter()
-                .all(|c| matches!(c, Some(Track::Fixed(w)) if *w > 0.))
-            && self.cells.iter().all(|cell| {
+            && self.cells.iter().zip(&self.columns).all(|(cell, track)| {
+                if matches!(track, Some(Track::Fraction { .. })) {
+                    // Flex justification inserts empty tracks between siblings.
+                    return cell.item.is_none()
+                        && cell.minimum.is_none()
+                        && cell.text.is_none()
+                        && cell.label.is_none();
+                }
+                if !matches!(track, Some(Track::Fixed(w)) if *w > 0.) {
+                    return false;
+                }
                 (centered || matches!(cell.align, Align::Start | Align::Stretch))
                     && cell.inset == [0.; 4]
                     && cell.stroke == 0.
@@ -322,6 +329,14 @@ impl Line {
                     && cell.limit.is_none()
                     && !cell.flex
                     && cell.item.as_deref().is_some_and(|item| {
+                        // Top-aligned siblings do not depend on the final row
+                        // height. Keep their own block styling and nested layout.
+                        if self.cells.len() > 1 && matches!(cell.align, Align::Start) {
+                            return matches!(
+                                item.body,
+                                Body::Text(_) | Body::Label(..) | Body::Column(_) | Body::Grid(_)
+                            );
+                        }
                         plain(item)
                             && (centered || item.fill.is_none())
                             && item.height.is_none()
@@ -399,11 +414,23 @@ pub(super) fn row(
     let english = styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
         && styles.get(TextElem::region).is_none();
     let hyphenate = styles.get(TextElem::hyphenate).unwrap_or(false);
+    let mut fractions = Fr::zero();
+    let mut fixed = Abs::zero();
+    for track in &tracks.cols {
+        match track {
+            Sizing::Rel(length) => fixed += length.resolve(styles).relative_to(regions.size.x),
+            Sizing::Fr(fr) => fractions += *fr,
+            Sizing::Auto => return fallback(engine),
+        }
+    }
     for (i, track) in tracks.cols.iter().enumerate() {
-        let Sizing::Rel(length) = track else {
-            return fallback(engine);
+        let width = match track {
+            Sizing::Rel(length) => length.resolve(styles).relative_to(regions.size.x),
+            Sizing::Fr(fr) if fixed <= regions.size.x && regions.size.x.is_finite() => {
+                fr.share(fractions, regions.size.x - fixed)
+            }
+            _ => return fallback(engine),
         };
-        let width = length.resolve(styles).relative_to(regions.size.x);
         if let Some(cell) = tracks.cell(i, 0) {
             let Some(cell) = cell.body.to_packed::<GridCell>() else {
                 return fallback(engine);
@@ -478,7 +505,10 @@ pub(super) fn row(
                 return Ok(Fragment::frames(frames));
             }
             let region = Region::new(Size::new(width, Abs::inf()), Axes::new(true, false));
-            let mut frame = if let Some(label) = label {
+            let spacer = matches!(track, Sizing::Fr(_));
+            let mut frame = if spacer {
+                Frame::soft(Size::new(width, Abs::zero()))
+            } else if let Some(label) = label {
                 let mut frame = label.frame.clone();
                 tag_frame(
                     &mut frame,
@@ -493,7 +523,7 @@ pub(super) fn row(
             };
             // A row that does not fit may split inside any of its paragraphs.
             // Retry with the original grid and the complete region sequence.
-            if frame.height() > regions.size.y || frame.height() <= Abs::zero() {
+            if frame.height() > regions.size.y || (!spacer && frame.height() <= Abs::zero()) {
                 return fallback(engine);
             }
             let mut cell = cell.clone();

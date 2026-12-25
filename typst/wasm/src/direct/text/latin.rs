@@ -163,7 +163,7 @@ fn bundled_advances_match_full_shaping() {
         );
         for face in [regular, bold] {
             assert!(glyphs(&face, "café").is_none());
-            let value = "AV To WA office ff ft fft fffft. Left: 0123456789!?…";
+            let value = "AV To WA office ff ft fft fffft. A-V / W+Y Left: 0123456789!?…";
             let expected = shape_latin_run(&face, value).unwrap();
             let actual = glyphs(&face, value).unwrap();
             assert_eq!(actual.len(), expected.len());

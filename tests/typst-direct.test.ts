@@ -532,6 +532,20 @@ it('lays out mixed grid labels, wrapping cells and unequal flex bases through th
 				],
 				{ height: 132, gap: 5, padding: 4 },
 			),
+			new Row(
+				[
+					new Text('A / B-C', { width: 'fit-content', fontWeight: 'bold' }),
+					new Column([new Text('North'), new Text('South')], { width: 60 }),
+					new Text('X + Y', { width: 45, textAlign: 'right' }),
+				],
+				{
+					width: 247,
+					gap: 7,
+					justifyContent: 'space-between',
+					alignItems: 'start',
+				},
+			),
+			new Text('After the tallest column'),
 		);
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
