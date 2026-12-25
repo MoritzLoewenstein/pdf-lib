@@ -10,7 +10,7 @@ use typst::layout::{
     AlignElem, Alignment, BlockBody, Corners, Em, Fr, Margin, PageElem, PagebreakElem, PlaceElem,
     Sides, Size, Sizing, VElem,
 };
-use typst::model::{Destination, DocumentElem, LinkElem, LinkTarget, Url};
+use typst::model::{Destination, DocumentElem, LinkElem, Url};
 use typst::visualize::{Color, Stroke};
 
 mod border;
@@ -18,6 +18,7 @@ mod grid;
 mod image;
 mod limit;
 mod nodes;
+mod references;
 mod text;
 
 #[cfg(target_arch = "wasm32")]
@@ -351,7 +352,7 @@ impl Item {
             .aligned(align);
         }
         if let Some(id) = self.id {
-            body = MetadataElem::new(Value::None).pack().labelled(target(&id)) + body;
+            body = references::anchor(MetadataElem::new(Value::None).pack(), &id) + body;
         }
         if let Some(min) = self.minimum {
             // A second, zero-width track sets a lower bound without clipping taller content.
@@ -423,19 +424,14 @@ impl Item {
         }
         let mut content = frame.with_body(Some(BlockBody::Content(body))).pack();
         if let Some(href) = self.href {
-            let dest = if let Some(id) = href.strip_prefix('#') {
-                LinkTarget::Label(target(id))
-            } else {
-                Destination::Url(Url::new(href).at(Span::detached())?).into()
-            };
-            if container && matches!(dest, LinkTarget::Label(_)) {
-                // Resolving a label must not hide its own destination on pass one.
+            if container && href.starts_with('#') {
+                // Cover the whole container, not just its inline text.
                 let area = BlockElem::new()
                     .with_width(Custom(typst::layout::Ratio::one().into()))
                     .with_height(Sizing::Rel(typst::layout::Ratio::one().into()));
-                content = pdf_lib_background(LinkElem::new(dest, area.pack()).pack(), content);
+                content = pdf_lib_background(references::link(href, area.pack(), None)?, content);
             } else {
-                content = LinkElem::new(dest, content).pack();
+                content = references::link(href, content, None)?;
             }
         }
         if let Some(align) = self.align {
@@ -856,7 +852,12 @@ impl Job<'_> {
                     route: Route::default(),
                 };
                 let doc = typst_layout::layout_document(&mut engine, &content, styles)?;
-                if constraint.validate(doc.introspector().as_ref() as &dyn Introspector) {
+                let stable = constraint.validate(doc.introspector().as_ref() as &dyn Introspector);
+                // A provisional page field only observes whether pagination is available.
+                // Other introspections (e.g. alternate decorations) must converge normally.
+                if (stable || (previous.is_none() && pass.introspections().is_empty()))
+                    && let Some(doc) = references::finish(&doc, self, &mut pass, styles, stable)?
+                {
                     let delayed = pass.delayed();
                     sink.extend_from_sink(pass);
                     return if delayed.is_empty() {

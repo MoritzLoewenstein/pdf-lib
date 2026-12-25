@@ -124,7 +124,7 @@ pub(in crate::direct) fn single_line(
     Some(text.to_owned())
 }
 
-pub(super) fn glyphs(font: &FontInstance, value: &str) -> Option<Vec<Glyph>> {
+pub(in crate::direct) fn glyphs(font: &FontInstance, value: &str) -> Option<Vec<Glyph>> {
     let mut glyphs = Vec::with_capacity(value.len());
     walk(font, value, |start, end, id, advance| {
         glyphs.push(Glyph {

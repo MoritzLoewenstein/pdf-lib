@@ -145,6 +145,25 @@ fn page_value(
     label: Option<Label>,
     digits: usize,
 ) -> SourceResult<Content> {
+    // Use the same initial value as Typst, but mark the run so that we can
+    // fill it after pagination without reflowing all surrounding content.
+    if engine
+        .introspector
+        .access("Detect the initial, unpaginated document")
+        .pages(context.location().at(span)?)
+        .is_none()
+    {
+        let field = if total {
+            Value::Bool(true)
+        } else {
+            label.map_or(Value::None, Value::Label)
+        };
+        let marker = MetadataElem::new(Value::Array(
+            [field, Value::Int(digits as i64)].into_iter().collect(),
+        ))
+        .pack();
+        return Ok(marker + TextElem::packed(format!("{:0digits$}", 1)));
+    }
     let width = if total || digits == 0 {
         let count = Counter::new(CounterKey::Page)
             .final_(engine, context, span)?
@@ -258,6 +277,7 @@ impl Run {
         size: f64,
         thickness: Option<f64>,
         trimmed: bool,
+        lang: Option<&str>,
         fonts: &impl Fn(&str) -> FontList,
     ) -> SourceResult<Content> {
         let mut styles = Styles::new();
@@ -312,16 +332,11 @@ impl Run {
             body = line.pack();
         }
         if let Some(href) = self.href {
-            let dest = if let Some(id) = href.strip_prefix('#') {
-                LinkTarget::Label(target(id))
-            } else {
-                LinkTarget::Dest(Destination::Url(Url::new(href).at(Span::detached())?))
-            };
             // Typst pads inline glyph links; a box uses the actual trimmed edges.
             if trimmed {
                 body = BoxElem::new().with_body(Some(body)).pack();
             }
-            body = LinkElem::new(dest, body).pack();
+            body = references::link(href, body, lang)?;
         }
         Ok(body)
     }
@@ -693,7 +708,7 @@ fn text_item(
     })
 }
 
-fn glyphs(
+pub(super) fn glyphs(
     font: &typst::text::FontInstance,
     value: &str,
     shaped: &rustybuzz::GlyphBuffer,
@@ -904,8 +919,8 @@ impl Text {
         // A line-limit show rule must see the original paragraph.
         let styled_lines = unconstrained && self.supports_styled_lines();
         let mut styles = Styles::new();
-        if let Some(tag) = self.lang {
-            language(&mut styles, &tag)?;
+        if let Some(tag) = &self.lang {
+            language(&mut styles, tag)?;
         }
         let align = match self.align.as_str() {
             "center" => HAlignment::Center,
@@ -958,7 +973,7 @@ impl Text {
         let mut children = vec![];
         let mut anchor = self
             .anchor
-            .map(|id| MetadataElem::new(Value::None).pack().labelled(target(&id)));
+            .map(|id| references::anchor(MetadataElem::new(Value::None).pack(), &id));
         for par in self.paragraphs {
             if par.size <= 0. || par.heading.is_some_and(|level| level.get() > 6) {
                 typst::diag::bail!(span, "Invalid paragraph dimensions");
@@ -1002,7 +1017,13 @@ impl Text {
             let inline = |runs: Vec<Run>| {
                 let mut parts = Vec::with_capacity(runs.len());
                 for run in runs {
-                    parts.push(run.content(par.size, self.thickness, trimmed, &fonts)?);
+                    parts.push(run.content(
+                        par.size,
+                        self.thickness,
+                        trimmed,
+                        self.lang.as_deref(),
+                        &fonts,
+                    )?);
                 }
                 Ok(Content::sequence(parts))
             };
@@ -1050,7 +1071,7 @@ impl Text {
                 body = body.styled(TextElem::size.set(TextSize(Abs::pt(par.size).into())));
                 body = HeadingElem::new(body).with_level(Custom(level)).pack();
                 if let Some(id) = par.id {
-                    body = body.labelled(target(&id));
+                    body = references::anchor(body, &id);
                 }
                 // Override Typst's built-in heading gaps, retaining semantic PDF headings.
                 let mut block = Styles::new();

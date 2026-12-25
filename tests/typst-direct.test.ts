@@ -142,6 +142,46 @@ it('resolves intrinsic tracks, automatic footers and page references in one call
 	).toEqual(['LabelDescription1/2', 'End2/2']);
 });
 
+it('keeps a forward page link and its localized description in sync with pagination', async () => {
+	const renderer = new Direct({ lang: 'de' });
+	renderer.setFooter(new Text([Ref.page(), '/', Ref.pages()]));
+	renderer.add(
+		new Text(['Ziel ', Ref.pageLink('#last', { minDigits: 2 })]),
+		new PageBreak(),
+		new Text('Ende', { id: 'last' }),
+	);
+	const task = openPdf(new Uint8Array(await renderPdf(renderer)));
+	try {
+		const pdf = await task.promise;
+		const first = await pdf.getPage(1);
+		const { items } = await first.getTextContent();
+		expect(items.map((item) => ('str' in item ? item.str : '')).join('')).toBe(
+			'Ziel 021/2',
+		);
+		const [link] = await first.getAnnotations();
+		expect(link.contentsObj.str).toBe('Seite 2');
+		expect(await pdf.getPageIndex(link.dest[0])).toBe(1);
+	} finally {
+		await task.destroy();
+	}
+});
+
+it('reflows automatic page fields when the page count gains a digit', async () => {
+	const renderer = new Direct();
+	renderer.setFooter(new Text([Ref.page(), '/', Ref.pages()]));
+	renderer.add(new Text(Ref.pageLink('#end')));
+	for (let i = 2; i <= 10; i++) {
+		renderer.add(
+			new PageBreak(),
+			new Text('Body', i === 10 ? { id: 'end' } : {}),
+		);
+	}
+	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
+	expect(pages).toHaveLength(10);
+	expect(pages[0].items.map((item) => item.text).join('')).toBe('1001/10');
+	expect(pages[9].items.map((item) => item.text).join('')).toBe('Body10/10');
+});
+
 it('pads explicit page counters while resolving a forward destination independently', async () => {
 	const renderer = new Direct();
 	renderer.setFooter(
