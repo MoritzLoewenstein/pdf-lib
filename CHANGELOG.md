@@ -2,10 +2,17 @@
 
 ## 4.0.0
 
-- **Breaking:** `/typst` and `/typst-remote` now build native Typst elements from declarative nodes. Replace `/typst-direct` imports with `/typst` and remove `direct`. In browser builds, pass the emitted URL for `/typst.wasm` as `wasmUrl` instead of using the previous binaries or `directWasmUrl`.
-- **Breaking:** Typst no longer accepts custom nodes or layout callbacks. Pass nodes to `addPage`, `setHeader` and `setFooter`. Use `new Text([Ref.page(), ' / ', Ref.pages()])` for counters, `Ref.pageLink('#intro')` for destination pages and `TableOfContents` settings for contents lists. Check page breaks after upgrading. `/jspdf` still supports custom drawing and factories.
-- **Breaking:** Removed `/typst-util`, including `renderTypst`, `createTypstRenderer` and `deltaToTypst`. Use the `Delta` node for Quill documents. Raw Typst source requires a separate compiler.
-- **Breaking:** Upgrade the remote worker and client together. The multipart request now carries `document.json` instead of `main.typ` and `computations.json`.
+Typst now renders the document tree directly in Rust, locally and on the server. JavaScript validates the nodes and passes the document to the renderer once. Pagination and page references stay in Rust. The package ships one Typst WASM binary, about 7.25 MB gzipped, down from 9.33 MB for the 3.x markup compiler.
+
+### Breaking changes for Typst
+
+- Replace `/typst-direct` with `/typst` and remove `direct`. Browser builds use `/typst.wasm` and `wasmUrl` instead of `/typst-compiler.wasm`, `/typst-direct.wasm` and `directWasmUrl`.
+- Pass nodes to `addPage`, `setHeader` and `setFooter`. Use `Ref` for page numbers and links, and `TableOfContents` settings for contents lists. Custom nodes and layout callbacks remain available only in `/jspdf`.
+- Set explicit header and footer heights if you read `contentHeight`. Local Typst throws when a decoration has an automatic height. Diagnostics no longer include generated source positions. Use `path` when available.
+- Removed `/typst-util`, including `renderTypst`, `createTypstRenderer` and `deltaToTypst`. Use `Delta` for Quill documents. Raw Typst source requires a separate compiler.
+- Upgrade the remote client and worker together. The multipart request uses manifest version 2 and `document.json` instead of `main.typ` and `computations.json`.
+
+See the [migration guide](https://moritzloewenstein.github.io/pdf-lib/usage-guide.html#upgrade-to-version-4) for examples and checks before rollout.
 
 ## 3.7.0
 

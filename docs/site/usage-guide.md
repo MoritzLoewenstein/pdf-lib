@@ -2,6 +2,31 @@
 
 Start with a `Renderer`, add nodes in reading order, and render. Use this guide for layout, page flow, and examples. For exact types and constructor signatures, see the [Reference](./reference.md#api-constructors). To choose an engine, see [jsPDF or Typst?](./engines.md).
 
+## Upgrade to version 4
+
+If you already import `Renderer` from `/typst` and use built-in nodes in Node.js, keep those imports. Version 4 renders the node tree directly. Check line wrapping, page breaks and links on a representative report before rollout. The jsPDF API is unchanged.
+
+| In 3.x                                         | In 4.0                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `/typst-direct` or `direct: true`              | Import `Renderer` from `/typst` and remove `direct`.                                              |
+| `/typst-compiler.wasm` or `/typst-direct.wasm` | Use [`/typst.wasm` with `wasmUrl`](#typst-in-a-browser). Deploy the JavaScript and WASM together. |
+| Page, header or footer factory                 | Pass a node. Use `Ref.page()` and `Ref.pages()` for counters.                                     |
+| Link or contents factory                       | Use `Ref.pageLink('#intro')` or [configure `TableOfContents`](#contents-and-internal-links).      |
+| Custom drawing                                 | Use `Svg` for vector artwork or keep custom nodes on `/jspdf`.                                    |
+| `/typst-util`                                  | Pass Quill operations to [`Delta`](#render-quill-delta). Compile raw Typst markup separately.     |
+
+For example, replace a footer callback that formats the current page and page count with a single reusable node:
+
+```ts
+import { Ref, Text } from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
+
+const report = new Renderer();
+report.setFooter(new Text(['Page ', Ref.page(), ' of ', Ref.pages()]));
+```
+
+**Remote deployments:** Upgrade the [worker and client](#render-typst-on-a-server) together. The worker accepts a version 2 manifest and `document.json`. If older clients must stay online, keep the 3.x endpoint running separately until they migrate.
+
 ## Install and build a document
 
 Use Node.js 26 or newer or a browser with `Uint8Array.fromBase64()` support for decoding embedded assets.
@@ -117,7 +142,7 @@ Call `await renderer.addFont(source)` before measuring custom fonts. `measure()`
 
 ## Pages, decorations, and output
 
-- **`Renderer`** starts with `size: 'a4'`, 36 pt margins on all sides, and a 12 pt base font size. Set `margin` for all sides, then override individual sides, for example `{ margin: '15mm', marginBottom: '20mm' }`. `pageWidth` and `pageHeight` describe the active sheet in points. `contentWidth` and `contentHeight` exclude margins and reserved decorations. Before layout, automatic decoration heights are estimates.
+- **`Renderer`** starts with `size: 'a4'`, 36 pt margins on all sides, and a 12 pt base font size. Set `margin` for all sides, then override individual sides, for example `{ margin: '15mm', marginBottom: '20mm' }`. `pageWidth` and `pageHeight` describe the active sheet in points. `contentWidth` and `contentHeight` exclude margins and reserved decorations. Local Typst throws when you read `contentHeight` with an automatically sized header or footer. jsPDF estimates those heights before layout.
 - **`size`** accepts `a3`, `a4`, `a5`, `b4`, `b5`, `jis-b4`, `jis-b5`, `letter`, `legal`, and `ledger`, optionally paired with `portrait` or `landscape` (for example, `'letter landscape'`). Orientation keywords alone use A4. Use `'100mm 150mm'` or `['100mm', '150mm']` for custom width and height, or one length for a square. Numbers are points; dimensions must be positive and no larger than 14,400 pt.
 - **`setHeader(node, { height, marginBottom })`** and **`setFooter(node, { height, marginTop })`** reserve a 12 pt gap by default. Omit `height` to measure each decoration at the page width. Set it explicitly if you need `contentHeight` before rendering. A fixed height reports `vertical-overflow` if the decoration does not fit. Repeating headers and footers can link to destinations with `href`, but defining an `id` inside them produces `invalid-reference`. Only jsPDF also accepts factories receiving `{ pageNumber, totalPages }`; these may run more than once.
 - **`Page`** occupies one dedicated sheet and must be top-level. It arranges children like a column, with `gap` (or `rowGap`), `alignItems` and `justifyContent`. `add(page)` and `addPage(page)` both use `page.settings.size` or inherit the renderer's size. `addPage(page, { size })` overrides that size for one placement. Ordinary flow always resumes on a new sheet using the renderer's size, so `Page` has no `breakAfter` option.

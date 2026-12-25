@@ -4,6 +4,8 @@ Create PDFs in JavaScript or TypeScript from rows, columns, text, tables, images
 
 [Documentation and playground](https://moritzloewenstein.github.io/pdf-lib/) · [Usage guide](docs/site/usage-guide.md) · [Engine comparison](docs/site/engines.md)
 
+**Upgrading from 3.x?** Version 4 replaces Typst markup with native rendering. See the [migration guide](docs/site/usage-guide.md#upgrade-to-version-4) for browser imports, page counters and remote deployments. The jsPDF API is unchanged.
+
 ## Create a PDF in Node.js
 
 Use Node.js 26 or newer. Both engines return layout dimensions in PDF points. You can pass lengths such as `'10mm'` directly or use `points('10mm')` in calculations.
