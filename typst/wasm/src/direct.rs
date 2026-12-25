@@ -308,6 +308,7 @@ impl Item {
             block.with_breakable(!self.unbreakable).pack()
         };
         let mut text_align = None;
+        let mut simple_label = false;
         let mut body = match self.body {
             Body::Break(weak) => return Ok(PagebreakElem::new().with_weak(weak).pack()),
             Body::Space(weight) => return Ok(VElem::new(Fr::new(weight).into()).pack()),
@@ -329,6 +330,7 @@ impl Item {
                     "center" => Alignment::CENTER,
                     _ => Alignment::LEFT,
                 });
+                simple_label = self.limit.is_some() && text.simple_label();
                 text.content(job, self.limit.is_none())?
             }
             Body::Column(items) => sequence(items, job)?,
@@ -336,7 +338,7 @@ impl Item {
             Body::Image(image) => image.content(job)?,
         };
         if let Some(limit) = self.limit {
-            body = limit.content(body)?;
+            body = limit.content(body, simple_label)?;
         } else if let (Some(height), Some(align)) = (self.height, text_align) {
             let [_, top, _, bottom] = self.inset.unwrap_or_default();
             body = grid::checked_cell(

@@ -7,6 +7,7 @@ pub(in crate::direct) struct LabelFrame {
     pub at: Point,
     pub frame: Frame,
     pub paragraph: Content,
+    pub unwrapped: bool,
 }
 
 impl Item {
@@ -53,6 +54,7 @@ impl Item {
             at: Point::zero(),
             frame,
             paragraph: ParElem::new(TextElem::packed(value)).pack(),
+            unwrapped: self.width.is_none(),
         })
     }
 }

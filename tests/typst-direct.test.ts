@@ -256,6 +256,36 @@ it('centers filled line boxes and keeps English hyphenation when text wraps', as
 	);
 });
 
+it('keeps sideways anchors and custom font baselines at different line heights', async () => {
+	const render = async (renderer: Renderer) => {
+		await renderer.addFont(
+			new URL('./fixtures/DejaVuSerif-Bold.ttf', import.meta.url).href,
+		);
+		for (const textAlign of ['left', 'center', 'right'] as const) {
+			renderer.add(
+				new Text('Long label\nShort', {
+					fontFamily: 'Source Sans 3',
+					writingMode: 'sideways-lr',
+					textAlign,
+					width: 90,
+					height: 145,
+					padding: 7,
+					lineHeight: 1.8,
+				}),
+				new Text('Chapter one\nReading type', {
+					fontFamily: 'DejaVu Serif',
+					fontWeight: 'bold',
+					lineHeight: 1.25,
+				}),
+			);
+		}
+		return extractPdfSnapshot(await renderPdf(renderer));
+	};
+	expect(await render(new Direct(exampleOptions))).toEqual(
+		await render(new Renderer(exampleOptions)),
+	);
+});
+
 it('wraps styled paragraphs across runs and keeps one flowing flex cell across pages', async () => {
 	const render = async (renderer: Renderer) => {
 		for (const width of [90, 128.5, 230]) {

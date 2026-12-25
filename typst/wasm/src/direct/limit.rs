@@ -82,8 +82,9 @@ impl Limit {
         }
     }
 
-    pub(super) fn content(self, mut body: Content) -> SourceResult<Content> {
+    pub(super) fn content(self, mut body: Content, simple_label: bool) -> SourceResult<Content> {
         let span = Span::detached();
+        let unwrapped = simple_label && self.lines.is_none();
         if let Some(lines) = self.lines {
             if lines.advance <= 0. || lines.clamp == Some(0) {
                 typst::diag::bail!(span, "Invalid text limits");
@@ -122,10 +123,43 @@ impl Limit {
             };
             let inner =
                 AlignElem::new(body).with_alignment(Alignment::Both(reading, VAlignment::Top));
-            body = RotateElem::new(inner.pack())
+            let rotate = RotateElem::new(inner.pack())
                 .with_angle(Angle::deg(-90.))
-                .with_reflow(true)
-                .pack();
+                .with_reflow(true);
+            body = if unwrapped {
+                BlockElem::single_layouter(
+                    Packed::new(rotate),
+                    |rotate, engine, locator, styles, region| {
+                        // A fitting quarter-turn needs no second layout at the
+                        // measured size. Keep Typst's reflow for wrapped lines.
+                        if text::plain::english_ltr(styles)
+                            && let Some(inner) = rotate.body.to_packed::<AlignElem>()
+                            && let Some((par, mut frame)) =
+                                text::plain::unwrapped(engine.world, &inner.body, None)
+                            && region.size.y.fits(frame.width())
+                            && region.size.x.fits(frame.height())
+                        {
+                            tag_frame(&mut frame, par, engine, &mut locator.split(), true);
+                            let size = Size::new(frame.height(), frame.width());
+                            frame.transform(typst::layout::Transform::rotate(Angle::deg(-90.)));
+                            frame.translate_visual(Point::with_y(size.y));
+                            frame.set_size(size);
+                            frame.clear_baseline();
+                            return Ok(frame);
+                        }
+                        typst_layout::layout_frame(
+                            engine,
+                            rotate.pack_ref(),
+                            locator,
+                            styles,
+                            region,
+                        )
+                    },
+                )
+                .pack()
+            } else {
+                rotate.pack()
+            };
             Alignment::Both(horizontal, vertical)
         } else {
             match self.cross {

@@ -887,6 +887,27 @@ impl Line {
             if simple_row {
                 // Both intrinsic and growing tracks now have their final width.
                 labels_at_width.push(match (&self.columns[index], cell.item.as_deref()) {
+                    (
+                        Some(Track::Fixed(w)),
+                        Some(
+                            item @ Item {
+                                body: Body::Text(text),
+                                ..
+                            },
+                        ),
+                    ) if centered && item.width == Some(*w) && item.inset.is_none() => text
+                        .row_frame(job, Abs::pt(*w))
+                        .map(|(paragraph, mut frame)| {
+                            if let Some(fill) = item.fill {
+                                frame.fill(color(fill));
+                            }
+                            row::LabelFrame {
+                                at: Point::zero(),
+                                frame,
+                                paragraph,
+                                unwrapped: true,
+                            }
+                        }),
                     (Some(Track::Fixed(w)), Some(item))
                         if !contents
                             && item.width.is_none_or(|width| width == *w)

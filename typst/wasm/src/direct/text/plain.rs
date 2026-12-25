@@ -40,13 +40,42 @@ fn horizontal(styles: StyleChain) -> bool {
     english_ltr(styles) && !styles.get(TextElem::hyphenate).unwrap_or(false)
 }
 
-fn english_ltr(styles: StyleChain) -> bool {
+pub(in crate::direct) fn english_ltr(styles: StyleChain) -> bool {
     styles.get(TextElem::lang) == Lang::ENGLISH
         && styles.get(TextElem::region).is_none()
         && styles.get(TextElem::dir).resolve(styles) == Dir::LTR
 }
 
 impl Text {
+    pub(in crate::direct) fn simple_label(&self) -> bool {
+        let [par] = self.paragraphs.as_slice() else {
+            return false;
+        };
+        let [run] = par.runs.as_slice() else {
+            return false;
+        };
+        self.supports_styled_lines()
+            && run.simple()
+            && !self.rich
+            && par.gap == 0.
+            && par.check.is_none()
+            && !par.wrap
+            && !par.inline
+            && par.heading.is_none()
+    }
+
+    pub(in crate::direct) fn row_frame(
+        &self,
+        world: Resources,
+        width: Abs,
+    ) -> Option<(Content, Frame)> {
+        if !self.simple_label() {
+            return None;
+        }
+        let content = self.clone().content(world, false).ok()?;
+        unwrapped(world, &content, Some(width))
+    }
+
     pub(in crate::direct) fn hard_lines(&self) -> Option<BlockElem> {
         let size = self.plain_size()?;
         let par = &self.paragraphs[0];
@@ -142,6 +171,29 @@ fn paginate(
         }
     }
     None
+}
+
+// Measure at natural width so soft breaks never bypass language-specific
+// hyphenation. Rows expand to the track, rotated text keeps its natural size.
+pub(in crate::direct) fn unwrapped(
+    world: Resources,
+    content: &Content,
+    width: Option<Abs>,
+) -> Option<(Content, Frame)> {
+    let styled = content.to_packed::<typst::foundations::StyledElem>()?;
+    let paragraph = styled.child.to_packed::<ParElem>()?;
+    let styles = StyleChain::new(&styled.styles);
+    let mut frame = styled_frame(world, paragraph, styles, Abs::inf(), false)?;
+    if let Some(width) = width {
+        if !width.fits(frame.width()) {
+            return None;
+        }
+        frame.resize(
+            Size::new(width, frame.height()),
+            styles.resolve(AlignElem::alignment),
+        );
+    }
+    Some((styled.child.clone(), frame))
 }
 
 pub(super) fn styled_block(par: ParElem) -> Content {

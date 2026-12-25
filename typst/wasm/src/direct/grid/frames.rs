@@ -397,8 +397,8 @@ pub(super) fn row(
     let mut x = Abs::zero();
     let mut labels = plan.labels.iter();
     let english = styles.get(TextElem::lang) == typst::text::Lang::ENGLISH
-        && styles.get(TextElem::region).is_none()
-        && !styles.get(TextElem::hyphenate).unwrap_or(false);
+        && styles.get(TextElem::region).is_none();
+    let hyphenate = styles.get(TextElem::hyphenate).unwrap_or(false);
     for (i, track) in tracks.cols.iter().enumerate() {
         let Sizing::Rel(length) = track else {
             return fallback(engine);
@@ -408,7 +408,10 @@ pub(super) fn row(
             let Some(cell) = cell.body.to_packed::<GridCell>() else {
                 return fallback(engine);
             };
-            let label = labels.next().and_then(Option::as_ref).filter(|_| english);
+            let label = labels
+                .next()
+                .and_then(Option::as_ref)
+                .filter(|label| english && (!hyphenate || label.unwrapped));
             // A lone automatic cell has no sibling heights to reconcile.
             // Give Typst the real page sequence once instead of measuring
             // unbounded, measuring each page, and finally laying it out again.

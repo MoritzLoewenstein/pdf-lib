@@ -244,6 +244,15 @@ impl PageField {
 }
 
 impl Run {
+    fn simple(&self) -> bool {
+        self.text.is_ascii()
+            && self.family.is_none()
+            && self.page.is_none()
+            && self.href.is_none()
+            && !self.underline
+            && !self.strike
+    }
+
     fn content(
         self,
         size: f64,
@@ -495,8 +504,22 @@ fn checked_label<const LINK: bool, const VERTICAL: bool>(par: ParElem) -> Conten
     .pack()
 }
 
-// Custom faces need the actual H metrics, including fallback. Defer this until
-// layout so the probe and paragraph have the same font book and style chain.
+fn primary_face(world: Resources<'_>, styles: StyleChain) -> Option<typst::text::FontInstance> {
+    let variant = typst::text::variant(styles);
+    let family = typst::text::families(styles).next()?;
+    if family.covers().is_some() {
+        return None;
+    }
+    let id = world.book().select(family.as_str(), variant)?;
+    let face = world.font(id)?.instantiate(
+        variant,
+        styles.resolve(TextElem::size),
+        &styles.get_cloned(TextElem::variations),
+    );
+    face.ttf().glyph_index('H').map(|_| face)
+}
+
+// Custom faces need the actual H metrics, including fallback.
 fn custom_paragraph(body: Content, advance: f64) -> BlockElem {
     let par = ParElem::new(body).with_leading(Abs::pt(advance).into());
     BlockElem::multi_layouter(Packed::new(par), |par, engine, locator, styles, regions| {
@@ -504,14 +527,7 @@ fn custom_paragraph(body: Content, advance: f64) -> BlockElem {
         // When the primary face contains H, its font edges are exactly the
         // metrics of the probe. Leave fallback selection to Typst otherwise.
         let size = styles.resolve(TextElem::size);
-        let variant = typst::text::variant(styles);
-        let primary = typst::text::families(styles)
-            .next()
-            .filter(|family| family.covers().is_none())
-            .and_then(|family| engine.world.book().select(family.as_str(), variant))
-            .and_then(|id| engine.world.font(id))
-            .map(|font| font.instantiate(variant, size, &styles.get_cloned(TextElem::variations)))
-            .filter(|font| font.ttf().glyph_index('H').is_some());
+        let primary = primary_face(engine.world, styles);
         let mut height = |top, bottom| {
             if let Some(font) = &primary {
                 let (above, below) =
@@ -870,20 +886,23 @@ impl Text {
         Ok(())
     }
 
+    fn supports_styled_lines(&self) -> bool {
+        self.bundled
+            && !self.custom
+            && self.family.eq_ignore_ascii_case("source sans 3")
+            && self.align != "justify"
+            && self.lang.is_none()
+            && self.tracking.unwrap_or_default() >= 0.
+            && self.anchor.is_none()
+    }
+
     pub(super) fn content(self, job: Resources<'_>, unconstrained: bool) -> SourceResult<Content> {
         let span = Span::detached();
         if self.factor < 1. {
             typst::diag::bail!(span, "Invalid line height");
         }
         // A line-limit show rule must see the original paragraph.
-        let styled_lines = unconstrained
-            && self.bundled
-            && !self.custom
-            && self.family.eq_ignore_ascii_case("source sans 3")
-            && self.align != "justify"
-            && self.lang.is_none()
-            && self.tracking.unwrap_or_default() >= 0.
-            && self.anchor.is_none();
+        let styled_lines = unconstrained && self.supports_styled_lines();
         let mut styles = Styles::new();
         if let Some(tag) = self.lang {
             language(&mut styles, &tag)?;
@@ -1009,14 +1028,7 @@ impl Text {
                             && self.tracking.is_none()
                             && !trimmed
                             && self.leading == 0.))
-                    && par.runs.iter().all(|run| {
-                        run.text.is_ascii()
-                            && run.family.is_none()
-                            && run.page.is_none()
-                            && run.href.is_none()
-                            && !run.underline
-                            && !run.strike
-                    });
+                    && par.runs.iter().all(Run::simple);
                 let runs = paragraph_runs(par.runs)?;
                 if let Some(wrapped) = par.wrapped {
                     reference(runs, paragraph_runs(wrapped)?)
@@ -1051,8 +1063,30 @@ impl Text {
                     span,
                 ));
             }
-            // Keep the heading's text visible to Typst's outline extractor.
-            if self.custom {
+            // With an explicit face and full line boxes the ascender and
+            // descender are known before layout. Keep the probe for fallback
+            // glyphs, trimmed edges and sticky rich text headings.
+            if self.custom
+                && !(self.rich && par.heading.is_some())
+                && !trimmed
+                && let Some(face) = primary_face(job, StyleChain::new(&styles).chain(&base))
+            {
+                let size = Abs::pt(par.size);
+                let (above, below) = face.edges(
+                    TopEdge::Metric(TopEdgeMetric::Ascender),
+                    BottomEdge::Metric(BottomEdgeMetric::Descender),
+                    size,
+                    typst::text::TextEdgeBounds::Zero,
+                );
+                let advance = size * self.factor;
+                let ascent = above + (advance - (above + below)) / 2.;
+                base.set(TextElem::top_edge, TopEdge::Length(ascent.into()));
+                base.set(
+                    TextElem::bottom_edge,
+                    BottomEdge::Length((ascent - advance).into()),
+                );
+                base.set(ParElem::leading, Abs::zero().into());
+            } else if self.custom {
                 body = custom_paragraph(body, par.size * self.factor)
                     .with_sticky(self.rich && par.heading.is_some())
                     .pack();
