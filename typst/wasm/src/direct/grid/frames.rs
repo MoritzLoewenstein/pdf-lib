@@ -12,6 +12,9 @@ struct UniformElem {
     body: Content,
     #[required]
     #[internal]
+    label_styles: Styles,
+    #[required]
+    #[internal]
     labels: Vec<Frame>,
     #[required]
     #[internal]
@@ -106,6 +109,7 @@ fn uniform_table(
 // the original semantic element for synthesis and for any region that splits.
 pub(super) fn uniform(
     body: Content,
+    label_styles: Styles,
     style: Uniform,
     labels: Vec<Frame>,
     cover: Option<Packed<ImageElem>>,
@@ -119,6 +123,7 @@ pub(super) fn uniform(
     let height = labels[0].height() + t + b;
     let plan = UniformElem::new(
         body,
+        label_styles,
         labels,
         widths,
         Point::new(l, t),
@@ -129,6 +134,7 @@ pub(super) fn uniform(
     BlockElem::multi_layouter(
         Packed::new(plan),
         |plan, engine, locator, styles, regions| {
+            let fallback = styles.chain(&plan.label_styles);
             let columns = plan.widths.len();
             let rows = plan.labels.len() / columns;
             let size = Size::new(plan.widths.iter().copied().sum(), plan.height * rows as f64);
@@ -137,7 +143,9 @@ pub(super) fn uniform(
                 || regions.expand.y
                 || styles.get(TextElem::dir).resolve(styles) != Dir::LTR
             {
-                return typst_layout::layout_fragment(engine, &plan.body, locator, styles, regions);
+                return typst_layout::layout_fragment(
+                    engine, &plan.body, locator, fallback, regions,
+                );
             }
             let mut body = plan.body.clone();
             let grid = if let Some(table) = body.to_packed_mut::<TableElem>() {
@@ -157,7 +165,9 @@ pub(super) fn uniform(
             if (size.x - regions.size.x).abs() > Abs::pt(0.001)
                 && grid.cols.iter().any(|col| matches!(col, Sizing::Fr(_)))
             {
-                return typst_layout::layout_fragment(engine, &plan.body, locator, styles, regions);
+                return typst_layout::layout_fragment(
+                    engine, &plan.body, locator, fallback, regions,
+                );
             }
             // Match the placed layer's half-stroke pad on all four edges.
             // Text padding does not shrink the background's painting area.
@@ -165,7 +175,7 @@ pub(super) fn uniform(
             if let Some(cover) = &plan.cover {
                 if plan.height <= plan.stroke || plan.widths.iter().any(|&w| w <= plan.stroke) {
                     return typst_layout::layout_fragment(
-                        engine, &plan.body, locator, styles, regions,
+                        engine, &plan.body, locator, fallback, regions,
                     );
                 }
                 let image = cover.decode(engine, styles)?;
@@ -209,16 +219,21 @@ pub(super) fn uniform(
                         ),
                     ));
                 }
-                let mut frame = Frame::soft(cell_size);
                 if let Some(cover) = covers.get(col) {
+                    let mut frame = Frame::soft(cell_size);
                     let mut layer = cover.clone();
                     let artifact = Content::empty().artifact(ArtifactKind::Background);
                     tag_frame(&mut layer, artifact, engine, &mut locators, false);
                     frame.push_frame(Point::splat(plan.stroke / 2.), layer);
+                    frame.push_frame(plan.inset, plan.labels[i].clone());
+                    tag_frame(&mut frame, tag, engine, &mut locators, true);
+                    output.push_frame(pos, frame);
+                } else {
+                    let (start, end) = frame_tags(tag, engine, &mut locators, true);
+                    output.push(pos, start);
+                    output.push_frame(pos + plan.inset, plan.labels[i].clone());
+                    output.push(pos, end);
                 }
-                frame.push_frame(plan.inset, plan.labels[i].clone());
-                tag_frame(&mut frame, tag, engine, &mut locators, true);
-                output.push_frame(pos, frame);
             }
             if plan.stroke > Abs::zero() {
                 let stroke = FixedStroke {

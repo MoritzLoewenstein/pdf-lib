@@ -167,6 +167,15 @@ it('pads explicit page counters while resolving a forward destination independen
 	expect(content[9]).toBe('10Body010:10/10');
 });
 
+it('rejects a resolved counter that would wrap inside an explicit footer', async () => {
+	const renderer = new Direct();
+	renderer.setFooter(new Text(Ref.pages(), { width: 8, fontSize: 12 }));
+	for (let page = 0; page < 10; page++) renderer.addPage(new Text('Body'));
+	const { pdf, diagnostics } = await renderer.toArrayBuffer();
+	expect(pdf).toBeNull();
+	expect(diagnostics.errors[0].code).toBe('horizontal-overflow');
+});
+
 it('keeps plain label widths, paragraph breaks and pagination across narrow regions', async () => {
 	const render = async (renderer: Renderer) => {
 		for (const width of [110, 169.5, 225]) {

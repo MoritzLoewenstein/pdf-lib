@@ -461,7 +461,7 @@ fn reference(single: Content, wrapped: Content) -> Content {
 fn checked_label<const LINK: bool, const VERTICAL: bool>(par: ParElem) -> Content {
     BlockElem::single_layouter(Packed::new(par), |par, engine, locator, styles, region| {
         let unbounded = Region::new(Size::splat(Abs::inf()), Axes::splat(false));
-        let frame = typst_layout::layout_frame(
+        let mut frame = typst_layout::layout_frame(
             engine,
             par.pack_ref(),
             locator.relayout(),
@@ -479,6 +479,16 @@ fn checked_label<const LINK: bool, const VERTICAL: bool>(par: ParElem) -> Conten
             engine
                 .sink
                 .delayed_error(typst::diag::error!(Span::detached(), "{}", message));
+        } else if !region.expand.y && region.size.x.fits(frame.width()) {
+            // A fitting counter cannot wrap. Keep its contextual locations
+            // and shift the measured frame into the reserved width.
+            if region.expand.x {
+                frame.resize(
+                    Size::new(region.size.x, frame.height()),
+                    styles.resolve(AlignElem::alignment),
+                );
+            }
+            return Ok(frame);
         }
         typst_layout::layout_frame(engine, par.pack_ref(), locator, styles, region)
     })
@@ -733,11 +743,8 @@ impl Paragraph {
 }
 
 impl Text {
-    pub(super) fn plain_size(&self) -> Option<Abs> {
+    fn plain_paragraph(&self) -> Option<&Paragraph> {
         let [par] = self.paragraphs.as_slice() else {
-            return None;
-        };
-        let [run] = par.runs.as_slice() else {
             return None;
         };
         (self.bundled
@@ -750,8 +757,61 @@ impl Text {
             && self.top.is_none()
             && self.bottom.is_none()
             && self.leading == 0.
-            && par.heading.is_none()
-            && !run.bold
+            && par.heading.is_none())
+        .then_some(par)
+    }
+
+    // On explicit sheets the counter values are already known. Only lower
+    // a plain, fitting counter: links and overflow still need checked_label.
+    pub(super) fn counter_label(&self, ctx: &nodes::Layout, width: f64) -> Option<Body> {
+        let par = self.plain_paragraph()?;
+        if par.check.as_deref() != Some("page")
+            || self.color != [0, 0, 0, 255]
+            || self.anchor.is_some()
+            || par.wrapped.is_some()
+            || par.inline
+            || par.size <= 0.
+            || self.factor < 1.
+            || ctx.styles.get(TextElem::lang) != Lang::ENGLISH
+            || ctx.styles.get(TextElem::region).is_some()
+        {
+            return None;
+        }
+        let bold = par.runs.first()?.bold;
+        let mut value = String::new();
+        for run in &par.runs {
+            if run.page.is_some()
+                || run.href.is_some()
+                || run.family.is_some()
+                || run.color.is_some()
+                || run.bold != bold
+                || run.italic
+                || run.underline
+                || run.strike
+            {
+                return None;
+            }
+            value.push_str(&run.text);
+        }
+        if !plain::eligible(&value) || value.ends_with(' ') {
+            return None;
+        }
+        let frame = label_frame(
+            ctx.engine.world,
+            &value,
+            Abs::pt(par.size),
+            self.factor.to_bits(),
+            bold,
+        )?;
+        (frame.width().to_pt() <= width).then_some(Body::Label(value, par.size, self.factor, bold))
+    }
+
+    pub(super) fn plain_size(&self) -> Option<Abs> {
+        let par = self.plain_paragraph()?;
+        let [run] = par.runs.as_slice() else {
+            return None;
+        };
+        (!run.bold
             && !run.italic
             && run.family.is_none()
             && !run.underline

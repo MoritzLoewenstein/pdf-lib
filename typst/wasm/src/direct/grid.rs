@@ -210,7 +210,13 @@ impl Input {
             .collect();
         let page = ctx.height - top - bottom;
         let mut line = Line {
-            columns: self.columns.into_iter().map(Some).collect(),
+            // Outline entries occupy a full-width box. Use the same widths
+            // as their child layout so the two cells can be placed once.
+            columns: if self.contents {
+                widths.iter().map(|&w| Some(Track::Fixed(w))).collect()
+            } else {
+                self.columns.into_iter().map(Some).collect()
+            },
             gutters: vec![self.column_gap],
             rows: Vec::new(),
             cells: Vec::new(),
@@ -546,7 +552,12 @@ impl Grid {
                     .any(|c| matches!(c.align, Align::Center | Align::End));
             // Contents entries are separate one-row grids. Flex lines instead
             // report overflows against the child item, not a synthetic grid.
-            let mut content = line.content(job, path.clone(), (!self.row).then_some(index))?;
+            let mut content = line.content(
+                job,
+                path.clone(),
+                (!self.row).then_some(index),
+                self.contents,
+            )?;
             if adaptive && let Some(grid) = content.to_packed::<GridElem>() {
                 content = BlockElem::multi_layouter(
                     grid.clone(),
@@ -759,6 +770,7 @@ impl Line {
         job: Resources<'_>,
         path: Option<Arc<str>>,
         row_offset: Option<usize>,
+        contents: bool,
     ) -> SourceResult<Content> {
         if let Some(gap) = self.stack {
             use typst::layout::{StackChild, StackElem};
@@ -825,7 +837,20 @@ impl Line {
                 .cells
                 .iter()
                 .all(|cell| matches!(cell.align, Align::Center));
-        let simple_row = row_offset.is_none() && self.simple_row(flow, centered);
+        let simple_row = (row_offset.is_none() && self.simple_row(flow, centered))
+            || (contents
+                && matches!(self.rows.as_slice(), [None])
+                && self.columns.len() == self.cells.len()
+                && self.fill.is_none()
+                && self.background.is_none()
+                && self.cells.iter().all(|cell| {
+                    cell.item.is_some()
+                        && cell.inset == [0.; 4]
+                        && cell.stroke == 0.
+                        && cell.fill.is_none()
+                        && cell.background.is_none()
+                        && matches!(cell.align, Align::Start)
+                }));
         let mut labels_at_width = Vec::new();
         let uniform = self
             .uniform
@@ -863,7 +888,8 @@ impl Line {
                 // Both intrinsic and growing tracks now have their final width.
                 labels_at_width.push(match (&self.columns[index], cell.item.as_deref()) {
                     (Some(Track::Fixed(w)), Some(item))
-                        if item.width.is_none_or(|width| width == *w)
+                        if !contents
+                            && item.width.is_none_or(|width| width == *w)
                             && item.inset.is_none()
                             && item.fill.is_none() =>
                     {
@@ -990,7 +1016,12 @@ impl Line {
                         let Some(styles) = &labels else {
                             typst::diag::bail!(Span::detached(), "Missing cell style");
                         };
-                        TextElem::packed(label).styled_with_map(styles.clone())
+                        let body = TextElem::packed(label);
+                        if uniform.is_some() {
+                            body
+                        } else {
+                            body.styled_with_map(styles.clone())
+                        }
                     }
                     None => Content::empty(),
                 },
@@ -1107,7 +1138,7 @@ impl Line {
             }
         };
         Ok(if let Some(style) = uniform {
-            frames::uniform(body, style, self.shaped, cover)
+            frames::uniform(body, labels.unwrap(), style, self.shaped, cover)
         } else {
             body
         })

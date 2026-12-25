@@ -185,11 +185,22 @@ fn tag_frame(
 
 fn tag_frames(
     frames: &mut [typst::layout::Frame],
-    mut elem: Content,
+    elem: Content,
     engine: &mut Engine,
     locators: &mut typst::introspection::SplitLocator,
     introspectable: bool,
 ) {
+    let (start, end) = frame_tags(elem, engine, locators, introspectable);
+    frames[0].prepend(Point::zero(), start);
+    frames.last_mut().unwrap().push(Point::zero(), end);
+}
+
+fn frame_tags(
+    mut elem: Content,
+    engine: &mut Engine,
+    locators: &mut typst::introspection::SplitLocator,
+    introspectable: bool,
+) -> (typst::layout::FrameItem, typst::layout::FrameItem) {
     use typst::introspection::{Tag, TagFlags};
     use typst::layout::FrameItem;
     let flags = TagFlags {
@@ -199,11 +210,10 @@ fn tag_frames(
     let key = typst_utils::hash128(&elem);
     let loc = locators.next_location(engine, key, elem.span());
     elem.set_location(loc);
-    frames[0].prepend(Point::zero(), FrameItem::Tag(Tag::Start(elem, flags)));
-    frames
-        .last_mut()
-        .unwrap()
-        .push(Point::zero(), FrameItem::Tag(Tag::End(loc, key, flags)));
+    (
+        FrameItem::Tag(Tag::Start(elem, flags)),
+        FrameItem::Tag(Tag::End(loc, key, flags)),
+    )
 }
 
 fn sequence(items: Vec<Item>, job: Resources<'_>) -> SourceResult<Content> {
@@ -543,9 +553,13 @@ impl Document {
                     )?);
                 }
                 for mut item in slot.items.drain(..) {
-                    item.resolve_flex(engine, base.chain(&styles))?;
+                    item.resolve_flex(ctx.engine, ctx.styles)?;
+                    let height = item.plain_height(&ctx, width);
                     let content = item.content(job)?;
-                    measured = measured.max(measure(engine, base.chain(&styles), &content, width)?);
+                    measured = measured.max(match height {
+                        Some(h) => h,
+                        None => measure(ctx.engine, ctx.styles, &content, width)?,
+                    });
                     slot.choices.push(content);
                 }
                 if slot.height.is_some_and(|v| measured > v + 0.01) {
@@ -619,8 +633,19 @@ impl Document {
                 continue;
             }
             for item in &mut section.placed {
-                item.resolve_flex(engine, base.chain(&styles))?;
+                item.resolve_flex(ctx.engine, ctx.styles)?;
             }
+            let sheet_height = match section.placed.as_slice() {
+                [item]
+                    if section.explicit
+                        && section.closing.is_none()
+                        && item.gap == 0.
+                        && matches!(item.body, Body::Label(..)) =>
+                {
+                    item.plain_height(&ctx, width)
+                }
+                _ => None,
+            };
             let mut body = sequence(section.placed, job)?;
             if let Some(mut closing) = section.closing {
                 closing.resolve_flex(engine, base.chain(&styles))?;
@@ -685,7 +710,11 @@ impl Document {
             }
             if section.explicit {
                 let sheet = block(body).with_breakable(false).pack();
-                if measure(engine, base.chain(&styles), &sheet, width)? > h - top - bottom + 0.01 {
+                let measured = match sheet_height {
+                    Some(height) => height,
+                    None => measure(engine, base.chain(&styles), &sheet, width)?,
+                };
+                if measured > h - top - bottom + 0.01 {
                     typst::diag::bail!(
                         Span::detached(),
                         "vertical-overflow: explicitPage[{}] exceeds its available height",

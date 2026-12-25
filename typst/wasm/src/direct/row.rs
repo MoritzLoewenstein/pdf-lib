@@ -130,7 +130,7 @@ impl Grid {
         if x > width {
             return None;
         }
-        let grid = line.clone().content(job, None, None).ok()?;
+        let grid = line.clone().content(job, None, None, false).ok()?;
         grid.to_packed::<GridElem>()?;
         Some((grid, labels))
     }

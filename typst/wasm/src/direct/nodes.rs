@@ -185,7 +185,14 @@ impl Node {
                     }
                 }
                 text.layout_paragraphs(ctx, inner, path)?;
-                Body::Text(text)
+                if limit.is_none()
+                    && !fit
+                    && let Some(label) = text.counter_label(ctx, inner)
+                {
+                    label
+                } else {
+                    Body::Text(text)
+                }
             }
             Kind::Label(v, s, f, bold) => {
                 if s * f + t + b > ctx.height + 0.01 {
@@ -409,6 +416,23 @@ impl Item {
             return grid.label_row_height(ctx);
         }
         // Use the same memoized frame as final layout, including wrapped lines.
+        if self.width.is_none()
+            && self.plain_box()
+            && let Body::Label(value, size, factor, bold) = &self.body
+            && *size > 0.
+            && *factor >= 1.
+            && text::plain::eligible(value)
+        {
+            return text::plain::paragraph(
+                ctx.engine.world,
+                value,
+                Abs::pt(*size),
+                factor.to_bits(),
+                *bold,
+                Abs::pt(width),
+            )
+            .map(|frame| frame.height().to_pt());
+        }
         let (_, frame) = self.fitted_label(ctx.engine.world, width)?;
         Some(frame.height().to_pt())
     }
