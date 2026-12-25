@@ -231,9 +231,7 @@ fn styled_frame(
     if let Some(run) = par.body.to_packed::<typst::foundations::StyledElem>() {
         return single_style(world, &run.child, styles.chain(&run.styles), width, expand);
     }
-    if styles.get(TextElem::hyphenate).unwrap_or(false) {
-        return None;
-    }
+    let hyphenate = styles.get(TextElem::hyphenate).unwrap_or(false);
     let TopEdge::Length(top) = styles.get(TextElem::top_edge) else {
         return None;
     };
@@ -249,20 +247,27 @@ fn styled_frame(
     for part in runs {
         let run = part.to_packed::<typst::foundations::StyledElem>()?;
         let text = run.child.to_packed::<TextElem>()?.text.as_str();
+        let style = styles.chain(&run.styles);
+        let font = bundled_font(world, size, typst::text::variant(style))?;
         // A style change inside a word can affect kerning across the boundary.
-        if text.is_empty() || (!value.is_empty() && !value.ends_with(' ') && !text.starts_with(' '))
+        if text.is_empty()
+            || (!value.is_empty()
+                && !value.ends_with(' ')
+                && !text.starts_with(' ')
+                && !(text.starts_with(['.', ',', ';', ':', '!', '?'])
+                    && items
+                        .last()
+                        .is_some_and(|prev: &TextItem| prev.font != font)))
         {
             return None;
         }
         value.push_str(text);
-        let style = styles.chain(&run.styles);
-        let font = bundled_font(world, size, typst::text::variant(style))?;
         items.push(styled_item(&font, size, style, text)?);
     }
     if !eligible(&value) || !space_breaks(&value) {
         return None;
     }
-    compose(&items, width, baseline, height, Em::zero())
+    compose(&items, width, baseline, height, Em::zero(), hyphenate)
 }
 
 fn styled_item(font: &FontInstance, size: Abs, styles: StyleChain, text: &str) -> Option<TextItem> {
@@ -331,7 +336,6 @@ fn single_style(
         if !width.fits(length) {
             // English hyphenation only matters if the line actually wraps.
             if parts.len() != 1
-                || styles.get(TextElem::hyphenate).unwrap_or(false)
                 || !eligible(text)
                 || !space_breaks(text)
                 || leading != Abs::zero()
@@ -340,7 +344,11 @@ fn single_style(
                 return None;
             }
             let tracking = Em::from_length(styles.get(TextElem::tracking), size);
-            return compose(&[item], width, baseline, height, tracking);
+            let hyphenate = styles.get(TextElem::hyphenate).unwrap_or(false);
+            if hyphenate && tracking != Em::zero() {
+                return None;
+            }
+            return compose(&[item], width, baseline, height, tracking, hyphenate);
         }
         natural.set_max(length);
         lines.push((item, length));
@@ -475,7 +483,7 @@ pub(in crate::direct) fn paragraph(
     if !space_breaks(value) {
         return None;
     }
-    compose(&[item], width, baseline, height, Em::zero())
+    compose(&[item], width, baseline, height, Em::zero(), false)
 }
 
 // Break at the last fitting space across all runs, then emit one text item
@@ -486,6 +494,7 @@ fn compose(
     baseline: Abs,
     height: Abs,
     tracking: Em,
+    hyphenate: bool,
 ) -> Option<Frame> {
     let mut frame = Frame::soft(Size::zero());
     frame.set_baseline(baseline);
@@ -508,6 +517,31 @@ fn compose(
             };
             if !width.fits((used - gap).at(item.size)) {
                 let (boundary, previous) = last.take()?;
+                // Only the word that crossed the edge could extend this line.
+                // Use Typst's English dictionary and let Typst take over if
+                // even the first syllable plus a hyphen would fit.
+                if hyphenate && (run, i + 1) != boundary {
+                    if run != boundary.0 && boundary.1 != items[boundary.0].glyphs.len() {
+                        return None;
+                    }
+                    let first = if run == boundary.0 { boundary.1 } else { 0 };
+                    let offset = item.glyphs[first].range.start as usize;
+                    let word = item.text[offset..]
+                        .split(' ')
+                        .next()?
+                        .trim_end_matches(|c: char| c.is_ascii_punctuation());
+                    if !word.bytes().all(|c| c.is_ascii_alphabetic()) {
+                        return None;
+                    }
+                    let syllable = hypher::hyphenate(word, hypher::Lang::English).next()?;
+                    if syllable.len() < word.len() {
+                        let prefix = latin::width(&item.font, syllable, item.size)?;
+                        let dash = latin::width(&item.font, "-", item.size)?;
+                        if width.fits(previous.at(item.size) + prefix + dash) {
+                            return None;
+                        }
+                    }
+                }
                 push_line(&mut frame, items, start, boundary, height, true);
                 start = boundary;
                 used -= previous;

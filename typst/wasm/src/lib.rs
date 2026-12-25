@@ -149,6 +149,18 @@ impl Compiler {
         Self::from_bytes(fonts.iter().map(|bytes| bytes.to_vec()))
     }
 
+    /// Share immutable bundled faces, keeping document fonts first and local.
+    #[cfg(feature = "direct-wasm")]
+    pub fn with_fonts(&self, supplied: Array<Uint8Array>) -> Self {
+        let fonts: Vec<_> = supplied
+            .iter()
+            .flat_map(|bytes| Font::iter(Bytes::new(bytes.to_vec())))
+            .chain(self.fonts.iter().cloned())
+            .collect();
+        let book = LazyHash::new(FontBook::from_fonts(&fonts));
+        Self { fonts, book }
+    }
+
     /// Interleaved width and height in points. Without a width, measure natural sizes.
     #[cfg(not(feature = "direct-wasm"))]
     pub fn measure_labels(

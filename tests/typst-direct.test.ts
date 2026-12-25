@@ -123,6 +123,33 @@ it('resolves forward titles between explicit pages before the single handoff', a
 	).toEqual(['Introduction', 'Introduction', '2']);
 });
 
+it('keeps both outline links on target when the page number gains a digit', async () => {
+	const renderer = new Direct({ lang: 'en' });
+	renderer.add(new TableOfContents());
+	for (let page = 2; page < 10; page++) {
+		renderer.add(new PageBreak(), new Text('Body'));
+	}
+	renderer.add(new PageBreak(), new H1('Appendix'));
+	const task = openPdf(new Uint8Array(await renderPdf(renderer)));
+	try {
+		const pdf = await task.promise;
+		const first = await pdf.getPage(1);
+		const { items } = await first.getTextContent();
+		expect(
+			items.flatMap((item) =>
+				'str' in item && item.str.trim() ? [item.str.trim()] : [],
+			),
+		).toEqual(['Appendix', '10']);
+		const links = await first.getAnnotations();
+		expect(links).toHaveLength(2);
+		for (const link of links) {
+			expect(await pdf.getPageIndex(link.dest[0])).toBe(9);
+		}
+	} finally {
+		await task.destroy();
+	}
+});
+
 it('resolves intrinsic tracks, automatic footers and page references in one call', async () => {
 	const renderer = new Direct({ size: [240, 160], margin: 10 });
 	renderer.setFooter(new Text([Ref.page(), '/', Ref.pages()]));

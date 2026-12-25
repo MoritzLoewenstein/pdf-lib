@@ -4,6 +4,7 @@ export { default } from './compiler.js';
 export function clear_layout_cache(): void;
 export class Compiler {
 	constructor(fonts: Uint8Array[]);
+	with_fonts(fonts: Uint8Array[]): Compiler;
 	free(): void;
 	measure_labels_json(
 		json: string,

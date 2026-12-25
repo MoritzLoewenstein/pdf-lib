@@ -329,6 +329,9 @@ impl Line {
                     && cell.limit.is_none()
                     && !cell.flex
                     && cell.item.as_deref().is_some_and(|item| {
+                        if centered && item.unbreakable && matches!(item.body, Body::Text(_)) {
+                            return true;
+                        }
                         // Top-aligned siblings do not depend on the final row
                         // height. Keep their own block styling and nested layout.
                         if self.cells.len() > 1 && matches!(cell.align, Align::Start) {
@@ -510,6 +513,21 @@ pub(super) fn row(
                 Frame::soft(Size::new(width, Abs::zero()))
             } else if let Some(label) = label {
                 let mut frame = label.frame.clone();
+                if let Some((loc, Some(marker))) = &label.link {
+                    // If the final number needs a different advance, the retry
+                    // uses the original contextual counter and checks its width.
+                    if engine
+                        .introspector
+                        .access("Outline pagination")
+                        .pages(*loc)
+                        .is_some()
+                    {
+                        return fallback(engine);
+                    }
+                    let (start, end) = frame_tags(marker.clone(), engine, &mut locators, true);
+                    frame.prepend(Point::zero(), end);
+                    frame.prepend(Point::zero(), start);
+                }
                 tag_frame(
                     &mut frame,
                     label.paragraph.clone(),
@@ -517,6 +535,21 @@ pub(super) fn row(
                     &mut locators,
                     true,
                 );
+                if let Some((loc, _)) = &label.link {
+                    use typst::model::Linkage;
+                    let dest = Destination::Location(*loc);
+                    let marker = label.paragraph.clone().linked(dest.clone(), None);
+                    let (start, end) = frame_tags(marker, engine, &mut locators, false);
+                    let FrameItem::Tag(typst::introspection::Tag::End(origin, ..)) = &end else {
+                        unreachable!()
+                    };
+                    let link = Arc::new(Linkage::new(*origin, dest));
+                    frame.translate(label.at);
+                    frame.size_mut().x = width;
+                    frame.prepend(Point::zero(), start);
+                    frame.push(Point::zero(), FrameItem::Link(link, frame.size()));
+                    frame.push(Point::with_y(frame.height()), end);
+                }
                 frame
             } else {
                 typst_layout::layout_frame(engine, &cell.body, locators.next(&i), styles, region)?

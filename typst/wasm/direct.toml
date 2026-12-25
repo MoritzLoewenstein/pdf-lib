@@ -5,9 +5,17 @@ typst-svg = { opt-level = "z" }
 hayagriva = { opt-level = "z" }
 biblatex = { opt-level = "z" }
 wasmparser = { opt-level = "z" }
-skrifa = { opt-level = "z" }
-read-fonts = { opt-level = "z" }
-write-fonts = { opt-level = "z" }
+# Only the subsetter's font readers are on the PDF export path.
+"skrifa@0.42.1" = { opt-level = 3 }
+"read-fonts@0.39.2" = { opt-level = 3 }
+write-fonts = { opt-level = 3 }
+subsetter = { opt-level = 3 }
+"skrifa@0.43.2" = { opt-level = "z" }
+"skrifa@0.44.0" = { opt-level = "z" }
+"skrifa@0.46.2" = { opt-level = "z" }
+"read-fonts@0.40.2" = { opt-level = "z" }
+"read-fonts@0.41.0" = { opt-level = "z" }
+"read-fonts@0.43.3" = { opt-level = "z" }
 typst-eval = { opt-level = "z" }
 typst-syntax = { opt-level = "z" }
 wasmi = { opt-level = "z" }

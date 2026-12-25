@@ -8,6 +8,7 @@ pub(in crate::direct) struct LabelFrame {
     pub frame: Frame,
     pub paragraph: Content,
     pub unwrapped: bool,
+    pub link: Option<(Location, Option<Content>)>,
 }
 
 impl Item {
@@ -55,6 +56,7 @@ impl Item {
             frame,
             paragraph: ParElem::new(TextElem::packed(value)).pack(),
             unwrapped: self.width.is_none(),
+            link: None,
         })
     }
 }
@@ -159,6 +161,14 @@ impl Grid {
                 return None;
             };
             let item = cell.item.as_deref()?;
+            if cell.inset == [0.; 4]
+                && item.width.is_none()
+                && let Some(size) = item.natural_text_size(ctx)
+                && Abs::pt(*width).fits(size.x)
+            {
+                height = height.max(size.y.to_pt());
+                continue;
+            }
             if cell.inset != [0.; 4]
                 || !matches!(item.body, Body::Label(..) | Body::Text(_))
                 || !frames::plain(item)
@@ -204,6 +214,8 @@ fn prepare(
         let item = node.clone().layout(ctx, width, None, &path)?;
         let natural = if let Some(w) = item.width {
             w
+        } else if let Some(size) = item.natural_text_size(ctx) {
+            size.x.to_pt().min(width)
         } else if let Body::Text(text) = &item.body
             && frames::plain(&item)
             && item.inset.is_none()

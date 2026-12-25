@@ -68,6 +68,18 @@ const loadDirect = wasmLoader(
 
 export type BundledStyles = 'none' | 'normal' | 'italic' | 'both';
 
+function fontOverrides(supplied: Uint8Array[]) {
+	const faces = supplied.flatMap(typstFontInfo);
+	return new Set(
+		faces
+			.filter(
+				(face) =>
+					face.typstFamily.toLowerCase() === bundledFontFamily.toLowerCase(),
+			)
+			.flatMap((face) => face.variants),
+	);
+}
+
 async function compilerFonts(
 	fonts: readonly (string | Uint8Array)[],
 	preset: FontPreset,
@@ -76,15 +88,7 @@ async function compilerFonts(
 	const supplied = await Promise.all(fonts.map((font) => loadFont(font)));
 	if (preset === 'none')
 		return { bytes: supplied, overrides: new Set<string>() };
-	const faces = supplied.flatMap(typstFontInfo);
-	const overrides = new Set(
-		faces
-			.filter(
-				(face) =>
-					face.typstFamily.toLowerCase() === bundledFontFamily.toLowerCase(),
-			)
-			.flatMap((face) => face.variants),
-	);
+	const overrides = fontOverrides(supplied);
 	const bundled = [];
 	// Typst prefers a variable font over an equally close static face, regardless of load order.
 	for (const [regular, bold] of [
@@ -129,24 +133,30 @@ export async function withDirectCompiler<T>(
 		overrides: Set<string>,
 	) => T,
 ) {
+	// Reuse only the bundled font book. Replacing a bundled variant changes
+	// the fallback selection, so build that document's book independently.
+	const replacesFace =
+		preset !== 'none' && fonts.length > 0 && fontOverrides(fonts).size > 0;
 	const key = `${preset}:${styles}`;
-	let pending = fonts.length ? undefined : directCompilers.get(key);
+	let pending = replacesFace ? undefined : directCompilers.get(key);
 	if (!pending) {
 		pending = Promise.all([
 			loadDirect(wasmUrl),
-			compilerFonts(fonts, preset, styles),
+			compilerFonts(replacesFace ? fonts : [], preset, styles),
 		])
 			.then(([module, fonts]) => ({
 				compiler: new module.Compiler(fonts.bytes),
 				overrides: fonts.overrides,
 			}))
 			.catch((error) => {
-				if (!fonts.length) directCompilers.delete(key);
+				if (!replacesFace) directCompilers.delete(key);
 				throw error;
 			});
-		if (!fonts.length) directCompilers.set(key, pending);
+		if (!replacesFace) directCompilers.set(key, pending);
 	}
-	const { compiler, overrides } = await pending;
+	const { compiler: base, overrides } = await pending;
+	const compiler =
+		fonts.length && !replacesFace ? base.with_fonts(fonts) : base;
 	try {
 		return run(compiler, overrides);
 	} finally {

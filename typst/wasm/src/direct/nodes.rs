@@ -401,7 +401,6 @@ impl Item {
         if self.height.is_some()
             || self.minimum.is_some()
             || self.limit.is_some()
-            || self.inset.is_some()
             || self.background.is_some()
             || self.id.is_some()
             || self.href.is_some()
@@ -412,7 +411,11 @@ impl Item {
             return None;
         }
         if let Body::Grid(grid) = &self.body {
-            return grid.label_row_height(ctx);
+            let [_, top, _, bottom] = self.inset.unwrap_or_default();
+            return Some(top + grid.label_row_height(ctx)? + bottom);
+        }
+        if self.inset.is_some() {
+            return None;
         }
         // Hyphenation cannot change a label that fits on one line.
         if let Body::Text(text) = &self.body
@@ -449,6 +452,11 @@ impl Item {
     }
 
     fn natural_height(&self, ctx: &mut Layout, width: f64) -> SourceResult<f64> {
+        if let Some(size) = self.natural_text_size(ctx)
+            && size.x.to_pt() <= self.width.unwrap_or(width).min(width)
+        {
+            return Ok(size.y.to_pt());
+        }
         let mut probe = self.clone();
         probe.grow = None;
         probe.href = None;

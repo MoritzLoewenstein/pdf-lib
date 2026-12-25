@@ -382,6 +382,181 @@ impl List {
     }
 }
 
+impl Item {
+    // Intrinsic sizing only needs advances and the full line boxes. Require
+    // every glyph in the primary face; Typst still lays out fallback runs.
+    pub(super) fn natural_text_size(&self, ctx: &nodes::Layout) -> Option<Size> {
+        let Body::Text(text) = &self.body else {
+            return None;
+        };
+        let [par] = text.paragraphs.as_slice() else {
+            return None;
+        };
+        if self.inset.is_some()
+            || self.limit.is_some()
+            || self.minimum.is_some()
+            || self.height.is_some()
+            || self.grow.is_some()
+            || self.background.is_some()
+            || !plain::english_ltr(ctx.styles)
+            || text.lang.is_some()
+            || text.rich
+            || text.tracking.is_some()
+            || text.top.is_some()
+            || text.bottom.is_some()
+            || text.leading != 0.
+            || text.factor < 1.
+            || par.size <= 0.
+            || par.gap != 0.
+            || par.wrapped.is_some()
+        {
+            return None;
+        }
+        let size = Abs::pt(par.size);
+        let world = ctx.engine.world;
+        // A checked counter has an unbounded measurement before pagination.
+        // Use the same placeholder as page_value, with separate advances so
+        // kerning never crosses a contextual boundary.
+        if par.check.as_deref() == Some("page") && text.plain_paragraph().is_some() {
+            let mut width = Abs::zero();
+            for run in &par.runs {
+                if run.family.is_some()
+                    || run.href.is_some()
+                    || run.italic
+                    || run.strike
+                    || run.underline
+                {
+                    return None;
+                }
+                let value = match &run.page {
+                    Some(field) if field.digits.unwrap_or(1) == 1 => "1",
+                    Some(_) => return None,
+                    None => &run.text,
+                };
+                let font = label_font(world, size, run.bold)?;
+                width += latin::width(&font, value, size)?;
+            }
+            return Some(Size::new(width, size * text.factor));
+        }
+        let [run] = par.runs.as_slice() else {
+            return None;
+        };
+        if par.check.is_some()
+            || !run.simple()
+            || (!text.custom && par.heading.is_none() && self.href.is_none())
+        {
+            return None;
+        }
+        let variant = FontVariant {
+            weight: if run.bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::REGULAR
+            },
+            style: if run.italic {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
+            ..Default::default()
+        };
+        let id = world.book().select(&text.family.to_lowercase(), variant)?;
+        let font = world
+            .font(id)?
+            .instantiate(variant, size, &Default::default());
+        font.ttf().glyph_index('H')?;
+        let mut extent = Size::zero();
+        for line in run.text.split('\n') {
+            if !plain::eligible(line) || !line.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+                return None;
+            }
+            extent.x.set_max(
+                latin::width(&font, line, size).or_else(|| latin_advance(&font, size, line))?,
+            );
+            extent.y += size * text.factor;
+        }
+        Some(extent)
+    }
+
+    // The default outline wraps each internal link in a transparent cell.
+    // Keep the grid path for wrapped titles, decorations and custom faces.
+    pub(super) fn outline_label(
+        &self,
+        job: Resources,
+        width: f64,
+        height: f64,
+    ) -> Option<grid::row::LabelFrame> {
+        let Body::Column(items) = &self.body else {
+            return None;
+        };
+        let [item] = items.as_slice() else {
+            return None;
+        };
+        let Body::Text(text) = &item.body else {
+            return None;
+        };
+        let id = item.href.as_deref()?.strip_prefix('#')?;
+        let [indent, top, right, bottom] = item.inset.unwrap_or_default();
+        if !self.plain_box()
+            || self.height.is_some()
+            || self.width != Some(width)
+            || item.width != Some(width)
+            || item.gap != 0.
+            || item.height.is_some()
+            || item.minimum.is_some()
+            || item.limit.is_some()
+            || item.fill.is_some()
+            || item.borders.is_some()
+            || item.background.is_some()
+            || item.radii.is_some()
+            || item.id.is_some()
+            || item.align.is_some()
+            || item.grow.is_some()
+            || [top, right, bottom] != [0.; 3]
+            || indent >= width
+        {
+            return None;
+        }
+        let mut text = text.clone();
+        let [par] = text.paragraphs.as_mut_slice() else {
+            return None;
+        };
+        let [run] = par.runs.as_mut_slice() else {
+            return None;
+        };
+        let marker = if let Some(field) = run.page.take() {
+            if field.target.as_deref() != Some(id)
+                || field.total
+                || field.digits != Some(1)
+                || par.check.as_deref() != Some("link")
+                || par.wrapped.is_some()
+            {
+                return None;
+            }
+            par.check = None;
+            run.text = "1".into();
+            Some(
+                MetadataElem::new(Value::Array(
+                    [Value::Label(target(id)), Value::Int(1)]
+                        .into_iter()
+                        .collect(),
+                ))
+                .pack(),
+            )
+        } else {
+            None
+        };
+        let (paragraph, frame) = text.row_frame(job, Some(Abs::pt(width - indent)))?;
+        (frame.height().to_pt() <= height).then(|| grid::row::LabelFrame {
+            at: Point::with_x(Abs::pt(indent)),
+            frame,
+            paragraph,
+            unwrapped: true,
+            link: Some((references::location(id), marker)),
+        })
+    }
+}
+
 // As in pdf-lib-wrap, first split just overlong words. If a word spans
 // multiple styled runs, a second pass permits breaks at their boundaries.
 #[typst::foundations::func(contextual)]

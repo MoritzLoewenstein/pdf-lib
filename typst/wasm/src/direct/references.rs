@@ -6,7 +6,7 @@ use typst::layout::{Frame, FrameItem};
 use typst::model::{Document as _, LinkMarker};
 use typst::text::TextItem;
 
-fn location(id: &str) -> Location {
+pub(super) fn location(id: &str) -> Location {
     Location::new(typst_utils::hash128(&("pdf-lib-target", id)))
 }
 

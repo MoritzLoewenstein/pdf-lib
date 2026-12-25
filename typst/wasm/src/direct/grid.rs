@@ -3,8 +3,8 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use typst::foundations::{Args, Construct, Recipe, Selector, Transformation};
 use typst::layout::{
-    Alignment, BoxElem, Dir, Fr, GridCell, GridChild, GridElem, GridItem, HAlignment, Ratio,
-    Sizing, TrackSizings, VAlignment,
+    Alignment, Dir, Fr, GridCell, GridChild, GridElem, GridItem, HAlignment, Ratio, Sizing,
+    TrackSizings, VAlignment,
 };
 use typst::model::{OutlineEntry, TableCell, TableChild, TableElem, TableHeader, TableItem};
 use typst::text::TextDir;
@@ -595,14 +595,32 @@ impl Grid {
             }
             if self.contents {
                 // Each TOCI must be a direct child of the TOC, not of a grid.
-                let entry = ParElem::new(
-                    BoxElem::new()
-                        .with_width(Sizing::Rel(Ratio::one().into()))
-                        .with_body(Some(content))
-                        .pack(),
+                // A full-width entry is one indivisible block. Preserve the
+                // paragraph tag without line-breaking a single inline box.
+                let par = Packed::new(ParElem::new(content));
+                let entry = BlockElem::single_layouter(
+                    par.clone(),
+                    |par, engine, locator, styles, mut region| {
+                        region.expand.x = true;
+                        let mut frame = typst_layout::layout_frame(
+                            engine,
+                            &par.body,
+                            locator.relayout(),
+                            styles,
+                            region,
+                        )?;
+                        tag_frame(
+                            &mut frame,
+                            par.pack_ref().clone(),
+                            engine,
+                            &mut locator.split(),
+                            true,
+                        );
+                        Ok(frame)
+                    },
                 )
                 .pack();
-                content = OutlineEntry::new(NonZeroUsize::MIN, entry.clone())
+                content = OutlineEntry::new(NonZeroUsize::MIN, par.pack())
                     .pack()
                     .styled(Recipe::new(
                         Some(Selector::Elem(OutlineEntry::ELEM, None)),
@@ -836,7 +854,7 @@ impl Line {
             && self
                 .cells
                 .iter()
-                .all(|cell| matches!(cell.align, Align::Center));
+                .all(|cell| cell.item.is_none() || matches!(cell.align, Align::Center));
         let simple_row = (row_offset.is_none() && self.simple_row(flow, centered))
             || (contents
                 && matches!(self.rows.as_slice(), [None])
@@ -891,6 +909,9 @@ impl Line {
             if simple_row {
                 // Both intrinsic and growing tracks now have their final width.
                 labels_at_width.push(match (&self.columns[index], cell.item.as_deref()) {
+                    (Some(Track::Fixed(w)), Some(item)) if contents => {
+                        self.available.and_then(|h| item.outline_label(job, *w, h))
+                    }
                     (
                         Some(Track::Fixed(w)),
                         Some(
@@ -916,6 +937,7 @@ impl Line {
                                     frame,
                                     paragraph,
                                     unwrapped: true,
+                                    link: None,
                                 }
                             })
                     }
