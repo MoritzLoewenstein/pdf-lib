@@ -6,24 +6,21 @@ import { renderPdf } from '../render-pdf.ts';
 
 import { firstPage, testEngines } from './helpers.ts';
 
-testEngines(
-	'$name applies a text limit introduced by a header factory',
-	async ({ engine }) => {
-		const renderer = new engine.Renderer();
-		renderer.setHeader(
-			() =>
-				new Text('One\nTwo\nThree', {
-					height: 28,
-					fontSize: 10,
-					textOverflow: 'ellipsis',
-				}),
-		);
-		renderer.add(new Text('Body'));
-		const { text } = await firstPage(new Uint8Array(await renderPdf(renderer)));
-		expect(text).toContain('Two…');
-		expect(text).not.toContain('Three');
-	},
-);
+testEngines('$name applies a text limit in the header', async ({ engine }) => {
+	const renderer = new engine.Renderer();
+	const header = () =>
+		new Text('One\nTwo\nThree', {
+			height: 28,
+			fontSize: 10,
+			textOverflow: 'ellipsis',
+		});
+	if (renderer instanceof JsPdfRenderer) renderer.setHeader(header);
+	else renderer.setHeader(header());
+	renderer.add(new Text('Body'));
+	const { text } = await firstPage(new Uint8Array(await renderPdf(renderer)));
+	expect(text).toContain('Two…');
+	expect(text).not.toContain('Three');
+});
 
 testEngines(
 	'$name rejects invalid line clamps and tracking lengths',

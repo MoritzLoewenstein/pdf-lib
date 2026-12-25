@@ -15,12 +15,9 @@ Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version
 - `pnpm run playground basic-layout`
   Renders only `basic-layout` with Typst to `playground/output/typst/basic-layout.pdf`.
   Omit the case name to render all cases. The separate directory lets you compare
-  engines without overwriting the jsPDF files.
-
-- `node playground/render-test-pdfs.ts --engine=typst-direct`
-  Renders all cases to `playground/output/typst-direct/`. The typography case
-  uses the built-in contents list and the same footer on every page because
-  Direct accepts declarative nodes only.
+  engines without overwriting the jsPDF files. The Typst typography case uses
+  the built-in contents list and the same footer on every page. jsPDF uses
+  custom contents and footer factories.
 
 - `node playground/render-test-pdfs.ts --list`
   Lists available case names.
@@ -53,7 +50,7 @@ Use Node.js 26 or newer. CI uses the version in [.node-version](../.node-version
   `playground/output/benchmark-typography.json`.
 
 - `pnpm run benchmark`
-  Runs 12 offline workloads each for jsPDF, Typst and Typst Direct. Each engine runs in three fresh Node.js
+  Runs 12 offline workloads each for jsPDF and Typst. Each engine runs in three fresh Node.js
   processes, one at a time. Each process warms up for two rounds, then measures
   four rounds. The workload order rotates so each case runs in every position
   once. Typst also measures first use including WASM initialization once per

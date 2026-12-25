@@ -16,11 +16,11 @@ import {
 	TableOfContents,
 	Text,
 } from '../index.ts';
+import { CustomNode } from '../jspdf.ts';
 import { exampleOptions } from '../playground/cases/index.ts';
 import { lowWaterCase } from '../playground/cases/low-water.ts';
 import { typographyCase } from '../playground/cases/typography.ts';
-import { CustomNode, Renderer } from '../typst.ts';
-import { Renderer as Direct, init } from '../typst-direct.ts';
+import { init, Renderer } from '../typst.ts';
 import {
 	firstPage,
 	openPdf,
@@ -36,10 +36,9 @@ it.each([
 ])(
 	'keeps $example.name on its intended pages with automatic margins and links',
 	async ({ example, count, label }) => {
-		const renderer = new Direct(exampleOptions);
+		const renderer = new Renderer(exampleOptions);
 		const now = new Date('2026-01-01T00:00:00Z');
 		await example.build(renderer, {
-			direct: true,
 			now,
 			nowIso: now.toISOString(),
 			deterministic: true,
@@ -51,7 +50,7 @@ it.each([
 );
 
 it('validates nested constraints before loading WASM', async () => {
-	const renderer = new Direct({ wasmUrl: 'file:///must-not-load.wasm' });
+	const renderer = new Renderer({ wasmUrl: 'file:///must-not-load.wasm' });
 	renderer.add(new Row([new Text('Invalid', { paddingLeft: -2 })]));
 	const { pdf, diagnostics, metrics } = await renderer.toArrayBuffer();
 	expect(pdf).toBeNull();
@@ -62,12 +61,12 @@ it('validates nested constraints before loading WASM', async () => {
 });
 
 it('rejects layout callbacks before executing them, even in explicit pages and nested nodes', async () => {
-	const renderer: Renderer = new Direct();
+	const renderer: Renderer = new Renderer();
 	const factory = vi.fn(() => new Text('Unexpected'));
-	expect(() => renderer.addPage(factory)).toThrow(/page node/);
+	expect(() => renderer.addPage(factory as never)).toThrow(/page node/);
 	renderer.addPage(new Text('Page'));
-	expect(() => renderer.setHeader(factory)).toThrow(/Ref.page/);
-	expect(() => renderer.setFooter(factory)).toThrow(/Ref.page/);
+	expect(() => renderer.setHeader(factory as never)).toThrow(/Ref.page/);
+	expect(() => renderer.setFooter(factory as never)).toThrow(/Ref.page/);
 	expect(factory).not.toHaveBeenCalled();
 	const custom = vi.fn((): never => {
 		throw new Error('Unexpected');
@@ -77,7 +76,7 @@ it('rejects layout callbacks before executing them, even in explicit pages and n
 		new Link(custom, { href: '#intro' }),
 		new TableOfContents(custom),
 	]) {
-		const result = await new Direct()
+		const result = await new Renderer()
 			.add(new Column([node]), new H1('Intro', { id: 'intro' }))
 			.toArrayBuffer();
 		expect(result.pdf).toBeNull();
@@ -90,7 +89,7 @@ it('rejects layout callbacks before executing them, even in explicit pages and n
 });
 
 it('reports both the overflowing child and its fixed-height parent in one call', async () => {
-	const renderer = new Direct().add(
+	const renderer = new Renderer().add(
 		new Column(
 			[
 				new Text('A', { width: 101, height: 40 }),
@@ -109,7 +108,7 @@ it('reports both the overflowing child and its fixed-height parent in one call',
 });
 
 it('resolves forward titles between explicit pages before the single handoff', async () => {
-	const renderer = new Direct();
+	const renderer = new Renderer();
 	renderer.addPage(
 		new Column([new Text(Ref.title('#intro')), new TableOfContents()]),
 	);
@@ -124,7 +123,7 @@ it('resolves forward titles between explicit pages before the single handoff', a
 });
 
 it('keeps both outline links on target when the page number gains a digit', async () => {
-	const renderer = new Direct({ lang: 'en' });
+	const renderer = new Renderer({ lang: 'en' });
 	renderer.add(new TableOfContents());
 	for (let page = 2; page < 10; page++) {
 		renderer.add(new PageBreak(), new Text('Body'));
@@ -151,7 +150,7 @@ it('keeps both outline links on target when the page number gains a digit', asyn
 });
 
 it('resolves intrinsic tracks, automatic footers and page references in one call', async () => {
-	const renderer = new Direct({ size: [240, 160], margin: 10 });
+	const renderer = new Renderer({ size: [240, 160], margin: 10 });
 	renderer.setFooter(new Text([Ref.page(), '/', Ref.pages()]));
 	renderer.add(
 		new Row([new Text('Label'), new Text('Description', { flex: 1 })]),
@@ -170,7 +169,7 @@ it('resolves intrinsic tracks, automatic footers and page references in one call
 });
 
 it('keeps a forward page link and its localized description in sync with pagination', async () => {
-	const renderer = new Direct({ lang: 'de' });
+	const renderer = new Renderer({ lang: 'de' });
 	renderer.setFooter(new Text([Ref.page(), '/', Ref.pages()]));
 	renderer.add(
 		new Text(['Ziel ', Ref.pageLink('#last', { minDigits: 2 })]),
@@ -194,7 +193,7 @@ it('keeps a forward page link and its localized description in sync with paginat
 });
 
 it('reflows automatic page fields when the page count gains a digit', async () => {
-	const renderer = new Direct();
+	const renderer = new Renderer();
 	renderer.setFooter(new Text([Ref.page(), '/', Ref.pages()]));
 	renderer.add(new Text(Ref.pageLink('#end')));
 	for (let i = 2; i <= 10; i++) {
@@ -210,7 +209,7 @@ it('reflows automatic page fields when the page count gains a digit', async () =
 });
 
 it('pads explicit page counters while resolving a forward destination independently', async () => {
-	const renderer = new Direct();
+	const renderer = new Renderer();
 	renderer.setFooter(
 		new Column([
 			new Text([Ref.page({ minDigits: 3 }), ':', Ref.page(), '/', Ref.pages()]),
@@ -235,7 +234,7 @@ it('pads explicit page counters while resolving a forward destination independen
 });
 
 it('rejects a resolved counter that would wrap inside an explicit footer', async () => {
-	const renderer = new Direct();
+	const renderer = new Renderer();
 	renderer.setFooter(new Text(Ref.pages(), { width: 8, fontSize: 12 }));
 	for (let page = 0; page < 10; page++) renderer.addPage(new Text('Body'));
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
@@ -259,9 +258,13 @@ it('keeps plain label widths, paragraph breaks and pagination across narrow regi
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
 	const options = { size: [260, 210] as const, margin: 15 };
-	expect(await render(new Direct(options))).toEqual(
-		await render(new Renderer(options)),
-	);
+	const { pages } = await render(new Renderer(options));
+	expect(pages).toHaveLength(3);
+	expect(pages[1].items[0]).toMatchObject({
+		text: 'Wide WWW and narrow iii.',
+		x: 15,
+		y: 185.6,
+	});
 });
 
 it('matches tracked ligatures and aligned, trimmed lines in the bundled faces', async () => {
@@ -287,7 +290,13 @@ it('matches tracked ligatures and aligned, trimmed lines in the bundled faces', 
 		}
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
-	expect(await render(new Direct())).toEqual(await render(new Renderer()));
+	const { pages } = await render(new Renderer());
+	expect(pages[0].items).toContainEqual(
+		expect.objectContaining({ text: 'office ff ft fft. Wide WWW and' }),
+	);
+	expect(
+		pages[0].items.filter((i) => i.text === 'Type').map((i) => i.x),
+	).toEqual([76.3, 89.1, 136.3]);
 });
 
 it('centers filled line boxes and keeps English hyphenation when text wraps', async () => {
@@ -318,8 +327,13 @@ it('centers filled line boxes and keeps English hyphenation when text wraps', as
 		);
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
-	expect(await render(new Direct(exampleOptions))).toEqual(
-		await render(new Renderer(exampleOptions)),
+	const { pages } = await render(new Renderer(exampleOptions));
+	expect(pages[0].items).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ text: 'Type', x: 57.8, y: 795.8 }),
+			expect.objectContaining({ text: 'illustration of ty' }),
+			expect.objectContaining({ text: 'pography' }),
+		]),
 	);
 });
 
@@ -348,9 +362,14 @@ it('keeps sideways anchors and custom font baselines at different line heights',
 		}
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
-	expect(await render(new Direct(exampleOptions))).toEqual(
-		await render(new Renderer(exampleOptions)),
-	);
+	const { pages } = await render(new Renderer(exampleOptions));
+	const items = pages[0].items;
+	expect(items.filter((i) => i.text === 'Short').map((i) => i.y)).toEqual([
+		679.9, 556.6, 433.2,
+	]);
+	expect(
+		items.filter((i) => i.text === 'Reading type').map((i) => i.y),
+	).toEqual([647.3, 472.3, 297.3]);
 });
 
 it('wraps styled paragraphs across runs and keeps one flowing flex cell across pages', async () => {
@@ -382,9 +401,12 @@ it('wraps styled paragraphs across runs and keeps one flowing flex cell across p
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
 	const options = { size: [260, 210] as const, margin: 15 };
-	expect(await render(new Direct(options))).toEqual(
-		await render(new Renderer(options)),
-	);
+	const { pages } = await render(new Renderer(options));
+	expect(
+		pages.map(
+			(p) => p.items.filter((i) => i.text.startsWith('Reading')).length,
+		),
+	).toEqual([2, 10, 10, 10, 4, 10, 1, 10, 2]);
 });
 
 it('keeps graphemes and line breaks at the measured ellipsis boundary', async () => {
@@ -406,11 +428,14 @@ it('keeps graphemes and line breaks at the measured ellipsis boundary', async ()
 		}
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
-	expect(await render(new Direct())).toEqual(await render(new Renderer()));
+	const { pages } = await render(new Renderer());
+	const lines = pages[0].items.map((i) => i.text);
+	expect(lines).toContain('élan. Wide…');
+	expect(lines.filter((t) => t.endsWith('…'))).toHaveLength(21);
 });
 
 it('keeps the fill of each copy of a clamped line', async () => {
-	const renderer = new Direct();
+	const renderer = new Renderer();
 	const colors = ['#ba1245', '#1267ab'] as const;
 	for (const color of colors) {
 		renderer.add(
@@ -451,9 +476,13 @@ it('wraps a long word across styled runs and preserves intrinsic label widths', 
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
 	const options = { size: [180, 220] as const, margin: 15 };
-	expect(await render(new Direct(options))).toEqual(
-		await render(new Renderer(options)),
-	);
+	const { pages } = await render(new Renderer(options));
+	const items = pages[0].items;
+	expect(items.find((i) => i.text === 'Remaining width')?.x).toBe(60);
+	expect(items.filter((i) => i.text === 'W').map((i) => i.y)).toEqual([
+		...Array(9).fill(176.1),
+		...Array(9).fill(159.3),
+	]);
 });
 
 it('preserves glyph clusters, cell tags and flex positions after a uniform table', async () => {
@@ -491,7 +520,17 @@ it('preserves glyph clusters, cell tags and flex positions after a uniform table
 		});
 		return extractPdfSnapshot(pdf);
 	};
-	expect(await render(new Direct())).toEqual(await render(new Renderer()));
+	const { pages } = await render(new Renderer());
+	expect(
+		pages[0].items.filter((i) => i.text.trim()).map((i) => [i.text, i.y]),
+	).toEqual([
+		['AV office', 789.2],
+		['North 123', 789.2],
+		['file', 763.4],
+		['To West', 763.4],
+		['Station', 730.3],
+		['Reviewed', 698.6],
+	]);
 });
 
 it('preserves the fill bounds and reading order of padded grid cells', async () => {
@@ -524,10 +563,12 @@ it('preserves the fill bounds and reading order of padded grid cells', async () 
 	};
 	const expected = await render(new Renderer());
 	expect(expected.fills).toHaveLength(2);
-	expect(await render(new Direct())).toEqual(expected);
+	expect(
+		expected.fills.map((f) => Math.round(f.bounds[2] - f.bounds[0])),
+	).toEqual([38, 242]);
 });
 
-it('lays out mixed grid labels, wrapping cells and unequal flex bases through the direct entry point', async () => {
+it('lays out mixed grid labels, wrapping cells and unequal flex bases', async () => {
 	await init();
 	const options = { size: [280, 370] as const, margin: 15 };
 	const render = async (renderer: Renderer) => {
@@ -576,9 +617,11 @@ it('lays out mixed grid labels, wrapping cells and unequal flex bases through th
 		);
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
-	expect(await render(new Direct(options))).toEqual(
-		await render(new Renderer(options)),
-	);
+	const { pages } = await render(new Renderer(options));
+	expect(
+		pages[0].items.find((i) => i.text === 'After the tallest column')?.y,
+	).toBe(94.1);
+	expect(pages[0].items.find((i) => i.text === 'X + Y')?.x).toBe(239.4);
 });
 
 it('wraps repeated labels at each flex width and preserves their individual style', async () => {
@@ -598,11 +641,18 @@ it('wraps repeated labels at each flex width and preserves their individual styl
 		);
 		return extractPdfSnapshot(await renderPdf(renderer));
 	};
-	expect(await render(new Direct())).toEqual(await render(new Renderer()));
+	const { pages } = await render(new Renderer());
+	expect(
+		pages[0].items.filter((i) => i.text === 'footpath').map((i) => [i.x, i.y]),
+	).toEqual([
+		[36, 776.9],
+		[295, 776.9],
+		[383, 775.8],
+	]);
 });
 
 it('rejects a row when the intrinsic label leaves no room for its flexible sibling', async () => {
-	const renderer = new Direct().add(
+	const renderer = new Renderer().add(
 		new Row(
 			[
 				new Text('The label must keep its full natural width'),
@@ -617,7 +667,7 @@ it('rejects a row when the intrinsic label leaves no room for its flexible sibli
 });
 
 it('reports the row path when intrinsic labels fit separately but not together', async () => {
-	const { pdf, diagnostics } = await new Direct()
+	const { pdf, diagnostics } = await new Renderer()
 		.add(
 			new Row([new Text('Station'), new Text('North')], {
 				width: 50,
@@ -633,7 +683,7 @@ it('reports the row path when intrinsic labels fit separately but not together',
 });
 
 it('measures the same automatic header at each explicit page width', async () => {
-	const renderer = new Direct({ margin: 12 });
+	const renderer = new Renderer({ margin: 12 });
 	renderer.setHeader(
 		new Text('An automatic header that wraps on narrow pages'),
 	);
@@ -647,9 +697,9 @@ it('measures the same automatic header at each explicit page width', async () =>
 	expect(y[1]).toBeGreaterThan(y[0] ?? Infinity);
 });
 
-it('reloads artwork when a new direct document reuses the same asset path', async () => {
+it('reloads artwork when a new document reuses the same asset path', async () => {
 	for (const color of ['red', 'blue']) {
-		const renderer = new Renderer({ direct: true, margin: 10 });
+		const renderer = new Renderer({ margin: 10 });
 		renderer.add(
 			new Svg(
 				`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`,
@@ -668,66 +718,17 @@ it('reloads artwork when a new direct document reuses the same asset path', asyn
 	}
 });
 
-it('uses the physical page size for direct footers after flowing content', async () => {
-	const renderer = new Renderer({ direct: true, size: [200, 300], margin: 10 });
-	renderer.setFooter(
-		({ pageNumber, totalPages }) =>
-			new Text(`${pageNumber}/${totalPages} at ${renderer.contentWidth}`),
-		{ height: 20 },
-	);
-	renderer.add(new Text('Start'), new PageBreak(), new Text('Next'));
-	renderer.addPage(() => new Text(`Body ${renderer.contentHeight}`), {
-		size: [300, 240],
-	});
-	const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
-	expect(
-		pages.map(({ items }) => items.map((item) => item.text).filter(Boolean)),
-	).toEqual([
-		['Start', '1/3 at 180'],
-		['Next', '2/3 at 180'],
-		['Body 188', '3/3 at 280'],
-	]);
-});
-
-it('refreshes direct page and link callbacks while reusing pagination', async () => {
-	let label = 'Read';
-	const renderer = new Renderer({ direct: true, size: [240, 300], margin: 10 });
-	renderer.setFooter(
-		({ pageNumber, totalPages }) =>
-			new Text(`${label} ${pageNumber}/${totalPages}`),
-	);
-	renderer.add(
-		new Link(({ pageNumber }) => `${label} page ${pageNumber}`, {
-			href: '#last',
-			width: 120,
-		}),
-		new PageBreak(),
-		new H1('Last', { id: 'last' }),
-	);
-	for (label of ['Read', 'See']) {
-		const { pages } = await extractPdfSnapshot(await renderPdf(renderer));
-		expect(pages).toHaveLength(2);
-		expect(pages[0].items.map((item) => item.text).filter(Boolean)).toEqual([
-			`${label} page 2`,
-			`${label} 1/2`,
-		]);
-		expect(pages[1].items.map((item) => item.text)).toContain(`${label} 2/2`);
-	}
-});
-
-it('measures and paginates direct text inside padded columns like source', async () => {
+it('measures and paginates text inside padded columns', async () => {
 	const body = new Column(
 		[new Text('Station name and destination. '.repeat(18))],
 		{ width: 155, padding: 7 },
 	);
 	const options = { size: [220, 260] as [number, number], margin: 15 };
-	const source = new Renderer(options);
-	const direct = new Renderer({ ...options, direct: true });
-	const expected = await source.measure(body);
-	const measured = await direct.measure(body);
-	expect(measured.width).toBeCloseTo(expected.width, 2);
-	expect(measured.height).toBeCloseTo(expected.height, 2);
-	expect(await extractPdfSnapshot(await renderPdf(direct.add(body)))).toEqual(
-		await extractPdfSnapshot(await renderPdf(source.add(body))),
-	);
+	const renderer = new Renderer(options);
+	const measured = await renderer.measure(body);
+	expect(measured.width).toBe(155);
+	expect(measured.height).toBeCloseTo(417.2, 2);
+	expect(
+		(await extractPdfSnapshot(await renderPdf(renderer.add(body)))).pageCount,
+	).toBe(2);
 });

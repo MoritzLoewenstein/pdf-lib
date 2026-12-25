@@ -17,13 +17,11 @@ The [usage guide](site/usage-guide.md) describes the public contract. The engine
 
 [Text](../jspdf/Text.ts) and [Delta](../jspdf/Delta.ts) use [paragraph layout](../shared/paragraph-layout.ts) for dictionary hyphenation and `fast-justify` for eligible justified paragraphs. Lists and rich-text headings use greedy wrapping. Check [PDF integration tests](../tests/integration/) for cross-engine behavior and [jsPDF regression tests](../tests/regression/README.md) for playground pagination and layout geometry.
 
-## Typst compiles document source
+## Typst lays out declarative nodes
 
-[Preflight](../typst/renderer.ts) shares repeated markup but measures each placement at its available width. It skips decorative overlays and uses measured grid tracks or fixed column heights where possible. Child overflow checks still use natural content heights. When pagination needs a query, Typst can collect link destinations at the same time.
+The [local renderer](../typst.ts) and [remote client](../typst-remote.ts) serialize built-in nodes and supply assets separately. Percentages, intrinsic sizes, flex weights and grid tracks stay in the document as constraints. Neither path runs JavaScript layout callbacks.
 
-[Nodes](../typst/nodes.ts) emit blocks and grids. [Tables](../typst/table.ts) emit native tables with repeated header rows. The `Delta` node and `deltaToTypst()` share [source generation](../typst/delta-to-typst.ts).
-
-[Renderer](../typst/renderer.ts) measures content, reserves decorations and assembles the document. The [compiler wrapper](../typst/compiler.ts) loads WASM and fonts and supplies virtual files to the [Rust compiler](../typst/wasm/src/lib.rs). Typst shapes text, paginates and exports the PDF. Check [Cargo.toml](../typst/wasm/Cargo.toml) for the pinned fork and revision.
+The [Rust renderer](../typst/wasm/src/direct.rs) constructs native Typst elements, measures decorations at each page width, paginates and exports the PDF. Typst can repeat layout internally to resolve page references. Local rendering uses WASM; the [native worker](../server/worker.rs) receives the same document JSON and resolved assets. Check [Cargo.toml](../typst/wasm/Cargo.toml) for the pinned fork and revision.
 
 ## Documentation build
 

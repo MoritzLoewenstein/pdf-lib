@@ -1,6 +1,6 @@
 import { normalizeBackground } from '../shared/background.ts';
 import { borderRadii } from '../shared/borders.ts';
-import { imagePlacement, positionFractions } from '../shared/image-size.ts';
+import { positionFractions } from '../shared/image-size.ts';
 import type { Percentage } from '../shared/length.ts';
 import type { BackgroundSettings } from '../shared/types.ts';
 import type { TypstDocument } from './document.ts';
@@ -19,37 +19,22 @@ export async function exportImage(node: Image, renderer: TypstDocument) {
 	} = node.settings;
 	renderer.validateAlt(alt);
 	const { px, py } = positionFractions(objectPosition);
+	const { width, height } = node.settings;
+	const skipArtwork =
+		node.measurementOnly &&
+		((info && !(node instanceof Svg)) ||
+			(typeof height === 'number' && width !== undefined && width !== 'auto'));
 	return {
-		path: await renderer.imagePath(node.source),
+		path: skipArtwork ? '' : await renderer.imagePath(node.source),
 		alt,
 		contain: node instanceof Svg && !objectFit,
 		info:
 			info && !(node instanceof Svg) ? [info.width, info.height] : undefined,
-		fit: objectFit ?? 'fill',
+		fit: skipArtwork ? 'fill' : (objectFit ?? 'fill'),
 		position: [px, py],
 		maxHeight,
 		minHeight,
 		flex: !!flexGrow || flexBasis !== undefined,
-	};
-}
-
-export async function directImage(
-	node: Image,
-	renderer: TypstDocument,
-	allocated = node.height,
-) {
-	renderer.validateAlt(node.settings.alt);
-	const width = node.innerWidth;
-	const height = allocated - node.totalInsetY;
-	const art = await imagePlacement(node.settings, width, height, () =>
-		node.dimensions(),
-	);
-	return {
-		path: await renderer.imagePath(node.source),
-		alt: node.settings.alt,
-		contain: node instanceof Svg && !node.settings.objectFit,
-		viewport: [width, height],
-		art,
 	};
 }
 

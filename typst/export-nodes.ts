@@ -1,5 +1,4 @@
 import { borderRadii } from '../shared/borders.ts';
-import { points } from '../shared/length.ts';
 import { fixedMargin } from '../shared/margins.ts';
 import { parseLink } from '../shared/util.ts';
 import { rgba } from './direct.ts';
@@ -49,41 +48,20 @@ export async function exportNode(
 				],
 			};
 		else {
-			const images = new Map<Node, object>();
-			if (node instanceof RichTextFlow) {
-				const max = node.settings.image?.maxWidth;
-				await Promise.all(
-					node.layoutChildren.map(async (child) => {
-						const image = await lower(child);
-						images.set(
-							child,
-							max === undefined
-								? image
-								: { ...image, maxWidth: length(points(max)) },
-						);
-					}),
-				);
-			}
-			const text = directText(
-				node,
-				renderer,
-				(child) => images.get(child),
-				false,
-				true,
-			);
-			if (!text) throw new Error('Unsupported direct text content.');
-			result.body = { text };
+			const images =
+				node instanceof RichTextFlow
+					? await Promise.all(node.layoutChildren.map(lower))
+					: [];
+			result.body = { text: directText(node, renderer, images) };
 		}
 		if (node instanceof Text) {
-			const limit = directLimit(node, renderer, true);
+			const limit = directLimit(node, renderer);
 			if (limit) result.limit = limit;
 			if (node.settings.alignContent)
 				result.alignContent = node.settings.alignContent;
 		}
 	} else if (node instanceof GridBase) {
-		const grid = await exportGrid(node, renderer, lower);
-		if (!grid) throw new Error('Unsupported direct grid content.');
-		result.body = { grid };
+		result.body = { grid: await exportGrid(node, renderer, lower) };
 	} else if (node instanceof Row || node instanceof Column) {
 		const children = await Promise.all(node.layoutChildren.map(lower));
 		result.body =
@@ -106,7 +84,7 @@ export async function exportNode(
 	} else if (node instanceof Image)
 		result.body = { image: await exportImage(node, renderer) };
 	else if (node.constructor === Node) result.body = 'space';
-	else throw new Error('Custom nodes require the Typst source renderer.');
+	else throw new Error('Unsupported Typst node.');
 	if (!(node instanceof GridBase)) {
 		if (s.width !== undefined) result.width = length(s.width);
 		if (s.maxWidth !== undefined) result.maxWidth = length(s.maxWidth);
@@ -124,7 +102,7 @@ export async function exportNode(
 	if (topMargin) result.marginTop = topMargin;
 	if (bottomMargin) result.marginBottom = bottomMargin;
 	if (!node.splittable) result.unbreakable = true;
-	if (node.breakAfter === 'avoid') result.sticky = true;
+	if (s.breakAfter === 'avoid') result.sticky = true;
 	const { left, top, right, bottom } = node.insets;
 	if (left || top || right || bottom) result.inset = [left, top, right, bottom];
 	const b = node.borders;
@@ -135,7 +113,7 @@ export async function exportNode(
 	const radii = borderRadii(s);
 	if (radii.some(Boolean)) result.radii = radii;
 	if (s.backgroundColor) result.fill = rgba(s.backgroundColor);
-	if (s.backgroundImage)
+	if (s.backgroundImage && !node.measurementOnly)
 		result.background = await directBackground(s, renderer, node);
 	if (s.id != null && (!(node instanceof Text) || node.settings.headingLevel))
 		result.id = s.id;

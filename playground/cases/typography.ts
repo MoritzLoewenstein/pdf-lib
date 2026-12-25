@@ -59,7 +59,8 @@ export const typographyCase: PdfTestCase = {
 	name: 'typography',
 	description:
 		'Reading Type: serif headings, rich text and a linked table of contents.',
-	async build(renderer, context) {
+	async build(renderer) {
+		const isJsPDF = 'doc' in renderer;
 		await renderer.addFont(exampleFont('DejaVuSerif-Bold.ttf'));
 		const footer = (first: boolean) =>
 			new Row(
@@ -77,11 +78,9 @@ export const typographyCase: PdfTestCase = {
 				],
 				{ borderTop: `1pt solid ${ink}`, paddingTop: 8 },
 			);
-		renderer.setFooter(
-			context?.direct
-				? footer(false)
-				: ({ pageNumber }) => footer(pageNumber === 1),
-		);
+		if (isJsPDF)
+			renderer.setFooter(({ pageNumber }) => footer(pageNumber === 1));
+		else renderer.setFooter(footer(false));
 
 		renderer.add(
 			new Row(
@@ -119,7 +118,7 @@ export const typographyCase: PdfTestCase = {
 						marginTop: 28,
 						marginBottom: 10,
 					}),
-					context?.direct
+					!isJsPDF
 						? new TableOfContents({ id: 'contents' })
 						: new TableOfContents(
 								({ entries }) =>

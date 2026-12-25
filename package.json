@@ -1,6 +1,6 @@
 {
 	"name": "@moritzloewenstein/pdf-lib",
-	"version": "3.7.0",
+	"version": "4.0.0",
 	"type": "module",
 	"description": "",
 	"main": "dist/index.js",
@@ -32,20 +32,11 @@
 			"types": "./dist/typst.d.ts",
 			"default": "./dist/typst.js"
 		},
-		"./typst-direct": {
-			"types": "./dist/typst-direct.d.ts",
-			"default": "./dist/typst-direct.js"
-		},
 		"./typst-remote": {
 			"types": "./dist/typst-remote.d.ts",
 			"default": "./dist/typst-remote.js"
 		},
-		"./typst-util": {
-			"types": "./dist/typst-util.d.ts",
-			"default": "./dist/typst-util.js"
-		},
-		"./typst-compiler.wasm": "./dist/typst/wasm/pkg/compiler_bg.wasm",
-		"./typst-direct.wasm": "./dist/typst/wasm/pkg/direct_bg.wasm",
+		"./typst.wasm": "./dist/typst/wasm/pkg/direct_bg.wasm",
 		"./package.json": "./package.json"
 	},
 	"files": [
@@ -59,7 +50,7 @@
 		"url": "git+https://github.com/MoritzLoewenstein/pdf-lib.git"
 	},
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json && node typst/wasm/package.mjs",
+		"build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node typst/wasm/package.mjs",
 		"build:typst": "sh typst/wasm/build.sh",
 		"docs:build": "node -e \"require('node:fs').copyFileSync('CHANGELOG.md', 'docs/site/changelog.md')\" && parcel build docs/site/index.md --config docs/site/.parcelrc --dist-dir docs/site/dist --public-url ./ --no-source-maps && node docs/site/highlight.mjs && node docs/site/examples.mjs",
 		"typecheck": "tsc --noEmit -p tsconfig.json",

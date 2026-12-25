@@ -644,7 +644,6 @@ Used by:
 -------------------------------------------------------------------------------
 Apache License 2.0 — Apache-2.0
 Used by:
-  typst-eval 0.15.1
   typst-html 0.15.1
   typst-layout 0.15.1
   typst-library 0.15.1
@@ -655,7 +654,6 @@ Used by:
   typst-syntax 0.15.1
   typst-timing 0.15.1
   typst-utils 0.15.1
-  typst 0.15.1
   codex 0.3.0
   typst-assets 0.15.1
   ryu 1.0.23

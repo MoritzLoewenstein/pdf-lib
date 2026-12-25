@@ -4,7 +4,6 @@ import { expect, it } from 'vitest';
 import { Delta, OrderedList, Paragraph, UnorderedList } from '../../index.ts';
 import { Renderer as JsPdfRenderer } from '../../jspdf.ts';
 import { Renderer } from '../../typst.ts';
-import { deltaToTypst, renderTypst } from '../../typst-util.ts';
 import { renderPdf } from '../render-pdf.ts';
 
 import { firstPage, testEngines } from './helpers.ts';
@@ -124,7 +123,7 @@ it('aligns the outer list with body text and indents nested items without losing
 	expect(last.transform[5] - next.transform[5]).toBeGreaterThan(next.height);
 });
 
-it.each(['jspdf', 'typst', 'typst-util'])(
+it.each(['jspdf', 'typst'])(
 	'aligns double-digit and wrapped list items, with configurable spacing in %s',
 	async (backend) => {
 		const firstLink = 'https://example.org/first-item';
@@ -158,14 +157,9 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 					),
 				);
 			}
-			if (backend === 'typst') {
-				const renderer = new Renderer({ orderedList: { gap } });
-				return new Uint8Array(
-					await renderPdf(renderer.add(new Delta(ops, { width: 128 }))),
-				);
-			}
-			return renderTypst(
-				`#set page(width: 158pt, height: 600pt, margin: 15pt)\n${deltaToTypst(ops, { fontSize: 12, orderedList: { gap } })}`,
+			const renderer = new Renderer({ orderedList: { gap } });
+			return new Uint8Array(
+				await renderPdf(renderer.add(new Delta(ops, { width: 128 }))),
 			);
 		}
 		const [tight, spaced] = await Promise.all(

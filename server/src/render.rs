@@ -34,15 +34,13 @@ struct Key {
 }
 struct Job {
     manifest: Bytes,
-    direct: bool,
-    source: Bytes,
-    calls: Bytes,
+    document: Bytes,
     parts: Vec<(String, Bytes)>,
 }
 async fn read(mut body: Multipart, file_limit: usize, available: &mut usize) -> Result<Job> {
     let mut seen = HashSet::new();
     let mut parts = Vec::new();
-    let (mut manifest, mut source, mut calls) = (None, None, None);
+    let (mut manifest, mut document) = (None, None);
     while let Some(mut f) = body.next_field().await.map_err(|_| INVALID)? {
         let name = f.name().ok_or(INVALID)?.to_string();
         if name.len() > 64 || (name != "font" && !seen.insert(name.clone())) {
@@ -67,24 +65,13 @@ async fn read(mut body: Multipart, file_limit: usize, available: &mut usize) -> 
         let bytes = f.bytes().await.map_err(|_| LARGE)?;
         match name.as_str() {
             "manifest" if bytes.len() <= 65536 => manifest = Some(bytes),
-            "main.typ" | "document.json" if source.is_none() => source = Some(bytes),
-            "computations.json" => calls = Some(bytes),
+            "document.json" => document = Some(bytes),
             _ => return Err(INVALID),
         }
     }
-    let direct = seen.contains("document.json");
-    if direct && calls.is_some() {
-        return Err(INVALID);
-    }
     Ok(Job {
         manifest: manifest.ok_or(INVALID)?,
-        direct,
-        source: source.ok_or(INVALID)?,
-        calls: if direct {
-            Bytes::new()
-        } else {
-            calls.ok_or(INVALID)?
-        },
+        document: document.ok_or(INVALID)?,
         parts,
     })
 }
@@ -237,7 +224,7 @@ impl Process {
     async fn prepare(&mut self, k: &Key, job: &Job) -> Result<Vec<String>> {
         let origins: Vec<_> = k.resources.split_whitespace().collect();
         let fields: Vec<_> = job.parts.iter().map(|(n, _)| n).collect();
-        self.send(&serde_json::to_vec(&(origins, fields, job.direct)).map_err(|_| INVALID)?)
+        self.send(&serde_json::to_vec(&(origins, fields)).map_err(|_| INVALID)?)
             .await?;
         self.send(&job.manifest).await?;
         let urls: Vec<String> =
@@ -248,8 +235,7 @@ impl Process {
         Ok(urls)
     }
     async fn compile(&mut self, job: Job, resources: Vec<Vec<u8>>) -> Result<Vec<u8>> {
-        self.send(&job.source).await?;
-        self.send(&job.calls).await?;
+        self.send(&job.document).await?;
         for (_, b) in job.parts {
             self.send(&b).await?;
         }
@@ -464,7 +450,7 @@ pub async fn render(
                     "missing-font-family" => {
                         "Register the requested font family or correct its alias."
                     }
-                    _ => "Check the Typst source, measurement inputs and image formats.",
+                    _ => "Check the document JSON, layout settings and image formats.",
                 };
                 (
                     e.0,

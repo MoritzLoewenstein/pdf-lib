@@ -14,7 +14,6 @@ import * as jspdf from '../../jspdf.ts';
 import { Renderer as JsPdfRenderer } from '../../jspdf.ts';
 import * as typst from '../../typst.ts';
 import { Renderer } from '../../typst.ts';
-import { deltaToTypst, renderTypst } from '../../typst-util.ts';
 import { extractPdfSnapshot } from '../regression/extract-pdf-snapshot.ts';
 import { renderPdf } from '../render-pdf.ts';
 
@@ -60,7 +59,7 @@ testEngines(
 	},
 );
 
-it.each(['jspdf', 'typst', 'typst-util'])(
+it.each(['jspdf', 'typst'])(
 	'uses font metrics and the larger adjacent paragraph or heading margin in %s',
 	async (backend) => {
 		const ops = [
@@ -75,12 +74,9 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 			headings: { 1: { fontSize: 10, marginTop: 11, marginBottom: 2 } },
 		};
 		const renderer = backend === 'jspdf' ? new JsPdfRenderer() : new Renderer();
-		const data =
-			backend === 'typst-util'
-				? await renderTypst(deltaToTypst(ops, options))
-				: new Uint8Array(
-						await renderPdf(renderer.add(new Delta(ops, options))),
-					);
+		const data = new Uint8Array(
+			await renderPdf(renderer.add(new Delta(ops, options))),
+		);
 		const { items } = await firstPage(data);
 		const lines = items.filter((item) => item.str.trim());
 		expect(lines.map((line) => line.str.trim())).toEqual([
@@ -437,20 +433,11 @@ it('rejects negative body margins', () => {
 	expect(() => new Text('Text', { marginBottom: -1 })).toThrow(RangeError);
 });
 
-it('measures a custom Typst box before letting its margins participate in body flow', async () => {
-	class EmptyNativeBox extends typst.LayoutNode {
-		protected async content() {
-			return '#block(height: 0pt)[]';
-		}
-	}
+it('skips an empty Typst box before letting its margins participate in body flow', async () => {
 	const renderer = new Renderer();
 	const column = new Column({ width: 200 });
 	column.add(new Text('Before', { marginBottom: 16 }));
-	column.add(
-		new typst.CustomNode(
-			() => new EmptyNativeBox({ marginTop: 140, marginBottom: 160 }),
-		),
-	);
+	column.add(new Node({ height: 0, marginTop: 140, marginBottom: 160 }));
 	column.add(new Text('After'));
 	renderer.add(column);
 	const { pdf, diagnostics } = await renderer.toArrayBuffer();
@@ -463,7 +450,7 @@ it('measures a custom Typst box before letting its margins participate in body f
 	expect(diagnostics.warnings).toMatchObject([
 		{
 			code: 'empty-body-node',
-			message: 'Skipping zero-height body node (EmptyNativeBox).',
+			message: expect.stringContaining('Skipping zero-height body node'),
 		},
 	]);
 });

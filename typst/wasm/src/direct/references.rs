@@ -58,7 +58,7 @@ pub(super) fn finish(
         fields: 0,
         retry: false,
     };
-    let mut pages = typst::ecow::EcoVec::new();
+    let mut pages = ecow::EcoVec::new();
     for (i, page) in doc.pages().iter().enumerate() {
         let mut page = page.clone();
         if let Some(frame) = state.frame(&page.frame, i + 1)? {

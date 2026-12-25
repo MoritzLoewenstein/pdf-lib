@@ -42,19 +42,18 @@ Both engines support `toUint8Array()` and `toArrayBuffer()` in Node.js and brows
 
 For longer reports, add a [linked table of contents](docs/site/usage-guide.md#contents-and-internal-links) or use [inline cross-references](docs/site/usage-guide.md#inline-cross-references). For example, `new Text(Ref.titleLink('#intro'))` displays the heading with `id: 'intro'` as a clickable title. Use `Ref.title('#intro')` for plain text.
 
-Use [inline page numbers](docs/site/usage-guide.md#inline-page-numbers) in headers and footers, or a factory when the layout changes by page. You can [warm up Typst](docs/site/usage-guide.md#warm-up-typst-before-the-first-render) before the first request. [Render metrics](docs/site/usage-guide.md#render-metrics-and-diagnostics) show where time went and why layout repeated.
+Use [inline page numbers](docs/site/usage-guide.md#inline-page-numbers) in headers and footers. You can [warm up Typst](docs/site/usage-guide.md#warm-up-typst-before-the-first-render) before the first request. [Render metrics](docs/site/usage-guide.md#render-metrics-and-diagnostics) show where time went.
 
 ## Choose an import
 
-| Package suffix  | Use it for                                                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| No suffix       | Shared nodes, settings, types and `points()` without loading either renderer.                                                  |
-| `/typst`        | Renderer with the bundled Typst compiler. In browsers, [pass the WASM URL](docs/site/usage-guide.md#compile-a-typst-document). |
-| `/typst-remote` | Prototype: build source, label measurements and a multipart upload without loading the compiler or bundled fonts.              |
-| `/jspdf`        | Renderer with jsPDF and Yoga. Install the peers below.                                                                         |
-| `/typst-util`   | Compile trusted Typst source or convert Quill Delta to source without loading WASM for the conversion.                         |
+| Package suffix  | Use it for                                                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| No suffix       | Shared nodes, settings, types and `points()` without loading either renderer.                                         |
+| `/typst`        | Native Typst layout with bundled WASM. In browsers, [pass the WASM URL](docs/site/usage-guide.md#typst-in-a-browser). |
+| `/typst-remote` | Build a multipart request for a Typst service you host, without loading WASM or bundled fonts on the client.          |
+| `/jspdf`        | Renderer with jsPDF and Yoga. Install the peers below.                                                                |
 
-For `/jspdf` in pdf-lib 3.7, install the [scoped jsPDF package](https://www.npmjs.com/package/@moritzloewenstein/jspdf) and its peers:
+For `/jspdf`, install the [scoped jsPDF package](https://www.npmjs.com/package/@moritzloewenstein/jspdf) and its peers:
 
 ```sh
 npm install @moritzloewenstein/jspdf@^6.0.0 @moritzloewenstein/svg-pdf@^0.2.0 \
@@ -64,36 +63,19 @@ npm install @moritzloewenstein/jspdf@^6.0.0 @moritzloewenstein/svg-pdf@^0.2.0 \
 
 jsPDF 6 renders vector SVG in Node.js and browsers without a DOM. For pdf-lib 3.5 or 3.6, follow the [installation instructions for earlier versions](docs/site/usage-guide.md#install-for-jspdf).
 
-## Try direct Typst layout
+## Native Typst layout
 
-Import the experimental renderer from `/typst-direct` to build native Typst elements without generating and evaluating Typst source. The normal `/typst` export still defaults to source rendering.
+Both Typst renderers accept built-in nodes only. Pass nodes to `addPage`, `setHeader` and `setFooter`. Use `Ref.pageLink('#intro')` for a destination page and `TableOfContents` settings for a contents list. Use jsPDF if you need layout callbacks or custom drawing. See the [4.0 upgrade notes](CHANGELOG.md#400) for breaking changes.
 
-```ts
-import { Text } from '@moritzloewenstein/pdf-lib';
-import { Renderer } from '@moritzloewenstein/pdf-lib/typst-direct';
+JavaScript validates options and nesting, resolves authored nodes and collects assets. Rust measures text and images, lays out rows, columns and tables, reserves headers and footers, paginates and exports the PDF. Set explicit decoration heights if you need to read `contentHeight` in JavaScript before rendering locally.
 
-const { pdf, diagnostics } = await new Renderer()
-	.add(new Text('Hello'))
-	.toArrayBuffer();
-```
-
-For `/typst-remote`, pass `new Renderer({ direct: true })`. The remote client sends `document.json` with its manifest and assets instead of `main.typ` and measurement calls. Use a worker from the same revision as the client.
-
-Both direct paths use the same node JSON. JavaScript validates options and nesting, resolves authored nodes and collects assets. It preserves percentages, intrinsic sizes, flex weights and grid tracks as constraints. Rust measures text and images, lays out rows, columns and tables, reserves headers and footers, paginates and exports the PDF.
-
-After module and font initialization, `/typst-direct` makes one WASM render call per document. Images travel alongside the JSON as bytes. Remote rendering needs one multipart request and no client WASM. Typst can repeat layout internally to settle page references without calling back into JavaScript. Calling `measure()` yourself is a separate operation.
-
-Both Direct paths accept built-in nodes only. Pass nodes to `addPage`, `setHeader` and `setFooter`, including for explicit pages. Use `new Text([Ref.page(), ' / ', Ref.pages()])` for a page counter, `Ref.pageLink('#intro')` for a destination page and `TableOfContents` settings for a contents list. Direct rejects layout callbacks and custom nodes before invoking them. Rust measures automatic headers and footers at each page width. Set their heights explicitly if you need to read `contentHeight` in JavaScript before rendering.
-
-Use `/typst` for arbitrary pagination callbacks or custom layout nodes. Its experimental `direct: true` compatibility path can still run JavaScript measurements and multiple render passes. Compare pagination and diagnostics on your documents before switching, especially for tightly constrained layouts.
-
-In a browser, pass the emitted `@moritzloewenstein/pdf-lib/typst-direct.wasm?url` as `wasmUrl` to `/typst-direct`. Its optional `init()` loads only the direct module and default upright fonts. If using `/typst` with `direct: true`, use `directWasmUrl` instead and keep `wasmUrl` for source fallback. Both binaries ship in the package, and a session that uses both paths downloads both. Run `pnpm benchmark --direct` to compare warm renders of the same documents. Add `--typography` or `--backgrounds` for the specialized suites.
+After module and font initialization, `/typst` makes one WASM render call per document. Images travel alongside the JSON as bytes. Typst can repeat layout internally to settle page references. Calling `measure()` yourself is a separate operation. In a Vite browser app, import `@moritzloewenstein/pdf-lib/typst.wasm?url` and pass the URL as `wasmUrl` to `new Renderer()` or `init()`.
 
 Run `pnpm benchmark --unique --no-cache` to measure typography with different word groups in every label. This keeps the word lengths and punctuation of the typography suite while changing the ends of words. `--no-cache` clears Typst layout data between documents; fonts and modules stay loaded.
 
 For smaller browser downloads, precompress the emitted WASM with Brotli and configure your host to serve it as `application/wasm` with `Content-Encoding: br` when supported. Keep the original URL and serve a fallback to clients that don't accept Brotli.
 
-## Generate Typst for a separate compiler
+## Render Typst on a server
 
 Import **both the renderer and all nodes** from `/typst-remote`. `await renderer.toFormData()` returns a `FormData` request body without compiling or sending it. Images and fonts registered with `addFont()` can still require downloads. Run the [Rust render service](server/README.md) and create an API key in its console. Keep private keys in your application backend. Treat a key shipped to a browser as public.
 
@@ -135,7 +117,7 @@ report.add(new Image(keyFile('logo.png'), { width: 120, height: 40 }));
 const form = await report.toFormData();
 ```
 
-For automatic raster sizing, pass `info: rasterInfo(bytes)` from the same import. You can compute and store this metadata at upload or build time and reuse it without the original bytes. Its width and height already account for JPEG orientation. If you supply the metadata yourself, `orientation` defaults to `1` (no rotation or reflection). Saved SVGs need fixed dimensions.
+The worker measures images from their bytes. You can also supply raster dimensions with `info: rasterInfo(bytes)` from the same import. Its width and height already account for JPEG orientation.
 
 By default the browser uploads all resources. `delegateResources: true` sends HTTPS image and font URLs, including query parameters, to the render host. It grants no permissions. Configure allowed origins on the server alongside the API key. Only delegate resources that the host can access without browser credentials.
 
@@ -152,11 +134,11 @@ report.add(
 const form = await report.toFormData(); // No browser downloads for this document.
 ```
 
-Remote `addFont()` registers a URL or `Uint8Array` synchronously. The first registered family becomes the default, even when several families match. Use the native family name on text, or pass `{ fontFamily: 'Report' }` to `addFont` to define an alias. Register separate italic files when needed. The worker reads the actual families in registration order into `computed.json` (`fonts` array). Typst selects the matching face and variable axes. Invalid font files and unknown family names are diagnosed at render time. The local API still detects faces in `await addFont()`.
+Remote `addFont()` registers a URL or `Uint8Array` synchronously. The first registered family becomes the default, even when several families match. Use the native family name on text, or pass `{ fontFamily: 'Report' }` to `addFont` to define an alias. Register separate italic files when needed. The worker reads the actual families in registration order. Typst selects the matching face and variable axes. Invalid font files and unknown family names are diagnosed at render time. The local API detects faces in `await addFont()`.
 
-Delegated raster images that need intrinsic dimensions (including automatic sizing and some `objectFit` modes) request the first 4 KiB. Incomplete headers or HTTP 416 trigger a full download. These requests require browser CORS access. SVG intrinsic sizing reads the full SVG. Prefer immutable URLs so the worker sees the same dimensions. For other images `await report.getImageDimensions(url, { byteRange: true })` explicitly requests a prefix. Custom `fetch` implementations should forward the second argument to preserve `Range`.
+If you need raster dimensions on the client, `await report.getImageDimensions(url, { byteRange: true })` requests the first 4 KiB. Incomplete headers or HTTP 416 trigger a full download. These requests require browser CORS access. Prefer immutable URLs so the worker sees the same dimensions. Custom `fetch` implementations should forward the second argument to preserve `Range`.
 
-The multipart fields are `main.typ`, `computations.json`, uploaded assets keyed by virtual path, ordered repeated `font` uploads, and `manifest` as JSON text. Example with a delegated font followed by one uploaded face:
+Use a worker from the same revision as the client. The multipart fields are `document.json`, uploaded assets keyed by virtual path, ordered repeated `font` uploads, and `manifest` as JSON text. Example manifest with a delegated font followed by one uploaded face:
 
 ```json
 {
@@ -173,19 +155,13 @@ The multipart fields are `main.typ`, `computations.json`, uploaded assets keyed 
 
 If implementing your own HTTP host, authenticate the API key and load its resource origins from trusted server configuration. Pass canonical HTTPS origins (e.g. `https://cdn.example.com`, without a trailing slash) to `pdf_lib_typst::worker::Manifest::parse(&manifest_bytes, &allowed_origins)`. The [native Rust worker](typst/wasm/src/worker.rs) rejects the whole request if any HTTPS URL fails the exact origin check. An empty list permits uploads and saved files only. Resolve `key-file:` names exclusively within the authenticated key. Never use request fields to configure the allowlist.
 
-After successful validation, fetch `manifest.urls()` into a map keyed by URL and supply the selected Source Sans 3 preset faces (`normal`, `italic`, `both` or `none`), honoring custom overrides. `manifest.resolve(assets, uploads, downloads, preset)` returns `(worker, assets)` on success. Call `worker.render(source, assets, Some(&computations))` with the source string and raw JSON bytes. Always send `computations.json`, even when it contains `{}`.
+After successful validation, fetch `manifest.urls()` into a map keyed by URL and supply the selected Source Sans 3 preset faces (`normal`, `italic`, `both` or `none`), honoring custom overrides. `manifest.resolve(assets, uploads, downloads, preset)` returns `(worker, assets)` on success. Call `worker.render(&document, assets)` with the UTF-8 contents of `document.json`.
 
-**The host must enforce its own download policy.** Allow only trusted HTTPS origins and public destinations, disable redirects and credential forwarding, and limit download sizes, counts and time. Treat uploaded source as untrusted and isolate workers with resource limits.
+**The host must enforce its own download policy.** Allow only trusted HTTPS origins and public destinations, disable redirects and credential forwarding, and limit download sizes, counts and time. Treat uploads as untrusted and isolate workers with resource limits.
 
-`computations.json` maps IDs to `measure_labels` batches. A width can be omitted (intrinsic), a number in points, or an expression using `min`, `sub` and references. For example, `{"min":[82,{"ref":"m0","index":0,"field":"width"}]}` wraps at the smaller of 82 pt and the first label's natural width in `m0`. The worker resolves ready calls until none remain, rejects cycles or missing results, and writes `computed.json` in memory, e.g. `{"m0":[{"width":45.5,"height":17.1}]}`. **When there are calls, compiling `main.typ` alone is insufficient.** No measurement result travels back to the browser.
+The remote API omits `contentHeight`, `measure()` and local PDF export. Use `/typst` if you need measurements in JavaScript. [HTTP 422 responses](server/README.md) include a `code` and `message`.
 
-Use `Ref.pageLink('#revenue')` instead of a destination callback. Typst measures static decorations and reserves the taller footer variant. Only the source mode supports `addPage(() => ...)` to read the selected page's `contentWidth` and contents factories to arrange known headings. The remote API omits pagination callbacks, `contentHeight`, `measure()`, custom layout nodes and PDF export. It rejects even prebuilt shared nodes because their types can hide callbacks or mutable children.
-
-The generator batches plain horizontal bundled labels for default or English documents, including eligible fixed grid cells, static decorations and vertical flex bases. Measurements that depend on rich markup, custom typography, pagination, wrapping rows or a region known only during layout stay in Typst. The generated Typst packs rows using the bases and gaps, and distributes each line's free space by grow weight. When an item reaches `maxWidth`, the remaining items share its excess. Nested rows and columns use the resulting widths. These are pdf-lib's flex rules, not browser CSS: there is no `flex-shrink`.
-
-TypeScript cannot inspect captured variables, recover erased settings, or prove that dynamic trees fit. Untyped JavaScript, casts and `any` can bypass type checks. The service rejects unknown font families and checks available flex space, dedicated pages, fixed heights, text cell widths and reserved decoration heights. [HTTP 422 responses](server/README.md) include a `code` and `message`. This experimental renderer does not reproduce all local overflow, fragmentation, empty-content or diagnostic behavior. Use `/typst` when you need those checks or exact measurements in JavaScript.
-
-## Rendering performance
+## Rendering performance through 3.7
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/render-time-dark.svg">
@@ -219,7 +195,7 @@ See the [implementation guide](docs/implementation.md) for layout responsibiliti
 
 ## Rebuild the bundled engines
 
-- Typst: With `rustup`, install the toolchain in [rust-toolchain.toml](typst/wasm/rust-toolchain.toml), including `wasm32-unknown-unknown` and `rust-docs`. Run `cargo +1.93.0 install --locked wasm-bindgen-cli --version 0.2.130`, then `pnpm run build:typst`. The generated JavaScript and WASM are not checked in. For Direct WASM only, [direct-library.mjs](typst/wasm/direct-library.mjs) copies two pinned Typst crates into `target` to omit scripting globals, source highlighting and citation rules. Review these patches when updating Typst. The source compiler and remote worker use the unmodified crates.
+- Typst: With `rustup`, install the toolchain in [rust-toolchain.toml](typst/wasm/rust-toolchain.toml), including `wasm32-unknown-unknown` and `rust-docs`. Run `cargo +1.93.0 install --locked wasm-bindgen-cli --version 0.2.130`, then `pnpm run build:typst`. The generated JavaScript and WASM are not checked in. For WASM, [direct-library.mjs](typst/wasm/direct-library.mjs) copies two pinned Typst crates into `target` to omit scripting globals, source highlighting and citation rules. Review these patches when updating Typst.
 - Yoga: Run `bash yoga/build.sh` on Linux x64 only when regenerating the checked-in module and notices. The script pins and verifies Yoga and Emscripten.
 
 ## Publish to npm

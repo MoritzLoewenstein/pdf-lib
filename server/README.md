@@ -1,6 +1,6 @@
 # PDF render service
 
-The Axum server serves a Leptos dashboard at `/` and accepts [pdf-lib multipart requests](../README.md#generate-typst-for-a-separate-compiler) at `POST /v1/render`. Tokio schedules native Typst child processes. Neither binary needs Node, a browser, a WASM runtime or a system font installation.
+The Axum server serves a Leptos dashboard at `/` and accepts multipart requests from [pdf-lib](../README.md) at `POST /v1/render`. Tokio schedules native Typst child processes. Neither binary needs Node, a browser, a WASM runtime or a system font installation.
 
 ## Run with Docker Compose
 
@@ -70,9 +70,9 @@ Create a key or open its details to configure these limits. Existing keys keep t
 
 Both request limits share one UTC period. Reaching either returns HTTP 429 without consuming the other quota. Existing keys start with a total of 5,000 or their current per-IP limit, whichever is higher. Total counting starts at upgrade; existing per-IP counts stay in effect.
 
-Uploaded images and fonts, referenced saved files and URL downloads share the two per-render file limits. The manifest, Typst source, direct document tree, computations and built-in fonts do not count. The worker accepts at most 32 saved files and URL downloads combined, even if the key allows more uploads.
+Use `Renderer.toFormData()` from `@moritzloewenstein/pdf-lib/typst-remote` to send a `manifest` and a `document.json` node tree, with optional `font` and `assets/image-N` uploads. The worker constructs native Typst elements from the tree without evaluating markup. Requests missing either required field or containing legacy `main.typ` or `computations.json` fields return HTTP 400. Upgrade the client, server and worker together.
 
-The experimental `direct: true` client sends `document.json` instead of `main.typ` and `computations.json` for supported documents. The manifest and asset fields stay the same. Deploy the server and worker from the same revision as the client because the document tree format is experimental.
+Uploaded images and fonts, referenced saved files and URL downloads share the two per-render file limits. The manifest, document tree and built-in fonts do not count. The worker accepts at most 32 saved files and URL downloads combined, even if the key allows more uploads.
 
 The 25-second request deadline includes upload, queueing, fetches and worker time. Fetches run sequentially and do not consume the worker time budget. Hard caps are 24 MiB multipart input and 32 MiB PDF output. A full queue returns 503, exceeding the key's file limits returns 413, an invalid document or missing file 422, and a timeout 504.
 
@@ -85,34 +85,23 @@ For HTTP 422, branch on the JSON `code`. The `message` gives a suggested fix wit
 | `missing-font-family` | Registered families and aliases. The worker rejects unknown families instead of silently substituting a font. |
 | `horizontal-overflow` | Available width, including space for unbreakable text in table cells                                          |
 | `vertical-overflow`   | Heights of dedicated pages, boxes, grid rows and decorations                                                  |
-| `invalid-document`    | Other compilation errors, including invalid source or measurement inputs                                      |
-
-Deploy the worker and server together. The worker sends a failure code in place of the normal resource list or PDF when it rejects a job.
+| `invalid-document`    | Document JSON, layout settings and image formats                                                              |
 
 Open **Files** to upload a font or logo (8 MiB including form overhead, 32 MiB stored per key). Use `keyFile('logo.png')` in the client. The server resolves names using the authenticated key ID. Replacing a name affects future renders; revoking the key deletes its files and dashboard totals. Treat all saved assets as readable by anyone with the key.
 
 ## Retention and operations
 
-- The service does not write render bodies, downloaded resources, computed data or PDFs to disk. The default worker exits after each render. This is not a certified zero-retention deployment. Disable proxy body spooling, sensitive logs, swap and core dumps; account for backups and third-party CDN logs. Run under an unprivileged account with OS-level sandboxing and memory, process and network limits before public exposure. A child process with a cleared environment and Linux memory limit (1 GiB virtual address space) is not a complete sandbox.
+- The service does not write render bodies, downloaded resources or PDFs to disk. The default worker exits after each render. This is not a certified zero-retention deployment. Disable proxy body spooling, sensitive logs, swap and core dumps; account for backups and third-party CDN logs. Run under an unprivileged account with OS-level sandboxing and memory, process and network limits before public exposure. A child process with a cleared environment and Linux memory limit (1 GiB virtual address space) is not a complete sandbox.
 - Quotas count authorized attempts, including failed renders. Windows reset at UTC midnight, Monday or the first of the month. An HMAC of key ID, window end and IP identifies each counter. Raw IPs are not stored. Account actions have a separate 30 per IP per 10 minutes limit. Cleanup runs at startup and every minute.
 - SQLite persists account and key configuration, password hashes, token digests, explicitly saved files, quota counters and 90 days of daily totals per key and status. Daily metrics expire at startup and after UTC midnight.
 - For 14 UTC days, two histograms count successful renders per key and day: elapsed milliseconds (including upload, queueing and downloads) and final PDF size rounded to the nearest decimal kilobyte (1,000 bytes). The chart shows daily nearest-rank percentiles (p100 is the maximum). Each p95 card ranks all recorded successes in its window. Historical totals cannot supply missing percentile data.
 - The dashboard uses a separate read-only SQLite connection with WAL on disk. Its query cost scales with the number of distinct buckets in the selected keys and days. The in-memory test server shares one connection.
 - Use the OpenTelemetry Collector's Prometheus receiver with `metrics_path: /metrics` and `authorization: {type: Bearer, credentials_file: /run/secrets/pdf-metrics}`. Process-wide counters cover requests, errors, throttles, time and bytes; gauges report configured and active workers. No user, key or IP labels. These counters reset on restart.
 
-## Two warm workers led on changing reports
+## Checks and benchmarks
 
-Use `node server/check.mjs --bench --direct` to compare source and direct rendering over HTTP with two reusable workers. Add `--no-cache` to start a fresh worker for each PDF. This includes process startup and font loading in the timings.
+Run `pnpm build` and `node server/check.mjs` after building both binaries. The check starts an isolated in-memory service on port 18788 and compares the native worker's PDF pages with local `/typst` WASM output, including text, links and pixels.
 
-Run `pnpm build`, `node server/check.mjs` and `node server/check.mjs --bench` after building both binaries. The check starts an isolated in-memory service on port 18788. The benchmark sends one key's 80-row statements in 20 batches of three simultaneous HTTP requests per case after three warm-ups. It measures through PDF receipt, excluding `toFormData()`. The changing case varies only the statement heading. One Linux run on two vCPUs, no external downloads or TLS:
+Run `node server/check.mjs --bench` to compare one, two and four worker slots with and without reuse. Add `--no-cache` to test only fresh workers. The benchmark sends one key's 80-row statements in 20 batches of three simultaneous HTTP requests per case after three warm-ups. It measures through PDF receipt, excluding `toFormData()`. The changing case varies only the statement heading.
 
-| Slots | Reuse | Identical PDFs/s | Changed PDFs/s | Changed p50 / p95 (ms) |
-| ----: | :---: | ---------------: | -------------: | ---------------------: |
-|     1 |  no   |             12.9 |           12.3 |              160 / 252 |
-|     2 |  no   |             16.8 |           19.0 |               88 / 168 |
-|     4 |  no   |             21.6 |           23.2 |              116 / 140 |
-|     1 |  yes  |             59.7 |           38.4 |                49 / 89 |
-|     2 |  yes  |            102.6 |           62.6 |                31 / 54 |
-|     4 |  yes  |             99.4 |           49.3 |               46 / 113 |
-
-Four slots used at most three processes at once in this workload. These results combine process startup, font loading and Typst cache effects. They do not isolate incremental compilation or predict mixed-key traffic. `REUSE_WORKERS=true` prefers the key's slot, spills to idle slots and replaces the process on key changes, failures or after 100 jobs. A minute sweep retires workers idle for at least a minute. Warm workers can retain document data in memory between jobs; leave reuse off for sensitive reports.
+`REUSE_WORKERS=true` prefers the key's slot, spills to idle slots and replaces the process on key changes, failures or after 100 jobs. A minute sweep retires workers idle for at least a minute. Warm workers can retain document data in memory between jobs; leave reuse off for sensitive reports.

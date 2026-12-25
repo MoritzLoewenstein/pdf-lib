@@ -1,6 +1,6 @@
 import * as shared from './shared/index.ts';
 import type { RendererOptions as LocalOptions } from './typst/document.ts';
-import { SourceDocument } from './typst/source.ts';
+import { RemoteDocument } from './typst/remote.ts';
 
 export { rasterInfo } from './shared/image-source.ts';
 export type {
@@ -44,10 +44,7 @@ export function keyFile(name: string) {
 export type TextSettings = shared.TextSettings & { linkFactory?: never };
 export type HeadingSettings = Omit<TextSettings, 'headingLevel'>;
 
-export type RendererOptions = Omit<
-	LocalOptions,
-	'wasmUrl' | 'directWasmUrl'
-> & {
+export type RendererOptions = Omit<LocalOptions, 'wasmUrl'> & {
 	/** Send HTTPS URLs instead of bytes. The server authorizes each URL against the API key. */
 	delegateResources?: boolean;
 	wasmUrl?: never;
@@ -201,30 +198,18 @@ export class Table extends Wrapped<shared.Table> {
 	}
 }
 
-export type TableOfContentsFactory = (
-	context: Parameters<shared.TableOfContentsFactory>[0],
-) => Grid | null;
 export class TableOfContents extends Wrapped<shared.TableOfContents> {
-	constructor(
-		layout: shared.TableOfContentsSettings | TableOfContentsFactory = {},
-	) {
-		super(
-			typeof layout === 'function'
-				? new shared.TableOfContents((context) => {
-						const grid = layout(context);
-						return grid === null ? null : unwrap(grid);
-					})
-				: new shared.TableOfContents(layout),
-		);
+	constructor(layout: shared.TableOfContentsSettings = {}) {
+		super(new shared.TableOfContents(layout));
 	}
 }
 
-export class Renderer<Direct extends boolean = boolean> {
-	readonly #document: SourceDocument;
+export class Renderer {
+	readonly #document: RemoteDocument;
 	#firstFooter?: Node;
-	#pending?: ReturnType<SourceDocument['source']>;
-	constructor(options: RendererOptions & { direct?: Direct } = {}) {
-		this.#document = new SourceDocument(options);
+	#pending?: ReturnType<RemoteDocument['serialize']>;
+	constructor(options: RendererOptions = {}) {
+		this.#document = new RemoteDocument(options);
 	}
 	get contentWidth() {
 		return this.#document.contentWidth;
@@ -239,16 +224,8 @@ export class Renderer<Direct extends boolean = boolean> {
 		this.#document.add(...nodes.map((node) => unwrap(node)));
 		return this;
 	}
-	addPage(
-		content: Node | (Direct extends true ? never : () => Node | Promise<Node>),
-		options?: shared.PageOptions,
-	) {
-		this.#document.addPage(
-			typeof content === 'function'
-				? async () => unwrap(await content())
-				: unwrap(content),
-			options,
-		);
+	addPage(content: Node, options?: shared.PageOptions) {
+		this.#document.addPage(unwrap(content), options);
 		return this;
 	}
 	setHeader(node: Node, options?: shared.HeaderOptions) {
@@ -281,7 +258,7 @@ export class Renderer<Direct extends boolean = boolean> {
 	/** Build a multipart request body without compiling or sending it. */
 	async toFormData(): Promise<FormData> {
 		this.#pending ??= this.#document
-			.source(this.#firstFooter && unwrap(this.#firstFooter))
+			.serialize(this.#firstFooter && unwrap(this.#firstFooter))
 			.finally(() => {
 				this.#pending = undefined;
 			});
@@ -297,24 +274,10 @@ export class Renderer<Direct extends boolean = boolean> {
 			form.set(path, new Blob([new Uint8Array(bytes)]));
 		for (const bytes of result.uploads)
 			form.append('font', new Blob([new Uint8Array(bytes)]));
-		if ('direct' in result) {
-			form.set(
-				'document.json',
-				new Blob([result.direct], { type: 'application/json' }),
-				'document.json',
-			);
-			return form;
-		}
-		const { source, computations } = result;
 		form.set(
-			'main.typ',
-			new Blob([source], { type: 'text/plain' }),
-			'main.typ',
-		);
-		form.set(
-			'computations.json',
-			new Blob([JSON.stringify(computations)], { type: 'application/json' }),
-			'computations.json',
+			'document.json',
+			new Blob([result.document], { type: 'application/json' }),
+			'document.json',
 		);
 		return form;
 	}

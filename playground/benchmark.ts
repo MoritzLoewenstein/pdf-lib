@@ -18,7 +18,6 @@ import {
 	Table,
 	Text,
 } from '../index.ts';
-import * as typstDirect from '../typst-direct.ts';
 import type { PdfTestEngine } from './cases/types.ts';
 
 const pages = 10;
@@ -77,7 +76,6 @@ async function measure(
 	{ Renderer }: PdfTestEngine,
 	workload: (typeof workloads)[number],
 	prose = observation,
-	revision = '',
 ) {
 	const before = process.memoryUsage();
 	const start = performance.now();
@@ -127,9 +125,7 @@ async function measure(
 			continue;
 		}
 		const sheet = new Column({ width: renderer.contentWidth });
-		sheet.add(
-			new Text(`Landscape survey ${page}${revision}`, { fontSize: 20 }),
-		);
+		sheet.add(new Text(`Landscape survey ${page}`, { fontSize: 20 }));
 		switch (workload) {
 			case 'labels':
 			case 'tracking':
@@ -329,10 +325,7 @@ async function measure(
 	// The first sample starts in a fresh process. Clear after each export,
 	// outside the timer, including warmups and immediate repeats.
 	if (noCache && Renderer !== jspdf.Renderer) {
-		const wasm =
-			Renderer === typstDirect.Renderer
-				? await import('../typst/wasm/pkg/direct.js')
-				: await import('../typst/wasm/pkg/compiler.js');
+		const wasm = await import('../typst/wasm/pkg/direct.js');
 		wasm.clear_layout_cache();
 	}
 	const bytes = pdf.byteLength;
@@ -364,9 +357,8 @@ const roundsPerProcess = typography || backgrounds ? workloads.length : 4;
 const warmups = 2;
 
 async function run(name: string, offset: number) {
-	assert(name === 'jsPDF' || name === 'Typst' || name === 'Typst Direct');
-	const engine =
-		name === 'jsPDF' ? jspdf : name === 'Typst Direct' ? typstDirect : typst;
+	assert(name === 'jsPDF' || name === 'Typst');
+	const engine = name === 'jsPDF' ? jspdf : typst;
 	const cold =
 		engine !== jspdf
 			? await measure(
@@ -431,7 +423,6 @@ function benchmark() {
 	const results: Record<string, Run[]> = {
 		jsPDF: [],
 		Typst: [],
-		'Typst Direct': [],
 	};
 	const engines = Object.keys(results);
 	for (let offset = 0; offset < workloads.length; offset += roundsPerProcess) {
@@ -485,32 +476,7 @@ function benchmark() {
 	);
 }
 
-async function compareDirect() {
-	for (const workload of workloads) {
-		const samples = { source: [] as Sample[], direct: [] as Sample[] };
-		for (let i = -warmups; i < 15; i++) {
-			// Alternate order and change the text to avoid measuring cached documents.
-			for (const direct of [i % 2 === 0, i % 2 !== 0]) {
-				const name = direct ? 'direct' : 'source';
-				const sample = await measure(
-					name,
-					direct ? typstDirect : typst,
-					workload,
-					backgrounds
-						? `round ${i + warmups}`
-						: `${i + warmups}: ${observation}`,
-					` / ${i + warmups}`,
-				);
-				if (i >= 0) samples[name].push(sample);
-			}
-		}
-		for (const [name, results] of Object.entries(samples))
-			report(`${name} / ${workload}`, results);
-	}
-}
-
-if (process.argv[2] === '--direct') await compareDirect();
-else if (process.argv[2] && !process.argv[2].startsWith('--'))
+if (process.argv[2] && !process.argv[2].startsWith('--'))
 	console.log(
 		JSON.stringify(await run(process.argv[2], Number(process.argv[3]))),
 	);

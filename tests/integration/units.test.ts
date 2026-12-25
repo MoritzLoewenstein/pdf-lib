@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
+	Delta,
 	Node,
 	type NodeSettings,
 	points,
@@ -9,12 +10,11 @@ import {
 } from '../../index.ts';
 import type * as jspdf from '../../jspdf.ts';
 import { Renderer as JsPdfRenderer } from '../../jspdf.ts';
-import type * as typst from '../../typst.ts';
-import { deltaToTypst } from '../../typst-util.ts';
+import * as typst from '../../typst.ts';
 import { extractPdfSnapshot } from '../regression/extract-pdf-snapshot.ts';
 import { renderPdf } from '../render-pdf.ts';
 
-import { firstPage, pdfFills, testEngines } from './helpers.ts';
+import { firstPage, pdfFills, pdfStrokes, testEngines } from './helpers.ts';
 
 it('requires an integer minimum page digit count', () => {
 	for (const minDigits of [1.5, 0, -1, NaN, Infinity])
@@ -126,37 +126,32 @@ testEngines(
 	},
 );
 
-it('uses node text option names, point units, and a 12 pt base in deltaToTypst', () => {
+it('uses point units and a 12 pt base in Typst Delta', async () => {
 	const ops = [
 		{ insert: 'Heading' },
 		{ insert: '\n', attributes: { header: 1 } },
 		{ insert: 'Label', attributes: { underline: true } },
 	];
 	const options = {
-		fontFamily: 'DejaVu Sans',
+		fontFamily: 'Source Sans 3',
 		color: '#ff0000',
 		textAlign: 'justify',
 		lineHeight: 1.5,
 	} as const;
-	const source = deltaToTypst(ops, {
-		...options,
-		fontSize: '16px',
-		textDecorationThickness: '0.125pc',
-	});
-	expect(source).toBe(
-		deltaToTypst(ops, {
-			...options,
-			fontSize: 12,
-			textDecorationThickness: 1.5,
-		}),
+	const renderer = new typst.Renderer();
+	for (const settings of [
+		{ fontSize: '16px', textDecorationThickness: '0.125pc' },
+		{ fontSize: 12, textDecorationThickness: 1.5 },
+		{ textDecorationThickness: 1.5 },
+	] as const)
+		renderer.add(new Delta(ops, { ...options, ...settings }));
+	const { items, operations } = await firstPage(
+		new Uint8Array(await renderPdf(renderer)),
 	);
-	expect(deltaToTypst(ops, { ...options, textDecorationThickness: 1.5 })).toBe(
-		source,
+	const labels = items.filter((item) => item.str === 'Label');
+	expect(labels).toHaveLength(3);
+	for (const label of labels) expect(label.height).toBeCloseTo(12, 3);
+	expect(pdfStrokes(operations)).toMatchObject(
+		Array(3).fill({ color: '#ff0000', thickness: 1.5 }),
 	);
-	expect(source).toContain('font: ("DejaVu Sans",');
-	expect(source).toContain('size: 12pt');
-	expect(source).toContain('fill: rgb(255, 0, 0)');
-	expect(source).toContain('justify: true');
-	expect(source).toContain('text.size * 1.5');
-	expect(source).toContain('stroke: 1.5pt');
 });

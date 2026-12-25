@@ -18,7 +18,6 @@ import {
 import * as jspdf from '../../jspdf.ts';
 import { Renderer as JsPdfRenderer } from '../../jspdf.ts';
 import { Renderer } from '../../typst.ts';
-import { deltaToTypst, renderTypst } from '../../typst-util.ts';
 import { extractPdfSnapshot } from '../regression/extract-pdf-snapshot.ts';
 import { renderPdf } from '../render-pdf.ts';
 
@@ -44,10 +43,9 @@ testEngines(
 	},
 );
 
-it('rejects sub-unit line heights in standalone Delta conversion', () => {
-	expect(() => deltaToTypst([{ insert: 'A' }], { lineHeight: 0.99 })).toThrow(
-		/lineHeight/,
-	);
+it('rejects sub-unit line heights in Typst Delta measurement', async () => {
+	const delta = new Delta([{ insert: 'A' }], { lineHeight: 0.99 });
+	await expect(new Renderer().measure(delta)).rejects.toThrow(/lineHeight/);
 });
 
 testEngines(
@@ -489,7 +487,7 @@ it('hyphenates left-aligned Typst content with regional language tags', async ()
 	const renderer = new Renderer({ lang: 'en-US' }).add(
 		new Text(word, settings),
 		new Paragraph(word, settings),
-		new Delta([{ insert: word }], settings),
+		new Delta([{ insert: word }], { ...settings, lang: 'de-CH' }),
 		new UnorderedList([word], { ...settings, width: 88 }),
 	);
 	const { items } = await firstPage(new Uint8Array(await renderPdf(renderer)));
@@ -501,12 +499,6 @@ it('hyphenates left-aligned Typst content with regional language tags', async ()
 			.replaceAll('-', ''),
 	).toBe(word.repeat(4));
 	expect(parts.every((i) => i.width <= 78)).toBe(true);
-	const source = deltaToTypst([{ insert: word }], { lang: 'de-CH' });
-	expect(source).toContain('lang: "de", region: "CH"');
-	const raw = await firstPage(
-		await renderTypst(`#block(width:78pt)[${source}]`),
-	);
-	expect(raw.text.length).toBeGreaterThan(1);
 });
 
 testEngines(

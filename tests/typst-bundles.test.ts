@@ -27,14 +27,14 @@ it('keeps the worker protocol and remote layout out of the local browser rendere
 	const { modules, code } = await browserBundle('typst.ts');
 	expect(modules).toContain('/typst/compiler.ts');
 	expect(modules).not.toMatch(
-		/\/typst\/(source|remote-layout|remote-flex|computations)\.ts/,
+		/\/typst\/(remote|source|remote-layout|remote-flex|computations)\.ts/,
 	);
 	expect(code).not.toMatch(/computed\.json|pdf-lib-lines/);
 });
 
-it('keeps local preflight, compiler and bundled fonts out of source generation', async () => {
+it('keeps local preflight, compiler and bundled fonts out of remote serialization', async () => {
 	const { modules, code } = await browserBundle('typst-remote.ts');
-	expect(code).toContain('computed.json');
+	expect(code).toContain('document.json');
 	expect(modules).not.toContain('/shared/font-face.ts');
 	expect(modules).not.toMatch(
 		/\/typst\/(renderer|local-table|compiler)\.ts|\/wasm\/|\/fonts\/|\/font-assets\.ts/,

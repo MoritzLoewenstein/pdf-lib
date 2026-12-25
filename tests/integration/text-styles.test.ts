@@ -14,11 +14,6 @@ import * as jspdf from '../../jspdf.ts';
 import { Renderer as JsPdfRenderer } from '../../jspdf.ts';
 import * as typst from '../../typst.ts';
 import { Renderer } from '../../typst.ts';
-import {
-	createTypstRenderer,
-	deltaToTypst,
-	renderTypst,
-} from '../../typst-util.ts';
 import { renderPdf } from '../render-pdf.ts';
 
 import { firstPage, openPdf, pdfStrokes, testEngines } from './helpers.ts';
@@ -70,7 +65,7 @@ testEngines(
 	},
 );
 
-it.each(['jspdf', 'typst', 'typst-util'])(
+it.each(['jspdf', 'typst'])(
 	'ignores Quill font and size while retaining node styles in %s',
 	async (backend) => {
 		const fontFamily = backend === 'jspdf' ? 'courier' : 'DejaVu Sans';
@@ -107,11 +102,8 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 			headings: { 2: { fontSize: 19 } },
 		};
 		async function render(input: typeof ops) {
-			let data: ArrayBuffer | Uint8Array;
-			if (backend === 'typst-util') {
-				const compile = await createTypstRenderer({ fonts });
-				data = await compile(deltaToTypst(input, options));
-			} else if (backend === 'typst') {
+			let data: ArrayBuffer;
+			if (backend === 'typst') {
 				const renderer = new typst.Renderer();
 				await renderer.addFont(fonts[0]);
 				renderer.add(new Delta(input, options));
@@ -188,11 +180,8 @@ testEngines(
 it('preserves native Typst underline metrics for a custom font', async () => {
 	const font = 'DejaVu Sans';
 	const fontSize = 20;
-	const render = await createTypstRenderer({
-		fonts: [
-			await readFile(new URL('../fixtures/DejaVuSans.ttf', import.meta.url)),
-		],
-	});
+	// DejaVu Sans uses 2048 units/em, with a 90-unit underline at -130.
+	const unit = fontSize / 2048;
 	for (const textDecorationThickness of [undefined, 2]) {
 		const ops = [
 			{
@@ -200,36 +189,26 @@ it('preserves native Typst underline metrics for a custom font', async () => {
 				attributes: { underline: true, font: 'Source Sans 3' },
 			},
 		];
-		const stroke =
-			textDecorationThickness === undefined
-				? ''
-				: `(stroke: ${textDecorationThickness}pt)`;
-		const native = await firstPage(
-			await render(
-				`#set text(font: "${font}", size: ${fontSize}pt)\n#underline${stroke}[aaaa]`,
-			),
+		const renderer = new Renderer();
+		await renderer.addFont(
+			new URL('../fixtures/DejaVuSans.ttf', import.meta.url).href,
 		);
-		const delta = await firstPage(
-			await render(
-				deltaToTypst(ops, {
-					fontFamily: font,
-					fontSize,
-					textDecorationThickness,
-				}),
-			),
+		renderer.add(
+			new Delta(ops, { fontFamily: font, fontSize, textDecorationThickness }),
 		);
-		expect(delta.items[0].width).toBeCloseTo(native.items[0].width, 3);
-		const [nativeStroke] = pdfStrokes(native.operations);
+		const delta = await firstPage(new Uint8Array(await renderPdf(renderer)));
+		expect(delta.items[0].width).toBeCloseTo(4 * 1255 * unit, 3);
 		const [deltaStroke] = pdfStrokes(delta.operations);
-		expect(deltaStroke.thickness).toBeCloseTo(nativeStroke.thickness, 3);
+		const thickness = textDecorationThickness ?? 90 * unit;
+		expect(deltaStroke.thickness).toBeCloseTo(thickness, 3);
 		expect(delta.items[0].transform[5] - deltaStroke.top).toBeCloseTo(
-			native.items[0].transform[5] - nativeStroke.top,
+			130 * unit - thickness / 2,
 			3,
 		);
 	}
 });
 
-it.each(['jspdf', 'typst', 'typst-util'])(
+it.each(['jspdf', 'typst'])(
 	'renders shared heading defaults and overrides in %s',
 	async (backend) => {
 		const ops = [
@@ -265,12 +244,9 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 				);
 				return firstPage(new Uint8Array(await renderPdf(renderer)));
 			}
-			if (backend === 'typst') {
-				const renderer = new Renderer(rendererOptions);
-				renderer.add(new Delta(ops, options));
-				return firstPage(new Uint8Array(await renderPdf(renderer)));
-			}
-			return firstPage(await renderTypst(deltaToTypst(ops, options)));
+			const renderer = new Renderer(rendererOptions);
+			renderer.add(new Delta(ops, options));
+			return firstPage(new Uint8Array(await renderPdf(renderer)));
 		}
 		const { items } = await render({ marginTop: 12, marginBottom: 27 });
 		const zero = (await render({ marginTop: 0, marginBottom: 0 })).items;
@@ -316,7 +292,7 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 	},
 );
 
-it.each(['jspdf', 'typst', 'typst-util'])(
+it.each(['jspdf', 'typst'])(
 	'shifts Quill heading styles and caps them at H6 in %s',
 	async (backend) => {
 		const ops = [1, 2, 3, 4, 5, 6, 7].flatMap((header) => [
@@ -332,18 +308,9 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 				6: { fontSize: 12 },
 			},
 		};
-		let bytes: Uint8Array;
-		if (backend === 'jspdf') {
-			const renderer = new JsPdfRenderer();
-			renderer.add(new Delta(ops, options));
-			bytes = new Uint8Array(await renderPdf(renderer));
-		} else if (backend === 'typst') {
-			const renderer = new Renderer();
-			renderer.add(new Delta(ops, options));
-			bytes = new Uint8Array(await renderPdf(renderer));
-		} else {
-			bytes = await renderTypst(deltaToTypst(ops, options));
-		}
+		const renderer = backend === 'jspdf' ? new JsPdfRenderer() : new Renderer();
+		renderer.add(new Delta(ops, options));
+		const bytes = new Uint8Array(await renderPdf(renderer));
 		const { items } = await firstPage(bytes);
 		for (const [index, size] of [17, 14, 12, 12, 12, 12, 10].entries()) {
 			const item = items.find(

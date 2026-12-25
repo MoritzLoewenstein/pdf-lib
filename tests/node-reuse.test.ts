@@ -56,10 +56,11 @@ it('keeps custom layout factories specific to their engine', async () => {
 	const label = new Text('Label');
 	const custom = new jspdf.CustomNode((layout) => layout(label));
 	const { pdf, diagnostics } = await new typst.Renderer()
+		// @ts-expect-error Typst also rejects custom nodes at runtime.
 		.add(custom)
 		.toArrayBuffer();
 	expect(pdf).toBeNull();
-	expect(diagnostics.errors[0].message).toContain('another engine');
+	expect(diagnostics.errors[0].message).toMatch(/custom node/i);
 	const { pages } = await snapshot(
 		new jspdf.Renderer().add(custom).add(custom),
 	);
@@ -191,18 +192,20 @@ describe.each([
 			.add(page, new Page([row]))
 			.addPage(page)
 			.addPage(page, { size: [320, 420] });
-		renderer.addPage(
-			() => {
-				expect(renderer).toMatchObject({
-					pageWidth: 330,
-					pageHeight: 250,
-					contentWidth: 290,
-					contentHeight: 210,
-				});
-				return row;
-			},
-			{ size: [330, 250] },
-		);
+		if (renderer instanceof jspdf.Renderer)
+			renderer.addPage(
+				() => {
+					expect(renderer).toMatchObject({
+						pageWidth: 330,
+						pageHeight: 250,
+						contentWidth: 290,
+						contentHeight: 210,
+					});
+					return row;
+				},
+				{ size: [330, 250] },
+			);
+		else renderer.addPage(row, { size: [330, 250] });
 		const { pages } = await snapshot(renderer);
 		expect(pages.map(({ width, height }) => [width, height])).toEqual([
 			[360, 280],
@@ -219,16 +222,17 @@ describe.each([
 		});
 	});
 
-	it('rejects a factory that changes the active page size', async () => {
-		const renderer = new engine.Renderer({ size: 'letter' });
-		const result = await renderer
-			.addPage(() => new Page({ size: 'a5' }))
-			.toUint8Array();
-		expect(result.pdf).toBeNull();
-		expect(result.diagnostics.errors[0].message).toContain(
-			'Set the page size on addPage()',
-		);
-	});
+	if (engine === jspdf)
+		it('rejects a factory that changes the active page size', async () => {
+			const renderer = new jspdf.Renderer({ size: 'letter' });
+			const result = await renderer
+				.addPage(() => new Page({ size: 'a5' }))
+				.toUint8Array();
+			expect(result.pdf).toBeNull();
+			expect(result.diagnostics.errors[0].message).toContain(
+				'Set the page size on addPage()',
+			);
+		});
 
 	it('rejects invalid measurements without contaminating subsequent renders', async () => {
 		const renderer = new engine.Renderer();
@@ -288,13 +292,14 @@ describe.each([
 			second.pages[0].items.filter((item) => item.text === 'Added'),
 		).toHaveLength(1);
 	});
-	it('accepts the same definition in decorations, body and page factories', async () => {
+	it('accepts the same definition in decorations, body and explicit pages', async () => {
 		const label = new Text('Repeated');
-		const renderer = new engine.Renderer()
-			.setHeader(label)
-			.setFooter(() => label, { height: 30 })
-			.add(label)
-			.addPage(async () => label);
+		const renderer = new engine.Renderer().setHeader(label).add(label);
+		if (renderer instanceof jspdf.Renderer)
+			renderer
+				.setFooter(() => label, { height: 30 })
+				.addPage(async () => label);
+		else renderer.setFooter(label, { height: 30 }).addPage(label);
 		const { pages } = await snapshot(renderer);
 		expect(pages).toHaveLength(2);
 		for (const page of pages)

@@ -7,7 +7,7 @@ import * as typst from '../typst.ts';
 it('keeps engine exports separate from the shared document API', () => {
 	const names = ['CustomNode', 'LayoutNode', 'Renderer'];
 	expect(Object.keys(jspdf).sort()).toEqual(names);
-	expect(Object.keys(typst).sort()).toEqual([...names, 'init']);
+	expect(Object.keys(typst).sort()).toEqual(['Renderer', 'init']);
 	for (const name of [...names, 'init'])
 		expect(shared).not.toHaveProperty(name);
 });

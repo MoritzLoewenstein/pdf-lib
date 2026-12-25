@@ -4,7 +4,6 @@ import { readFile } from 'node:fs/promises';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as local from '../dist/index.js';
 import { Renderer } from '../dist/typst.js';
-import { Renderer as Direct } from '../dist/typst-direct.js';
 import * as remote from '../dist/typst-remote.js';
 
 // Compare observable pages, not PDF timestamps, object numbers or compression.
@@ -89,22 +88,13 @@ export async function checkParity(render) {
 	assert.ok(expectedFlow.pdf, JSON.stringify(expectedFlow.diagnostics));
 	const expectedPages = await snapshot(expectedFlow.pdf);
 	assert.ok(expectedPages.length > 2);
-	const direct = { ...flow, direct: true };
-	const here = await buildFlow(new Direct(flow), local).toArrayBuffer();
-	assert.ok(here.pdf, JSON.stringify(here.diagnostics));
-	assert.deepEqual(await snapshot(here.pdf), expectedPages, 'direct WASM flow');
-	const form = await buildFlow(
-		new remote.Renderer(direct),
-		remote,
-	).toFormData();
-	assert.ok(form.has('document.json'));
+	const form = await buildFlow(new remote.Renderer(flow), remote).toFormData();
+	assert.deepEqual([...form.keys()].sort(), ['document.json', 'manifest']);
 	assert.deepEqual(
 		await snapshot(await render(form, 200)),
 		expectedPages,
-		'direct worker flow',
+		'native worker flow',
 	);
-	form.set('document.json', new Blob(['#panic("private detail")']));
-	assert.equal(JSON.parse(await render(form, 422)).code, 'invalid-document');
 	const cases = {
 		'shared tiles across unequal cells and wrapping labels'(
 			r,
@@ -275,57 +265,9 @@ export async function checkParity(render) {
 		const expected = await snapshot(pdf);
 		const actual = await snapshot(await render(await there.toFormData(), 200));
 		assert.deepEqual(actual, expected, name);
-		const wasm = new Direct(options);
-		const worker = new remote.Renderer({ ...options, direct: true });
-		await build(wasm, local);
-		await build(worker, remote);
-		const upload = await worker.toFormData();
-		assert.ok(upload.has('document.json'), name);
-		const result = await wasm.toArrayBuffer();
-		assert.ok(result.pdf, JSON.stringify(result.diagnostics.errors));
-		assert.deepEqual(
-			await snapshot(result.pdf),
-			expected,
-			`direct WASM: ${name}`,
-		);
-		assert.deepEqual(
-			await snapshot(await render(upload, 200)),
-			expected,
-			`direct worker: ${name}`,
-		);
 	}
-	const dynamic = async (direct) => {
-		const r = new Renderer({ ...options, direct });
-		const measured = await r.measure(
-			new local.Text('Measured text', { width: 'fit-content', padding: 3 }),
-		);
-		r.setFooter(
-			({ pageNumber, totalPages }) =>
-				new local.Text(`Footer ${pageNumber}/${totalPages}`),
-		);
-		r.add(
-			new local.Link(({ pageNumber }) => `See ${pageNumber}`, {
-				width: 100,
-				href: '#end',
-			}),
-			new local.PageBreak(),
-			new local.Text('Destination', { id: 'end' }),
-		);
-		const result = await r.toArrayBuffer();
-		assert.ok(result.pdf, JSON.stringify(result.diagnostics.errors));
-		return { measured, pages: await snapshot(result.pdf) };
-	};
-	const callback = await dynamic(true),
-		reference = await dynamic(false);
-	assert.deepEqual(callback.pages, reference.pages, 'JS callbacks');
-	for (const key of ['width', 'height', 'totalHeight'])
-		assert.ok(
-			Math.abs(callback.measured[key] - reference.measured[key]) < 1e-6,
-			key,
-		);
 	const lines = Array.from({ length: 16 }, (_, i) => `Line ${i}`).join('\n');
-	const small = (direct = false) =>
-		new remote.Renderer({ size: [240, 150], margin: 10, direct });
+	const small = () => new remote.Renderer({ size: [240, 150], margin: 10 });
 	const missing = small();
 	missing.addFont(font);
 	missing.add(new remote.Text('Missing', { fontFamily: 'Unregistered' }));
@@ -333,20 +275,6 @@ export async function checkParity(render) {
 	decorated.setFooter(new remote.Text('Footer', { height: 30 }));
 	decorated.addPage(new remote.Node({ height: 115 }));
 	for (const [doc, code] of [
-		[small(true).addPage(new remote.Text(lines)), 'vertical-overflow'],
-		[
-			small(true).add(new remote.Text(lines, { height: 40 })),
-			'vertical-overflow',
-		],
-		[
-			small(true).add(
-				new remote.Table(
-					[new remote.Cell('A'.repeat(45)), new remote.Cell('Other')],
-					{ gridTemplateColumns: [60, 160] },
-				),
-			),
-			'horizontal-overflow',
-		],
 		[decorated, 'vertical-overflow'],
 		[small().addPage(new remote.Text(lines)), 'vertical-overflow'],
 		[small().add(new remote.Text(lines, { height: 40 })), 'vertical-overflow'],
@@ -365,9 +293,8 @@ export async function checkParity(render) {
 		assert.equal(error.code, code);
 		assert.ok(error.message);
 	}
-	const invalid = await small().add(new remote.Text('Hello')).toFormData();
-	invalid.set('main.typ', new Blob(['#panic("private detail")']), 'main.typ');
-	const failure = await render(invalid, 422);
+	form.set('document.json', new Blob(['{"private detail":true}']));
+	const failure = await render(form, 422);
 	assert.equal(JSON.parse(failure).code, 'invalid-document');
 	assert.ok(!failure.includes('private detail'));
 	console.log(

@@ -10,8 +10,6 @@ runs:
       uses: actions/cache@v6.1.0
       with:
         path: |
-          typst/wasm/pkg/compiler.js
-          typst/wasm/pkg/compiler_bg.wasm
           typst/wasm/pkg/direct.js
           typst/wasm/pkg/direct_bg.wasm
           typst/wasm/RUST_LIBRARY_COPYRIGHT.html

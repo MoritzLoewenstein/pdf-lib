@@ -9,10 +9,9 @@ Use Node.js 26 or newer or a browser with `Uint8Array.fromBase64()` support for 
 | Import suffix   | What it provides                                                                                       |
 | --------------- | ------------------------------------------------------------------------------------------------------ |
 | No suffix       | Shared nodes, settings, types and `points()` without loading either renderer.                          |
-| `/typst`        | Typst's `Renderer`, `RendererOptions`, `CustomNode`, `LayoutNode` and optional `init()`.               |
+| `/typst`        | Native Typst layout with `Renderer`, `RendererOptions` and optional `init()`.                          |
 | `/typst-remote` | [Remote renderer and nodes](#render-typst-on-a-server) for a self-hosted Typst service (experimental). |
 | `/jspdf`        | jsPDF's `Renderer`, `RendererOptions`, `CustomNode` and `LayoutNode`.                                  |
-| `/typst-util`   | [Raw Typst compilation and Quill Delta conversion](#raw-typst-and-deltatotypst), without the node API. |
 
 ### Install for Typst
 
@@ -22,10 +21,10 @@ npm install @moritzloewenstein/pdf-lib
 
 ### Install for jsPDF
 
-For pdf-lib 3.7, install jsPDF 6 and its peers. The `Svg` node works in Node.js and browsers.
+For pdf-lib 4, install jsPDF 6 and its peers. The `Svg` node works in Node.js and browsers.
 
 ```sh
-npm install @moritzloewenstein/pdf-lib@^3.7.0 @moritzloewenstein/jspdf@^6.0.0 \
+npm install @moritzloewenstein/pdf-lib@^4.0.0 @moritzloewenstein/jspdf@^6.0.0 \
   @moritzloewenstein/svg-pdf@^0.2.0 \
   @depup/pdf-lib__standard-fonts@1.0.0-depup.0 fast-png@^8 fflate@^0.8.4 \
   modern-gif@^2.1.0 @nktkas/webp@^1 @stacksjs/ts-bmp@^0.1.1 @stacksjs/ts-webp@^0.1.7
@@ -51,7 +50,7 @@ npm install svg2pdf.js@^2.9.0
 ### Build a document
 
 ```ts
-import { H1, Paragraph, Text } from '@moritzloewenstein/pdf-lib';
+import { H1, Paragraph, Ref, Text } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer({ title: 'Quarterly report', lang: 'en' });
@@ -62,15 +61,13 @@ renderer.add(
 		{ text: '12%', fontWeight: 'bold' },
 	]),
 );
-renderer.setFooter(
-	({ pageNumber, totalPages }) => new Text(`${pageNumber} / ${totalPages}`),
-);
+renderer.setFooter(new Text([Ref.page(), ' / ', Ref.pages()]));
 
 const { pdf, diagnostics } = await renderer.toArrayBuffer();
 if (pdf === null) console.error(diagnostics.errors);
 ```
 
-For jsPDF, change only the `Renderer` import to `@moritzloewenstein/pdf-lib/jspdf`. In browsers, provide the compiler's emitted WASM URL as `new Renderer({ wasmUrl })` when using Typst ([Vite example below](#raw-typst-and-deltatotypst)). The [Playground](./playground.html) combines the shared exports and selected engine in its `pdf` namespace.
+For jsPDF, change only the `Renderer` import to `@moritzloewenstein/pdf-lib/jspdf`. In browsers, provide the [Typst WASM URL](#typst-in-a-browser) as `new Renderer({ wasmUrl })`. The [Playground](./playground.html) combines the shared exports and selected engine in its `pdf` namespace.
 
 ### Warm up Typst before the first render
 
@@ -84,11 +81,11 @@ await init();
 const renderer = new Renderer();
 ```
 
-In a browser, pass the [emitted WASM URL](#raw-typst-and-deltatotypst) to `await init({ wasmUrl })` before the first render. You can then use `new Renderer()` without repeating the URL. The first successful WASM load sets the URL for that module instance.
+In a browser, pass the [emitted WASM URL](#typst-in-a-browser) to `await init({ wasmUrl })` before the first render. You can then use `new Renderer()` without repeating the URL. The first successful WASM load sets the URL for that module instance.
 
-`init()` loads the default upright font, compiles a one-word PDF, and discards it. This shifts work to startup, so skip `init()` in scripts that render immediately.
+`init()` loads the WASM module and default upright font. Skip it in scripts that render immediately.
 
-Repeated calls share one promise, and you can retry after a failure. Other fonts and styles still load on demand. Warmup runs on the calling thread, so schedule it outside time-sensitive UI work.
+Repeated calls reuse the loaded module, and you can retry after a failure. Other fonts and styles still load on demand. Warmup runs on the calling thread, so schedule it outside time-sensitive UI work.
 
 ### Reuse components
 
@@ -122,9 +119,9 @@ Call `await renderer.addFont(source)` before measuring custom fonts. `measure()`
 
 - **`Renderer`** starts with `size: 'a4'`, 36 pt margins on all sides, and a 12 pt base font size. Set `margin` for all sides, then override individual sides, for example `{ margin: '15mm', marginBottom: '20mm' }`. `pageWidth` and `pageHeight` describe the active sheet in points. `contentWidth` and `contentHeight` exclude margins and reserved decorations. Before layout, automatic decoration heights are estimates.
 - **`size`** accepts `a3`, `a4`, `a5`, `b4`, `b5`, `jis-b4`, `jis-b5`, `letter`, `legal`, and `ledger`, optionally paired with `portrait` or `landscape` (for example, `'letter landscape'`). Orientation keywords alone use A4. Use `'100mm 150mm'` or `['100mm', '150mm']` for custom width and height, or one length for a square. Numbers are points; dimensions must be positive and no larger than 14,400 pt.
-- **`setHeader(nodeOrFactory, { height, marginBottom })`** and **`setFooter(nodeOrFactory, { height, marginTop })`** reserve a 12 pt gap by default. Both factories receive `{ pageNumber, totalPages }`. Omit `height` to measure each decoration. Pages with the same dimensions share the tallest header and the tallest footer. If either differs from the estimate, the renderer recalculates page breaks and page numbers, so factories may run more than once. An explicit `height` stays fixed and reports `vertical-overflow` if the decoration does not fit. Repeating headers and footers can link to destinations with `href`, but defining an `id` inside them produces `invalid-reference`.
+- **`setHeader(node, { height, marginBottom })`** and **`setFooter(node, { height, marginTop })`** reserve a 12 pt gap by default. Omit `height` to measure each decoration at the page width. Set it explicitly if you need `contentHeight` before rendering. A fixed height reports `vertical-overflow` if the decoration does not fit. Repeating headers and footers can link to destinations with `href`, but defining an `id` inside them produces `invalid-reference`. Only jsPDF also accepts factories receiving `{ pageNumber, totalPages }`; these may run more than once.
 - **`Page`** occupies one dedicated sheet and must be top-level. It arranges children like a column, with `gap` (or `rowGap`), `alignItems` and `justifyContent`. `add(page)` and `addPage(page)` both use `page.settings.size` or inherit the renderer's size. `addPage(page, { size })` overrides that size for one placement. Ordinary flow always resumes on a new sheet using the renderer's size, so `Page` has no `breakAfter` option.
-- **`addPage(() => node, { size })`** runs the factory with the selected page dimensions active. Set the size on `addPage()` because the factory cannot change it after layout starts. For example, `renderer.addPage(() => new Text('Plan', { width: renderer.contentWidth }), { size: 'a3 landscape' })`.
+- **`addPage(node, { size })`** places content on a dedicated sheet. For example, `renderer.addPage(new Text('Plan', { width: '100%' }), { size: 'a3 landscape' })`. Only jsPDF also accepts a factory with the selected page dimensions active.
 - **`PageBreak`** starts a new page in the running flow. The default `skipIfEmpty: true` collapses weak breaks and avoids leading and trailing blank pages. Pass `false` for a strong break that preserves the empty page boundary. Breaks are only valid in document flow or in a chain of variable-height, breakable `Column` nodes—not inside rows, explicit pages, or decorations.
 - **`setEndOfDocument(node)`** sets a separate closing node. Set backgrounds and borders directly on that node. Use a `Column` around the content for a full-width closing box.
 - **`toUint8Array()`** and **`toArrayBuffer()`** return `{ pdf, totalPages, diagnostics, metrics }` in Node.js and browsers. `totalPages` counts physical pages in the exported PDF. Pass the `Uint8Array` directly to Node's `writeFile()`. In browsers, either format works with `new Blob([pdf], { type: 'application/pdf' })`. On failure, `pdf` and `totalPages` are both `null`. Warnings are nonfatal. Each diagnostic has a `code`, `message`, and, where available, a node `path`. Some invalid inputs, such as negative margins, throw during construction instead.
@@ -154,7 +151,7 @@ renderer.setFooter(
 );
 ```
 
-Reserve enough width for the complete label on one line. In a row, give `Text` an explicit width so Typst can resolve the numbers during layout without a separate pagination query. Keep a factory when the layout itself changes by page. `Ref.page()` and `Ref.pages()` in body nodes produce `invalid-nesting`.
+Reserve enough width for the complete label on one line. `Ref.page()` and `Ref.pages()` in body nodes produce `invalid-nesting`.
 
 ### Inline cross-references
 
@@ -191,9 +188,9 @@ await renderer.addFont('https://example.org/regular.ttf');
 
 The hook skips local files, data and blob URLs, bundled fonts and the Typst runtime. The renderer adds no concurrency limit. If you attach credentials, restrict them to trusted origins.
 
-Each renderer shares in-flight and completed image and font downloads for the same URL string, even across different `fontFamily` aliases. A failed request or invalid font metadata allows a retry. Use a new URL or renderer to refresh a cached resource. `measure()` skips fixed-size artwork but may need the source for intrinsic dimensions.
+Each renderer shares in-flight and completed image and font downloads for the same URL string, even across different `fontFamily` aliases. A failed request or invalid font metadata allows a retry. Use a new URL or renderer to refresh a cached resource. `measure()` may need to download images.
 
-Overlapping output calls on the same renderer share the pending render. Calling `toArrayBuffer()` after awaiting `toUint8Array()` starts a new render, runs factories again and reuses cached resources. To get both formats from one render, use `pdf.buffer` on the returned `Uint8Array` after checking for `null`.
+Overlapping output calls on the same renderer share the pending render. Calling `toArrayBuffer()` after awaiting `toUint8Array()` starts a new render and reuses cached resources. To get both formats from one render, use `pdf.buffer` on the returned `Uint8Array` after checking for `null`.
 
 ### Render metrics and diagnostics
 
@@ -201,15 +198,15 @@ Overlapping output calls on the same renderer share the pending render. Calling 
 
 - `renderPasses` counts document layout attempts, including failed attempts. Each entry in `passes` records `durationMs` and the `reasons` for another attempt. A stable pass has no reasons. `header-height` and `footer-height` identify the physical `pageNumber` that set a new maximum for its page size, with `previousHeight` and `requiredHeight` in points. `decoration-sample` identifies the `header` or `footer` whose initial estimate the renderer discarded. `link-label` identifies the `href` of an automatically sized link whose measured text dimensions changed.
 - `downloadCount` counts HTTP(S) requests the renderer starts for images and fonts, including failed attempts. Renderer cache hits, local files, inline data, blob URLs and the Typst runtime don't count. Sibling images can load in parallel, but rendering waits for required assets. `downloadMs` measures time with at least one request active, including reading response bodies. Two simultaneous 100 ms requests count as 100 ms.
-- Typst reports `typstCompilerCalls`, `typstCompilerMs` (compilation and queries) and `typstExportMs` (the same as `exportMs`). A flowing document with dynamic headers or footers can require a pagination query before export. The same renderer reuses the last page sizes when the generated body, compiler and assets are unchanged. It still runs the factories. Direct font measurements and Typst's internal layout iterations don't count as separate calls.
+- Typst reports `typstCompilerCalls`, `typstCompilerMs` and `typstExportMs` (the same as `exportMs`). A successful document uses one native render call. Internal layout iterations to resolve page references do not count as separate calls.
 
-Check `diagnostics.warnings` even when the PDF succeeds. Typst reports native warnings as `typst-warning` and errors as `typst-error`, retaining specific codes for recognized reference and overflow errors. When available, `source` gives the generated Typst file and one-based positions. `path` refers to the authored layout tree. `hints` and `trace` provide additional messages and optional source locations. Successful measurement queries don't contribute warnings to the exported document.
+Check `diagnostics.warnings` even when the PDF succeeds. Typst reports native warnings as `typst-warning` and errors as `typst-error`, retaining specific codes for recognized reference and overflow errors. When available, `path` refers to the authored layout tree.
 
 ## Contents and internal links
 
-Use `id` on the destination and `href: '#id'` on a box or a rich text run. IDs must be unique, nonempty and free of whitespace. `Link` accepts a string for internal and external links. For internal links it also accepts a factory returning a single line of text. The factory receives the original `href`, the heading `title` if available, the destination's physical `pageNumber` and the document's `totalPages`. A split destination points to its first fragment.
+Use `id` on the destination and `href: '#id'` on a box or a rich text run. IDs must be unique, nonempty and free of whitespace. `Link` accepts a string for internal and external links. Use `Ref.titleLink()` and `Ref.pageLink()` for dynamic labels. A split destination points to its first fragment.
 
-Omit `width` or use `'fit-content'` to measure the factory's text. The initial call uses `pageNumber: 1` and `totalPages: 1`. A forward heading's `title` may still be undefined. The renderer repeats layout only if the resolved label changes the measured width or height. For example, `Page 1` can become `Page 9` in one pass when the font uses equal-width digits. Typst batches all changed labels into one measurement query per pass. Keep factories deterministic: the renderer reports an error if layout hasn't stabilized after ten passes.
+**jsPDF only:** Internal links also accept a factory returning a single line of text. It receives the original `href`, the heading `title` if available, the destination's physical `pageNumber` and the document's `totalPages`. Omit `width` or use `'fit-content'` to measure the factory's text. The initial call uses `pageNumber: 1` and `totalPages: 1`. A forward heading's `title` may still be undefined. Keep factories deterministic: jsPDF repeats layout if the resolved label changes size and reports an error if layout hasn't stabilized after ten passes.
 
 Set an explicit `width` to reserve space without calling the factory for an estimate. After pagination, the renderer checks the resolved label against the inner width. If it doesn't fit, rendering reports `horizontal-overflow` without retrying. For `writingMode: 'sideways-lr'`, the label runs vertically, so exceeding the inner height produces `vertical-overflow`.
 
@@ -219,27 +216,21 @@ import {
 	H2,
 	Link,
 	PageBreak,
+	Ref,
 	TableOfContents,
 	Text,
 } from '@moritzloewenstein/pdf-lib';
 import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
 const renderer = new Renderer();
-renderer.setHeader(
-	({ pageNumber, totalPages }) => new Text(`${pageNumber} / ${totalPages}`),
-);
+renderer.setHeader(new Text([Ref.page(), ' / ', Ref.pages()]));
 renderer.add(
 	new H1('Contents', { id: null, breakAfter: 'avoid' }),
 	new TableOfContents({ id: 'contents', depth: 2 }),
 	new PageBreak(),
 	new H1('Getting started'),
 	new Link('Website', { href: 'https://example.com' }),
-	new Link(
-		({ title, pageNumber }) => `${title ?? 'Setup'} (p. ${pageNumber})`,
-		{
-			href: '#setup',
-		},
-	),
+	new Text([Ref.titleLink('#setup'), ' (p. ', Ref.pageLink('#setup'), ')']),
 	new PageBreak(),
 	new H2('Installation', { id: 'setup' }),
 	new Text('Back to the first chapter', { href: '#getting-started' }),
@@ -252,11 +243,13 @@ Put `TableOfContents` in the document flow so it can span pages. Add a separate 
 
 An automatic contents list collects body headings, including Quill headings, in reading order. `depth` filters the list, defaulting to all six levels. Use `new H2('Aside', { id: null })` to skip a heading without assigning a slug. An omitted or `undefined` ID generates a slug only with an automatic contents list. Slugs keep Unicode letters and digits, lowercase the title and replace punctuation or whitespace with hyphens. Repeated headings get `-2`, `-3`, etc. Explicit IDs take priority even when declared later. Duplicate explicit IDs or missing targets produce `invalid-reference`.
 
-Headings before the list count. Headings inside a contents grid, in repeating decorations or in `setEndOfDocument()` do not. A closing node can still define an explicit destination. Keep contents factories deterministic: they can run again if a grid or cell ID conflicts with a generated slug.
+Headings before the list count. Headings inside a contents grid, in repeating decorations or in `setEndOfDocument()` do not. A closing node can still define an explicit destination.
 
 To choose labels and order yourself, pass an array as the first argument: `new TableOfContents([{ title: 'Install', href: '#setup' }], { rowGap: 6 })`. Manual lists do not generate IDs. Give each destination an explicit ID unless an automatic list already generates one. An omitted `level` defaults to 1.
 
-For a custom layout, return a `Grid` with one row per entry. Typst tags the contents as `TOC` and each row as `TOCI`. A `Table` would tell screen readers to expect tabular data, so the factory rejects it. The factory receives all entries before pagination. Use a `Link` factory for page numbers, which become available after pagination.
+### Custom contents layout (jsPDF only)
+
+Return a `Grid` with one row per entry. The factory receives all entries before pagination. Keep it deterministic: it can run again if a grid or cell ID conflicts with a generated slug. Use a `Link` factory for page numbers, which become available after pagination.
 
 ```ts
 import {
@@ -473,7 +466,7 @@ Adjacent paragraphs and headings use the larger of the preceding bottom margin a
 - **`Text`** uses `textAlign` along the reading direction and `alignContent` across it. With `writingMode: 'horizontal-tb'` (default), `'start'`, `'center'` and `'end'` place text at the top, center and bottom. With `'sideways-lr'`, text reads bottom to top and the same values mean left, center and right. `alignContent` defaults to `'start'` for horizontal text and `'center'` for rotated text.
 - **[`H1`–`H6`](./reference.md#h1-h6)** set their own level. For a dynamic level, use `new Text(title, { headingLevel: level })`. Headings default to bold, `breakAfter: 'avoid'` and `breakInside: 'avoid'`. Set defaults per level with `new Renderer({ headings })`, then override individual options on each node.
 - **`Paragraph`** accepts a string or an array of [styled runs](./reference.md#richtextrun). **`OrderedList` and `UnorderedList`** accept an array of these values and [nested lists](#nested-lists).
-- **`Delta`** accepts insert-only Quill content as `{ ops: [...] }` or an array of operations. It supports paragraphs, headings, lists, links, and image embeds. Both backends and `deltaToTypst()` ignore Quill `font` and `size` attributes, including those on terminating newlines. Set `fontFamily` and `fontSize` on the node or converter; heading styles and glyph fallback still apply. `headingStartLevel` sets the output level for Quill H1, shifts the remaining levels, and caps them at H6. `image` settings control embed margins and size caps.
+- **`Delta`** accepts insert-only Quill content as `{ ops: [...] }` or an array of operations. It supports paragraphs, headings, lists, links, and image embeds. Both backends ignore Quill `font` and `size` attributes, including those on terminating newlines. Set `fontFamily` and `fontSize` on the node; heading styles and glyph fallback still apply. `headingStartLevel` sets the output level for Quill H1, shifts the remaining levels, and caps them at H6. `image` settings control embed margins and size caps.
 
 Set `fontFamily` and `color` on text nodes. The Source Sans 3 presets are `'latin-greek'` (default), `'latin-cyrillic'` and `'full'` (all glyphs in the upstream font, not all of Unicode). To skip bundled fonts entirely, set `fontPreset: 'none'` and register the [faces you use](./engines.md) before measuring or rendering:
 
@@ -486,7 +479,7 @@ renderer.add(new H1('Report'), new Paragraph('Monthly totals'));
 
 `Paragraph`, lists, and `Delta` preserve explicit indentation and expand each tab to four spaces. Automatic line breaks skip separating spaces. If a word or URL cannot fit on a line, the renderer can break it between grapheme clusters. The two engines may choose different break points. A single line can remain at the bottom or top of a page.
 
-`Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`. Explicit links default to blue (`#1a0dab`) and underlined, including in `deltaToTypst()`.
+`Paragraph`, lists, and `Delta` can detect bare HTTP(S) URLs within a run: use `autoLinkBehavior: 'linkUnstyled'` (default), `'link'` (styled), or `'none'`. This does not change explicit links or apply to `Text`. Explicit links default to blue (`#1a0dab`) and underlined.
 
 Combine `fontWeight: 'normal' | 'bold'` and `fontStyle: 'normal' | 'italic'` on `Text`, headings and rich text runs. For a run, use `textDecorationLine: 'underline'`, `'line-through'`, `'underline line-through'` or `'none'`. Set `linkStyle: { color: '#286', textDecorationLine: 'none' }` on a paragraph, list or Delta to style links. Explicit run settings override link defaults. `textDecorationThickness` controls both lines.
 
@@ -577,7 +570,7 @@ export async function renderPdf(origin: string, apiKey: string) {
 }
 ```
 
-The worker measures labels and compiles the PDF in one request. Use `Ref` instead of pagination callbacks. A footer can have a separate first page: `report.setFooter(new Text(Ref.page()), { firstPage: new Text('Cover') })`. Use local `/typst` if you need `measure()`, custom layout nodes or page counts in JavaScript before rendering.
+Use matching client and worker versions. The worker lays out `document.json` and renders the PDF in one request. Use `Ref` instead of pagination callbacks. A remote footer can have a separate first page: `report.setFooter(new Text(Ref.page()), { firstPage: new Text('Cover') })`. Use local `/typst` if you need `measure()`.
 
 ### Reuse fonts and images
 
@@ -596,39 +589,22 @@ export function addBranding(report: Renderer) {
 }
 ```
 
-For automatic raster sizing, save the result of `rasterInfo(bytes)` at upload time and pass it as `info` on `Image`. Orientation defaults to `1`. Give saved SVGs fixed dimensions.
+The worker measures images from their bytes. You can also save the result of `rasterInfo(bytes)` at upload time and pass it as `info` on `Image`.
 
-For HTTPS assets, `new Renderer({ delegateResources: true })` lets the worker download from resource origins configured on the API key. URLs include their query strings. If the client needs raster dimensions and you omit `info`, it requests the first 4 KiB and may download the full image. Browser requests still need CORS access.
+For HTTPS assets, `new Renderer({ delegateResources: true })` lets the worker download from resource origins configured on the API key. URLs include their query strings. If you call `getImageDimensions()` on a delegated URL, the client requests the first 4 KiB and may download the full image. Browser requests still need CORS access.
 
-## Raw Typst and deltaToTypst
-
-Use `@moritzloewenstein/pdf-lib/typst-util` when you want to author pages, decorations, or other layout directly in Typst instead of using `Renderer` and nodes.
-
-### Compile a Typst document
-
-`renderTypst(source, { files? })` returns `Promise<Uint8Array>` with PDF bytes, or rejects on a compile error. `source` is the content of the virtual `/main.typ`. Supply includes and assets as strings or bytes in `files`; compilation does not resolve host files or remote packages. Compile trusted source only.
-
-```ts
-import { readFile, writeFile } from 'node:fs/promises';
-import { renderTypst } from '@moritzloewenstein/pdf-lib/typst-util';
-
-const source = await readFile('report.typ', 'utf8');
-const pdf = await renderTypst(source, {
-	files: { 'logo.png': await readFile('logo.png') },
-});
-await writeFile('report.pdf', pdf);
-```
-
-`createTypstRenderer({ wasmUrl?, fonts?, fontPreset? })` returns a promise for a reusable compile function with the same `(source, { files? })` signature. Use it for custom fonts (URL strings or font bytes) or to configure the compiler's WASM URL on first initialization. The compiler does not set the font in raw Typst source. To use the bundled family, write `#set text(font: "Source Sans 3")`.
+## Typst in a browser
 
 In a Vite browser app, pass the emitted URL. Serve the WASM file from the same package version as the JavaScript, with the `application/wasm` MIME type. Consider compiling in a Web Worker to avoid blocking the UI.
 
 ```ts
-import { createTypstRenderer } from '@moritzloewenstein/pdf-lib/typst-util';
-import wasmUrl from '@moritzloewenstein/pdf-lib/typst-compiler.wasm?url';
+import { H1, Text } from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
+import wasmUrl from '@moritzloewenstein/pdf-lib/typst.wasm?url';
 
-const compile = await createTypstRenderer({ wasmUrl });
-const pdf = await compile('= Report\nHello from Typst.');
+const { pdf, diagnostics } = await new Renderer({ wasmUrl })
+	.add(new H1('Report'), new Text('Hello from Typst.'))
+	.toUint8Array();
 ```
 
 ### Reduce the browser download
@@ -643,14 +619,13 @@ Vary: Accept-Encoding
 
 Keep gzip or uncompressed WASM available for other clients. Check the response headers and transferred bytes in the browser’s Network tab with caching disabled. Compression reduces transfer size, not the amount of WASM the browser compiles.
 
-### Convert Quill Delta to source
-
-`deltaToTypst(delta, options?)` returns a Typst source string synchronously. It does not fetch assets, load WASM, or return a PDF. Use the string in a Typst template or pass it to the compiler. It shares the conversion logic of the Typst `Delta` node; it does not translate jsPDF layouts.
+## Render Quill Delta
 
 ```ts
-import { deltaToTypst } from '@moritzloewenstein/pdf-lib/typst-util';
+import { Delta } from '@moritzloewenstein/pdf-lib';
+import { Renderer } from '@moritzloewenstein/pdf-lib/typst';
 
-const source = deltaToTypst(
+const section = new Delta(
 	{
 		ops: [
 			{ insert: 'Monatsübersicht' },
@@ -660,8 +635,5 @@ const source = deltaToTypst(
 	},
 	{ lang: 'de', textAlign: 'justify' },
 );
+const { pdf, diagnostics } = await new Renderer().add(section).toUint8Array();
 ```
-
-It accepts `{ ops: [...] }` or an insert operation array. `DeltaToTypstOptions` supports `fontFamily`, `fontSize` (12 pt by default), `fallbackFont`, `color`, `lineHeight`, `lang`, `textAlign`, `paragraph`, `headings`, `headingStartLevel`, `orderedList`, `unorderedList`, `linkStyle`, `autoLinkBehavior`, `textDecorationThickness`, `image`, and `imagePath`.
-
-For an image insert, `imagePath(source)` must return a local Typst path; provide matching bytes in `files` when compiling. As in `Delta`, `image` accepts `margin` (default: 4 pt above, 1 pt below, 0 on either side), individual margins, `maxWidth` and `maxHeight`. `textAlign` positions the image within the remaining width. Quill image `attributes.alt` is preserved in the generated source. Unsupported formats and non-image embeds are ignored.

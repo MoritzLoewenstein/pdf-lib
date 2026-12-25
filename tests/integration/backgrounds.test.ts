@@ -1,7 +1,7 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { expect, it } from 'vitest';
 import { Cell, Column, Grid, Node, Row, Table, Text } from '../../index.ts';
-import { Renderer as Direct } from '../../typst-direct.ts';
+import { Renderer } from '../../typst.ts';
 import { renderPdf } from '../render-pdf.ts';
 
 import { pagePixels, testEngines } from './helpers.ts';
@@ -14,8 +14,8 @@ const red = [255, 0, 0],
 	green = [0, 255, 0],
 	white = [255, 255, 255];
 
-it('centers and clips a shared Direct cover inside each table border', async () => {
-	const renderer = new Direct({ size: [260, 140], margin: 10 });
+it('centers and clips a shared Typst cover inside each table border', async () => {
+	const renderer = new Renderer({ size: [260, 140], margin: 10 });
 	renderer.add(
 		new Table(
 			['A', 'B', 'C', 'D'].map((s) => new Cell(s)),

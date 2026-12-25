@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.0.0
+
+- **Breaking:** `/typst` and `/typst-remote` now build native Typst elements from declarative nodes. Replace `/typst-direct` imports with `/typst` and remove `direct`. In browser builds, pass the emitted URL for `/typst.wasm` as `wasmUrl` instead of using the previous binaries or `directWasmUrl`.
+- **Breaking:** Typst no longer accepts custom nodes or layout callbacks. Pass nodes to `addPage`, `setHeader` and `setFooter`. Use `new Text([Ref.page(), ' / ', Ref.pages()])` for counters, `Ref.pageLink('#intro')` for destination pages and `TableOfContents` settings for contents lists. Check page breaks after upgrading. `/jspdf` still supports custom drawing and factories.
+- **Breaking:** Removed `/typst-util`, including `renderTypst`, `createTypstRenderer` and `deltaToTypst`. Use the `Delta` node for Quill documents. Raw Typst source requires a separate compiler.
+- **Breaking:** Upgrade the remote worker and client together. The multipart request now carries `document.json` instead of `main.typ` and `computations.json`.
+
 ## 3.7.0
 
 - **Breaking:** The `/jspdf` renderer now requires `@moritzloewenstein/jspdf@^6.0.0`. Install `@moritzloewenstein/svg-pdf@^0.2.0` for SVG support. Custom drawing code that called `addSvg` directly should use `renderSvg` from `@moritzloewenstein/jspdf/svg` instead.

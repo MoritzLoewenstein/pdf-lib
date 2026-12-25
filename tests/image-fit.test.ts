@@ -1,11 +1,13 @@
 import { expect, it, vi } from 'vitest';
-import { Image, Svg } from '../index.ts';
+import { Row as AuthoredRow, Image, Svg } from '../index.ts';
 import { Image as PdfImage } from '../jspdf/Image.ts';
 import { Renderer } from '../jspdf/Renderer.ts';
 import { Row } from '../jspdf/Row.ts';
 import { Svg as PdfSvg } from '../jspdf/Svg.ts';
 import * as typst from '../typst/nodes.ts';
 import { Renderer as TypstRenderer } from '../typst.ts';
+import { openPdf, pagePixels, pdfFills } from './integration/helpers.ts';
+import { renderPdf } from './render-pdf.ts';
 
 const vector = 'tests/fixtures/vector.svg';
 const raster = 'images/logo.png';
@@ -85,33 +87,64 @@ it('reserves the numeric flexGrow basis and centers capped artwork in the alloca
 });
 
 it('keeps the same flex basis and capped width in Typst', async () => {
-	const svg = new typst.Svg(vector, { width: 60, flexGrow: 1, maxHeight: 30 });
-	const image = new typst.Image(raster, { flex: 1 });
-	const row = new typst.Row({ width: 300, alignItems: 'start' }).addNodes([
-		svg,
-		image,
-	]);
-	await row.attach(new TypstRenderer()).prepareForRender();
-	expect([svg.width, svg.height, image.width]).toEqual([180, 30, 120]);
-	expect(await svg.toTypst()).toContain('dx: 60pt, dy: 0pt');
+	const svg = new Svg(vector, {
+		width: 60,
+		flexGrow: 1,
+		maxHeight: 30,
+		backgroundColor: '#ff0000',
+	});
+	const image = new Image(raster, { flex: 1, backgroundColor: '#00ff00' });
+	const row = new AuthoredRow([svg, image], {
+		width: 300,
+		alignItems: 'start',
+	});
+	const renderer = new TypstRenderer({ margin: 0, size: [300, 300] }).add(row);
+	const task = openPdf(new Uint8Array(await renderPdf(renderer)));
+	try {
+		const pdf = await task.promise;
+		const fills = pdfFills(await (await pdf.getPage(1)).getOperatorList());
+		expect(fills).toContainEqual({
+			color: '#ff0000',
+			bounds: [0, 270, 180, 300],
+		});
+		expect(fills.find(({ color }) => color === '#00ff00')?.bounds).toEqual([
+			180,
+			expect.any(Number),
+			300,
+			300,
+		]);
+		const pixel = await pagePixels(pdf, 1);
+		expect(pixel(59, 15)).toEqual([255, 0, 0]);
+		expect(pixel(63, 15)).not.toEqual([255, 0, 0]);
+		expect(pixel(117, 15)).not.toEqual([255, 0, 0]);
+		expect(pixel(121, 15)).toEqual([255, 0, 0]);
+	} finally {
+		await task.destroy();
+	}
 });
 
 it('clips positioned vector and raster images in native Typst output', async () => {
-	const renderer = new TypstRenderer();
+	const renderer = new TypstRenderer({ margin: 20, lang: 'en' });
 	const settings = {
+		width: 100,
+		height: 100,
 		objectFit: 'cover',
 		objectPosition: 'right bottom',
 		alt: 'Artwork',
 	} as const;
-	const svg = new typst.Svg(vector, settings).attach(renderer);
-	await svg.prepareForRender();
-	const source = await svg.toTypst();
-	expect(source).toContain('clip: true');
-	expect(source).toContain('dx: -100pt, dy: 0pt');
-	expect(source).toContain('alt: "Artwork"');
 	renderer.add(new Svg(vector, settings));
 	renderer.add(new Image(raster, settings));
-	const { pdf, diagnostics } = await renderer.toArrayBuffer();
-	expect(diagnostics.errors).toEqual([]);
-	expect(pdf).not.toBeNull();
+	const task = openPdf(new Uint8Array(await renderPdf(renderer)));
+	try {
+		const pdf = await task.promise;
+		const pixel = await pagePixels(pdf, 1);
+		expect(pixel(15, 70)).toEqual([255, 255, 255]);
+		// The visible half starts at the middle of the blue-to-green gradient.
+		expect(pixel(25, 70)[0]).toBeLessThan(30);
+		expect(pixel(25, 70)[1]).toBeGreaterThan(140);
+		const tree = await (await pdf.getPage(1)).getStructTree();
+		expect(JSON.stringify(tree).match(/"alt":"Artwork"/g)).toHaveLength(2);
+	} finally {
+		await task.destroy();
+	}
 });

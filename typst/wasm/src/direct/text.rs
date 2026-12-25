@@ -1,6 +1,6 @@
 use super::*;
+use comemo::Tracked;
 use std::num::NonZeroUsize;
-use typst::comemo::Tracked;
 use typst::foundations::{
     Args, Context, ContextElem, NativeFunc, Recipe, Resolve, Selector, Smart, Transformation, dict,
 };

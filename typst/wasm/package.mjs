@@ -3,8 +3,6 @@ import { copyFile, mkdir } from 'node:fs/promises';
 const dist = new URL('../../dist/typst/wasm/', import.meta.url);
 await mkdir(new URL('pkg/', dist), { recursive: true });
 for (const file of [
-	'pkg/compiler.js',
-	'pkg/compiler_bg.wasm',
 	'pkg/direct.js',
 	'pkg/direct_bg.wasm',
 	'THIRD_PARTY_NOTICES.txt',

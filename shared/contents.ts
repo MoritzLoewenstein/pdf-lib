@@ -126,7 +126,7 @@ export class TableOfContents extends Node {
 	content(source: readonly ContentsEntry[], native = false) {
 		if (native && this.#factory)
 			throw new TypeError(
-				'Use TableOfContents settings instead of a factory in Direct.',
+				'Use TableOfContents settings instead of a factory in Typst.',
 			);
 		const { depth, id, ...options } = this.settings;
 		const selected =

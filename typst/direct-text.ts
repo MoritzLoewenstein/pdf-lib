@@ -19,7 +19,7 @@ import { isEmptyCell } from '../shared/table.ts';
 import { parseLink } from '../shared/util.ts';
 import { rgba } from './direct.ts';
 import type { TypstDocument } from './document.ts';
-import { type Node, type RichTextFlow, Text } from './nodes.ts';
+import { type RichTextFlow, Text } from './nodes.ts';
 
 // The shared document builder resolves titles (including forward references)
 // into literal text. Only the numeric fields depend on Typst's pagination.
@@ -81,16 +81,25 @@ function inlineRuns(
 	return runs;
 }
 
-function wordsFit(
-	runs: ReturnType<typeof inlineRuns>,
-	fontSize: number,
-	width: number,
+// Source Sans 3 upright and italic faces have identical vertical metrics.
+function bundledLeading(
+	edges: ReturnType<typeof textEdges>,
+	bold: boolean,
+	factor: number,
 ) {
-	const text = runs.map((run) => run.text).join('');
-	return (
-		/^[ -~À-ÿ]+$/.test(text) &&
-		text.split(' ').every((word) => word.length * 2 * fontSize <= width)
-	);
+	if (!edges) return 0;
+	const heights = {
+		ascender: 1.024,
+		'cap-height': 0.66,
+		'x-height': bold ? 0.496 : 0.485,
+	};
+	const top = edges.top ? heights[edges.top] : factor / 2 + 0.312;
+	const bottom = edges.bottom
+		? edges.bottom === 'baseline'
+			? 0
+			: -0.4
+		: 0.312 - factor / 2;
+	return factor - (top - bottom);
 }
 
 export function directCellText(content: RichText, renderer: TypstDocument) {
@@ -120,19 +129,29 @@ export function compactLabel(node: Text) {
 		s.color === '#000000' &&
 		s.textAlign === 'left' &&
 		s.textBoxTrim === 'none' &&
-		s.fontStyle !== 'italic'
-	) {
-		const text = node.simpleParagraph;
-		if (text && !/[\r\n]/.test(text)) return text;
-	}
+		s.fontStyle !== 'italic' &&
+		s.lineClamp === undefined &&
+		s.whiteSpace !== 'nowrap' &&
+		!s.letterSpacing &&
+		s.textOverflow === undefined &&
+		!s.lang &&
+		!s.headingLevel &&
+		!s.href &&
+		s.writingMode === 'horizontal-tb' &&
+		!Object.values(node.insets).some(Boolean) &&
+		node.text.trim() &&
+		!/[\r\n]/.test(node.text) &&
+		node.renderer.isBundledFont(
+			node.renderer.fontFamily(s.fontFamily, s, node.warnings),
+		)
+	)
+		return node.text;
 }
 
 export function directText(
 	node: Text | RichTextFlow,
 	renderer: TypstDocument,
-	lower?: (node: Node) => unknown,
-	stacked = false,
-	native = false,
+	images: object[],
 ) {
 	const {
 		fontSize = renderer.fontSize,
@@ -149,7 +168,7 @@ export function directText(
 	};
 	if (node instanceof Text) {
 		const s = node.settings;
-		const text = node.lines.join('\n');
+		const text = node.text.replaceAll('\r\n', '\n');
 		const linkCheck = s.writingMode === 'sideways-lr' ? 'vertical' : 'link';
 		const family = renderer.fontFamily(s.fontFamily, s, node.warnings);
 		const face = {
@@ -194,7 +213,7 @@ export function directText(
 			size: fontSize,
 			heading: s.headingLevel,
 			inline:
-				(s.headingLevel || stacked) &&
+				s.headingLevel &&
 				!s.lineClamp &&
 				!s.textOverflow &&
 				!s.letterSpacing &&
@@ -210,49 +229,18 @@ export function directText(
 						? 'page'
 						: undefined,
 		};
-		const content = {
+		return {
 			...base,
 			...fonts(renderer, family),
 			...edges,
 			anchor: s.headingLevel ? undefined : (s.id ?? undefined),
-			leading: node.leading,
+			leading: fontSize * bundledLeading(edges, face.bold, lineHeight),
 			tracking: s.letterSpacing,
 			paragraphs:
 				fontSize !== 0 && (text || s.linkFactory || s.pageParts)
 					? [paragraph]
 					: [],
 		};
-		if (
-			fontSize !== 0 &&
-			s.linkFactory &&
-			s.linkFactory !== pageLabel &&
-			s.href &&
-			!node.measurementOnly
-		) {
-			renderer.directLinks.push({
-				factory: s.linkFactory,
-				id: s.href.slice(1),
-				sample: s.linkSample,
-				probe(label) {
-					const text = {
-						...content,
-						paragraphs: [
-							{
-								...paragraph,
-								check: undefined,
-								runs: [{ ...runs[0], text: label }],
-							},
-						],
-					};
-					return JSON.stringify([{ body: { text } }]);
-				},
-				resolve(label) {
-					paragraph.check = linkCheck;
-					runs[0].text = label;
-				},
-			});
-		}
-		return content;
 	}
 
 	const s = node.settings;
@@ -320,17 +308,13 @@ export function directText(
 	}
 	let trailing = 0;
 	let blanks = 0;
-	// RichTextFlow exposes its prepared images in insert order.
-	const images = node.layoutChildren.values();
+	let imageIndex = 0;
 	for (const block of node.blocks) {
 		if (block.type === 'image') {
-			const child = images.next().value;
-			const image = child && lower?.(child);
-			if (!image) return;
 			paragraphs.push({
 				size: fontSize,
 				gap: paragraphs.length ? trailing + blanks * fontSize * lineHeight : 0,
-				...(native ? { node: image } : { image }),
+				node: images[imageIndex++],
 				padding: [
 					points(s.image?.marginLeft ?? 0),
 					points(s.image?.marginTop ?? 4),
@@ -398,16 +382,7 @@ export function directText(
 				...s.headings?.[heading],
 			});
 		const runs = inlineRuns(block, s, renderer, family, style, node.warnings);
-		const wrap =
-			!heading &&
-			!block.pageLabel &&
-			!runs.some((run) => run.page) &&
-			(native ||
-				node.dynamicWidth ||
-				!renderer.isBundledFont(family) ||
-				!!s.fallbackFont ||
-				runs.some((run) => run.family) ||
-				!wordsFit(runs, fontSize, node.innerWidth));
+		const wrap = !heading && !block.pageLabel && !runs.some((run) => run.page);
 		// RichTextFlow already carries the first and last margins outside the block.
 		const margins = style ?? s.paragraph;
 		const gap: number = paragraphs.length

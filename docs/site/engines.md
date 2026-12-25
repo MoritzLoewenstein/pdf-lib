@@ -9,7 +9,7 @@ To use Typst without downloading its compiler in the browser, [render on a serve
 | Setup          | Bundled WASM compiler. Pass `wasmUrl` in browsers. Compilation runs on the calling thread. | Install the [jsPDF peers](./usage-guide.md#install-for-jspdf). No Typst compiler.      |
 | Layout         | Native blocks, grids and page flow. `measure()` uses Typst for auto-sized text.            | Yoga positions row children. The renderer measures text and splits content into pages. |
 | PDF structure  | Tagged headings, tables and contents lists. Figures support alternative text.              | Untagged. Headings and repeated table headers are visual only.                         |
-| Custom drawing | Generate Typst source for body nodes.                                                      | Draw through `renderer.doc` in `render(x, y)`.                                         |
+| Custom drawing | Built-in nodes only. Use `Svg` for vector artwork and `Ref` for dynamic labels.            | Draw through `renderer.doc` in `render(x, y)`.                                         |
 | Vector SVG     | Node.js and browsers.                                                                      | Node.js and browsers with jsPDF 6 and `@moritzloewenstein/svg-pdf`.                    |
 
 ## Text and fonts
@@ -18,7 +18,7 @@ Both renderers accept `title`, `author` and `lang`. Set a BCP 47 tag such as `en
 
 jsPDF loads dictionaries on demand for `ca`, `da`, `de`, `de-1901`, `de-CH-1901`, `en`, `en-GB`, `es`, `fi`, `fr`, `gl`, `it`, `nl`, `pl`, `pt` and `sv`. `en` uses US patterns and `de` uses the 1996 spelling rules. `en-Latn-GB` selects British English; `de-AT` falls back to German. Unsupported languages wrap without dictionary hyphenation, even if the document uses a supported language.
 
-Both renderers load Source Sans 3 on demand when measuring or rendering nodes. jsPDF loads separate regular, bold, italic and bold italic files. Typst uses one variable file for upright text (including bold) and another for italics. Paragraphs and lists also use the upright face for base metrics. Raw Typst and custom Typst nodes can request either style dynamically, so they keep both files available. A jsPDF `Delta` fallback must be a registered Identity-H TrueType family.
+Both renderers load Source Sans 3 on demand when measuring or rendering nodes. jsPDF loads separate regular, bold, italic and bold italic files. Typst uses one variable file for upright text (including bold) and another for italics. Paragraphs and lists also use the upright face for base metrics. A jsPDF `Delta` fallback must be a registered Identity-H TrueType family.
 
 Pass a `Uint8Array` or a URL string to `addFont()` for each file. Both engines read the family, weight and style from the font. Set `fontWeight` and `fontStyle` on the text, not on `addFont()`.
 
@@ -38,7 +38,7 @@ If you supply a Source Sans 3 face, it takes priority for its weight and style. 
 
 An unknown `fontFamily` or `fallbackFont` stops rendering. Check `diagnostics.errors` for `missing-font-family` and the affected node’s `path`. Register the font or correct the name before rendering again.
 
-jsPDF requires static TrueType files and `Uint8Array.prototype.toBase64()`. Typst also accepts variable fonts. In both engines, call `await renderer.addFont(source)` for each file before measuring or rendering. Only the raw Typst compiler, `createTypstRenderer()` from `/typst-util`, accepts a `fonts` array.
+jsPDF requires static TrueType files and `Uint8Array.prototype.toBase64()`. Typst also accepts variable fonts. In both engines, call `await renderer.addFont(source)` for each file before measuring or rendering.
 
 ### Skip the bundled fonts
 
@@ -47,8 +47,6 @@ With `fontPreset: 'none'`, neither engine loads Source Sans 3, even as a fallbac
 jsPDF also accepts `helvetica`, `times`, `courier`, `symbol` and `zapfdingbats` as explicit families. These standard PDF fonts remain available with `'none'`. The PDF references only the ones you use, without embedding font files. pdf-lib loads the additional standard-font metrics only when you select a standard family.
 
 If no face matches, rendering fails with `missing-font-family`. If several families match, `ambiguous-font-family` becomes an error: set `fontFamily` on the node. `measure()` rejects in both cases. Check that your fonts cover the text. jsPDF warns with `missing-glyph` when it detects unsupported characters without a fallback. The Typst compiler does not expose glyph warnings on successful renders.
-
-For raw Typst, use `createTypstRenderer({ fontPreset: 'none', fonts: [bytes] })` and select the embedded family in your source. The node-level checks do not apply to raw source.
 
 ## Tables and accessibility
 
@@ -91,19 +89,17 @@ Use self-contained SVGs. jsPDF 6 skips external images inside SVGs and reports r
 
 ## Custom nodes
 
-Built-in nodes work in either engine. For custom drawing, import `LayoutNode` and `CustomNode` from the target engine. Return a new layout from the factory for every placement. Use `this.renderer` in the drawing method, after the renderer has attached the layout.
+Only jsPDF supports custom drawing and layout callbacks. Return a new layout from the factory for every placement. Use `this.renderer` in the drawing method, after the renderer has attached the layout.
 
 ```ts
-import { CustomNode, LayoutNode } from '@moritzloewenstein/pdf-lib/typst';
+import { CustomNode, LayoutNode } from '@moritzloewenstein/pdf-lib/jspdf';
 
-class Badge extends LayoutNode {
-	protected async content() {
-		return '#box(fill: yellow, inset: 3pt)[Draft]';
+class Divider extends LayoutNode {
+	async render(x: number, y: number) {
+		this.renderer.doc.line(x, y, x + 100, y);
 	}
 }
-const badge = new CustomNode(() => new Badge());
+const divider = new CustomNode(() => new Divider({ width: 100, height: 1 }));
 ```
 
-In jsPDF, override `render(x, y)` to draw through `this.renderer.doc`. In Typst, the coordinate hook runs only for headers and footers. For body nodes, override `content()` to insert trusted Typst inside the styled box, or `toTypst()` to replace the box.
-
-For full control over page setup and decorations, [compile a Typst document](./usage-guide.md#compile-a-typst-document) instead of inserting page commands into a node.
+For reusable components in either engine, write a function that returns [built-in nodes](./usage-guide.md#reuse-components). Pass the resulting nodes, not the function, to the renderer.

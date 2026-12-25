@@ -1,7 +1,7 @@
 //! Construct native Typst elements from placed nodes, without a source file.
 use super::*;
+use comemo::{Tracked, TrackedMut};
 use serde::Deserialize;
-use typst::comemo::{Tracked, TrackedMut};
 use typst::diag::{At, SourceResult, Warned};
 use typst::foundations::{Args, Context, ContextElem, NativeFunc};
 use typst::foundations::{Label, OneOrMultiple, Smart::Custom, Value};
@@ -21,7 +21,6 @@ mod nodes;
 mod references;
 mod text;
 
-#[cfg(target_arch = "wasm32")]
 pub(super) fn library() -> LazyHash<Library> {
     use typst::{LibraryBuilder, foundations::NativeRuleMap, routines::Routines};
     static ROUTINES: Routines = Routines {
@@ -63,11 +62,12 @@ struct Section {
     explicit: bool,
     header: Option<Decoration>,
     footer: Option<Decoration>,
+    #[serde(skip)]
     closing: Option<Item>,
     end: Option<nodes::Node>,
     #[serde(default)]
     body: Vec<nodes::Node>,
-    #[serde(default)]
+    #[serde(skip)]
     placed: Vec<Item>,
 }
 
@@ -77,8 +77,6 @@ struct Decoration {
     gap: f64,
     #[serde(default)]
     nodes: Vec<nodes::Node>,
-    #[serde(default)]
-    items: Vec<Item>,
     #[serde(skip)]
     choices: Vec<Content>,
 }
@@ -229,7 +227,7 @@ fn sequence(items: Vec<Item>, job: Resources<'_>) -> SourceResult<Content> {
 }
 
 fn target(id: &str) -> Label {
-    Label::new(typst::utils::PicoStr::intern(&format!(
+    Label::new(typst_utils::PicoStr::intern(&format!(
         "pdf-lib-target:{id}"
     )))
     .unwrap()
@@ -480,7 +478,7 @@ impl Document {
         self,
         engine: &mut Engine,
         base: StyleChain,
-        errors: &mut typst::ecow::EcoVec<SourceDiagnostic>,
+        errors: &mut ecow::EcoVec<SourceDiagnostic>,
     ) -> SourceResult<Content> {
         let job = engine.world;
         let mut styles = defaults(self.lang.as_deref())?;
@@ -541,16 +539,15 @@ impl Document {
                     height: h,
                     page_width: width,
                     in_cell: false,
+                    measuring: false,
                 };
                 for node in slot.nodes.drain(..) {
-                    slot.items.push(node.layout(
+                    let mut item = node.layout(
                         &mut ctx,
                         width,
                         None,
                         if header { "header" } else { "footer" },
-                    )?);
-                }
-                for mut item in slot.items.drain(..) {
+                    )?;
                     item.resolve_flex(ctx.engine, ctx.styles)?;
                     let height = item.plain_height(&ctx, width);
                     let content = item.content(job)?;
@@ -606,6 +603,7 @@ impl Document {
                 height: h - top - bottom - reserved,
                 page_width: width,
                 in_cell: false,
+                measuring: false,
             };
             if let Some(node) = section.end {
                 section.closing = Some(node.layout(&mut ctx, width, None, "endOfDocument")?);
@@ -745,50 +743,62 @@ impl Document {
 }
 
 // Only the remote worker knows embedded family names for delegated fonts.
-fn resolve_fonts(value: &mut serde_json::Value, families: &[String]) {
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_fonts(
+    value: &mut serde_json::Value,
+    families: &[String],
+    book: &FontBook,
+) -> SourceResult<()> {
     use serde_json::Value as Json;
     match value {
         Json::Object(map) => {
             for (key, child) in map {
                 if matches!(key.as_str(), "family" | "fallback")
                     && let Json::String(name) = child
-                    && let Some(index) = name
-                        .strip_prefix("\0font:")
-                        .and_then(|s| s.parse::<usize>().ok())
-                    && let Some(family) = families.get(index)
                 {
-                    name.clone_from(family);
+                    if let Some(index) = name.strip_prefix("\0font:") {
+                        let Some(family) =
+                            index.parse::<usize>().ok().and_then(|i| families.get(i))
+                        else {
+                            typst::diag::bail!(Span::detached(), "missing-font-family");
+                        };
+                        name.clone_from(family);
+                    } else if !book.contains_family(&name.to_lowercase()) {
+                        typst::diag::bail!(Span::detached(), "missing-font-family");
+                    }
                 } else {
-                    resolve_fonts(child, families);
+                    resolve_fonts(child, families, book)?;
                 }
             }
         }
         Json::Array(items) => {
             for item in items {
-                resolve_fonts(item, families);
+                resolve_fonts(item, families, book)?;
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
-// Cache element construction like Typst's source evaluation. Reads through
-// World make a new image or font invalidate a hit even at the same path.
+// Tracked World reads invalidate cached content when assets change at the same path.
 #[comemo::memoize]
 fn prepare(
     json: &str,
-    families: &[String],
+    _families: &[String],
     world: Tracked<dyn World + '_>,
     sink: TrackedMut<Sink>,
     styles: StyleChain,
 ) -> SourceResult<Content> {
-    let parsed = if families.is_empty() {
-        serde_json::from_str::<Document>(json)
-    } else {
-        serde_json::from_str(json).and_then(|mut value| {
-            resolve_fonts(&mut value, families);
-            serde_json::from_value(value)
-        })
+    #[cfg(target_arch = "wasm32")]
+    let parsed = serde_json::from_str::<Document>(json);
+    #[cfg(not(target_arch = "wasm32"))]
+    let parsed = {
+        let Ok(mut value) = serde_json::from_str(json) else {
+            typst::diag::bail!(Span::detached(), "Invalid flow document");
+        };
+        resolve_fonts(&mut value, _families, world.book())?;
+        serde_json::from_value::<Document>(value)
     };
     let Ok(doc) = parsed else {
         typst::diag::bail!(Span::detached(), "Invalid flow document");
@@ -804,7 +814,7 @@ fn prepare(
     };
     // Measuring a forward reference can produce provisional Typst errors.
     // Only our own geometry errors are final before pagination.
-    let mut errors = typst::ecow::EcoVec::new();
+    let mut errors = ecow::EcoVec::new();
     let content = doc.content(&mut engine, styles, &mut errors);
     if errors.is_empty() {
         return content;
@@ -841,7 +851,7 @@ impl Job<'_> {
                     .as_ref()
                     .map(|d| d.introspector().as_ref() as &dyn Introspector)
                     .unwrap_or(&EmptyIntrospector);
-                let constraint = typst::comemo::Constraint::new();
+                let constraint = comemo::Constraint::new();
                 let mut pass = Sink::new();
                 let mut engine = Engine {
                     world: (self as &dyn World).track(),
@@ -878,14 +888,14 @@ impl Job<'_> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn direct_files(files: Array<ArrayTuple<(JsString, Uint8Array)>>) -> HashMap<String, VirtualFile> {
+fn direct_files(files: Array<ArrayTuple<(JsString, Uint8Array)>>) -> HashMap<String, Bytes> {
     files
         .iter()
         .map(|entry| {
             let (path, data) = entry.into_tuple();
             (
                 format!("/{}", String::from(path)),
-                VirtualFile::new(Bytes::new(data.to_vec())),
+                Bytes::new(data.to_vec()),
             )
         })
         .collect()
@@ -894,50 +904,20 @@ fn direct_files(files: Array<ArrayTuple<(JsString, Uint8Array)>>) -> HashMap<Str
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 impl Compiler {
-    // Passing a JS array would call back into JS twice for every label.
-    pub fn measure_labels_json(
+    pub fn measure_node(
         &self,
         json: &str,
-        family: &str,
-        size: f64,
-        bold: bool,
-        italic: bool,
-    ) -> Result<Vec<f64>, JsValue> {
-        let labels: Vec<String> =
-            serde_json::from_str(json).map_err(|_| JsValue::from_str("Invalid labels"))?;
-        let job = Job {
-            compiler: self,
-            files: HashMap::new(),
-            timestamp: Date::now(),
-        };
-        job.measure(
-            labels.into_iter(),
-            family,
-            size,
-            bold,
-            italic,
-            None,
-            0.,
-            false,
-        )
-        .map_err(|errors| job.diagnostics(&errors, &[]).into())
-    }
-
-    // One world and style chain for every independent probe in a layout pass.
-    pub fn measure_batch(
-        &self,
-        json: &str,
+        width: f64,
         lang: Option<String>,
         files: Option<Array<ArrayTuple<(JsString, Uint8Array)>>>,
     ) -> Result<Vec<f64>, JsValue> {
         let job = Job {
             compiler: self,
             files: files.map(direct_files).unwrap_or_default(),
-            timestamp: Date::now(),
         };
         let mut sink = Sink::new();
         let result = (|| -> SourceResult<Vec<f64>> {
-            let Ok(probes) = serde_json::from_str::<Vec<(Option<f64>, Vec<Item>)>>(json) else {
+            let Ok(node) = serde_json::from_str::<nodes::Node>(json) else {
                 typst::diag::bail!(Span::detached(), "Invalid measurement")
             };
             let traced = Traced::default();
@@ -954,26 +934,34 @@ impl Compiler {
             let base = StyleChain::new(&LIBRARY.styles);
             let styles = base.chain(&rules);
             let link = LocatorLink::measure(Location::new(1), Span::detached());
-            let mut sizes = Vec::with_capacity(probes.len() * 2);
-            for (width, mut items) in probes {
-                for item in &mut items {
-                    item.resolve_flex(&mut engine, styles)?;
-                }
-                let body = sequence(items, engine.world)?;
-                let size = Size::new(width.map_or(Abs::inf(), Abs::pt), Abs::inf());
-                let region = Region::new(size, Axes::splat(false));
-                let frame = typst_layout::layout_frame(
-                    &mut engine,
-                    &body,
-                    Locator::link(&link),
-                    styles,
-                    region,
-                )?;
-                sizes.extend([frame.width().to_pt(), frame.height().to_pt()]);
+            let mut errors = ecow::EcoVec::new();
+            let mut ctx = nodes::Layout {
+                engine: &mut engine,
+                errors: &mut errors,
+                styles,
+                height: f64::INFINITY,
+                page_width: width,
+                in_cell: false,
+                measuring: true,
+            };
+            let mut item = node.layout(&mut ctx, width, None, "measure")?;
+            if !errors.is_empty() {
+                return Err(errors);
             }
-            Ok(sizes)
+            item.resolve_flex(&mut engine, styles)?;
+            let body = item.content(engine.world)?;
+            let size = Size::new(Abs::pt(width), Abs::inf());
+            let region = Region::new(size, Axes::splat(false));
+            let frame = typst_layout::layout_frame(
+                &mut engine,
+                &body,
+                Locator::link(&link),
+                styles,
+                region,
+            )?;
+            Ok(vec![frame.width().to_pt(), frame.height().to_pt()])
         })();
-        typst::comemo::evict(4);
+        comemo::evict(4);
         result.map_err(|errors| job.diagnostics(&errors, &sink.warnings()).into())
     }
 
@@ -981,42 +969,19 @@ impl Compiler {
         &self,
         json: &str,
         files: Array<ArrayTuple<(JsString, Uint8Array)>>,
-        targets: Array<JsString>,
     ) -> Result<JsValue, JsValue> {
         let job = Job {
             compiler: self,
             files: direct_files(files),
-            timestamp: Date::now(),
         };
         let compiled = job.direct(json, &[]);
         let result = compiled
             .output
             .map_err(|errors| job.diagnostics(&errors, &compiled.warnings).into())
-            .and_then(|doc| {
-                let pages = Array::new();
-                for id in targets.iter() {
-                    let selector = typst::foundations::Selector::Label(target(&String::from(id)));
-                    let page = doc
-                        .introspector()
-                        .query_first(&selector)
-                        .and_then(|elem| elem.location())
-                        .and_then(|loc| doc.introspector().page(loc));
-                    pages.push(&JsValue::from(page.map_or(0, |n| n.get())));
-                }
-                let mut sizes = Vec::with_capacity(2 * doc.pages().len());
-                for page in doc.pages() {
-                    sizes.extend([page.frame.width().to_pt(), page.frame.height().to_pt()]);
-                }
-                let result = job.export(doc, compiled.warnings)?;
-                result.unchecked_ref::<Array>().push(pages.as_ref());
-                result
-                    .unchecked_ref::<Array>()
-                    .push(&js_sys::Float64Array::from(sizes.as_slice()));
-                Ok(result)
-            });
+            .and_then(|doc| job.export(doc, compiled.warnings));
         // Keep the last render warm without scanning several unrelated
         // documents' layout trees at the end of every WASM call.
-        typst::comemo::evict(1);
+        comemo::evict(1);
         result
     }
 }

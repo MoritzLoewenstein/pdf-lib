@@ -14,7 +14,7 @@ import {
 	Text,
 	type TextSettings,
 } from '../../index.ts';
-import * as typst from '../../typst.ts';
+import { Renderer as JsPdfRenderer } from '../../jspdf.ts';
 import { Renderer } from '../../typst.ts';
 import { extractPdfSnapshot } from '../regression/extract-pdf-snapshot.ts';
 import { renderPdf } from '../render-pdf.ts';
@@ -125,18 +125,10 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 			height: 'auto',
 		}),
 	);
-	const custom = new typst.CustomNode((layout) => {
-		const placed = layout(header);
-		const renderHeader = placed.render.bind(placed);
-		placed.render = (x, y, last) =>
-			renderHeader(x + renderer.pageWidth - (210 * 72) / 25.4, y, last);
-		return placed;
+	renderer.setHeader(new Row([header], { justifyContent: 'end' }), {
+		marginBottom: 10,
 	});
-	renderer.setHeader(custom, { marginBottom: 10 });
-	renderer.setFooter(
-		({ pageNumber, totalPages }) =>
-			new Text(`Seite ${pageNumber} von ${totalPages}`),
-	);
+	renderer.setFooter(new Text(['Seite ', Ref.page(), ' von ', Ref.pages()]));
 	const paragraphs = Array.from({ length: 54 }, (_, i) => ({
 		insert: `Absatz ${i + 1}: Die Dokumentationsrichtlinien beschreiben alle Änderungen und Ergänzungen.\n`,
 	}));
@@ -170,10 +162,7 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 			new Text('Nächster Abschnitt'),
 		),
 	);
-	renderer.addPage(
-		async () => new Text(`Übersichtsplan ${renderer.pageWidth.toFixed(2)} pt`),
-		{ size: 'a4 landscape' },
-	);
+	renderer.addPage(new Text('Übersichtsplan'), { size: 'a4 landscape' });
 	const task = getDocument({
 		data: new Uint8Array(await renderPdf(renderer)),
 	});
@@ -212,9 +201,10 @@ it('flows a node-built German report across pages and numbers an explicit landsc
 				.match(/Absatz \d+:/g),
 		).toEqual(paragraphs.map(({ insert }) => `${insert.split(':')[0]}:`));
 		expect(strings.at(-2)).toContain('Nächster Abschnitt');
-		expect(strings.at(-1)).toContain('Übersichtsplan 841.89 pt');
+		expect(strings.at(-1)).toContain('Übersichtsplan');
 		const landscape = pages.at(-1);
 		assert(landscape);
+		expect(landscape.view[2]).toBeCloseTo(841.89, 2);
 		expect(landscape.view[2]).toBeGreaterThan(landscape.view[3]);
 		const firstHeader = items[0].find((item) => item.str === 'Berichtskopf');
 		const lastHeader = items
@@ -274,10 +264,7 @@ testEngines(
 			marginBottom: 8,
 		});
 		renderer.setFooter(
-			({ pageNumber, totalPages }) =>
-				new Text(`Page ${pageNumber}/${totalPages}`, {
-					width: 180,
-				}),
+			new Text(['Page ', Ref.page(), '/', Ref.pages()], { width: 180 }),
 			{ marginTop: 8 },
 		);
 		renderer.add(
@@ -285,14 +272,9 @@ testEngines(
 				width: 180,
 			}),
 		);
-		renderer.addPage(
-			async () =>
-				new Text('PLAN', {
-					width: renderer.contentWidth,
-					textAlign: 'right',
-				}),
-			{ size: '12in 7in' },
-		);
+		renderer.addPage(new Text('PLAN', { width: '100%', textAlign: 'right' }), {
+			size: '12in 7in',
+		});
 		for (const label of ['AFTER', 'CONTINUED', 'OVERFLOW']) {
 			renderer.add(
 				new Column({
@@ -391,26 +373,28 @@ it('keeps different line heights separate when measuring the same wrapped Typst 
 	]);
 });
 
-it('reports dynamic Typst footer overflow only on pages where the text wraps', async () => {
-	const renderer = new Renderer({ marginLeft: 20, marginRight: 20 });
-	renderer.setFooter(
-		({ totalPages }) =>
-			new Text(totalPages === 1 ? 'Sample' : 'Long footer text '.repeat(5)),
-		{ height: 20 },
-	);
-	for (const width of [180, 800, 180])
-		renderer.addPage(new Text('Body'), { size: [width, 900] });
+it.each([1, 3])(
+	'reports dynamic Typst footer overflow on narrow page %i',
+	async (narrowPage) => {
+		const renderer = new Renderer({ marginLeft: 20, marginRight: 20 });
+		renderer.setFooter(new Text(['Long footer text '.repeat(5), Ref.pages()]), {
+			height: 20,
+		});
+		for (const page of [1, 2, 3])
+			renderer.addPage(new Text('Body'), {
+				size: [page === narrowPage ? 180 : 800, 900],
+			});
 
-	const { pdf, diagnostics } = await renderer.toArrayBuffer();
-	expect(pdf).toBeNull();
-	expect(diagnostics.errors).toMatchObject([
-		{ code: 'vertical-overflow', path: 'footer[1]' },
-		{ code: 'vertical-overflow', path: 'footer[3]' },
-	]);
-});
+		const { pdf, diagnostics } = await renderer.toArrayBuffer();
+		expect(pdf).toBeNull();
+		expect(diagnostics.errors).toMatchObject([
+			{ code: 'vertical-overflow', path: `footer[${narrowPage}]` },
+		]);
+	},
+);
 
-it('sizes a Typst page callback with decorations measured for its exact dimensions', async () => {
-	const renderer = new Renderer({ marginTop: 20, marginBottom: 15 });
+it('sizes a jsPDF page callback with decorations measured for its exact dimensions', async () => {
+	const renderer = new JsPdfRenderer({ marginTop: 20, marginBottom: 15 });
 	renderer.setHeader(new Text('HEADER', { height: '16mm' }), {
 		marginBottom: 8,
 	});

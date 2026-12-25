@@ -20,7 +20,7 @@ build() {
         --target web --out-dir pkg --out-name "$name" --no-typescript --omit-default-module-path \
         --remove-name-section
 }
-build compiler
+cargo fetch --locked --target wasm32-unknown-unknown
 direct_paths=$(node direct-library.mjs)
-build direct --features direct-wasm --config direct.toml --config "$direct_paths"
+build direct --config direct.toml --config "$direct_paths"
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" RUST_LIBRARY_COPYRIGHT.html

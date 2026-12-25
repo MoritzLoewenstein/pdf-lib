@@ -4,14 +4,6 @@ import { nodeSettings } from './node-settings.ts';
 
 export interface DiagnosticNote {
 	message: string;
-	/** Generated Typst source, with one-based positions when available. */
-	source?: {
-		file: string;
-		line?: number;
-		column?: number;
-		endLine?: number;
-		endColumn?: number;
-	};
 }
 
 export interface Diagnostic extends DiagnosticNote {
@@ -71,9 +63,9 @@ export interface RenderMetrics {
 	downloadCount: number;
 	/** Elapsed time with at least one image or font download active. */
 	downloadMs: number;
-	/** Typst only: compile calls for queries and PDF export, excluding direct font measurements. */
+	/** Typst only: native render calls, excluding standalone measurements. */
 	typstCompilerCalls?: number;
-	/** Compilation and queries, excluding PDF export. */
+	/** Native layout time, excluding PDF export. */
 	typstCompilerMs?: number;
 	typstExportMs?: number;
 }

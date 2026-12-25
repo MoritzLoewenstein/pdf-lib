@@ -186,56 +186,62 @@ describe.each([
 		const fetch = vi
 			.spyOn(globalThis, 'fetch')
 			.mockRejectedValue(new Error('offline'));
-		await new Renderer().measure(new Image(url, fixed));
+		const image = new Image(url, { ...fixed, objectFit: 'cover' });
+		expect(await new Renderer().measure(image)).toMatchObject(fixed);
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
-	it('does not download fixed artwork measured inside a page factory', async () => {
-		const fetch = vi.fn(async () => new Response(null, { status: 404 }));
-		const renderer = new Renderer({ fetch });
-		renderer.addPage(async () => {
-			const { height } = await renderer.measure(
-				new Column([new Image(url, fixed)]),
-			);
-			expect(height).toBe(10);
-			return new Text('Body');
-		});
-		const result = await renderer.toArrayBuffer();
-		expect(result.diagnostics.errors).toEqual([]);
-		expect(fetch).not.toHaveBeenCalled();
-	});
-
-	it('does not download fixed artwork used only in a provisional footer', async () => {
-		const fetch = vi.fn(async () => new Response(null, { status: 404 }));
-		const renderer = new Renderer({ fetch });
-		renderer.setFooter(({ totalPages }) =>
-			totalPages === 1 ? new Image(url, fixed) : new Text('Footer'),
-		);
-		renderer.add(new Text('A', { height: 40 }), new PageBreak(), new Text('B'));
-		const result = await renderer.toArrayBuffer();
-		expect(result.totalPages).toBe(2);
-		expect(fetch).not.toHaveBeenCalled();
-	});
-
-	it('counts only font requests made during rendering', async () => {
-		const renderer = new Renderer();
-		vi.spyOn(globalThis, 'fetch').mockImplementation(
-			async () => new Response(font),
-		);
-		await renderer.addFont('https://example.org/a.ttf', {
-			fontFamily: 'First',
-		});
-		renderer.addPage(async () => {
-			await renderer.addFont('https://example.org/b.ttf', {
-				fontFamily: 'Second',
+	if (Renderer === JsPdf) {
+		it('does not download fixed artwork measured inside a page factory', async () => {
+			const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+			const renderer = new Renderer({ fetch });
+			renderer.addPage(async () => {
+				const { height } = await renderer.measure(
+					new Column([new Image(url, fixed)]),
+				);
+				expect(height).toBe(10);
+				return new Text('Body');
 			});
-			return new Image('images/logo.png', fixed);
+			const result = await renderer.toArrayBuffer();
+			expect(result.diagnostics.errors).toEqual([]);
+			expect(fetch).not.toHaveBeenCalled();
 		});
-		const result = await renderer.toArrayBuffer();
-		expect(result.diagnostics.errors).toEqual([]);
-		expect(result.metrics.downloadCount).toBe(1);
-	});
 
+		it('does not download fixed artwork used only in a provisional footer', async () => {
+			const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+			const renderer = new Renderer({ fetch });
+			renderer.setFooter(({ totalPages }) =>
+				totalPages === 1 ? new Image(url, fixed) : new Text('Footer'),
+			);
+			renderer.add(
+				new Text('A', { height: 40 }),
+				new PageBreak(),
+				new Text('B'),
+			);
+			const result = await renderer.toArrayBuffer();
+			expect(result.totalPages).toBe(2);
+			expect(fetch).not.toHaveBeenCalled();
+		});
+
+		it('counts only font requests made during rendering', async () => {
+			const renderer = new Renderer();
+			vi.spyOn(globalThis, 'fetch').mockImplementation(
+				async () => new Response(font),
+			);
+			await renderer.addFont('https://example.org/a.ttf', {
+				fontFamily: 'First',
+			});
+			renderer.addPage(async () => {
+				await renderer.addFont('https://example.org/b.ttf', {
+					fontFamily: 'Second',
+				});
+				return new Image('images/logo.png', fixed);
+			});
+			const result = await renderer.toArrayBuffer();
+			expect(result.diagnostics.errors).toEqual([]);
+			expect(result.metrics.downloadCount).toBe(1);
+		});
+	}
 	it('overlaps fixed and auto images, reusing pending and completed loads', async () => {
 		const renderer = new Renderer();
 		renderer.add(

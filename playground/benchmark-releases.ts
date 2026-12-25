@@ -50,7 +50,13 @@ const releases = [
 		sha512:
 			'p08ax1TBmviy5pI0uJ4/vh1gSKVSyRL5oyJYGETEK46MbeySUXCC4l+GigcTbbaf4mUZPvmalSiQ2U7bfet6yA==',
 	},
-	{ version: '3.7.0' },
+	{
+		version: '3.7.0',
+		commit: '2adf49e4e4e48dee940918f2c419f50ffdfd655d',
+		sha512:
+			'wrxehOQFhYNCKwo3oHzLOVypxGwbZu6g38vMuvrrRtspGhIy8/Kjnf/M5K4h5HMf2Jd/NGk+n0YAHDU36mRYig==',
+	},
+	{ version: '4.0.0' },
 ];
 
 async function prepare(

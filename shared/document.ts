@@ -178,9 +178,7 @@ interface Layout {
 }
 
 type Backend<N extends Layout> = {
-	sourceOnly?: boolean;
 	deferPage?: (id: string, resolve: (page: PageRenderContext) => void) => void;
-	onCustomNode?: () => void;
 	Node: new (settings: NodeSettings) => N;
 	Text: new (text: string, settings: Text['settings']) => N;
 	Column: new (
@@ -290,7 +288,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			size === undefined ? this.pageSize : pageDimensions(size);
 		if (this.nativeNodes && typeof content === 'function')
 			throw new TypeError(
-				'Direct requires a page node instead of a page factory.',
+				'Typst requires a page node instead of a page factory.',
 			);
 		this.#body.push({ content, size: dimensions });
 		return this;
@@ -298,7 +296,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	setHeader(node: Decoration, options: HeaderOptions = {}): this {
 		if (this.nativeNodes && typeof node === 'function')
 			throw new TypeError(
-				'Use Ref.page() and Ref.pages() instead of a header factory in Direct.',
+				'Use Ref.page() and Ref.pages() instead of a header factory in Typst.',
 			);
 		this.header = { node, options };
 		return this;
@@ -306,7 +304,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 	setFooter(node: Decoration, options: FooterOptions = {}): this {
 		if (this.nativeNodes && typeof node === 'function')
 			throw new TypeError(
-				'Use Ref.page() and Ref.pages() instead of a footer factory in Direct.',
+				'Use Ref.page() and Ref.pages() instead of a footer factory in Typst.',
 			);
 		this.footer = { node, options };
 		return this;
@@ -451,11 +449,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			}
 			if (node instanceof Text) {
 				const { linkFactory, href, width } = node.settings;
-				if (
-					(engine.sourceOnly || defaults.nativeNodes) &&
-					linkFactory &&
-					linkFactory !== pageLabel
-				)
+				if (defaults.nativeNodes && linkFactory && linkFactory !== pageLabel)
 					throw new TypeError('Use Ref.pageLink instead of a Link factory.');
 				const input: TextContent = node.text;
 				const content =
@@ -497,11 +491,7 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 							linkFactory: (page) => formatPage(only, page),
 						});
 					const parts = content.map((part) =>
-						resolve(
-							part,
-							inline &&
-								(!intrinsic || !!engine.sourceOnly || defaults.nativeNodes),
-						),
+						resolve(part, inline && (!intrinsic || defaults.nativeNodes)),
 					);
 					if (
 						(!inline &&
@@ -674,12 +664,9 @@ export abstract class Document<N extends Layout & LayoutNode<N>> {
 			}
 			if (node instanceof CustomNode) {
 				if (defaults.nativeNodes)
-					throw new TypeError(
-						'Custom nodes require the Typst source renderer.',
-					);
+					throw new TypeError('Custom nodes are only supported by jsPDF.');
 				if (node.engine !== engine.Node)
 					throw new Error('Custom layout belongs to another engine.');
-				engine.onCustomNode?.();
 				ancestors.push(node);
 				const layout = node.create(build);
 				ancestors.pop();

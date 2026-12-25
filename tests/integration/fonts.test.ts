@@ -19,11 +19,6 @@ import { Renderer as JsPdfRenderer } from '../../jspdf.ts';
 import { typstFontFaces } from '../../shared/font-assets.ts';
 import * as typst from '../../typst.ts';
 import { Renderer } from '../../typst.ts';
-import {
-	createTypstRenderer,
-	deltaToTypst,
-	renderTypst,
-} from '../../typst-util.ts';
 import { extractPdfSnapshot } from '../regression/extract-pdf-snapshot.ts';
 import { renderPdf } from '../render-pdf.ts';
 
@@ -52,9 +47,7 @@ it('jsPDF registers only the faces used for measurement, styled cells and headin
 });
 
 it('Typst loads the italic face only when a later footer needs it', async () => {
-	const renderer = new typst.Renderer({
-		wasmUrl: new URL('../../typst/wasm/pkg/compiler_bg.wasm', import.meta.url),
-	});
+	const renderer = new typst.Renderer();
 	const italic = vi.spyOn(typstFontFaces['latin-greek'], 'italic');
 	try {
 		const text = new Text('Body');
@@ -62,7 +55,7 @@ it('Typst loads the italic face only when a later footer needs it', async () => 
 		renderer.add(text);
 		await renderPdf(renderer);
 		expect(italic).not.toHaveBeenCalled();
-		renderer.setFooter(() => new Text('Footer', { fontStyle: 'italic' }), {
+		renderer.setFooter(new Text('Footer', { fontStyle: 'italic' }), {
 			height: 30,
 		});
 		const page = await firstPage(new Uint8Array(await renderPdf(renderer)));
@@ -204,14 +197,6 @@ it.each(['jsPDF', 'Typst'])(
 	},
 );
 
-it('selects bundled Cyrillic coverage in handwritten Typst', async () => {
-	const render = await createTypstRenderer({ fontPreset: 'latin-cyrillic' });
-	const { text } = await firstPage(
-		await render('#set text(font: "Source Sans 3", fallback: false)\nПривет'),
-	);
-	expect(text).toEqual(['Привет']);
-});
-
 it('keeps the ink of an uppercase umlaut inside a zero-margin Typst page', async () => {
 	const fontSize = 16;
 	const renderer = new Renderer();
@@ -219,24 +204,17 @@ it('keeps the ink of an uppercase umlaut inside a zero-margin Typst page', async
 	const ops = [{ insert: 'Ä', attributes: { bold: true } }, { insert: '\n' }];
 	const deltaRenderer = new Renderer();
 	deltaRenderer.add(new Delta(ops, { fontSize }));
-	const page = '#set page(paper: "a4", margin: 0pt)\n';
-	const text = '#set text(font: "Source Sans 3", size: 16pt, weight: "bold")\n';
 	const baseline = async (data: Uint8Array) => {
 		const { items } = await firstPage(data);
 		const umlaut = items.find((item) => item.str === 'Ä');
 		if (!umlaut) throw new Error('Expected Ä in rendered PDF');
 		return umlaut.transform[5];
 	};
-	// Glyph bounds put the top of the dots exactly at the page edge.
-	const justFits = await baseline(
-		await renderTypst(`${page}${text}#set text(top-edge: "bounds")\nÄ`),
-	);
-	const nativeDefault = await baseline(await renderTypst(`${page}${text}Ä`));
-	expect(nativeDefault).toBeGreaterThan(justFits + 2);
+	// Source Sans 3 Bold's Ä reaches 839 units above the baseline (1000 units/em).
+	const justFits = renderer.pageHeight - (839 / 1000) * fontSize;
 	for (const data of [
 		await renderPdf(renderer),
 		await renderPdf(deltaRenderer),
-		await renderTypst(page + deltaToTypst(ops, { fontSize })),
 	]) {
 		expect(await baseline(new Uint8Array(data))).toBeLessThan(justFits - 1);
 	}
@@ -559,11 +537,16 @@ testEngines(
 		assert(first.pdf);
 		await renderer.measure(probe);
 		expect(first.diagnostics.warnings).toEqual([]);
-		renderer.addPage(async () => {
-			await renderer.measure(probe);
-			return new Text('Explicit', { fontFamily: 'Source Sans 3' });
-		});
-		const next = await renderer.toArrayBuffer();
+		const explicit = new Text('Explicit', { fontFamily: 'Source Sans 3' });
+		if (renderer instanceof JsPdfRenderer) {
+			renderer.addPage(async () => {
+				await renderer.measure(probe);
+				return explicit;
+			});
+		} else renderer.addPage(explicit);
+		const pending = renderer.toArrayBuffer();
+		if (!(renderer instanceof JsPdfRenderer)) await renderer.measure(probe);
+		const next = await pending;
 		assert(next.pdf);
 		expect(next.diagnostics.warnings).toEqual([]);
 		const rendered = await renderer.add(probe).toArrayBuffer();

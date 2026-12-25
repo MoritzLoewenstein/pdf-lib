@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { expect, it } from 'vitest';
 import { Delta, H1, H2, Image, Text } from '../../index.ts';
@@ -6,7 +5,6 @@ import * as jspdf from '../../jspdf.ts';
 import { Renderer as JsPdfRenderer } from '../../jspdf.ts';
 import * as typst from '../../typst.ts';
 import { Renderer } from '../../typst.ts';
-import { deltaToTypst, renderTypst } from '../../typst-util.ts';
 import { renderPdf } from '../render-pdf.ts';
 
 import { firstPage } from './helpers.ts';
@@ -108,64 +106,6 @@ it('PDF/UA keeps descriptions and excludes only explicitly decorative images fro
 	).toHaveLength(2);
 });
 
-it.each([false, true])(
-	'preserves native Typst diagnostics once, including on failure (%s)',
-	async (fail) => {
-		class Probe extends typst.LayoutNode {
-			protected async content() {
-				return (
-					'#text(font: "Imaginary Test Font")[ABC]' +
-					(fail ? ' #let broken() = panic("test failure")\n#broken()' : '')
-				);
-			}
-		}
-		const renderer = new Renderer().add(
-			new typst.CustomNode(() => new Probe({ height: 60 })),
-		);
-		const { pdf, diagnostics, metrics } = await renderer.toArrayBuffer();
-		expect(diagnostics.warnings).toMatchObject([
-			{
-				code: 'typst-warning',
-				message: expect.stringMatching(
-					/unknown font family: imaginary test font/i,
-				),
-				source: {
-					file: '/main.typ',
-					line: expect.any(Number),
-					column: expect.any(Number),
-					endLine: expect.any(Number),
-					endColumn: expect.any(Number),
-				},
-			},
-		]);
-		expect(metrics.typstCompilerMs).toBeGreaterThan(0);
-		if (fail) {
-			expect(pdf).toBeNull();
-			expect(metrics.typstExportMs).toBe(0);
-			expect(diagnostics.errors).toMatchObject([
-				{
-					code: 'typst-error',
-					message: 'panicked with: test failure',
-					trace: [
-						{
-							message: expect.stringContaining('broken'),
-							source: { file: '/main.typ' },
-						},
-					],
-				},
-			]);
-		} else {
-			expect(pdf).not.toBeNull();
-			expect(diagnostics.errors).toEqual([]);
-			expect(metrics.typstCompilerCalls).toBeGreaterThan(1);
-			expect(metrics.typstExportMs).toBeGreaterThan(0);
-			expect(
-				(metrics.typstCompilerMs ?? 0) + (metrics.typstExportMs ?? 0),
-			).toBeLessThanOrEqual(metrics.durationMs);
-		}
-	},
-);
-
 it('PDF/UA reports accessibility errors without returning a fallback PDF', async () => {
 	const source = new URL('../../images/logo.png', import.meta.url).href;
 	for (const [node, reason, code] of [
@@ -220,34 +160,22 @@ it('writes optional image alt text to the tagged PDF without a visible caption',
 	expect(text).toEqual([]);
 });
 
-it.each(['typst', 'typst-util'])(
-	'preserves Quill image alt text in %s',
-	async (backend) => {
-		const source = new URL('../../images/logo.png', import.meta.url);
-		const alt = 'Karte "Nord" – Maßstab \\ 1:1000';
-		const ops = [
-			{ insert: { image: source.href }, attributes: { width: 64, alt } },
-			{ insert: { image: source.href }, attributes: { width: 64 } },
-		];
-		let data: Uint8Array;
-		if (backend === 'typst') {
-			const renderer = new Renderer();
-			renderer.add(new Delta(ops));
-			data = new Uint8Array(await renderPdf(renderer));
-		} else {
-			data = await renderTypst(
-				deltaToTypst(ops, { imagePath: () => 'logo.png' }),
-				{ files: { 'logo.png': await readFile(source) } },
-			);
-		}
-		const { structure, text } = await firstPage(data);
-		const document = structure.children[0];
-		expect(document).toMatchObject({
-			role: 'Document',
-			children: [{ role: 'Figure', alt }, { role: 'Figure' }],
-		});
-		if ('children' in document)
-			expect(document.children[1]).not.toHaveProperty('alt');
-		expect(text).toEqual([]);
-	},
-);
+it('preserves Quill image alt text in Typst', async () => {
+	const source = new URL('../../images/logo.png', import.meta.url);
+	const alt = 'Karte "Nord" – Maßstab \\ 1:1000';
+	const ops = [
+		{ insert: { image: source.href }, attributes: { width: 64, alt } },
+		{ insert: { image: source.href }, attributes: { width: 64 } },
+	];
+	const renderer = new Renderer().add(new Delta(ops));
+	const data = new Uint8Array(await renderPdf(renderer));
+	const { structure, text } = await firstPage(data);
+	const document = structure.children[0];
+	expect(document).toMatchObject({
+		role: 'Document',
+		children: [{ role: 'Figure', alt }, { role: 'Figure' }],
+	});
+	if ('children' in document)
+		expect(document.children[1]).not.toHaveProperty('alt');
+	expect(text).toEqual([]);
+});

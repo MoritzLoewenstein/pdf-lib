@@ -1,4 +1,4 @@
-# Direct builds native elements. Keep the evaluator and import codecs small
+# Keep import codecs small
 # without slowing down the layout, shaping and PDF export paths.
 [profile.release.package]
 typst-svg = { opt-level = "z" }
@@ -16,7 +16,6 @@ subsetter = { opt-level = 3 }
 "read-fonts@0.40.2" = { opt-level = "z" }
 "read-fonts@0.41.0" = { opt-level = "z" }
 "read-fonts@0.43.3" = { opt-level = "z" }
-typst-eval = { opt-level = "z" }
 typst-syntax = { opt-level = "z" }
 wasmi = { opt-level = "z" }
 syntect = { opt-level = "z" }

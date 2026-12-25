@@ -5,11 +5,12 @@ mod column;
 
 pub(super) struct Layout<'a, 'b, 'c> {
     pub engine: &'a mut Engine<'b>,
-    pub errors: &'a mut typst::ecow::EcoVec<SourceDiagnostic>,
+    pub errors: &'a mut ecow::EcoVec<SourceDiagnostic>,
     pub styles: StyleChain<'c>,
     pub height: f64,
     pub page_width: f64,
     pub in_cell: bool,
+    pub measuring: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -152,7 +153,7 @@ impl Node {
                 "horizontal-overflow: {path} exceeds available width"
             );
             if invalid {
-                return Err(typst::ecow::eco_vec![issue]);
+                return Err(ecow::eco_vec![issue]);
             }
             // A valid but oversized box still contributes to its parent's height.
             ctx.errors.push(issue);
@@ -214,7 +215,11 @@ impl Node {
                 }
                 width = Some(w);
                 height = Some(h);
-                Body::Image(image)
+                if ctx.measuring {
+                    Body::Column(vec![])
+                } else {
+                    Body::Image(image)
+                }
             }
             Kind::Grid(grid) => {
                 let (grid, w) = grid.layout(ctx, forced.unwrap_or(available), inset, path)?;
@@ -296,7 +301,7 @@ impl Node {
                     if let Some(h) = height
                         && used > h + 0.01
                     {
-                        let mut errors = typst::ecow::eco_vec![typst::diag::error!(
+                        let mut errors = ecow::eco_vec![typst::diag::error!(
                             Span::detached(),
                             "vertical-overflow: {path} needs {used:.2} pt; fixed height is {h:.2} pt."
                         )];
@@ -607,7 +612,8 @@ impl Column<'_> {
             }
             previous = Some(bottom);
             if let Body::Break(weak) = item.body {
-                if !weak || !self.root || !out.is_empty() {
+                // A standalone box has no pages, but the break still resets margins.
+                if !ctx.measuring && (!weak || !self.root || !out.is_empty()) {
                     out.push(item);
                 }
                 previous = None;

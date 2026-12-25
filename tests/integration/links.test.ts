@@ -13,7 +13,6 @@ import {
 } from '../../index.ts';
 import { Renderer as JsPdfRenderer } from '../../jspdf.ts';
 import { Renderer } from '../../typst.ts';
-import { deltaToTypst, renderTypst } from '../../typst-util.ts';
 import { extractPdfSnapshot } from '../regression/extract-pdf-snapshot.ts';
 import { renderPdf } from '../render-pdf.ts';
 
@@ -252,7 +251,7 @@ it.each(['jsPDF', 'Typst'])(
 	},
 );
 
-it.each(['jspdf', 'typst', 'typst-util'])(
+it.each(['jspdf', 'typst'])(
 	'wraps linked words and styled list items within the available width in %s',
 	async (backend) => {
 		const link = 'https://example.org/abcdefghijklmnopqrstuvwxyz';
@@ -264,16 +263,11 @@ it.each(['jspdf', 'typst', 'typst-util'])(
 			{ insert: '\n', attributes: { list: 'ordered' } },
 		];
 		const Engine = backend === 'jspdf' ? JsPdfRenderer : Renderer;
-		const data =
-			backend === 'typst-util'
-				? await renderTypst(
-						`#set page(margin: 10pt)\n#block(width: 70pt)[${deltaToTypst(ops)}]`,
-					)
-				: new Uint8Array(
-						await renderPdf(
-							new Engine({ margin: 10 }).add(new Delta(ops, { width: 70 })),
-						),
-					);
+		const data = new Uint8Array(
+			await renderPdf(
+				new Engine({ margin: 10 }).add(new Delta(ops, { width: 70 })),
+			),
+		);
 		const { items, text, links, annotations, operations } =
 			await firstPage(data);
 		expect(text.join('').replaceAll(' ', '')).toBe(`${link}1.AAAAAABBBBCCCCCC`);
@@ -333,19 +327,16 @@ testEngines(
 	},
 );
 
-it('lets deltaToTypst opt out of automatic annotations', async () => {
+it('lets Typst Delta opt out of automatic annotations', async () => {
 	const url = 'https://example.org/source';
 	const ops = [{ insert: `(${url})` }];
-	expect((await firstPage(await renderTypst(deltaToTypst(ops)))).links).toEqual(
-		[url],
-	);
-	expect(
-		(
-			await firstPage(
-				await renderTypst(deltaToTypst(ops, { autoLinkBehavior: 'none' })),
-			)
-		).links,
-	).toEqual([]);
+	for (const autoLinkBehavior of [undefined, 'none'] as const) {
+		const renderer = new Renderer().add(new Delta(ops, { autoLinkBehavior }));
+		const { links } = await firstPage(
+			new Uint8Array(await renderPdf(renderer)),
+		);
+		expect(links).toEqual(autoLinkBehavior === 'none' ? [] : [url]);
+	}
 });
 
 testEngines(

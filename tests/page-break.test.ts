@@ -1,6 +1,6 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { assert, expect, it } from 'vitest';
-import { Column, PageBreak, Row, Text } from '../index.ts';
+import { Column, PageBreak, Ref, Row, Text } from '../index.ts';
 import * as jspdf from '../jspdf.ts';
 import * as typst from '../typst.ts';
 import { renderPdf } from './render-pdf.ts';
@@ -116,15 +116,7 @@ for (const [backend, engine] of [
 	it(`${backend} PageBreak resets sibling margins and keeps decorations on intentional blank pages`, async () => {
 		const renderer = new engine.Renderer();
 		renderer.setHeader(new Text('Header'));
-		renderer.setFooter(
-			({
-				pageNumber,
-				totalPages,
-			}: {
-				pageNumber: number;
-				totalPages: number;
-			}) => new Text(`Footer ${pageNumber}/${totalPages}`),
-		);
+		renderer.setFooter(new Text(['Footer ', Ref.page(), '/', Ref.pages()]));
 		renderer.add(
 			new Column({
 				breakInside: 'auto',

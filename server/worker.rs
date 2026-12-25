@@ -58,7 +58,7 @@ fn preset(m: &Manifest) -> Vec<Vec<u8>> {
 }
 fn job(input: &mut impl Read) -> Result<Vec<u8>, String> {
     let header = frame(input)?;
-    let (origins, fields, direct): (Vec<&str>, Vec<&str>, bool) =
+    let (origins, fields): (Vec<&str>, Vec<&str>) =
         serde_json::from_slice(&header).map_err(|_| "header")?;
     let manifest = Manifest::parse(&frame(input)?, &origins).map_err(|_| "invalid-manifest")?;
     let urls: Vec<_> = manifest.urls().collect();
@@ -68,8 +68,7 @@ fn job(input: &mut impl Read) -> Result<Vec<u8>, String> {
     send(&serde_json::to_vec(&urls).unwrap());
     let mut assets = HashMap::new();
     let mut uploads = vec![];
-    let source = String::from_utf8(frame(input)?).map_err(|_| "source")?;
-    let calls = frame(input)?;
+    let document = String::from_utf8(frame(input)?).map_err(|_| "invalid-document")?;
     for name in fields {
         let bytes = frame(input)?;
         if name == "font" {
@@ -86,10 +85,7 @@ fn job(input: &mut impl Read) -> Result<Vec<u8>, String> {
     let (worker, assets) = manifest
         .resolve(assets, uploads, downloads, fallback)
         .map_err(|_| "invalid-resource")?;
-    if direct {
-        return Ok(worker.render_direct(&source, assets)?.pdf);
-    }
-    Ok(worker.render(source, assets, Some(&calls))?.pdf)
+    Ok(worker.render(&document, assets)?.pdf)
 }
 // A failed frame starts with ! rather than a URL array or %PDF. Never echo
 // arbitrary Typst diagnostics: they can contain document text or asset URLs.
@@ -98,14 +94,8 @@ fn failure(message: &str) -> &'static [u8] {
         "invalid-manifest" => b"!invalid-manifest",
         "invalid-resource" => b"!invalid-resource",
         "missing-font-family" => b"!missing-font-family",
-        _ if message.contains("horizontal-overflow") || message.contains("No width remains") => {
-            b"!horizontal-overflow"
-        }
-        _ if message.contains("vertical-overflow")
-            || message.contains("exceeds track height")
-            || message.contains("exceeds reserved height")
-            || message.contains("leave no body space") =>
-        {
+        _ if message.contains("horizontal-overflow") => b"!horizontal-overflow",
+        _ if message.contains("vertical-overflow") || message.contains("leave no body space") => {
             b"!vertical-overflow"
         }
         _ => b"!invalid-document",

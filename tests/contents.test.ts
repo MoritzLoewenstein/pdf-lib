@@ -54,31 +54,27 @@ async function read({ pdf, diagnostics }: RenderResult) {
 	}
 }
 
-it('Typst resolves body links during pagination and refreshes their labels on cache hits', async () => {
+it('Typst refreshes body links and footer references after pagination changes', async () => {
 	const renderer = new typst.Renderer();
-	let label = 'Go';
-	renderer.setFooter(({ pageNumber }) => new Text(`Footer ${pageNumber}`));
+	renderer.setFooter(new Text(['Footer ', Ref.page(), '/', Ref.pages()]));
 	renderer.add(
-		new Link(
-			({ pageNumber, totalPages }) => `${label} ${pageNumber}/${totalPages}`,
-			{
-				href: '#last',
-				width: 100,
-			},
-		),
+		new Text(['Go ', Ref.pageLink('#last')], { width: 100 }),
 		new PageBreak(),
 		new Text('End', { id: 'last' }),
 	);
 	const first = await renderer.toArrayBuffer();
-	expect(first.metrics.typstCompilerCalls).toBe(3);
+	expect(first.metrics.typstCompilerCalls).toBe(1);
 	expect((await read(first))[0]).toMatchObject({
-		text: ['Go 2/2', 'Footer 1'],
+		text: ['Go', '2', 'Footer 1/2'],
 		links: [2],
 	});
-	label = 'See';
+	renderer.add(new PageBreak(), new Text('Appendix'));
 	const repeat = await renderer.toArrayBuffer();
-	expect(repeat.metrics.typstCompilerCalls).toBe(2);
-	expect((await read(repeat))[0].text).toContain('See 2/2');
+	expect(repeat.metrics.typstCompilerCalls).toBe(1);
+	expect((await read(repeat))[0]).toMatchObject({
+		text: ['Go', '2', 'Footer 1/3'],
+		links: [2],
+	});
 });
 
 it('Typst keeps nested grid links and their resolved labels after measuring cells', async () => {
@@ -87,8 +83,7 @@ it('Typst keeps nested grid links and their resolved labels after measuring cell
 		[
 			new Cell(new Link('Chapter', { href, paddingLeft: 8 })),
 			new Cell(
-				new Link(({ pageNumber }) => `p. ${pageNumber}`, {
-					href,
+				new Text(['p. ', Ref.pageLink(href)], {
 					width: '100%',
 					textAlign: 'right',
 				}),
@@ -102,7 +97,7 @@ it('Typst keeps nested grid links and their resolved labels after measuring cell
 		new Text('End', { id: 'last' }),
 	);
 	const [first] = await read(await renderer.toArrayBuffer());
-	expect(first.text).toEqual(['Chapter', 'p. 2']);
+	expect(first.text.join(' ')).toBe('Chapter p. 2');
 	expect(first.links).toEqual([2, 2]);
 });
 
@@ -189,18 +184,19 @@ for (const [backend, engine] of [
 		);
 		expect(first.links).toEqual([2, 2, 2, 2, 2, 2]);
 	});
-	it(`${backend} resolves a title from a page factory before measuring the reference`, async () => {
-		let calls = 0;
-		const renderer = new engine.Renderer().add(new Text(Ref.title('#intro')));
-		renderer.addPage(() => {
-			calls++;
-			return new H1('Introduction', { id: 'intro' });
+	if (backend === 'jsPDF')
+		it(`${backend} resolves a title from a page factory before measuring the reference`, async () => {
+			let calls = 0;
+			const renderer = new engine.Renderer().add(new Text(Ref.title('#intro')));
+			renderer.addPage(() => {
+				calls++;
+				return new H1('Introduction', { id: 'intro' });
+			});
+			const [first] = await read(await renderer.toArrayBuffer());
+			expect(first.text).toEqual(['Introduction']);
+			expect(first.links).toEqual([]);
+			expect(calls).toBe(1);
 		});
-		const [first] = await read(await renderer.toArrayBuffer());
-		expect(first.text).toEqual(['Introduction']);
-		expect(first.links).toEqual([]);
-		expect(calls).toBe(1);
-	});
 	it(`${backend} keeps plain and linked references to the same heading independent`, async () => {
 		const result = await new engine.Renderer()
 			.add(
@@ -239,7 +235,7 @@ for (const [backend, engine] of [
 				{ id: 'start', width: '100%' },
 			),
 		);
-		renderer.addPage(() => new H1('Chapter', { id: 'chapter' }));
+		renderer.addPage(new H1('Chapter', { id: 'chapter' }));
 		renderer.addPage(
 			new Paragraph(
 				[
@@ -282,8 +278,7 @@ for (const [backend, engine] of [
 			}),
 		});
 		renderer.setHeader(
-			({ pageNumber, totalPages }) =>
-				new Text(`Page ${pageNumber}/${totalPages}`),
+			new Text(['Page ', Ref.page({ minDigits: 1 }), '/', Ref.pages()]),
 		);
 		renderer.add(new H1('Contents', { id: null }), new TableOfContents());
 		const chapters = Array.from({ length: 15 }, (_, i) => `Chapter ${i + 1}`);
@@ -316,76 +311,77 @@ for (const [backend, engine] of [
 		expect(pages[0].text).toContain(`Page 1/${pages.length}`);
 	});
 
-	it(`${backend} lets a custom contents grid filter all heading levels`, async () => {
-		const renderer = new engine.Renderer();
-		renderer.add(
-			new H1('Before'),
-			new TableOfContents(
-				({ entries }) =>
-					new Grid(
-						entries
-							.filter(({ level }) => level !== 3)
-							.map(
-								({ title, href, level }) =>
-									new Cell(
-										new Link(
-											({ pageNumber }) => `${level}: ${title} on ${pageNumber}`,
-											{ href, width: '100%' },
+	if (backend === 'jsPDF') {
+		it(`${backend} lets a custom contents grid filter all heading levels`, async () => {
+			const renderer = new engine.Renderer();
+			renderer.add(
+				new H1('Before'),
+				new TableOfContents(
+					({ entries }) =>
+						new Grid(
+							entries
+								.filter(({ level }) => level !== 3)
+								.map(
+									({ title, href, level }) =>
+										new Cell(
+											new Link(
+												({ pageNumber }) =>
+													`${level}: ${title} on ${pageNumber}`,
+												{ href, width: '100%' },
+											),
 										),
+								),
+							{ id: 'contents', gridTemplateColumns: ['1fr'], rowGap: 8 },
+						),
+				),
+				new PageBreak(),
+				new H2('After'),
+				new H3('Hidden'),
+				new Link('Back', { href: '#contents' }),
+			);
+			const [contents, chapter] = await read(await renderer.toArrayBuffer());
+			expect(chapter.links).toEqual([1]);
+			expect(contents.text).toEqual([
+				'Before',
+				'1: Before on 1',
+				'2: After on 2',
+			]);
+			expect(contents.links).toEqual([1, 2]);
+		});
+
+		it(`${backend} gives factory grid and cell IDs priority over automatic slugs`, async () => {
+			const renderer = new engine.Renderer().add(
+				new TableOfContents(
+					({ entries }) =>
+						new Grid(
+							entries.map(
+								({ href }, i) =>
+									new Cell(
+										new Link(href, {
+											href,
+											id: i === 0 ? 'intro-2' : undefined,
+										}),
 									),
 							),
-						{ id: 'contents', gridTemplateColumns: ['1fr'], rowGap: 8 },
-					),
-			),
-			new PageBreak(),
-			new H2('After'),
-			new H3('Hidden'),
-			new Link('Back', { href: '#contents' }),
-		);
-		const [contents, chapter] = await read(await renderer.toArrayBuffer());
-		expect(chapter.links).toEqual([1]);
-		expect(contents.text).toEqual([
-			'Before',
-			'1: Before on 1',
-			'2: After on 2',
-		]);
-		expect(contents.links).toEqual([1, 2]);
-		if (backend === 'Typst')
-			expect(
-				JSON.stringify(contents.structure).match(/"role":"TOCI"/g),
-			).toHaveLength(2);
-	});
-
-	it(`${backend} gives factory grid and cell IDs priority over automatic slugs`, async () => {
-		const renderer = new engine.Renderer().add(
-			new TableOfContents(
-				({ entries }) =>
-					new Grid(
-						entries.map(
-							({ href }, i) =>
-								new Cell(
-									new Link(href, { href, id: i === 0 ? 'intro-2' : undefined }),
-								),
+							{ id: 'intro', gridTemplateColumns: ['1fr'] },
 						),
-						{ id: 'intro', gridTemplateColumns: ['1fr'] },
-					),
-			),
-			new PageBreak(),
-			new H1('Intro'),
-			new Link('Back', { href: '#intro' }),
-			new PageBreak(),
-			new H1('Intro'),
-			new Link('First entry', { href: '#intro-2' }),
-		);
-		const [contents, first, second] = await read(
-			await renderer.toArrayBuffer(),
-		);
-		expect(contents.text).toEqual(['#intro-3', '#intro-4']);
-		expect(contents.links).toEqual([2, 3]);
-		expect(first.links).toEqual([1]);
-		expect(second.links).toEqual([1]);
-	});
-
+				),
+				new PageBreak(),
+				new H1('Intro'),
+				new Link('Back', { href: '#intro' }),
+				new PageBreak(),
+				new H1('Intro'),
+				new Link('First entry', { href: '#intro-2' }),
+			);
+			const [contents, first, second] = await read(
+				await renderer.toArrayBuffer(),
+			);
+			expect(contents.text).toEqual(['#intro-3', '#intro-4']);
+			expect(contents.links).toEqual([2, 3]);
+			expect(first.links).toEqual([1]);
+			expect(second.links).toEqual([1]);
+		});
+	}
 	it(`${backend} reserves explicit ids before slugging repeated and nested headings`, async () => {
 		const renderer = new engine.Renderer();
 		const heading = new H2('Über uns!');
@@ -401,18 +397,21 @@ for (const [backend, engine] of [
 			new PageBreak(),
 			new H1('Custom', { id: 'über-uns' }),
 		);
-		renderer.addPage(async () => {
-			await Promise.resolve();
-			expect(renderer.contentHeight).toBe(available);
-			return new Delta([
-				{ insert: 'More' },
-				{ insert: '\n', attributes: { header: 1 } },
-			]);
-		});
+		const more = new Delta([
+			{ insert: 'More' },
+			{ insert: '\n', attributes: { header: 1 } },
+		]);
+		if (renderer instanceof jspdf.Renderer)
+			renderer.addPage(async () => {
+				await Promise.resolve();
+				expect(renderer.contentHeight).toBe(available);
+				return more;
+			});
+		else renderer.addPage(more);
 		renderer.add(
 			new Paragraph([{ text: 'First', href: '#über-uns-2' }]),
 			new Text('Second', { href: '#über-uns-3' }),
-			new Link(({ pageNumber }) => String(pageNumber), { href: '#über-uns' }),
+			new Text(Ref.pageLink('#über-uns')),
 			new Link('Back', { href: '#contents' }),
 			new Link('Web', { href: 'https://example.org/' }),
 		);
@@ -431,34 +430,53 @@ for (const [backend, engine] of [
 		renderer.add(
 			new TableOfContents(),
 			new H1('Setup', { id: null }),
-			new Link(
-				({ href, title, pageNumber, totalPages }) =>
-					`${href} ${title} ${pageNumber}/${totalPages}`,
-				{ href: '#setup', width: 180 },
-			),
+			backend === 'jsPDF'
+				? new Link(
+						({ href, title, pageNumber, totalPages }) =>
+							`${href} ${title} ${pageNumber}/${totalPages}`,
+						{ href: '#setup', width: 180 },
+					)
+				: new Text(
+						[
+							'#setup ',
+							Ref.title('#setup'),
+							' ',
+							Ref.pageLink('#setup'),
+							'/',
+							Ref.page('#last'),
+						],
+						{ width: 180 },
+					),
 			new PageBreak(),
 			new H2('Setup', { id: undefined }),
 			new PageBreak(),
-			new Text('Last'),
+			new Text('Last', { id: 'last' }),
 		);
 		const pages = await read(await renderer.toArrayBuffer());
 		expect(pages[0].links).toEqual([2, 2, 2]);
-		expect(pages[0].text).toContain('#setup Setup 2/3');
-		expect(pages[0].text.filter((t) => t === 'Setup')).toHaveLength(2);
+		expect(pages[0].text.slice(0, 3).sort()).toEqual(['2', 'Setup', 'Setup']);
+		const label = pages[0].text.slice(3);
+		if (backend === 'jsPDF') expect(label).toEqual(['#setup Setup 2/3']);
+		else expect(label.join('').replaceAll(' ', '')).toBe('#setupSetup2/3');
 	});
 
 	it(`${backend} uses explicit heading titles without a contents list`, async () => {
 		const renderer = new engine.Renderer();
-		renderer.setHeader(
-			() =>
-				new Link(({ title, pageNumber }) => `${title} ${pageNumber}`, {
-					href: '#intro',
+		if (renderer instanceof jspdf.Renderer)
+			renderer.setHeader(
+				() =>
+					new Link(({ title, pageNumber }) => `${title} ${pageNumber}`, {
+						href: '#intro',
+						width: 120,
+					}),
+			);
+		else
+			renderer.setHeader(
+				new Text([Ref.titleLink('#intro'), ' ', Ref.page('#intro')], {
 					width: 120,
 				}),
-		);
-		renderer
-			.add(new Text('First'))
-			.addPage(() => new H1('Start', { id: 'intro' }));
+			);
+		renderer.add(new Text('First')).addPage(new H1('Start', { id: 'intro' }));
 		const pages = await read(await renderer.toArrayBuffer());
 		for (const page of pages) {
 			expect(page.text).toContain('Start 2');
@@ -482,170 +500,181 @@ for (const [backend, engine] of [
 		expect(result.diagnostics.errors[0].code).toBe('invalid-reference');
 	});
 
-	it(`${backend} renders manual factory entries in supplied order without headings`, async () => {
-		const renderer = new engine.Renderer();
-		renderer.add(
-			new TableOfContents(
-				[
-					{ title: 'End', href: '#end', level: 4 },
-					{ title: 'Start', href: '#start' },
-				],
-				({ entries }) =>
-					new Grid(
-						entries.map(
-							({ title, href, level }) =>
-								new Cell(new Link(`${level}: ${title}`, { href })),
+	if (backend === 'jsPDF') {
+		it(`${backend} renders manual factory entries in supplied order without headings`, async () => {
+			const renderer = new engine.Renderer();
+			renderer.add(
+				new TableOfContents(
+					[
+						{ title: 'End', href: '#end', level: 4 },
+						{ title: 'Start', href: '#start' },
+					],
+					({ entries }) =>
+						new Grid(
+							entries.map(
+								({ title, href, level }) =>
+									new Cell(new Link(`${level}: ${title}`, { href })),
+							),
+							{ gridTemplateColumns: ['1fr'] },
 						),
-						{ gridTemplateColumns: ['1fr'] },
-					),
-			),
-			new PageBreak(),
-			new Text('First', { id: 'start' }),
-			new PageBreak(),
-			new Text('Last', { id: 'end' }),
-		);
-		const [contents] = await read(await renderer.toArrayBuffer());
-		expect(contents.text).toEqual(['4: End', '1: Start']);
-		expect(contents.links).toEqual([3, 2]);
-	});
+				),
+				new PageBreak(),
+				new Text('First', { id: 'start' }),
+				new PageBreak(),
+				new Text('Last', { id: 'end' }),
+			);
+			const [contents] = await read(await renderer.toArrayBuffer());
+			expect(contents.text).toEqual(['4: End', '1: Start']);
+			expect(contents.links).toEqual([3, 2]);
+		});
 
-	it(`${backend} omits contents when the factory returns null`, async () => {
-		const renderer = new engine.Renderer().add(
-			new TableOfContents(({ entries }) => {
-				expect(entries.map((entry) => entry.href)).toEqual(['#intro']);
-				return null;
-			}),
-			new H1('Intro'),
-		);
-		const [page] = await read(await renderer.toArrayBuffer());
-		expect(page.text).toEqual(['Intro']);
-		expect(JSON.stringify(page.structure)).not.toContain('"role":"TOC"');
-	});
+		it(`${backend} omits contents when the factory returns null`, async () => {
+			const renderer = new engine.Renderer().add(
+				new TableOfContents(({ entries }) => {
+					expect(entries.map((entry) => entry.href)).toEqual(['#intro']);
+					return null;
+				}),
+				new H1('Intro'),
+			);
+			const [page] = await read(await renderer.toArrayBuffer());
+			expect(page.text).toEqual(['Intro']);
+			expect(JSON.stringify(page.structure)).not.toContain('"role":"TOC"');
+		});
 
-	it(`${backend} measures an intrinsic link like its initial factory text`, async () => {
-		const renderer = new engine.Renderer();
-		const settings = { href: '#start', fontSize: 15, padding: 3 } as const;
-		const link = new Link(
-			({ pageNumber, totalPages }) =>
-				`Installation ${pageNumber}/${totalPages}`,
-			settings,
-		);
-		const initial = await renderer.measure(link);
-		expect(initial.width).toBeGreaterThan(40);
-		expect(initial.width).toBeCloseTo(
-			(await renderer.measure(new Text('Installation 1/1', settings))).width,
-		);
-		renderer.add(new Text('Start', { id: 'start' }), link);
-		const result = await renderer.toArrayBuffer();
-		expect(result.metrics.renderPasses).toBe(1);
-		expect((await read(result))[0].text).toContain('Installation 1/1');
-	});
+		it(`${backend} measures an intrinsic link like its initial factory text`, async () => {
+			const renderer = new engine.Renderer();
+			const settings = { href: '#start', fontSize: 15, padding: 3 } as const;
+			const link = new Link(
+				({ pageNumber, totalPages }) =>
+					`Installation ${pageNumber}/${totalPages}`,
+				settings,
+			);
+			const initial = await renderer.measure(link);
+			expect(initial.width).toBeGreaterThan(40);
+			expect(initial.width).toBeCloseTo(
+				(await renderer.measure(new Text('Installation 1/1', settings))).width,
+			);
+			renderer.add(new Text('Start', { id: 'start' }), link);
+			const result = await renderer.toArrayBuffer();
+			expect(result.metrics.renderPasses).toBe(1);
+			expect((await read(result))[0].text).toContain('Installation 1/1');
+		});
 
-	it(`${backend} refits a row when a forward link resolves to a wider label`, async () => {
-		const renderer = new engine.Renderer();
-		renderer.add(
-			new Row(
-				[
-					new Link(
-						({ pageNumber, totalPages }) =>
-							pageNumber === 1
-								? '1'
-								: `See page ${pageNumber} of ${totalPages}`,
-						{ href: '#last' },
-					),
-					new Text('Next'),
-				],
-				{ gap: 10, justifyContent: 'start' },
-			),
-			new Link(({ title }) => title ?? '', {
-				href: '#last',
-				width: 'fit-content',
-			}),
-		);
-		for (let i = 2; i < 10; i++) renderer.addPage(new Text('Body'));
-		renderer.addPage(new H1('Installation', { id: 'last' }));
-		const result = await renderer.toArrayBuffer();
-		assert(result.pdf, JSON.stringify(result.diagnostics.errors));
-		const { items } = (await extractPdfSnapshot(result.pdf)).pages[0];
-		expect(items.map((item) => item.text)).toContain('Installation');
-		const label = items.find((item) => item.text === 'See page 10 of 10');
-		const next = items.find((item) => item.text === 'Next');
-		assert(label && next);
-		expect(next.x - label.x - label.width).toBeCloseTo(10, 0);
-		expect(result.metrics.passes.map((pass) => pass.reasons)).toEqual([
-			[{ type: 'link-label', href: '#last' }],
-			[],
-		]);
-	});
-
+		it(`${backend} refits a row when a forward link resolves to a wider label`, async () => {
+			const renderer = new engine.Renderer();
+			renderer.add(
+				new Row(
+					[
+						new Link(
+							({ pageNumber, totalPages }) =>
+								pageNumber === 1
+									? '1'
+									: `See page ${pageNumber} of ${totalPages}`,
+							{ href: '#last' },
+						),
+						new Text('Next'),
+					],
+					{ gap: 10, justifyContent: 'start' },
+				),
+				new Link(({ title }) => title ?? '', {
+					href: '#last',
+					width: 'fit-content',
+				}),
+			);
+			for (let i = 2; i < 10; i++) renderer.addPage(new Text('Body'));
+			renderer.addPage(new H1('Installation', { id: 'last' }));
+			const result = await renderer.toArrayBuffer();
+			assert(result.pdf, JSON.stringify(result.diagnostics.errors));
+			const { items } = (await extractPdfSnapshot(result.pdf)).pages[0];
+			expect(items.map((item) => item.text)).toContain('Installation');
+			const label = items.find((item) => item.text === 'See page 10 of 10');
+			const next = items.find((item) => item.text === 'Next');
+			assert(label && next);
+			expect(next.x - label.x - label.width).toBeCloseTo(10, 0);
+			expect(result.metrics.passes.map((pass) => pass.reasons)).toEqual([
+				[{ type: 'link-label', href: '#last' }],
+				[],
+			]);
+		});
+	}
 	it(`${backend} draws the resolved page in one pass for equal-size labels`, async () => {
 		const renderer = new engine.Renderer();
 		renderer.add(
-			new Link(({ pageNumber }) => `Page ${pageNumber}`, { href: '#last' }),
+			backend === 'jsPDF'
+				? new Link(({ pageNumber }) => `Page ${pageNumber}`, { href: '#last' })
+				: new Text(['Page ', Ref.pageLink('#last')]),
 		);
 		renderer.addPage(new Text('Last', { id: 'last' }));
 		const result = await renderer.toArrayBuffer();
-		expect((await read(result))[0].text).toContain('Page 2');
+		const [first] = await read(result);
+		expect(first.text.join(' ')).toBe('Page 2');
+		expect(first.links).toEqual([2]);
 		expect(result.metrics.renderPasses).toBe(1);
 	});
 
-	it(`${backend} stops when an intrinsic link never stabilizes`, async () => {
-		let calls = 0;
-		const renderer = new engine.Renderer().add(
-			new Text('Start', { id: 'start' }),
-			new Link(() => (++calls % 2 ? 'i' : 'W'), { href: '#start' }),
-		);
-		const result = await renderer.toArrayBuffer();
-		expect(result.pdf).toBeNull();
-		expect(result.metrics.renderPasses).toBe(10);
-		expect(result.diagnostics.errors[0].message).toContain('did not stabilize');
-	});
+	if (backend === 'jsPDF') {
+		it(`${backend} stops when an intrinsic link never stabilizes`, async () => {
+			let calls = 0;
+			const renderer = new engine.Renderer().add(
+				new Text('Start', { id: 'start' }),
+				new Link(() => (++calls % 2 ? 'i' : 'W'), { href: '#start' }),
+			);
+			const result = await renderer.toArrayBuffer();
+			expect(result.pdf).toBeNull();
+			expect(result.metrics.renderPasses).toBe(10);
+			expect(result.diagnostics.errors[0].message).toContain(
+				'did not stabilize',
+			);
+		});
 
-	it(`${backend} resolves an explicit-width link only on its final page pass`, async () => {
-		const pages: number[] = [];
-		const renderer = new engine.Renderer().add(
-			new Link(
-				({ pageNumber }) => {
-					pages.push(pageNumber);
-					return '.';
-				},
-				{ href: '#last', width: 4 },
-			),
-		);
-		renderer.addPage(new Text('Last', { id: 'last' }));
-		const result = await renderer.toArrayBuffer();
-		expect(pages).toEqual([2]);
-		expect(result.metrics.renderPasses).toBe(1);
-		expect((await read(result))[0].text).toEqual(['.']);
-	});
+		it(`${backend} resolves an explicit-width link only on its final page pass`, async () => {
+			const pages: number[] = [];
+			const renderer = new engine.Renderer().add(
+				new Link(
+					({ pageNumber }) => {
+						pages.push(pageNumber);
+						return '.';
+					},
+					{ href: '#last', width: 4 },
+				),
+			);
+			renderer.addPage(new Text('Last', { id: 'last' }));
+			const result = await renderer.toArrayBuffer();
+			expect(pages).toEqual([2]);
+			expect(result.metrics.renderPasses).toBe(1);
+			expect((await read(result))[0].text).toEqual(['.']);
+		});
 
-	it(`${backend} checks the resolved intrinsic label rather than provisional text`, async () => {
-		const renderer = new engine.Renderer().add(
-			new Link(({ pageNumber }) => (pageNumber === 1 ? 'Provisional' : 'OK'), {
-				href: '#last',
-				maxWidth: 24,
-			}),
-		);
-		renderer.addPage(new Text('Last', { id: 'last' }));
-		const [page] = await read(await renderer.toArrayBuffer());
-		expect(page.text).toEqual(['OK']);
-	});
+		it(`${backend} checks the resolved intrinsic label rather than provisional text`, async () => {
+			const renderer = new engine.Renderer().add(
+				new Link(
+					({ pageNumber }) => (pageNumber === 1 ? 'Provisional' : 'OK'),
+					{
+						href: '#last',
+						maxWidth: 24,
+					},
+				),
+			);
+			renderer.addPage(new Text('Last', { id: 'last' }));
+			const [page] = await read(await renderer.toArrayBuffer());
+			expect(page.text).toEqual(['OK']);
+		});
 
-	it(`${backend} checks sideways labels against the reserved inner height`, async () => {
-		const renderer = new engine.Renderer().add(
-			new Link(() => 'A long label', {
-				href: '#last',
-				writingMode: 'sideways-lr',
-				width: 24,
-				height: 22,
-			}),
-			new Text('Last', { id: 'last' }),
-		);
-		const result = await renderer.toArrayBuffer();
-		expect(result.pdf).toBeNull();
-		expect(result.diagnostics.errors[0].code).toBe('vertical-overflow');
-	});
-
+		it(`${backend} checks sideways factory labels against the reserved inner height`, async () => {
+			const renderer = new engine.Renderer().add(
+				new Link(() => 'A long label', {
+					href: '#last',
+					writingMode: 'sideways-lr',
+					width: 24,
+					height: 22,
+				}),
+				new Text('Last', { id: 'last' }),
+			);
+			const result = await renderer.toArrayBuffer();
+			expect(result.pdf).toBeNull();
+			expect(result.diagnostics.errors[0].code).toBe('vertical-overflow');
+		});
+	}
 	it(`${backend} checks native page labels after subtracting vertical padding`, async () => {
 		const renderer = new engine.Renderer().add(
 			new Link(pageLabel, {
@@ -667,9 +696,12 @@ for (const [backend, engine] of [
 			href: '#last',
 			writingMode: 'sideways-lr',
 		} as const;
+		const fixed = { ...settings, width: 24, height: 22 };
 		const renderer = new engine.Renderer().add(
-			new Link(() => 'OK', { ...settings, width: 24, height: 22 }),
-			new Link(() => 'A long label', settings),
+			backend === 'jsPDF' ? new Link(() => 'OK', fixed) : new Link('OK', fixed),
+			backend === 'jsPDF'
+				? new Link(() => 'A long label', settings)
+				: new Link('A long label', settings),
 		);
 		renderer.addPage(new Text('Last', { id: 'last' }));
 		const [page] = await read(await renderer.toArrayBuffer());
@@ -679,10 +711,12 @@ for (const [backend, engine] of [
 	it(`${backend} checks the final two-digit number against the reserved width`, async () => {
 		const renderer = new engine.Renderer();
 		renderer.add(
-			new Link(({ pageNumber }) => String(pageNumber), {
-				href: '#last',
-				width: 8,
-			}),
+			backend === 'jsPDF'
+				? new Link(({ pageNumber }) => String(pageNumber), {
+						href: '#last',
+						width: 8,
+					})
+				: new Text(Ref.pageLink('#last'), { width: 8 }),
 		);
 		for (let i = 2; i < 10; i++) renderer.addPage(new Text('Body'));
 		renderer.addPage(new Text('Last', { id: 'last' }));
@@ -692,21 +726,22 @@ for (const [backend, engine] of [
 		expect(result.diagnostics.errors[0].code).toBe('horizontal-overflow');
 	});
 
-	it(`${backend} excludes headings inside manual contents from automatic lists`, async () => {
-		const renderer = new engine.Renderer().add(
-			new TableOfContents(),
-			new TableOfContents(
-				[{ title: 'Index', href: '#intro' }],
-				() =>
-					new Grid([new Cell(new H2('Index'))], {
-						gridTemplateColumns: ['1fr'],
-					}),
-			),
-			new H1('Intro'),
-		);
-		const [page] = await read(await renderer.toArrayBuffer());
-		expect(page.text.sort()).toEqual(['1', 'Index', 'Intro', 'Intro']);
-	});
+	if (backend === 'jsPDF')
+		it(`${backend} excludes headings inside manual contents from automatic lists`, async () => {
+			const renderer = new engine.Renderer().add(
+				new TableOfContents(),
+				new TableOfContents(
+					[{ title: 'Index', href: '#intro' }],
+					() =>
+						new Grid([new Cell(new H2('Index'))], {
+							gridTemplateColumns: ['1fr'],
+						}),
+				),
+				new H1('Intro'),
+			);
+			const [page] = await read(await renderer.toArrayBuffer());
+			expect(page.text.sort()).toEqual(['1', 'Index', 'Intro', 'Intro']);
+		});
 
 	it(`${backend} reserves closing destinations before generating slugs`, async () => {
 		const renderer = new engine.Renderer().add(

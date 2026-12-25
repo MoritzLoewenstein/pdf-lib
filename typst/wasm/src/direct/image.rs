@@ -6,8 +6,8 @@ use typst::layout::{
 };
 use typst::loading::{DataSource, LoadSource, Loaded};
 use typst::model::ArtifactKind;
-use typst::syntax::Spanned;
 use typst::visualize::{Curve, Geometry, ImageElem, ImageFit, Paint, RelativeTo, Tiling};
+use typst_syntax::Spanned;
 use typst_utils::Numeric;
 
 fn asset(job: Resources<'_>, path: &str) -> SourceResult<ImageElem> {

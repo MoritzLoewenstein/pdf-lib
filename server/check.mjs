@@ -259,15 +259,12 @@ async function check(cookie) {
 	);
 	files.append('assets/image-99', new Blob([png]), 'extra.png');
 	await pdf(second, files, 413);
-	const slow = await new Renderer().add(new Text('slow')).toFormData();
-	slow.set(
-		'main.typ',
-		new Blob([
-			'#for i in range(10000) { for j in range(10000) { let x = calc.sqrt(i+j) } }',
-		]),
-		'main.typ',
-	);
-	assert.ok((await pdf(second, slow, 504)).ms < 5000);
+	const invalid = await new Renderer().add(new Text('Hello')).toFormData();
+	invalid.delete('document.json');
+	await pdf(second, invalid, 400);
+	invalid.set('main.typ', 'Hello');
+	invalid.set('computations.json', '{}');
+	await pdf(second, invalid, 400);
 	await pdf(second, good);
 	const inviteEmail = 'member@example.org';
 	const invite = await shown(
@@ -380,11 +377,11 @@ async function check(cookie) {
 		'Verified registration by invite, recovery, session invalidation, origin and rate limits, key-scoped files, native PDFs, scrape, rotation and revocation.',
 	);
 }
-async function benchmark(cookie, workers, reuse, direct = false) {
+async function benchmark(cookie, workers, reuse) {
 	const key = await makeKey(cookie, 'Benchmark');
 	const jobs = await Promise.all(
 		Array.from({ length: 61 }, async (_, n) => {
-			const r = new Renderer({ direct });
+			const r = new Renderer();
 			r.add(new Text(`Statement ${n}`));
 			for (let i = 0; i < 80; i++)
 				r.add(
@@ -394,9 +391,7 @@ async function benchmark(cookie, workers, reuse, direct = false) {
 						new Text(`${i + 10}.00`),
 					]),
 				);
-			const form = await r.toFormData();
-			assert.equal(form.has('document.json'), direct);
-			return form;
+			return r.toFormData();
 		}),
 	);
 	for (const mode of ['same', 'changed']) {
@@ -419,7 +414,6 @@ async function benchmark(cookie, workers, reuse, direct = false) {
 		const ms = performance.now() - start;
 		times.sort((a, b) => a - b);
 		console.log({
-			direct,
 			workers,
 			reuse,
 			mode,
@@ -430,14 +424,9 @@ async function benchmark(cookie, workers, reuse, direct = false) {
 	}
 }
 const bench = process.argv.includes('--bench');
-const compare = bench && process.argv.includes('--direct');
 const freshWorkers = process.argv.includes('--no-cache');
-for (const workers of bench && !compare ? [1, 2, 4] : [2])
-	for (const reuse of freshWorkers
-		? [false]
-		: bench && !compare
-			? [false, true]
-			: [compare]) {
+for (const workers of bench ? [1, 2, 4] : [2])
+	for (const reuse of bench && !freshWorkers ? [false, true] : [false]) {
 		const child = spawn(
 			process.env.SERVER_BIN ?? 'server/target/release/pdf-server',
 			[],
@@ -474,10 +463,8 @@ for (const workers of bench && !compare ? [1, 2, 4] : [2])
 				).includes('log in'),
 			);
 			const cookie = session(await post('/account/login', { email, password }));
-			if (bench) {
-				await benchmark(cookie, workers, reuse);
-				if (compare) await benchmark(cookie, workers, reuse, true);
-			} else await check(cookie);
+			if (bench) await benchmark(cookie, workers, reuse);
+			else await check(cookie);
 		} finally {
 			if (child.exitCode === null) {
 				const stopped = once(child, 'exit');

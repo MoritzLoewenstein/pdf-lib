@@ -23,18 +23,12 @@ import {
 	Text,
 	UnorderedList,
 } from '@moritzloewenstein/pdf-lib';
-import { Renderer as JsPDF } from '@moritzloewenstein/pdf-lib/jspdf';
 import {
 	CustomNode,
-	LayoutNode,
-	Renderer as Typst,
-} from '@moritzloewenstein/pdf-lib/typst';
-import { Renderer as Direct } from '@moritzloewenstein/pdf-lib/typst-direct';
+	Renderer as JsPDF,
+} from '@moritzloewenstein/pdf-lib/jspdf';
+import { Renderer as Typst } from '@moritzloewenstein/pdf-lib/typst';
 import * as remote from '@moritzloewenstein/pdf-lib/typst-remote';
-import {
-	createTypstRenderer,
-	deltaToTypst,
-} from '@moritzloewenstein/pdf-lib/typst-util';
 
 const heading: HeadingSettings = {
 	width: 'fit-content',
@@ -48,19 +42,18 @@ const defaults: DocumentMetadata & PageMargins & CellDefaults = {
 	gridCell: { padding: 2 },
 };
 new Typst(defaults);
-const direct = new Direct(defaults).add(new Text('Direct'));
+const direct = new Typst(defaults).add(new Text('Direct'));
 direct.setFooter(new Text([Ref.page(), '/', Ref.pages()]));
-// @ts-expect-error Direct pages must be serializable nodes.
+// @ts-expect-error Typst pages must be serializable nodes.
 direct.addPage(() => new Text('Page'));
-// @ts-expect-error Direct headers cannot use callbacks.
+// @ts-expect-error Typst headers cannot use callbacks.
 direct.setHeader(() => new Text('Header'));
-// @ts-expect-error Direct footers cannot use callbacks.
+// @ts-expect-error Typst footers cannot use callbacks.
 direct.setFooter(() => new Text('Footer'));
 const sourceNode = new CustomNode((layout) => layout(new Text('Source')));
-// @ts-expect-error Custom nodes require the source renderer.
+// @ts-expect-error Custom nodes are jsPDF-only.
 direct.add(sourceNode);
-// @ts-expect-error Direct uploads use the same static page contract.
-new remote.Renderer({ direct: true }).addPage(() => new remote.Text('Page'));
+// @ts-expect-error Typst uploads use the same static page contract.
 new remote.Renderer().addPage(() => new remote.Text('Page'));
 new Typst({ pdfStandard: 'ua-1', title: 'Report', lang: 'en' });
 // @ts-expect-error Typst supports PDF/UA-1 only.
@@ -72,7 +65,7 @@ const style: ParagraphStyle = { marginTop: '2mm', marginBottom: 6 };
 const richTextOptions = { paragraph: style };
 new Typst(richTextOptions);
 new JsPDF(richTextOptions);
-deltaToTypst(new Delta({ ops }, richTextOptions).operations, richTextOptions);
+new Typst().add(new Delta({ ops }, richTextOptions));
 new Typst().setFooter(new Text([Ref.page(), ' / ', Ref.pages()]));
 new Text(Ref.titleLink('#intro'), { fontWeight: 'bold', width: '100%' });
 new Text([Ref.title('#intro'), ' ', Ref.page('#intro', { minDigits: 3 })]);
@@ -189,14 +182,6 @@ for (const renderer of [
 	// @ts-expect-error Wrapped lines are not a portable measurement.
 	measurement.lines;
 }
-createTypstRenderer({ fonts: [bytes] });
-
-class LocalPlacement extends LayoutNode {
-	get local(): Typst {
-		return this.renderer;
-	}
-}
-new Typst().add(new CustomNode(() => new LocalPlacement()));
 
 // @ts-expect-error Fixed-level headings cannot override their level.
 new H1('Title', { headingLevel: 3 });
@@ -247,18 +232,8 @@ source
 		firstPage: new remote.Link('Title', { href: '#title' }),
 	})
 	.add(column.add(new remote.Table([cell], tracks)))
-	.addPage(
-		() => new remote.Page([new remote.Row({ width: source.contentWidth })]),
-	);
-source.add(
-	new remote.TableOfContents(
-		({ entries }) =>
-			new remote.Grid(
-				entries.map((e) => new remote.Cell(e.title)),
-				tracks,
-			),
-	),
-);
+	.addPage(new remote.Page([new remote.Row({ width: source.contentWidth })]));
+source.add(new remote.TableOfContents({ depth: 2 }));
 const upload: FormData = await source.toFormData();
 // @ts-expect-error Remote output is only exposed as multipart data.
 source.toTypst();
@@ -268,7 +243,7 @@ const dynamic = new LocalLink(({ pageNumber }) => String(pageNumber), {
 	href: '#title',
 });
 const prebuilt: Node = new Column([new Table([new Cell(dynamic)], tracks)]);
-new Typst().add(prebuilt).measure(dynamic);
+new JsPDF().add(prebuilt).measure(dynamic);
 // @ts-expect-error Shared nodes do not certify their descendants.
 source.add(prebuilt);
 // @ts-expect-error A local Link can be widened to Text.
@@ -285,7 +260,7 @@ new remote.Grid([new Cell(dynamic)], tracks);
 source.add(cell);
 // @ts-expect-error TOC callbacks cannot return local grids.
 new remote.TableOfContents(() => new Grid([new Cell(dynamic)], tracks));
-// @ts-expect-error TOC callbacks must return remote grids.
+// @ts-expect-error Remote contents accept settings only.
 new remote.TableOfContents(() => new remote.Text('wrong'));
 // @ts-expect-error No local page factories returning shared nodes.
 source.addPage(async () => prebuilt);
